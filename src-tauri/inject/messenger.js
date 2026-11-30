@@ -16190,9 +16190,22 @@ ${text2}`)) {
     };
   }
 
+  // inject/src/messenger/lib/list-column.ts
+  function listColumn(navigation, childrenOf) {
+    let node = navigation;
+    let children = childrenOf(node);
+    while (children.length === 1 && children[0]) {
+      node = children[0];
+      children = childrenOf(node);
+    }
+    return node !== navigation && children.length > 1 ? node : null;
+  }
+
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
   var KIND_ATTR2 = "data-chatpane-title-bar";
+  var COLUMN_ATTR = "data-chatpane-list-column";
+  var LIST_SELECTOR = ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
   var STRIP_ID = "chatpane-title-strip";
   var CONTROLS_ID = "chatpane-window-controls";
   var state2 = null;
@@ -16265,6 +16278,17 @@ ${text2}`)) {
       }
     }
   }
+  function markListColumn() {
+    const wanted = state2 && state2.inset > 0 && !state2.controls;
+    const navigation = wanted ? document.querySelector(LIST_SELECTOR) : null;
+    const column = navigation && listColumn(
+      navigation,
+      (node) => [...node.children].filter((child) => !/(^|\s)chatpane-/.test(child.className))
+    );
+    for (const marked of document.querySelectorAll(`[${COLUMN_ATTR}]`))
+      if (marked !== column) marked.removeAttribute(COLUMN_ATTR);
+    if (column && !column.hasAttribute(COLUMN_ATTR)) column.setAttribute(COLUMN_ATTR, "");
+  }
   function apply(next) {
     state2 = next;
     const root = document.documentElement;
@@ -16273,6 +16297,7 @@ ${text2}`)) {
     const kind = next.inset > 0 ? next.controls ?? "macos" : null;
     if (kind) root.setAttribute(KIND_ATTR2, kind);
     else root.removeAttribute(KIND_ATTR2);
+    markListColumn();
     const drawn = next.inset > 0 ? next.controls : null;
     let controls = document.getElementById(CONTROLS_ID);
     let strip = document.getElementById(STRIP_ID);
@@ -16321,7 +16346,8 @@ ${text2}`)) {
     } else start();
     window.addEventListener("resize", placeStrip, { passive: true });
     setInterval(() => {
-      if (document.hidden || !state2?.controls || state2.inset <= 0) return;
+      if (document.hidden || !state2 || state2.inset <= 0) return;
+      if (!state2.controls) return markListColumn();
       if (!document.getElementById(STRIP_ID)?.isConnected) apply(state2);
       else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
     }, 1e3);
