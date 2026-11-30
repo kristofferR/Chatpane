@@ -30,7 +30,7 @@
 
 use std::path::{Path, PathBuf};
 
-use cssparser::{ParseError, Parser, ParserInput, Token};
+use cssparser::{ParseError, Parser, Token};
 use serde::Serialize;
 use tauri::{Manager, WebviewWindow};
 
@@ -304,13 +304,10 @@ fn is_data_url(value: &str) -> bool {
 /// a file of `(((…` cannot overflow the stack.
 const MAX_CSS_DEPTH: usize = 64;
 
-fn scan_tokens<'i>(
-    parser: &mut Parser<'i, '_>,
-    depth: usize,
-) -> Result<(), ParseError<'i, ThemeError>> {
+fn scan_tokens(parser: &mut Parser<'_>, depth: usize) -> Result<(), ParseError<ThemeError>> {
     if depth > MAX_CSS_DEPTH {
         let line = parser.current_source_location().line + 1;
-        return Err(parser.new_custom_error(ThemeError::TooDeep(line)));
+        return Err(ParseError::custom(ThemeError::TooDeep(line)));
     }
     loop {
         let line = parser.current_source_location().line + 1;
@@ -318,30 +315,30 @@ fn scan_tokens<'i>(
             Ok(token) => token.clone(),
             Err(_) => return Ok(()),
         };
-        let fail = |parser: &Parser<'i, '_>, why: ThemeError| Err(parser.new_custom_error(why));
+        let fail = |why: ThemeError| Err(ParseError::custom(why));
         match &token {
             Token::AtKeyword(name) if name.eq_ignore_ascii_case("import") => {
-                return fail(parser, ThemeError::Import(line));
+                return fail(ThemeError::Import(line));
             }
             Token::UnquotedUrl(url) if !is_data_url(url) => {
-                return fail(parser, ThemeError::OutsideFile(line));
+                return fail(ThemeError::OutsideFile(line));
             }
             Token::BadUrl(_) | Token::BadString(_) => {
-                return fail(parser, ThemeError::Broken(line));
+                return fail(ThemeError::Broken(line));
             }
             Token::Function(name) => {
                 let name = name.to_ascii_lowercase();
                 if BLOCKED_FUNCTIONS.contains(&name.as_str()) {
-                    return fail(parser, ThemeError::Blocked(line, name));
+                    return fail(ThemeError::Blocked(line, name));
                 }
                 let is_url = name == "url" || name == "src";
                 parser.parse_nested_block(|parser| {
                     if is_url {
-                        let argument = parser.expect_string_cloned().map_err(|_| {
-                            parser.new_custom_error(ThemeError::UnreadableUrl(line))
-                        })?;
+                        let argument = parser
+                            .expect_string_cloned()
+                            .map_err(|_| ParseError::custom(ThemeError::UnreadableUrl(line)))?;
                         if !is_data_url(&argument) {
-                            return Err(parser.new_custom_error(ThemeError::OutsideFile(line)));
+                            return fail(ThemeError::OutsideFile(line));
                         }
                     }
                     scan_tokens(parser, depth + 1)
@@ -360,11 +357,13 @@ pub(crate) fn check_css(css: &str) -> Result<(), ThemeError> {
     if css.len() as u64 > THEME_MAX_BYTES {
         return Err(ThemeError::TooLarge);
     }
-    let mut input = ParserInput::new(css);
-    let mut parser = Parser::new(&mut input);
+    let mut parser = Parser::new(css);
     scan_tokens(&mut parser, 0).map_err(|error| match error.kind {
         cssparser::ParseErrorKind::Custom(why) => why,
-        cssparser::ParseErrorKind::Basic(_) => ThemeError::NotCss(error.location.line + 1),
+        // Parse errors carry no location, so report where the parser stopped.
+        cssparser::ParseErrorKind::Basic(_) => {
+            ThemeError::NotCss(parser.current_source_location().line + 1)
+        }
     })
 }
 

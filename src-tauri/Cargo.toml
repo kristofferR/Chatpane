@@ -61,9 +61,9 @@ hex = "0.4"
 # Already in the tree via cookie; formats conversation export dates.
 time = { version = "0.3", default-features = false, features = ["std"] }
 open = "5"
-# Theme files are checked with a real CSS tokenizer (already in the tree via
-# Tauri), so escapes and comments can't sneak a remote url() past the check.
-cssparser = "0.37"
+# Theme files are checked with a real CSS tokenizer, so escapes and comments
+# can't sneak a remote url() past the check.
+cssparser = "0.38"
 # AES-256-GCM for kept unsent messages (unsent_messages.rs). Already in the
 # tree via rustls, so it adds no build cost.
 ring = "0.17"
@@ -93,7 +93,8 @@ tauri = { version = "2", features = ["tray-icon"] }
 
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
-# supplies the `block_on` for the synchronous point-in-time read.
+# supplies the `block_on` for the synchronous point-in-time read. ashpd 0.14
+# and zbus 6 wait with notify-rust (see above) for one zbus stack.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "settings"] }
 async-io = "2"
@@ -165,7 +166,7 @@ muda = "0.20"
 # Win32_Media_Audio: PlaySound for a notification sound file chosen in Settings
 # (an unpackaged app's toast can't play one) and for Preview.
 # Win32_Security_Credentials: the unsent messages key in Credential Manager.
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # Register the chatpane:// URL scheme in HKCU (per-user, no admin) so protocol
 # launches reach Chatpane as argv and are parsed in one audited place by
 # actions::action_from_argv. Registration only — the plugin's JS API capability
