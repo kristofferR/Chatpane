@@ -4,6 +4,9 @@
 //! `chatpane:pinned-chats` request and gets the account's pins back signed;
 //! a change sends the other Messenger windows `chatpane:pinned-chats-changed`
 //! to ask again (inject/src/messenger/features/pinned-chats.ts).
+//! Chats pinned in Messenger's phone apps show in the page too, and the page
+//! can't unpin those, so an account also keeps the ids of the ones unpinned
+//! on this computer (`hidden`).
 //! They name conversations, so they live in their own file, which Log Out
 //! deletes, rather than in settings.json.
 
@@ -23,6 +26,9 @@ const TEMP_PREFIX: &str = ".pinned-chats-";
 /// `inject/src/messenger/lib/pinned-chats.ts`.
 const MAX_PINS: usize = 50;
 const MAX_NAME_CHARS: usize = 60;
+/// Mirror `MAX_HIDDEN_PINS` there. The oldest go first: the phone may have
+/// unpinned them since, which this side never learns.
+const MAX_HIDDEN: usize = 50;
 /// Accounts kept, most recently saved last. The page names the account, so
 /// this bounds what it can make Chatpane keep.
 const MAX_ACCOUNTS: usize = 8;
@@ -33,10 +39,26 @@ struct Pin {
     name: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+/// What one account keeps.
+#[derive(Debug, Default, Clone, PartialEq, Serialize)]
+struct Pins {
+    pins: Vec<Pin>,
+    /// Chats pinned on the phone that are unpinned on this computer.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    hidden: Vec<String>,
+}
+
+impl Pins {
+    fn is_empty(&self) -> bool {
+        self.pins.is_empty() && self.hidden.is_empty()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
 struct AccountPins {
     account: String,
-    pins: Vec<Pin>,
+    #[serde(flatten)]
+    kept: Pins,
 }
 
 fn valid_thread_id(id: &str) -> bool {
@@ -77,6 +99,22 @@ fn pins_from_value(value: &serde_json::Value) -> Vec<Pin> {
     pins
 }
 
+/// Thread ids from untrusted JSON: valid ones only, each once, the newest kept.
+fn hidden_from_value(value: &serde_json::Value) -> Vec<String> {
+    let mut hidden: Vec<String> = Vec::new();
+    for id in value.as_array().into_iter().flatten() {
+        if let Some(id) = id.as_str()
+            && valid_thread_id(id)
+            && !hidden.iter().any(|kept| kept == id)
+        {
+            hidden.push(id.to_owned());
+        }
+    }
+    let extra = hidden.len().saturating_sub(MAX_HIDDEN);
+    hidden.drain(..extra);
+    hidden
+}
+
 #[derive(Debug, Default, Clone)]
 struct Store {
     accounts: Vec<AccountPins>,
@@ -90,36 +128,40 @@ impl Store {
             if let Some(account) = value.get("account").and_then(|a| a.as_str())
                 && crate::scheduled_send::valid_account(account)
             {
-                let pins = pins_from_value(value.get("pins").unwrap_or(&serde_json::Value::Null));
-                store.set(account, pins);
+                let field = |name| value.get(name).unwrap_or(&serde_json::Value::Null);
+                let kept = Pins {
+                    pins: pins_from_value(field("pins")),
+                    hidden: hidden_from_value(field("hidden")),
+                };
+                store.set(account, kept);
             }
         }
         store
     }
 
-    fn get(&self, account: &str) -> Vec<Pin> {
+    fn get(&self, account: &str) -> Pins {
         self.accounts
             .iter()
             .find(|entry| entry.account == account)
-            .map(|entry| entry.pins.clone())
+            .map(|entry| entry.kept.clone())
             .unwrap_or_default()
     }
 
     /// Whether this changed anything.
-    fn set(&mut self, account: &str, pins: Vec<Pin>) -> bool {
+    fn set(&mut self, account: &str, kept: Pins) -> bool {
         let position = self.accounts.iter().position(|e| e.account == account);
-        if position.is_some_and(|index| self.accounts[index].pins == pins)
-            || (position.is_none() && pins.is_empty())
+        if position.is_some_and(|index| self.accounts[index].kept == kept)
+            || (position.is_none() && kept.is_empty())
         {
             return false;
         }
         if let Some(index) = position {
             self.accounts.remove(index);
         }
-        if !pins.is_empty() {
+        if !kept.is_empty() {
             self.accounts.push(AccountPins {
                 account: account.to_owned(),
-                pins,
+                kept,
             });
             if self.accounts.len() > MAX_ACCOUNTS {
                 self.accounts.remove(0);
@@ -178,33 +220,69 @@ pub(crate) fn account_files(dir: &Path) -> Vec<PathBuf> {
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "lowercase")]
 enum Change {
-    Pin { id: String, name: String },
-    Unpin { id: String },
-    Rename { id: String, name: String },
+    Pin {
+        id: String,
+        name: String,
+    },
+    Unpin {
+        id: String,
+    },
+    Rename {
+        id: String,
+        name: String,
+    },
+    /// Unpin, on this computer, a chat pinned on the phone, along with any
+    /// pin made here.
+    Hide {
+        id: String,
+    },
+    Unhide {
+        id: String,
+    },
 }
 
 impl Change {
-    /// `pins` with this change made, or None when it changes nothing.
-    fn apply(&self, pins: &[Pin]) -> Option<Vec<Pin>> {
-        let (Change::Pin { id, .. } | Change::Unpin { id } | Change::Rename { id, .. }) = self;
+    /// `kept` with this change made, or None when it changes nothing.
+    fn apply(&self, kept: &Pins) -> Option<Pins> {
+        let (Change::Pin { id, .. }
+        | Change::Unpin { id }
+        | Change::Rename { id, .. }
+        | Change::Hide { id }
+        | Change::Unhide { id }) = self;
+        let pins = &kept.pins;
         let index = pins.iter().position(|pin| &pin.id == id);
-        let mut next = pins.to_vec();
+        let hidden = kept.hidden.iter().position(|kept| kept == id);
+        let mut next = kept.clone();
         match (self, index) {
             (Change::Pin { name, .. }, None) if valid_thread_id(id) && pins.len() < MAX_PINS => {
-                next.push(Pin {
+                next.pins.push(Pin {
                     id: id.clone(),
                     name: clean_name(name),
                 });
             }
             (Change::Unpin { .. }, Some(index)) => {
-                next.remove(index);
+                next.pins.remove(index);
             }
             (Change::Rename { name, .. }, Some(index)) => {
                 let name = clean_name(name);
                 if name.is_empty() || name == pins[index].name {
                     return None;
                 }
-                next[index].name = name;
+                next.pins[index].name = name;
+            }
+            // A pin made here goes too, even when another window hid the id first.
+            (Change::Hide { .. }, _)
+                if (hidden.is_none() || index.is_some()) && valid_thread_id(id) =>
+            {
+                next.pins.retain(|pin| &pin.id != id);
+                if hidden.is_none() {
+                    next.hidden.push(id.clone());
+                    let extra = next.hidden.len().saturating_sub(MAX_HIDDEN);
+                    next.hidden.drain(..extra);
+                }
+            }
+            (Change::Unhide { .. }, _) if hidden.is_some() => {
+                next.hidden.retain(|kept| kept != id);
             }
             _ => return None,
         }
@@ -233,11 +311,11 @@ struct PinnedChats {
 impl PinnedChats {
     /// Publish changes only after they have been saved successfully.
     fn apply(&mut self, account: &str, change: &Change) -> Result<bool, String> {
-        let Some(pins) = change.apply(&self.store.get(account)) else {
+        let Some(kept) = change.apply(&self.store.get(account)) else {
             return Ok(false);
         };
         let mut next = self.store.clone();
-        if !next.set(account, pins) {
+        if !next.set(account, kept) {
             return Ok(false);
         }
         save(&self.path, &next)?;
@@ -302,9 +380,11 @@ pub(crate) fn install(app: &tauri::AppHandle) {
                     Err(e) => log::error!("failed to save pinned chats: {e}"),
                 }
             }
+            let kept = pinned.store.get(&request.account);
             let data = serde_json::json!({
                 "revision": pinned.revision,
-                "pins": pinned.store.get(&request.account),
+                "pins": kept.pins,
+                "hidden": kept.hidden,
             })
             .to_string();
             crate::send_data_result(&handle, &label, EVENT, &request.request, data);
@@ -323,6 +403,13 @@ mod tests {
         Pin {
             id: id.into(),
             name: name.into(),
+        }
+    }
+
+    fn kept(pins: Vec<Pin>) -> Pins {
+        Pins {
+            pins,
+            hidden: vec![],
         }
     }
 
@@ -354,11 +441,11 @@ mod tests {
     #[test]
     fn changes_apply_to_the_stored_pins() {
         let change = |json: serde_json::Value| serde_json::from_value::<Change>(json).unwrap();
-        let pins = vec![pin("1", "Ada")];
+        let pins = kept(vec![pin("1", "Ada")]);
         let pinned = change(serde_json::json!({ "op": "pin", "id": "2", "name": " Grace " }))
             .apply(&pins)
             .unwrap();
-        assert_eq!(pinned, vec![pin("1", "Ada"), pin("2", "Grace")]);
+        assert_eq!(pinned.pins, vec![pin("1", "Ada"), pin("2", "Grace")]);
         assert!(
             change(serde_json::json!({ "op": "pin", "id": "1", "name": "again" }))
                 .apply(&pins)
@@ -369,7 +456,7 @@ mod tests {
                 .apply(&pins)
                 .is_none()
         );
-        let full: Vec<_> = (0..MAX_PINS).map(|i| pin(&i.to_string(), "")).collect();
+        let full = kept((0..MAX_PINS).map(|i| pin(&i.to_string(), "")).collect());
         assert!(
             change(serde_json::json!({ "op": "pin", "id": "999", "name": "" }))
                 .apply(&full)
@@ -377,7 +464,7 @@ mod tests {
         );
         assert_eq!(
             change(serde_json::json!({ "op": "unpin", "id": "1" })).apply(&pins),
-            Some(vec![])
+            Some(kept(vec![]))
         );
         assert!(
             change(serde_json::json!({ "op": "unpin", "id": "2" }))
@@ -386,13 +473,45 @@ mod tests {
         );
         assert_eq!(
             change(serde_json::json!({ "op": "rename", "id": "1", "name": "Ada L" })).apply(&pins),
-            Some(vec![pin("1", "Ada L")])
+            Some(kept(vec![pin("1", "Ada L")]))
         );
         assert!(
             change(serde_json::json!({ "op": "rename", "id": "1", "name": "  " }))
                 .apply(&pins)
                 .is_none()
         );
+        // A chat pinned on the phone is hidden here, and shown again.
+        let hide = change(serde_json::json!({ "op": "hide", "id": "7" }));
+        let hidden = hide.apply(&pins).unwrap();
+        assert_eq!(hidden.hidden, ["7"]);
+        assert_eq!(hidden.pins, pins.pins);
+        assert!(hide.apply(&hidden).is_none());
+        let both = change(serde_json::json!({ "op": "hide", "id": "1" }))
+            .apply(&pins)
+            .unwrap();
+        assert!(both.pins.is_empty());
+        assert_eq!(both.hidden, ["1"]);
+        let mut already = pins.clone();
+        already.hidden = vec!["1".into()];
+        let both = change(serde_json::json!({ "op": "hide", "id": "1" }))
+            .apply(&already)
+            .unwrap();
+        assert!(both.pins.is_empty());
+        assert_eq!(both.hidden, ["1"]);
+        assert!(
+            change(serde_json::json!({ "op": "hide", "id": "x" }))
+                .apply(&pins)
+                .is_none()
+        );
+        let unhide = change(serde_json::json!({ "op": "unhide", "id": "7" }));
+        assert_eq!(unhide.apply(&hidden), Some(pins.clone()));
+        assert!(unhide.apply(&pins).is_none());
+        let mut many = pins.clone();
+        many.hidden = (100..100 + MAX_HIDDEN).map(|i| i.to_string()).collect();
+        let capped = hide.apply(&many).unwrap().hidden;
+        assert_eq!(capped.len(), MAX_HIDDEN);
+        assert_eq!(capped.first().unwrap(), "101");
+        assert_eq!(capped.last().unwrap(), "7");
         // A read carries no change.
         let read: Request =
             serde_json::from_value(serde_json::json!({ "request": "r", "account": "1" })).unwrap();
@@ -402,17 +521,17 @@ mod tests {
     #[test]
     fn saving_an_account_moves_it_last_and_drops_empty_and_oldest() {
         let mut store = Store::default();
-        assert!(!store.set("1", vec![]));
-        assert!(store.set("1", vec![pin("10", "a")]));
-        assert!(!store.set("1", vec![pin("10", "a")]));
-        assert!(store.set("2", vec![pin("20", "b")]));
-        assert!(store.set("1", vec![pin("11", "c")]));
+        assert!(!store.set("1", kept(vec![])));
+        assert!(store.set("1", kept(vec![pin("10", "a")])));
+        assert!(!store.set("1", kept(vec![pin("10", "a")])));
+        assert!(store.set("2", kept(vec![pin("20", "b")])));
+        assert!(store.set("1", kept(vec![pin("11", "c")])));
         let order: Vec<_> = store.accounts.iter().map(|e| e.account.as_str()).collect();
         assert_eq!(order, ["2", "1"]);
-        assert!(store.set("2", vec![]));
-        assert_eq!(store.get("2"), vec![]);
+        assert!(store.set("2", kept(vec![])));
+        assert!(store.get("2").is_empty());
         for account in 100..100 + MAX_ACCOUNTS {
-            store.set(&account.to_string(), vec![pin("1", "")]);
+            store.set(&account.to_string(), kept(vec![pin("1", "")]));
         }
         assert_eq!(store.accounts.len(), MAX_ACCOUNTS);
         assert!(store.get("1").is_empty(), "the oldest account was dropped");
@@ -421,9 +540,18 @@ mod tests {
     #[test]
     fn store_round_trips_and_rejects_bad_accounts() {
         let mut store = Store::default();
-        store.set("123", vec![pin("10", "Ada")]);
+        store.set("123", kept(vec![pin("10", "Ada")]));
         let json = serde_json::to_vec(&store.accounts).unwrap();
-        assert_eq!(Store::from_json(&json).get("123"), vec![pin("10", "Ada")]);
+        assert_eq!(
+            Store::from_json(&json).get("123").pins,
+            vec![pin("10", "Ada")]
+        );
+        // An account with only hidden phone pins is kept too.
+        let only_hidden = br#"[{"account":"9","pins":[],"hidden":["4","x","4"]}]"#;
+        let read = Store::from_json(only_hidden);
+        assert_eq!(read.get("9").hidden, ["4"]);
+        let json = serde_json::to_vec(&read.accounts).unwrap();
+        assert_eq!(Store::from_json(&json).accounts, read.accounts);
         let hostile = br#"[{"account":"me","pins":[{"id":"1","name":"x"}]},{"account":"5"}]"#;
         assert!(Store::from_json(hostile).accounts.is_empty());
         assert!(Store::from_json(b"not json").accounts.is_empty());
@@ -444,7 +572,7 @@ mod tests {
         for account in 1..=MAX_ACCOUNTS {
             pinned
                 .store
-                .set(&account.to_string(), vec![pin("10", "Ada")]);
+                .set(&account.to_string(), kept(vec![pin("10", "Ada")]));
         }
         let previous = pinned.store.accounts.clone();
         let change = Change::Pin {
@@ -457,7 +585,7 @@ mod tests {
 
         std::fs::remove_file(&parent).unwrap();
         assert!(pinned.apply("123", &change).unwrap());
-        assert_eq!(pinned.store.get("123"), vec![pin("20", "Grace")]);
+        assert_eq!(pinned.store.get("123").pins, vec![pin("20", "Grace")]);
         assert_eq!(pinned.revision, 2);
         assert_eq!(
             Store::from_json(&std::fs::read(&pinned.path).unwrap()).accounts,
@@ -473,14 +601,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("chatpane-pins-{}", uuid::Uuid::new_v4()));
         let path = dir.join(STORE_FILE);
         let mut store = Store::default();
-        store.set("123", vec![pin("10", "Ada")]);
+        store.set("123", kept(vec![pin("10", "Ada")]));
         save(&path, &store).unwrap();
         assert_eq!(
             Store::from_json(&std::fs::read(&path).unwrap()).get("123"),
-            vec![pin("10", "Ada")]
+            kept(vec![pin("10", "Ada")])
         );
         assert_eq!(account_files(&dir), vec![path.clone()]);
-        store.set("123", vec![]);
+        store.set("123", kept(vec![]));
         save(&path, &store).unwrap();
         assert!(!path.exists());
         let _ = std::fs::remove_dir_all(dir);

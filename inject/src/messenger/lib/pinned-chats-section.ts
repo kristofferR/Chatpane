@@ -9,6 +9,10 @@
  * Only the inbox's "All chats" list shows the section: filtered lists, the
  * archive and message requests keep every chat. A pinned chat Messenger has
  * not loaded yet shows a plain row with its remembered name until it loads.
+ *
+ * Chats pinned in Messenger's phone apps carry a flag on their thread, which
+ * Messenger's own `isPinnedThread` reads. The section finds them among the
+ * loaded chats and hands their ids to the store, which lists them first.
  * Anything unexpected leaves the chat list exactly as Facebook ships it.
  */
 import { defaultExport, pageRequire } from "./facebook-loader";
@@ -59,11 +63,16 @@ interface I64 {
 }
 
 interface ThreadQueries {
-  fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
+  fromTableAscending(table: unknown): {
+    getKeyRange(key: unknown): unknown;
+    filter(keep: (thread: Props) => boolean): unknown;
+  };
 }
 
 interface SuspenseQueries {
   useFirst(query: () => unknown, deps: unknown[], debugName: string): unknown;
+  /** Missing only if Messenger drops it; phone pins then go unread. */
+  useArray?(query: () => unknown, deps: unknown[], debugName: string): unknown;
 }
 
 interface RouterDispatcher {
@@ -144,6 +153,7 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
     typeof partial !== "number" ||
     !hasMethods<{ toNumber(value: unknown): number }>(intEnum, ["toNumber"]) ||
     intEnum.toNumber(thread.authorityLevel) > partial;
+  const isPhonePinned = (load(PINNED_UTILS_MODULE) as Props | null)?.isPinnedThread;
   // The chat list doesn't import the router, so take it from the page if it can.
   let routerContext: ReactContext | null = null;
   try {
@@ -236,9 +246,10 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
     ) as Props | null | undefined;
     const ref = useRef<Element | null>(null);
     useEffect(() => {
-      if (ref.current) hooks.onRow(pin.id, ref.current);
+      if (ref.current && !pin.synced) hooks.onRow(pin.id, ref.current);
     });
-    if (!thread || !complete(thread)) return h(FallbackRow, { pin });
+    // A phone pin is only known from its loaded thread, so it has no stand-in.
+    if (!thread || !complete(thread)) return pin.synced ? null : h(FallbackRow, { pin });
     // Archived and other folders' chats stay where Messenger lists them.
     if (!int64.equal(thread.parentThreadKey, list.parentThreadKey)) return null;
     const selected =
@@ -267,11 +278,44 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
     );
   }
 
+  /** Tells the store which of this list's chats are pinned on the phone,
+   * the latest active first, as Messenger's apps order them. */
+  function PhonePins(props: Props) {
+    const list = props.list as Props;
+    const db = readStore();
+    const found = rows.useArray?.(
+      () =>
+        threads
+          .fromTableAscending(db?.tables?.threads)
+          .filter(
+            (thread) =>
+              !!(isPhonePinned as (tags: unknown) => unknown)(thread.threadTags) &&
+              int64.equal(thread.parentThreadKey, list.parentThreadKey) &&
+              complete(thread),
+          ),
+      [db, list.parentThreadKey],
+      "ChatpanePinnedChats.phone",
+    );
+    const ids = Array.isArray(found)
+      ? (found as Props[])
+          .map((thread) => ({
+            id: String(int64.to_string(thread.threadKey)),
+            active: Number(int64.to_string(thread.lastActivityTimestampMs)) || 0,
+          }))
+          .sort((a, b) => b.active - a.active)
+          .map((thread) => thread.id)
+          .join(",")
+      : "";
+    useEffect(() => store.setSynced(ids ? ids.split(",") : []), [ids]);
+    return null;
+  }
+  const readsPhonePins = typeof isPhonePinned === "function" && !!rows.useArray;
+
   function ChatpanePinnedChats(props: Props) {
     const shown = useContext<boolean>(ListView);
     const pins = useSyncExternalStore(store.subscribe, store.getSnapshot);
     const broken = useSyncExternalStore(subscribeFailure, hasFailed);
-    if (!shown || broken || pins.length === 0) return null;
+    if (!shown || broken || (pins.length === 0 && !readsPhonePins)) return null;
     return h(
       Boundary,
       null,
@@ -282,6 +326,7 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
           h(Suspense, { key: pin.id, fallback: null }, h(PinnedRow, { pin, list: props })),
         ),
       ),
+      readsPhonePins ? h(Suspense, { fallback: null }, h(PhonePins, { list: props })) : null,
     );
   }
 

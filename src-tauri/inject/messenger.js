@@ -5025,6 +5025,7 @@ ${button.innerHTML}`)
   // inject/src/messenger/lib/pinned-chats.ts
   var MAX_PINNED_CHATS = 50;
   var MAX_PINNED_NAME_CHARS = 60;
+  var MAX_HIDDEN_PINS = 50;
   var THREAD_ID_RE = /^\d{1,32}$/;
   function cleanName(name) {
     if (typeof name !== "string") return "";
@@ -5044,11 +5045,16 @@ ${button.innerHTML}`)
     }
     return out;
   }
+  function parseHiddenPins(value) {
+    if (!Array.isArray(value)) return [];
+    const ids = value.filter((id) => typeof id === "string" && THREAD_ID_RE.test(id));
+    return [...new Set(ids)].slice(-MAX_HIDDEN_PINS);
+  }
   function parsePinnedSnapshot(value) {
     if (!value || typeof value !== "object") return null;
-    const { revision: revision2, pins } = value;
+    const { revision: revision2, pins, hidden } = value;
     if (typeof revision2 !== "number" || !Number.isSafeInteger(revision2)) return null;
-    return { revision: revision2, pins: parsePinnedChats(pins) };
+    return { revision: revision2, pins: parsePinnedChats(pins), hidden: parseHiddenPins(hidden) };
   }
   function withPin(list, chat) {
     if (!THREAD_ID_RE.test(chat.id) || list.length >= MAX_PINNED_CHATS) return list;
@@ -5063,28 +5069,62 @@ ${button.innerHTML}`)
     if (!clean || !list.some((pin) => pin.id === id && pin.name !== clean)) return list;
     return list.map((pin) => pin.id === id ? { id, name: clean } : pin);
   }
-  function applyPinChange(list, change) {
+  function hiddenAfter(hidden, change) {
+    const listed = hidden.includes(change.id);
+    if (change.op === "hide" && !listed && THREAD_ID_RE.test(change.id))
+      return [...hidden, change.id].slice(-MAX_HIDDEN_PINS);
+    if (change.op === "unhide" && listed) return hidden.filter((id) => id !== change.id);
+    return hidden;
+  }
+  function pinsAfter(list, change) {
     if (change.op === "pin") return withPin(list, change);
-    if (change.op === "unpin") return withoutPin(list, change.id);
-    return withName(list, change.id, change.name);
+    if (change.op === "unpin" || change.op === "hide") return withoutPin(list, change.id);
+    if (change.op === "rename") return withName(list, change.id, change.name);
+    return list;
+  }
+  function applyPinChange(state3, change) {
+    const pins = pinsAfter(state3.pins, change);
+    const hidden = hiddenAfter(state3.hidden, change);
+    return pins === state3.pins && hidden === state3.hidden ? state3 : { pins, hidden };
+  }
+  function shownPins(state3, synced) {
+    const skipped = /* @__PURE__ */ new Set([...state3.hidden, ...state3.pins.map((pin) => pin.id)]);
+    const fromPhone = synced.filter((id) => !skipped.has(id)).map((id) => ({ id, name: "", synced: true }));
+    return fromPhone.length ? [...fromPhone, ...state3.pins] : state3.pins;
   }
   function createPinnedChatsStore() {
-    let pins = [];
+    let state3 = { pins: [], hidden: [] };
+    let synced = [];
+    let shown = [];
     let ids = /* @__PURE__ */ new Set();
     const listeners = /* @__PURE__ */ new Set();
+    const show = () => {
+      const next = shownPins(state3, synced);
+      if (next.length === shown.length && next.every(
+        (pin, i) => pin.id === shown[i]?.id && pin.name === shown[i]?.name && pin.synced === shown[i]?.synced
+      ))
+        return;
+      shown = next;
+      ids = new Set(next.map((pin) => pin.id));
+      for (const listener of [...listeners]) listener();
+    };
     return {
       subscribe(listener) {
         listeners.add(listener);
         return () => listeners.delete(listener);
       },
-      getSnapshot: () => pins,
+      getSnapshot: () => shown,
       getIds: () => ids,
+      getState: () => state3,
       replace(next) {
-        if (next.length === pins.length && next.every((pin, i) => pin.id === pins[i]?.id && pin.name === pins[i]?.name))
-          return;
-        pins = next;
-        ids = new Set(next.map((pin) => pin.id));
-        for (const listener of [...listeners]) listener();
+        state3 = next;
+        show();
+      },
+      getSynced: () => synced,
+      setSynced(next) {
+        if (next.length === synced.length && next.every((id, i) => id === synced[i])) return;
+        synced = next;
+        show();
       }
     };
   }
@@ -5094,16 +5134,16 @@ ${button.innerHTML}`)
     let sending = false;
     const show = (snapshot) => {
       if (snapshot && (!latest || snapshot.revision >= latest.revision)) latest = snapshot;
-      if (latest) store.replace(unconfirmed.reduce(applyPinChange, latest.pins));
+      if (latest) store.replace(unconfirmed.reduce(applyPinChange, latest));
     };
     return {
       async refresh() {
         show(await request3());
       },
       async change(change) {
-        const list = store.getSnapshot();
-        const changed = applyPinChange(list, change);
-        if (changed === list) return;
+        const state3 = store.getState();
+        const changed = applyPinChange(state3, change);
+        if (changed === state3) return;
         store.replace(changed);
         unconfirmed.push(change);
         if (sending) return;
@@ -5439,6 +5479,7 @@ ${button.innerHTML}`)
     const intEnum = load("LSIntEnum");
     const partial = authority?.CLIENT_PARTIAL;
     const complete = (thread2) => typeof partial !== "number" || !hasMethods(intEnum, ["toNumber"]) || intEnum.toNumber(thread2.authorityLevel) > partial;
+    const isPhonePinned = load(PINNED_UTILS_MODULE)?.isPinnedThread;
     let routerContext = null;
     try {
       routerContext = defaultExport(
@@ -5527,9 +5568,9 @@ ${button.innerHTML}`)
       );
       const ref = useRef(null);
       useEffect(() => {
-        if (ref.current) hooks.onRow(pin.id, ref.current);
+        if (ref.current && !pin.synced) hooks.onRow(pin.id, ref.current);
       });
-      if (!thread2 || !complete(thread2)) return h(FallbackRow, { pin });
+      if (!thread2 || !complete(thread2)) return pin.synced ? null : h(FallbackRow, { pin });
       if (!int64.equal(thread2.parentThreadKey, list.parentThreadKey)) return null;
       const selected = list.selectedThreadKey != null && int64.equal(list.selectedThreadKey, thread2.threadKey);
       return h(
@@ -5555,11 +5596,29 @@ ${button.innerHTML}`)
         )
       );
     }
+    function PhonePins(props) {
+      const list = props.list;
+      const db = readStore();
+      const found = rows.useArray?.(
+        () => threads.fromTableAscending(db?.tables?.threads).filter(
+          (thread2) => !!isPhonePinned(thread2.threadTags) && int64.equal(thread2.parentThreadKey, list.parentThreadKey) && complete(thread2)
+        ),
+        [db, list.parentThreadKey],
+        "ChatpanePinnedChats.phone"
+      );
+      const ids = Array.isArray(found) ? found.map((thread2) => ({
+        id: String(int64.to_string(thread2.threadKey)),
+        active: Number(int64.to_string(thread2.lastActivityTimestampMs)) || 0
+      })).sort((a, b) => b.active - a.active).map((thread2) => thread2.id).join(",") : "";
+      useEffect(() => store.setSynced(ids ? ids.split(",") : []), [ids]);
+      return null;
+    }
+    const readsPhonePins = typeof isPhonePinned === "function" && !!rows.useArray;
     function ChatpanePinnedChats(props) {
       const shown = useContext(ListView);
       const pins = useSyncExternalStore(store.subscribe, store.getSnapshot);
       const broken = useSyncExternalStore(subscribeFailure, hasFailed);
-      if (!shown || broken || pins.length === 0) return null;
+      if (!shown || broken || pins.length === 0 && !readsPhonePins) return null;
       return h(
         Boundary,
         null,
@@ -5569,7 +5628,8 @@ ${button.innerHTML}`)
           ...pins.map(
             (pin) => h(Suspense, { key: pin.id, fallback: null }, h(PinnedRow, { pin, list: props }))
           )
-        )
+        ),
+        readsPhonePins ? h(Suspense, { fallback: null }, h(PhonePins, { list: props })) : null
       );
     }
     function useChatpaneFilterPinnedThreads() {
@@ -5677,11 +5737,15 @@ ${button.innerHTML}`)
   function isChatPinned(id) {
     return pinnedChats.getIds().has(id);
   }
-  function canPinChat() {
-    return account !== null && pinnedChats.getSnapshot().length < MAX_PINNED_CHATS;
+  function canPinChat(id) {
+    return account !== null && (pinnedChats.getSynced().includes(id) || pinnedChats.getState().pins.length < MAX_PINNED_CHATS);
   }
   function setChatPinned(id, name, pinned) {
-    if (account) void sync.change(pinned ? { op: "pin", id, name } : { op: "unpin", id });
+    if (!account) return;
+    const onPhone = pinnedChats.getSynced().includes(id);
+    if (!pinned) return void sync.change({ op: onPhone ? "hide" : "unpin", id });
+    if (pinnedChats.getState().hidden.includes(id)) void sync.change({ op: "unhide", id });
+    if (!onPhone) void sync.change({ op: "pin", id, name });
   }
   function interceptPinnedChatModules(define) {
     const rowNames = /* @__PURE__ */ new WeakMap();
@@ -6082,7 +6146,7 @@ ${button.innerHTML}`)
         const threadId = threadIdFromHref(href);
         if (threadId && isChatPinned(threadId)) {
           addItem([CHAT_PIN_CONTEXT_MENU_KEYS[1], () => setChatPinned(threadId, "", false)]);
-        } else if (threadId && canPinChat()) {
+        } else if (threadId && canPinChat(threadId)) {
           const name = chatRowName(conversation);
           addItem([CHAT_PIN_CONTEXT_MENU_KEYS[0], () => setChatPinned(threadId, name, true)]);
         }

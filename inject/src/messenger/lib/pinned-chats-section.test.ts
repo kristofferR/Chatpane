@@ -45,7 +45,7 @@ function fakeReact() {
 const ThreadListItem = () => null;
 
 /** A stand-in for MWThreadList.react's factory, keeping what it was handed. */
-function loadThreadList(react: object | null) {
+function loadThreadList(react: object | null, extra: Record<string, unknown> = {}) {
   const store = createPinnedChatsStore();
   const errors: unknown[] = [];
   const modules: Record<string, unknown> = {
@@ -62,6 +62,7 @@ function loadThreadList(react: object | null) {
     "MWThreadKey.react": { MWThreadKeyProvider: () => null },
     "CometTransientDialogProvider.react": { default: () => null },
     MWLSPinnedThreadUtils: { useFilterPinnedThreads: () => () => "facebook" },
+    ...extra,
   };
   const List = () => null;
   let require: (name: string) => unknown = () => undefined;
@@ -132,7 +133,7 @@ describe("pinned chats section", () => {
       (
         load("MWLSPinnedThreadUtils") as { useFilterPinnedThreads(): (thread: Props) => boolean }
       ).useFilterPinnedThreads();
-    store.replace([{ id: "12", name: "Ada" }]);
+    store.replace({ pins: [{ id: "12", name: "Ada" }], hidden: [] });
     expect(Section({})).toBeNull();
     expect(filter()({ threadKey: "12" })).toBe(true);
 
@@ -144,8 +145,51 @@ describe("pinned chats section", () => {
     expect(filter()({ threadKey: "12" })).toBe(false);
     expect(filter()({ threadKey: "34" })).toBe(true);
 
-    store.replace([]);
+    store.replace({ pins: [], hidden: [] });
     expect(Section({})).toBeNull();
+    expect(errors).toEqual([]);
+  });
+
+  test("reads the chats pinned on the phone from this list's loaded threads", () => {
+    const react = { ...fakeReact(), useEffect: (effect: () => void) => effect() };
+    const thread = (threadKey: string, threadTags: number, active: number, parent = "0") => ({
+      threadKey,
+      threadTags,
+      lastActivityTimestampMs: active,
+      parentThreadKey: parent,
+    });
+    const threads = [
+      thread("1", 1, 10),
+      thread("2", 0, 50),
+      thread("3", 1, 30),
+      thread("4", 1, 40, "-10"),
+    ];
+    const { store, errors, exports, require } = loadThreadList(react, {
+      ReQL: {
+        fromTableAscending: () => ({
+          getKeyRange: () => null,
+          filter: (keep: (row: Props) => boolean) => threads.filter(keep),
+        }),
+      },
+      ReQLSuspense: { useFirst: () => null, useArray: (query: () => unknown) => query() },
+      MWLSPinnedThreadUtils: {
+        useFilterPinnedThreads: () => () => "facebook",
+        isPinnedThread: (tags: unknown) => tags === 1,
+      },
+    });
+    const Section = require(PINNED_SECTION_SLOT) as (props: Props) => Element;
+    const rendered = (exports.default as (props: Props) => Element)({
+      lsEntryPoint: "inboxThreadList",
+    });
+    const view = react.contexts.find((context) => context.Provider === rendered.type);
+    if (view) view.value = true;
+
+    // With no pins yet, the section still renders its reader.
+    const list = { parentThreadKey: "0" };
+    const reader = (Section(list).props.children as Element[])[1] as Element;
+    const PhonePins = (reader.props.children as Element[])[0] as Element;
+    (PhonePins.type as (props: Props) => null)(PhonePins.props);
+    expect(store.getSnapshot().map((pin) => pin.id)).toEqual(["3", "1"]);
     expect(errors).toEqual([]);
   });
 
@@ -158,7 +202,7 @@ describe("pinned chats section", () => {
     });
     const view = react.contexts.find((context) => context.Provider === rendered.type);
     if (view) view.value = true;
-    store.replace([{ id: "12", name: "Ada" }]);
+    store.replace({ pins: [{ id: "12", name: "Ada" }], hidden: [] });
     const filter = () =>
       (
         load("MWLSPinnedThreadUtils") as { useFilterPinnedThreads(): (thread: Props) => boolean }

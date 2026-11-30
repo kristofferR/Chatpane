@@ -4,15 +4,24 @@
  * because Facebook clears unknown localStorage keys on Mac page loads. Each pin
  * keeps the name the chat list last showed, for a pinned chat Messenger has not
  * loaded yet. The section itself is drawn by pinned-chats-section.ts.
+ *
+ * Chats pinned in Messenger's phone apps reach the page too, as a flag on the
+ * thread (Messenger's web client never shows it), and are listed first. The
+ * page can't change that flag, so unpinning one here hides it on this
+ * computer only: its id is kept natively beside the pins.
  */
 
 /** Mirrors MAX_PINS and MAX_NAME_CHARS in src-tauri/src/pinned_chats.rs. */
 export const MAX_PINNED_CHATS = 50;
 export const MAX_PINNED_NAME_CHARS = 60;
+/** Mirrors MAX_HIDDEN in src-tauri/src/pinned_chats.rs. */
+export const MAX_HIDDEN_PINS = 50;
 
 export interface PinnedChat {
   id: string;
   name: string;
+  /** Pinned in Messenger's phone apps rather than here. */
+  synced?: true;
 }
 
 const THREAD_ID_RE = /^\d{1,32}$/;
@@ -38,18 +47,31 @@ export function parsePinnedChats(value: unknown): PinnedChat[] {
   return out;
 }
 
+/** Thread ids from untrusted input: valid ones only, each once, the newest kept. */
+export function parseHiddenPins(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const ids = value.filter((id): id is string => typeof id === "string" && THREAD_ID_RE.test(id));
+  return [...new Set(ids)].slice(-MAX_HIDDEN_PINS);
+}
+
+/** What native code keeps for an account. */
+export interface PinState {
+  pins: readonly PinnedChat[];
+  /** Chats pinned on the phone that are unpinned on this computer. */
+  hidden: readonly string[];
+}
+
 /** An account's pins as native code keeps them. The revision rises with every change. */
-export interface PinnedSnapshot {
+export interface PinnedSnapshot extends PinState {
   revision: number;
-  pins: PinnedChat[];
 }
 
 /** A native snapshot of an account's pins, or null when it isn't one. */
 export function parsePinnedSnapshot(value: unknown): PinnedSnapshot | null {
   if (!value || typeof value !== "object") return null;
-  const { revision, pins } = value as Record<string, unknown>;
+  const { revision, pins, hidden } = value as Record<string, unknown>;
   if (typeof revision !== "number" || !Number.isSafeInteger(revision)) return null;
-  return { revision, pins: parsePinnedChats(pins) };
+  return { revision, pins: parsePinnedChats(pins), hidden: parseHiddenPins(hidden) };
 }
 
 /** `list` with `chat` pinned last, or `list` itself when it can't be added. */
@@ -78,47 +100,95 @@ export function withName(
 export type PinChange =
   | { op: "pin"; id: string; name: string }
   | { op: "unpin"; id: string }
-  | { op: "rename"; id: string; name: string };
+  | { op: "rename"; id: string; name: string }
+  | { op: "hide"; id: string }
+  | { op: "unhide"; id: string };
 
-/** `list` with `change` made; `list` itself when it changes nothing. */
-export function applyPinChange(
-  list: readonly PinnedChat[],
-  change: PinChange,
-): readonly PinnedChat[] {
+function hiddenAfter(hidden: readonly string[], change: PinChange): readonly string[] {
+  const listed = hidden.includes(change.id);
+  if (change.op === "hide" && !listed && THREAD_ID_RE.test(change.id))
+    return [...hidden, change.id].slice(-MAX_HIDDEN_PINS);
+  if (change.op === "unhide" && listed) return hidden.filter((id) => id !== change.id);
+  return hidden;
+}
+
+function pinsAfter(list: readonly PinnedChat[], change: PinChange): readonly PinnedChat[] {
   if (change.op === "pin") return withPin(list, change);
-  if (change.op === "unpin") return withoutPin(list, change.id);
-  return withName(list, change.id, change.name);
+  // Hiding a phone pin also drops a pin made here, so one change unpins it.
+  if (change.op === "unpin" || change.op === "hide") return withoutPin(list, change.id);
+  if (change.op === "rename") return withName(list, change.id, change.name);
+  return list;
+}
+
+/** `state` with `change` made; `state` itself when it changes nothing. */
+export function applyPinChange(state: PinState, change: PinChange): PinState {
+  const pins = pinsAfter(state.pins, change);
+  const hidden = hiddenAfter(state.hidden, change);
+  return pins === state.pins && hidden === state.hidden ? state : { pins, hidden };
+}
+
+/** The chats to show as pinned: the phone's pins that aren't hidden or pinned
+ * here too, then this computer's. */
+export function shownPins(state: PinState, synced: readonly string[]): readonly PinnedChat[] {
+  const skipped = new Set([...state.hidden, ...state.pins.map((pin) => pin.id)]);
+  const fromPhone = synced
+    .filter((id) => !skipped.has(id))
+    .map((id): PinnedChat => ({ id, name: "", synced: true }));
+  return fromPhone.length ? [...fromPhone, ...state.pins] : state.pins;
 }
 
 export interface PinnedChatsStore {
   subscribe(listener: () => void): () => void;
-  /** Stable until the pins change, as React's external-store hook needs. */
+  /** The chats shown as pinned. Stable until they change, as React's
+   * external-store hook needs. */
   getSnapshot(): readonly PinnedChat[];
-  /** The pinned ids, stable alongside the snapshot. */
+  /** The shown chats' ids, stable alongside the snapshot. */
   getIds(): ReadonlySet<string>;
-  replace(next: readonly PinnedChat[]): void;
+  /** What native code keeps, with changes still on their way to it. */
+  getState(): PinState;
+  replace(next: PinState): void;
+  /** The chats pinned on the phone, in the order to show them. */
+  getSynced(): readonly string[];
+  setSynced(ids: readonly string[]): void;
 }
 
 export function createPinnedChatsStore(): PinnedChatsStore {
-  let pins: readonly PinnedChat[] = [];
+  let state: PinState = { pins: [], hidden: [] };
+  let synced: readonly string[] = [];
+  let shown: readonly PinnedChat[] = [];
   let ids: ReadonlySet<string> = new Set();
   const listeners = new Set<() => void>();
+  const show = () => {
+    const next = shownPins(state, synced);
+    if (
+      next.length === shown.length &&
+      next.every(
+        (pin, i) =>
+          pin.id === shown[i]?.id && pin.name === shown[i]?.name && pin.synced === shown[i]?.synced,
+      )
+    )
+      return;
+    shown = next;
+    ids = new Set(next.map((pin) => pin.id));
+    for (const listener of [...listeners]) listener();
+  };
   return {
     subscribe(listener) {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    getSnapshot: () => pins,
+    getSnapshot: () => shown,
     getIds: () => ids,
+    getState: () => state,
     replace(next) {
-      if (
-        next.length === pins.length &&
-        next.every((pin, i) => pin.id === pins[i]?.id && pin.name === pins[i]?.name)
-      )
-        return;
-      pins = next;
-      ids = new Set(next.map((pin) => pin.id));
-      for (const listener of [...listeners]) listener();
+      state = next;
+      show();
+    },
+    getSynced: () => synced,
+    setSynced(next) {
+      if (next.length === synced.length && next.every((id, i) => id === synced[i])) return;
+      synced = next;
+      show();
     },
   };
 }
@@ -139,16 +209,16 @@ export function createPinnedChatsSync(
   let sending = false;
   const show = (snapshot: PinnedSnapshot | null) => {
     if (snapshot && (!latest || snapshot.revision >= latest.revision)) latest = snapshot;
-    if (latest) store.replace(unconfirmed.reduce(applyPinChange, latest.pins));
+    if (latest) store.replace(unconfirmed.reduce<PinState>(applyPinChange, latest));
   };
   return {
     async refresh() {
       show(await request());
     },
     async change(change: PinChange) {
-      const list = store.getSnapshot();
-      const changed = applyPinChange(list, change);
-      if (changed === list) return;
+      const state = store.getState();
+      const changed = applyPinChange(state, change);
+      if (changed === state) return;
       store.replace(changed);
       unconfirmed.push(change);
       if (sending) return;
