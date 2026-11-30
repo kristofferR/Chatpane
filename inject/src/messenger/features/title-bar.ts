@@ -5,14 +5,16 @@
 // before the page's first paint (window.__CHATPANE_TITLE_BAR__).
 //
 // - macOS: the native window buttons float over the top of the chat list,
-//   which keeps the strip free under them (messenger.css). The photo viewer is
-//   reported, as it gets a title bar of its own while it's open.
+//   which keeps the strip free under them (messenger.css). The list's column
+//   is marked for that, since Facebook changes how deep it sits. The photo
+//   viewer is reported, as it gets a title bar of its own while it's open.
 // - Windows, and Linux windows the compositor doesn't tile: Chatpane draws
 //   minimize, maximize and close at the top right, over a strip above the chat that drags the
 //   window: natively on Windows (WebView2 app-region), through the native side
 //   on Linux. The chat list starts at the top.
 import { t } from "../../i18n";
 import { diag } from "../bridge";
+import { listColumn } from "../lib/list-column";
 
 type Controls = "windows" | "linux";
 
@@ -27,6 +29,9 @@ interface TitleBarState {
 
 const INSET_VAR = "--chatpane-title-bar-inset";
 const KIND_ATTR = "data-chatpane-title-bar";
+const COLUMN_ATTR = "data-chatpane-list-column";
+const LIST_SELECTOR =
+  ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
 const STRIP_ID = "chatpane-title-strip";
 const CONTROLS_ID = "chatpane-window-controls";
 
@@ -119,6 +124,20 @@ function placeStrip() {
   }
 }
 
+/** macOS: mark the chat list's column, which keeps the strip free (messenger.css). */
+function markListColumn() {
+  const wanted = state && state.inset > 0 && !state.controls;
+  const navigation = wanted ? document.querySelector<HTMLElement>(LIST_SELECTOR) : null;
+  const column =
+    navigation &&
+    listColumn<Element>(navigation, (node) =>
+      [...node.children].filter((child) => !/(^|\s)chatpane-/.test(child.className)),
+    );
+  for (const marked of document.querySelectorAll(`[${COLUMN_ATTR}]`))
+    if (marked !== column) marked.removeAttribute(COLUMN_ATTR);
+  if (column && !column.hasAttribute(COLUMN_ATTR)) column.setAttribute(COLUMN_ATTR, "");
+}
+
 function apply(next: TitleBarState) {
   state = next;
   const root = document.documentElement;
@@ -127,6 +146,8 @@ function apply(next: TitleBarState) {
   const kind = next.inset > 0 ? (next.controls ?? "macos") : null;
   if (kind) root.setAttribute(KIND_ATTR, kind);
   else root.removeAttribute(KIND_ATTR);
+
+  markListColumn();
 
   const drawn = next.inset > 0 ? next.controls : null;
   let controls = document.getElementById(CONTROLS_ID);
@@ -181,9 +202,11 @@ export function initTitleBar() {
   } else start();
   window.addEventListener("resize", placeStrip, { passive: true });
   // Messenger replaces its layout as it loads and navigates: keep the strip
-  // attached and over the chat. A query a second, skipped while hidden.
+  // attached and over the chat, or the list's column marked. A query a
+  // second, skipped while hidden.
   setInterval(() => {
-    if (document.hidden || !state?.controls || state.inset <= 0) return;
+    if (document.hidden || !state || state.inset <= 0) return;
+    if (!state.controls) return markListColumn();
     if (!document.getElementById(STRIP_ID)?.isConnected) apply(state);
     else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
   }, 1000);

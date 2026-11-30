@@ -593,7 +593,7 @@ export function initContextMenu() {
       const threadId = threadIdFromHref(href);
       if (threadId && isChatPinned(threadId)) {
         addItem([CHAT_PIN_CONTEXT_MENU_KEYS[1], () => setChatPinned(threadId, "", false)]);
-      } else if (threadId && canPinChat()) {
+      } else if (threadId && canPinChat(threadId)) {
         const name = chatRowName(conversation);
         addItem([CHAT_PIN_CONTEXT_MENU_KEYS[0], () => setChatPinned(threadId, name, true)]);
       }

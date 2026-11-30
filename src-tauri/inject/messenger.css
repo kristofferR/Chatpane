@@ -32,14 +32,18 @@ html:has(body [role="navigation"] [role="grid"]) {
 /* Chatpane's title bar strip (--chatpane-title-bar-inset, set by Chatpane; see
    src-tauri/src/title_bar.rs and features/title-bar.ts).
    macOS: the window buttons float over the top of the chat list, so the list
-   keeps the strip free under them. The padding goes on the element that paints
-   the list, so the list's own colour fills the strip, and the chat beside it
-   keeps even gaps above and below. The skeleton Messenger shows while loading
-   has the same structure, so nothing moves once it has loaded. */
+   keeps the strip free under them. The padding goes inside the list's column,
+   which title-bar.ts marks, so the list's own colour fills the strip, the list
+   still ends at the window's edge, and the chat beside it keeps even gaps above
+   and below. Until the column is marked (the skeleton Messenger shows while
+   loading), the padding goes on its wrapper, so nothing moves once it is. */
 html[data-chatpane-title-bar="macos"]
-  :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))
+  :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(
+    :has([data-chatpane-list-column])
+  )
   > div:first-child
-  > div:first-child {
+  > div:first-child,
+html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   padding-top: var(--chatpane-title-bar-inset, 0px) !important;
   box-sizing: border-box !important;
 }

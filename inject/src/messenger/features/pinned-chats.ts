@@ -4,7 +4,8 @@
 // per Facebook account and kept by the native side, reached through the signed
 // bridge. Each window sends single changes, so changes from several windows
 // all land, and a change in one makes the others ask again. Log Out deletes
-// them.
+// them. Chats pinned in Messenger's phone apps show there too; unpinning one
+// hides it on this computer only, as the page can't change the phone's pins.
 import { t } from "../../i18n";
 import { diag } from "../bridge";
 import {
@@ -44,13 +45,21 @@ export function isChatPinned(id: string): boolean {
   return pinnedChats.getIds().has(id);
 }
 
-/** Whether "Pin chat" can be offered: the account is known and there's room. */
-export function canPinChat(): boolean {
-  return account !== null && pinnedChats.getSnapshot().length < MAX_PINNED_CHATS;
+/** Whether "Pin chat" can be offered for a chat: the account is known, and
+ * there's room or the chat is pinned on the phone, which takes none. */
+export function canPinChat(id: string): boolean {
+  return (
+    account !== null &&
+    (pinnedChats.getSynced().includes(id) || pinnedChats.getState().pins.length < MAX_PINNED_CHATS)
+  );
 }
 
 export function setChatPinned(id: string, name: string, pinned: boolean) {
-  if (account) void sync.change(pinned ? { op: "pin", id, name } : { op: "unpin", id });
+  if (!account) return;
+  const onPhone = pinnedChats.getSynced().includes(id);
+  if (!pinned) return void sync.change({ op: onPhone ? "hide" : "unpin", id });
+  if (pinnedChats.getState().hidden.includes(id)) void sync.change({ op: "unhide", id });
+  if (!onPhone) void sync.change({ op: "pin", id, name });
 }
 
 /** Fill Messenger's pinned-section slot in the chat list (see pinned-chats-section.ts). */

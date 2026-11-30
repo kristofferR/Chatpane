@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  applyPinChange,
   createPinnedChatsStore,
   createPinnedChatsSync,
   MAX_PINNED_CHATS,
@@ -8,6 +9,7 @@ import {
   type PinnedSnapshot,
   parsePinnedChats,
   parsePinnedSnapshot,
+  shownPins,
   withName,
   withoutPin,
   withPin,
@@ -37,9 +39,12 @@ describe("pinned chats", () => {
   test("reads native snapshots only when they carry a revision", () => {
     expect(
       parsePinnedSnapshot({ revision: 3, pins: [{ id: "1", name: "Ada" }, { id: "x" }] }),
-    ).toEqual({ revision: 3, pins: [{ id: "1", name: "Ada" }] });
+    ).toEqual({ revision: 3, pins: [{ id: "1", name: "Ada" }], hidden: [] });
+    expect(
+      parsePinnedSnapshot({ revision: 1, pins: [], hidden: ["7", "x", 7, "7", "8"] })?.hidden,
+    ).toEqual(["7", "8"]);
     expect(parsePinnedSnapshot({ pins: [] })).toBeNull();
-    expect(parsePinnedSnapshot({ revision: "3", pins: [] })).toBeNull();
+    expect(parsePinnedSnapshot({ revision: "3", pins: [], hidden: [] })).toBeNull();
     expect(parsePinnedSnapshot(null)).toBeNull();
   });
 
@@ -63,16 +68,39 @@ describe("pinned chats", () => {
       calls += 1;
     });
     const empty = store.getSnapshot();
-    store.replace([]);
+    store.replace({ pins: [], hidden: [] });
     expect(calls).toBe(0);
-    store.replace([{ id: "1", name: "Ada" }]);
+    store.replace({ pins: [{ id: "1", name: "Ada" }], hidden: [] });
     const ids = store.getIds();
     expect(calls).toBe(1);
     expect(ids.has("1")).toBe(true);
-    store.replace([{ id: "1", name: "Ada" }]);
+    store.replace({ pins: [{ id: "1", name: "Ada" }], hidden: [] });
     expect(calls).toBe(1);
     expect(store.getIds()).toBe(ids);
     expect(store.getSnapshot()).not.toBe(empty);
+  });
+
+  test("lists the phone's pins first, but not hidden ones or ones pinned here too", () => {
+    const store = createPinnedChatsStore();
+    const ada = { id: "1", name: "Ada" };
+    store.replace({ pins: [ada], hidden: ["3"] });
+    store.setSynced(["2", "1", "3"]);
+    expect(store.getSnapshot()).toEqual([{ id: "2", name: "", synced: true }, ada]);
+    expect(store.getIds().has("3")).toBe(false);
+
+    // Unpinning a phone pin hides it here; pinning it again shows it.
+    let state = applyPinChange(store.getState(), { op: "hide", id: "2" });
+    expect(state).toEqual({ pins: [ada], hidden: ["3", "2"] });
+    expect(applyPinChange(state, { op: "hide", id: "2" })).toBe(state);
+    expect(applyPinChange(state, { op: "hide", id: "x" })).toBe(state);
+    expect(applyPinChange(state, { op: "hide", id: "1" })).toEqual({
+      pins: [],
+      hidden: ["3", "2", "1"],
+    });
+    state = applyPinChange(state, { op: "unhide", id: "3" });
+    expect(state.hidden).toEqual(["2"]);
+    expect(applyPinChange(state, { op: "unhide", id: "3" })).toBe(state);
+    expect(shownPins(state, ["2", "3"])).toEqual([{ id: "3", name: "", synced: true }, ada]);
   });
 
   test("a read answered during a change can't undo it, and changes go in order", async () => {
@@ -91,22 +119,22 @@ describe("pinned chats", () => {
     void sync.change({ op: "pin", ...ada });
     expect(store.getSnapshot()).toEqual([ada]);
     // The read was answered before native code saw the pin.
-    answers[0]?.({ revision: 1, pins: [] });
+    answers[0]?.({ revision: 1, pins: [], hidden: [] });
     await settle();
     expect(store.getSnapshot()).toEqual([ada]);
 
     void sync.change({ op: "pin", ...bob });
     expect(sent).toEqual([undefined, { op: "pin", ...ada }]);
-    answers[1]?.({ revision: 2, pins: [ada] });
+    answers[1]?.({ revision: 2, pins: [ada], hidden: [] });
     await settle();
     expect(store.getSnapshot()).toEqual([ada, bob]);
     expect(sent).toEqual([undefined, { op: "pin", ...ada }, { op: "pin", ...bob }]);
-    answers[2]?.({ revision: 3, pins: [ada, bob] });
+    answers[2]?.({ revision: 3, pins: [ada, bob], hidden: [] });
     await settle();
 
     // An older answer arriving late is dropped.
     void sync.refresh();
-    answers[3]?.({ revision: 2, pins: [ada] });
+    answers[3]?.({ revision: 2, pins: [ada], hidden: [] });
     await settle();
     expect(store.getSnapshot()).toEqual([ada, bob]);
   });
@@ -125,10 +153,10 @@ describe("pinned chats", () => {
     void sync.refresh();
     // Another window unpinned Ada after this pin landed, and the read saw that
     // before the pin's own answer arrived.
-    answers[1]?.({ revision: 3, pins: [] });
+    answers[1]?.({ revision: 3, pins: [], hidden: [] });
     await settle();
     expect(store.getSnapshot()).toEqual([ada]);
-    answers[0]?.({ revision: 2, pins: [ada] });
+    answers[0]?.({ revision: 2, pins: [ada], hidden: [] });
     await pin;
     expect(store.getSnapshot()).toEqual([]);
   });
@@ -140,7 +168,7 @@ describe("pinned chats", () => {
     const sent: (PinChange | undefined)[] = [];
     const sync = createPinnedChatsSync(store, async (change) => {
       sent.push(change);
-      return change ? null : { revision: 1, pins: [ada] };
+      return change ? null : { revision: 1, pins: [ada], hidden: [] };
     });
     await sync.refresh();
     const change = sync.change({ op: "pin", ...bob });
@@ -158,7 +186,7 @@ describe("pinned chats", () => {
     const sync = createPinnedChatsSync(store, async (change) => {
       sent.push(change);
       // Native rejected the first pin, so showing the answer changes the store.
-      return { revision: sent.length, pins: change?.id === bob.id ? [bob] : [] };
+      return { revision: sent.length, pins: change?.id === bob.id ? [bob] : [], hidden: [] };
     });
     const first = sync.change({ op: "pin", ...ada });
     const unsubscribe = store.subscribe(() => {
