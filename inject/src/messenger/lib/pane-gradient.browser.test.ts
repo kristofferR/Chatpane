@@ -102,8 +102,18 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     sheet.sheet!.insertRule(
       ".late { background-color:var(--chat-outgoing-message-bubble-background-color) }",
     );
+    sheet.sheet!.insertRule(".fb-narrow-hidden { position: absolute; }");
     await settle();
     assert("late bubble class", css.textContent!.includes(".late"));
+
+    const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
+    assert("unpositioned pane gets relative", getComputedStyle(nav).position === "relative");
+    nav.classList.add("fb-narrow-hidden");
+    assert(
+      "competing position class wins in narrow mode",
+      getComputedStyle(nav).position === "absolute",
+    );
+    nav.classList.remove("fb-narrow-hidden");
 
     const edge = host.querySelector<HTMLElement>('.chatpane-pane-edge[data-pane="list"]')!;
     edge.setPointerCapture = () => {
