@@ -48,6 +48,28 @@ html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   box-sizing: border-box !important;
 }
 
+/* macOS, narrow windows: Messenger shows the chat list or the chat, not both,
+   as a card spaced from the window's edges, and marks the other aria-hidden.
+   The window buttons would sit on the card's corner, so the card starts below
+   the strip instead, keeping its gap below, and the list needs no padding of
+   its own. */
+html[data-chatpane-title-bar="macos"] [role="navigation"][aria-hidden="true"] ~ [role="main"] {
+  margin-top: calc(
+    var(--chatpane-title-bar-inset, 0px) - var(--messenger-card-spacing, 16px)
+  ) !important;
+  padding-bottom: var(--messenger-card-spacing, 16px) !important;
+  box-sizing: border-box !important;
+}
+html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]) {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+  margin-bottom: var(--messenger-card-spacing, 16px) !important;
+}
+html[data-chatpane-title-bar="macos"]
+  [role="navigation"]:has(~ [role="main"][aria-hidden="true"])
+  :is([data-chatpane-list-column], [role="navigation"] > div:first-child > div:first-child) {
+  padding-top: 0 !important;
+}
+
 /* Windows and Linux: Chatpane draws minimize, maximize and close at the top
    right, over a strip above the chat; the chat list starts at the top.
    Messenger spaces the chat's cards 16px from the window: padding above them,
