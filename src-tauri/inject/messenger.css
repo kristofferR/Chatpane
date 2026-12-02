@@ -35,14 +35,13 @@ html:has(body [role="navigation"] [role="grid"]) {
    keeps the strip free under them. The padding goes inside the list's column,
    which title-bar.ts marks, so the list's own colour fills the strip, the list
    still ends at the window's edge, and the chat beside it keeps even gaps above
-   and below. Until the column is marked (the skeleton Messenger shows while
-   loading), the padding goes on its wrapper, so nothing moves once it is. */
+   and below. Until the column is marked, the padding goes on the list itself:
+   the skeleton Messenger shows while loading has its placeholders right in it,
+   and nothing moves once the column is marked. */
 html[data-chatpane-title-bar="macos"]
   :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(
     :has([data-chatpane-list-column])
-  )
-  > div:first-child
-  > div:first-child,
+  ),
 html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   padding-top: var(--chatpane-title-bar-inset, 0px) !important;
   box-sizing: border-box !important;
@@ -64,9 +63,10 @@ html[data-chatpane-title-bar] [role="navigation"]:has(~ [role="main"][aria-hidde
   margin-top: var(--chatpane-title-bar-inset, 0px) !important;
   margin-bottom: var(--messenger-card-spacing, 16px) !important;
 }
+html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]),
 html[data-chatpane-title-bar="macos"]
   [role="navigation"]:has(~ [role="main"][aria-hidden="true"])
-  :is([data-chatpane-list-column], [role="navigation"] > div:first-child > div:first-child) {
+  [data-chatpane-list-column] {
   padding-top: 0 !important;
 }
 
