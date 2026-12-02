@@ -141,6 +141,12 @@ async function runFixtures(gradient: () => void, panes: () => void) {
       document.body.dispatchEvent(new PointerEvent("pointerup", { pointerId, bubbles: true }));
       assert("duplicate termination does not save twice", saves === saved);
     }
+
+    // Narrow windows show the list alone, filling the window, with the chat hidden.
+    assert("stored width applies beside the chat", getComputedStyle(nav).width !== "240px");
+    host.querySelector('[role="main"]')!.setAttribute("aria-hidden", "true");
+    assert("list shown alone keeps its own width", getComputedStyle(nav).width === "240px");
+    assert("list shown alone has no edge", getComputedStyle(edge).display === "none");
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${String(error)}`;
