@@ -88,6 +88,7 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     document.head.append(sheet);
     let saves = 0;
     Object.assign(window, {
+      __CHATPANE_SETTINGS__: { pane_widths: { list: 330, details: null } },
       __TAURI_INTERNALS__: {
         invoke: async (_command: string, args: { event: string }) => {
           if (args.event === "chatpane:pane-widths") saves++;
@@ -96,6 +97,9 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     });
     gradient();
     panes();
+    const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
+    // A stored width holds from the first paint, before the list is marked.
+    assert("stored width applies at once", getComputedStyle(nav).width !== "240px");
     await settle();
     const css = document.getElementById("chatpane-chat-gradient")!;
     assert("initial bubble class", css.textContent!.includes(".early"));
@@ -106,7 +110,6 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     await settle();
     assert("late bubble class", css.textContent!.includes(".late"));
 
-    const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
     assert("unpositioned pane gets relative", getComputedStyle(nav).position === "relative");
     nav.classList.add("fb-narrow-hidden");
     assert(
