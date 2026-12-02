@@ -26,11 +26,11 @@ const RESIZING_ATTR = "data-chatpane-resizing";
 const EDGE_CLASS = "chatpane-pane-edge";
 // A narrow window shows the list or the chat, not both, and marks the other
 // aria-hidden: a list shown alone fills the window and has no edge to drag.
-const ALONE = `:has(~ [role="main"][aria-hidden="true"])`;
+const ALONE = `:is([role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
 const SELECTORS: Record<Pane, string> = {
   // By its place beside the chat, so the width holds from the first paint,
   // for the skeleton Messenger shows while loading too.
-  list: `[role="navigation"]:has(~ [role="main"]):not(${ALONE})`,
+  list: `:is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(${ALONE})`,
   details: `[${CHAT_ROW_ATTR}] > :nth-child(2)`,
 };
 
