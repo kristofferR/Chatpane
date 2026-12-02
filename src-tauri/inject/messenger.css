@@ -48,11 +48,11 @@ html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   box-sizing: border-box !important;
 }
 
-/* macOS, narrow windows: Messenger shows the chat list or the chat, not both,
-   as a card spaced from the window's edges, and marks the other aria-hidden.
-   The window buttons would sit on the card's corner, so the card starts below
-   the strip instead, keeping its gap below, and the list needs no padding of
-   its own. */
+/* Narrow windows: Messenger shows the chat list or the chat, not both, as a
+   card spaced from the window's edges, and marks the other pane aria-hidden.
+   The window controls would sit on the card's corner, so the card starts below
+   the strip instead and keeps its gap below. On Windows and Linux the chat
+   already does (below); the macOS list then needs no strip padding of its own. */
 html[data-chatpane-title-bar="macos"] [role="navigation"][aria-hidden="true"] ~ [role="main"] {
   margin-top: calc(
     var(--chatpane-title-bar-inset, 0px) - var(--messenger-card-spacing, 16px)
@@ -60,7 +60,7 @@ html[data-chatpane-title-bar="macos"] [role="navigation"][aria-hidden="true"] ~ 
   padding-bottom: var(--messenger-card-spacing, 16px) !important;
   box-sizing: border-box !important;
 }
-html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]) {
+html[data-chatpane-title-bar] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]) {
   margin-top: var(--chatpane-title-bar-inset, 0px) !important;
   margin-bottom: var(--messenger-card-spacing, 16px) !important;
 }
