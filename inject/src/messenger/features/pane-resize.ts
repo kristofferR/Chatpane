@@ -28,7 +28,9 @@ const EDGE_CLASS = "chatpane-pane-edge";
 // aria-hidden: a list shown alone fills the window and has no edge to drag.
 const ALONE = `:has(~ [role="main"][aria-hidden="true"])`;
 const SELECTORS: Record<Pane, string> = {
-  list: `[role="navigation"][${PANE_ATTR}="list"]:not(${ALONE})`,
+  // By its place beside the chat, so the width holds from the first paint,
+  // for the skeleton Messenger shows while loading too.
+  list: `[role="navigation"]:has(~ [role="main"]):not(${ALONE})`,
   details: `[${CHAT_ROW_ATTR}] > :nth-child(2)`,
 };
 
@@ -116,6 +118,7 @@ export function initPaneResize() {
     if (!widthStyle.isConnected) root.append(widthStyle);
     return true;
   };
+  attachStyles();
 
   const save = () => {
     showWidths();
