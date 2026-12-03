@@ -214,7 +214,7 @@ This folder is Chatpane's theme catalog. To submit a theme, open a pull
 request that adds:
 
 - `themes/<id>.css`, where `<id>` is lowercase letters, digits and dashes and
-  not the id of a built-in theme;
+  not the id of a built-in theme or a reserved Windows filename (such as `aux`);
 - `themes/previews/<id>-light.png` and `<id>-dark.png`: about 640×400, showing
   only a demo account or chats with no one else's names, pictures or messages
   in them (leave out the mode the theme doesn't have);
@@ -228,11 +228,12 @@ missing, such as the entry's `description` (a few words for the gallery).
 Write that, and for a port its `credit`, then run it again.
 
 When you change a theme's CSS or its screenshots, raise its `version` and run
-`bun run build:themes` again: Chatpane downloads the new version for everyone
-who uses the theme. `hooks` is the version of Chatpane's page hooks the theme
-needs; a new entry gets the current one, and older Chatpane versions list the
-theme but can't use it. CI fails while `index.json` is out of date, a
-screenshot is missing, or a theme's CSS changed without a higher version.
+`bun run build:themes` again. Automatic catalog downloads and updates require
+the theme store, which is not implemented in this revision. `hooks` is the
+version of Chatpane's page hooks the theme needs; a new entry gets the current
+one, and older Chatpane versions list the theme but can't use it. CI fails
+while `index.json` is out of date, a screenshot is missing or invalid, or a
+theme's CSS or screenshots changed without a higher version.
 
 Credit anyone whose work the theme builds on in its header and in the pull
 request, with their license. Only bundle fonts and pictures whose license

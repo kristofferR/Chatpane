@@ -83,6 +83,15 @@ pub(crate) fn preview_file(id: &str, mode: ThemeMode) -> String {
     format!("previews/{id}-{mode}.png")
 }
 
+/// Catalog files must also be valid filenames on Windows.
+fn is_catalog_id(id: &str) -> bool {
+    is_user_theme_id(id)
+        && !matches!(id, "con" | "prn" | "aux" | "nul")
+        && !(id.len() == 4
+            && (id.starts_with("com") || id.starts_with("lpt"))
+            && matches!(id.as_bytes()[3], b'1'..=b'9'))
+}
+
 impl CatalogEntry {
     pub(crate) fn preview(&self, mode: ThemeMode) -> Option<&str> {
         match mode {
@@ -100,9 +109,9 @@ impl CatalogEntry {
     /// file names are fixed by the id, so neither can leave the catalog
     /// folder or the themes folder.
     pub(crate) fn check(&self) -> Result<(), String> {
-        if !is_user_theme_id(&self.id) {
+        if !is_catalog_id(&self.id) {
             return Err(format!(
-                "{:?} is not a theme id: lowercase letters, digits and dashes, not a built-in theme's",
+                "{:?} is not a theme id: lowercase letters, digits and dashes, not a built-in theme's or a reserved Windows filename",
                 self.id
             ));
         }
@@ -185,7 +194,7 @@ pub(crate) fn sha256_hex(bytes: &[u8]) -> String {
 }
 
 pub(crate) fn is_png(bytes: &[u8]) -> bool {
-    bytes.starts_with(b"\x89PNG\r\n\x1a\n")
+    bytes.starts_with(b"\x89PNG\r\n\x1a\n") && tauri::image::Image::from_bytes(bytes).is_ok()
 }
 
 #[cfg(test)]
@@ -259,9 +268,9 @@ mod tests {
 
     fn entry_for(dir: &Path, id: &str, old: Option<&CatalogEntry>) -> Result<CatalogEntry, String> {
         let file = format!("{id}.css");
-        if !is_user_theme_id(id) {
+        if !is_catalog_id(id) {
             return Err(
-                "an id is lowercase letters, digits and dashes, and not a built-in theme's".into(),
+                "an id is lowercase letters, digits and dashes, and not a built-in theme's or a reserved Windows filename".into(),
             );
         }
         let bytes = std::fs::read(dir.join(&file)).map_err(|error| error.to_string())?;
@@ -321,10 +330,10 @@ mod tests {
                 problems.push(format!("{file}: {id} has no such mode"));
             }
             match std::fs::read(dir.join(file)) {
-                Ok(png) if !is_png(&png) => problems.push(format!("{file}: not a PNG")),
                 Ok(png) if png.len() as u64 > PREVIEW_MAX_BYTES => {
                     problems.push(format!("{file}: larger than 1 MB"));
                 }
+                Ok(png) if !is_png(&png) => problems.push(format!("{file}: not a PNG")),
                 Ok(_) => {}
                 Err(error) => problems.push(format!("{file}: {error}")),
             }
@@ -353,11 +362,6 @@ mod tests {
         let updating = std::env::var_os("CHATPANE_UPDATE_THEME_INDEX").is_some();
         if updating {
             std::fs::write(&path, &rebuilt).unwrap();
-        } else {
-            assert_eq!(
-                text, rebuilt,
-                "themes/index.json is out of date; run bun run build:themes"
-            );
         }
         // cargo test hides a passing test's output, so what is left to do
         // fails the run, after the index was written.
@@ -371,6 +375,12 @@ mod tests {
             },
             problems.join("\n")
         );
+        if !updating {
+            assert_eq!(
+                text, rebuilt,
+                "themes/index.json is out of date; run bun run build:themes"
+            );
+        }
         // What the checker accepts, the app reads in full.
         assert_eq!(parse_index(rebuilt.as_bytes()).unwrap(), index);
     }
@@ -396,7 +406,11 @@ mod tests {
     fn new_themes_get_an_entry_from_their_header_and_bytes() {
         let dir = temp_catalog("new");
         std::fs::write(dir.join("fjord.css"), THEME).unwrap();
-        std::fs::write(dir.join("previews/fjord-dark.png"), b"\x89PNG\r\n\x1a\nxx").unwrap();
+        std::fs::write(
+            dir.join("previews/fjord-dark.png"),
+            include_bytes!("../icons/32x32.png"),
+        )
+        .unwrap();
         let (index, problems) = build_index(&dir, &empty());
         let entry = &index.themes[0];
         assert_eq!(entry.name, "Fjord");
@@ -465,6 +479,39 @@ mod tests {
             "{problems:?}"
         );
         assert!(has("fjord: needs hooks"), "{problems:?}");
+        assert!(has("previews/fjord-light.png: not a PNG"), "{problems:?}");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn catalog_ids_are_portable_to_windows() {
+        let dir = temp_catalog("windows-ids");
+        for id in ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"] {
+            assert!(
+                entry_for(&dir, id, None)
+                    .is_err_and(|why| why.contains("reserved Windows filename"))
+            );
+            assert!(
+                CatalogEntry {
+                    id: id.into(),
+                    css: format!("{id}.css"),
+                    ..entry()
+                }
+                .check()
+                .is_err()
+            );
+        }
+        for id in ["aux-dark", "com10", "lpt0"] {
+            assert!(
+                CatalogEntry {
+                    id: id.into(),
+                    css: format!("{id}.css"),
+                    ..entry()
+                }
+                .check()
+                .is_ok()
+            );
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 
