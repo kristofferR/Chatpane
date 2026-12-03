@@ -135,6 +135,16 @@ jobs:
       - name: Test
         run: bun test
 
+      # cargo test keeps themes/index.json in step with the theme files; this
+      # makes a changed catalog theme raise its version (Ref #426).
+      - name: Catalog theme versions
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          git fetch --no-tags --depth=1 origin "$BASE"
+          bun scripts/themes/versions.ts "$BASE"
+
       - name: Build inject bundles
         run: bun run build:inject
 

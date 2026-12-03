@@ -16,6 +16,7 @@
       "scripts/i18n/**",
       "scripts/release/**",
       "scripts/site/**",
+      "scripts/themes/**",
       "!scripts/site/guides/**",
       "!inject/src/settings/native-types.ts"
     ]
