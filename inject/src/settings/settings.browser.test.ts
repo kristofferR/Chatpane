@@ -116,6 +116,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     version: "3.1.0",
     install_mode: { kind: "built-in", buttonLabel: null, instructions: null },
     discovered_update: null,
+    backdrop: { unavailable: "unsupported", effects: [], active: false },
   };
   window.__TAURI_INTERNALS__ = {
     invoke: async (command, args) => {

@@ -21,6 +21,7 @@ mod account;
 mod actions;
 mod app_icon;
 mod autostart;
+mod backdrop;
 #[cfg(any(target_os = "macos", test))]
 mod bundle_rename;
 mod cli;
@@ -1329,6 +1330,8 @@ pub fn run() {
             let mut settings = load_settings(app.handle());
             *app.state::<AppState>().settings.lock().unwrap() = settings.clone();
 
+            // Before the first window, so it can be translucent from the start.
+            backdrop::init(app.handle());
             let window = build_app_window(app.handle(), "main", &settings)?;
 
             // Close button: hide to tray (if enabled) instead of quitting.
@@ -2149,6 +2152,7 @@ pub fn run() {
                 && label == "main"
             {
                 app_icon::apply_app_icon_from_state(app);
+                backdrop::sync(app);
             }
 
             // Counts days of use and may ask the page for the star prompt.

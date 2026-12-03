@@ -9,6 +9,8 @@ export type TrayIconStyle = "color" | "symbolic";
 
 export type DownloadBehavior = "downloads" | "ask";
 
+export type WindowEffect = "mica" | "mica_alt" | "acrylic";
+
 export type NicknameScope = "all" | "direct" | "groups" | "off";
 
 export type PaneWidths = { list: number | null, details: number | null, };
@@ -67,6 +69,16 @@ accent_color: string,
  * Font family for messages and the conversation list; empty = default.
  */
 message_font: string, 
+/**
+ * Let the desktop show through Messenger windows while the theme has a
+ * translucent design (see backdrop.rs). Off by default.
+ */
+translucent_window: boolean, 
+/**
+ * The backdrop behind a translucent window, where the system offers more
+ * than one (Windows 11).
+ */
+window_effect: WindowEffect, 
 /**
  * The app icon: one of [`crate::app_icon::APP_ICONS`]. "color-light" is
  * the installed icon.
@@ -258,15 +270,37 @@ hold_failures: boolean,
  */
 language: string, };
 
-export type SettingsChange = { "key": "always_on_top", "value": boolean } | { "key": "show_tray", "value": boolean } | { "key": "tray_icon_style", "value": TrayIconStyle } | { "key": "start_to_tray", "value": boolean } | { "key": "autostart", "value": boolean } | { "key": "hide_on_close", "value": boolean } | { "key": "multi_instance", "value": boolean } | { "key": "spellcheck", "value": boolean } | { "key": "unread_badge", "value": boolean } | { "key": "badge_mode", "value": BadgeMode } | { "key": "muted_conversations", "value": string | null } | { "key": "theme", "value": ThemeChoice } | { "key": "color_theme", "value": string } | { "key": "accent_color", "value": string } | { "key": "message_font", "value": string } | { "key": "app_icon", "value": string } | { "key": "app_icon_dark", "value": string } | { "key": "menu_bar_only", "value": boolean } | { "key": "hide_menu_bar", "value": boolean } | { "key": "hide_on_minimize", "value": boolean } | { "key": "hide_on_focus_loss", "value": boolean } | { "key": "hide_taskbar_icon", "value": boolean } | { "key": "mute_notifications", "value": boolean } | { "key": "automatic_update_checks", "value": boolean } | { "key": "update_check_hours", "value": number } | { "key": "notification_sound_choice", "value": NotificationSound | null } | { "key": "hide_notification_preview", "value": boolean } | { "key": "notify_group_chats", "value": boolean } | { "key": "notify_reactions", "value": boolean } | { "key": "notification_reaction", "value": string } | { "key": "group_notifications_by_conversation", "value": boolean } | { "key": "clear_notifications_on_view", "value": boolean } | { "key": "attention_on_message", "value": boolean } | { "key": "hide_names", "value": boolean | null } | { "key": "hide_avatars", "value": boolean | null } | { "key": "nickname_scope", "value": NicknameScope | null } | { "key": "system_emoji", "value": boolean } | { "key": "stop_media_autoplay", "value": boolean } | { "key": "focus_composer_on_return", "value": boolean } | { "key": "block_typing_indicator", "value": boolean } | { "key": "zoom", "value": number } | { "key": "global_hotkey", "value": boolean } | { "key": "block_telemetry", "value": boolean } | { "key": "strip_link_tracking", "value": boolean } | { "key": "recover_unsent_messages", "value": boolean } | { "key": "unsent_retention_days", "value": number } | { "key": "send_with_accelerator", "value": boolean } | { "key": "download_behavior", "value": DownloadBehavior } | { "key": "hold_failures", "value": boolean } | { "key": "language", "value": string } | { "key": "app_icon_dark_mode", "value": boolean };
+export type SettingsChange = { "key": "always_on_top", "value": boolean } | { "key": "show_tray", "value": boolean } | { "key": "tray_icon_style", "value": TrayIconStyle } | { "key": "start_to_tray", "value": boolean } | { "key": "autostart", "value": boolean } | { "key": "hide_on_close", "value": boolean } | { "key": "multi_instance", "value": boolean } | { "key": "spellcheck", "value": boolean } | { "key": "unread_badge", "value": boolean } | { "key": "badge_mode", "value": BadgeMode } | { "key": "muted_conversations", "value": string | null } | { "key": "theme", "value": ThemeChoice } | { "key": "color_theme", "value": string } | { "key": "accent_color", "value": string } | { "key": "message_font", "value": string } | { "key": "translucent_window", "value": boolean } | { "key": "window_effect", "value": WindowEffect } | { "key": "app_icon", "value": string } | { "key": "app_icon_dark", "value": string } | { "key": "menu_bar_only", "value": boolean } | { "key": "hide_menu_bar", "value": boolean } | { "key": "hide_on_minimize", "value": boolean } | { "key": "hide_on_focus_loss", "value": boolean } | { "key": "hide_taskbar_icon", "value": boolean } | { "key": "mute_notifications", "value": boolean } | { "key": "automatic_update_checks", "value": boolean } | { "key": "update_check_hours", "value": number } | { "key": "notification_sound_choice", "value": NotificationSound | null } | { "key": "hide_notification_preview", "value": boolean } | { "key": "notify_group_chats", "value": boolean } | { "key": "notify_reactions", "value": boolean } | { "key": "notification_reaction", "value": string } | { "key": "group_notifications_by_conversation", "value": boolean } | { "key": "clear_notifications_on_view", "value": boolean } | { "key": "attention_on_message", "value": boolean } | { "key": "hide_names", "value": boolean | null } | { "key": "hide_avatars", "value": boolean | null } | { "key": "nickname_scope", "value": NicknameScope | null } | { "key": "system_emoji", "value": boolean } | { "key": "stop_media_autoplay", "value": boolean } | { "key": "focus_composer_on_return", "value": boolean } | { "key": "block_typing_indicator", "value": boolean } | { "key": "zoom", "value": number } | { "key": "global_hotkey", "value": boolean } | { "key": "block_telemetry", "value": boolean } | { "key": "strip_link_tracking", "value": boolean } | { "key": "recover_unsent_messages", "value": boolean } | { "key": "unsent_retention_days", "value": number } | { "key": "send_with_accelerator", "value": boolean } | { "key": "download_behavior", "value": DownloadBehavior } | { "key": "hold_failures", "value": boolean } | { "key": "language", "value": string } | { "key": "app_icon_dark_mode", "value": boolean };
 
 export type RuntimeCapabilities = { snap: boolean, autostart: boolean, automaticUpdateChecks: boolean, multiInstance: boolean, debug: boolean, };
+
+export type BackdropUnavailable = "unsupported" | "system_too_old" | "transparency_off" | "x11" | "no_blur" | "failed";
+
+export type BackdropStatus = { 
+/**
+ * Why the switch can't make windows translucent here; None when it can.
+ */
+unavailable: BackdropUnavailable | null, 
+/**
+ * The effects Settings offers a choice between (Windows), best first.
+ * Empty where the system has a single effect.
+ */
+effects: Array<WindowEffect>, 
+/**
+ * Whether Messenger windows are translucent now.
+ */
+active: boolean, };
 
 export type SettingsBoot = { settings: Settings, capabilities: RuntimeCapabilities, version: string, 
 /**
  * None until startup has found it; the page then asks.
  */
-install_mode: UpdateInstallMode | null, discovered_update: string | null, };
+install_mode: UpdateInstallMode | null, discovered_update: string | null, 
+/**
+ * The Translucent window switch's state; `chatpane:backdrop` brings
+ * changes.
+ */
+backdrop: BackdropStatus, };
 
 export type Status = "on" | "off" | "needs-approval";
 

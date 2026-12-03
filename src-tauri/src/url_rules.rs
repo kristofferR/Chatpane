@@ -201,7 +201,8 @@ pub(crate) fn is_internal(url: &Url) -> bool {
         .any(|s| host == *s || host.ends_with(&format!(".{s}")))
 }
 
-fn is_local_app_url(url: &Url) -> bool {
+/// Chatpane's own pages (loading, connectivity), served from the app.
+pub(crate) fn is_local_app_url(url: &Url) -> bool {
     matches!(
         (url.scheme(), url.host_str()),
         ("tauri", Some("localhost")) | ("http" | "https", Some("tauri.localhost"))

@@ -148,6 +148,8 @@ objc2::define_class!(
                     }
                 }
                 crate::app_icon::apply_app_icon_from_state(app);
+                // A theme limited to light or dark is translucent only in its mode.
+                crate::backdrop::sync(app);
             }
         }
     }
