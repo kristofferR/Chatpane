@@ -822,6 +822,7 @@ dependencies = [
  "wayland-protocols-plasma",
  "webkit2gtk",
  "webview2-com",
+ "window-vibrancy",
  "windows",
  "windows-sys 0.101.0",
  "zbus 5.19.0",

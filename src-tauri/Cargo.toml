@@ -144,7 +144,7 @@ security-framework = "3"
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 # NSSound and NSBeep: Settings → Notification sound → Preview. NSMenu and the
 # drawing types: the quick reactions as a row of emoji in a message's menu.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAttributedString", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStringDrawing", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSAttributedString", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStringDrawing", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
 # Communication notifications: the sender's face and group name (Ref #366).
 objc2-intents = { version = "0.3.2", default-features = false, features = ["std", "INSendMessageIntent", "INIntent", "INPerson", "INPersonHandle", "INImage", "INInteraction", "INSpeakableString", "INOutgoingMessageType", "INIntentResponse", "INSendMessageAttachment", "block2"] }
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSString", "NSValue", "NSObject", "NSDictionary", "NSArray", "NSSet", "NSURL", "NSError", "NSUserDefaults"] }
@@ -159,6 +159,10 @@ objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationC
 # Still pulled in transitively via notify-rust (which Linux/Windows use), so it
 # adds no build cost; the macOS notification code no longer references it.
 mac-notification-sys = "0.6"
+# Translucent windows (backdrop/macos.rs): Liquid Glass and the vibrancy
+# material. The crate behind Tauri's `set_effects`, which doesn't report
+# whether an effect took; the same version, so no extra build cost.
+window-vibrancy = "0.8.1"
 # The Dock menu (recent conversations): Tauri exposes no Dock-menu API, so the
 # NSMenu is built with muda directly (the same crate Tauri's menus wrap — same
 # version, shared event handler) and served via an `applicationDockMenu:` hook.

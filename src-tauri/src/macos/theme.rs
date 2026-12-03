@@ -36,8 +36,9 @@ pub(crate) fn make_webview_transparent(window: &WebviewWindow) {
 /// Set the NSWindow background colour directly — Facebook dark, or white — so the
 /// transparent webview shows the right colour in the title bar. Tauri's
 /// set_background_color is unreliable on macOS, so we message AppKit ourselves.
+/// `clear` while the window's translucent backdrop is on (crate::backdrop).
 /// Must run on the main thread.
-pub(crate) fn set_macos_window_bg(ns_window: *mut std::ffi::c_void, dark: bool) {
+pub(crate) fn set_macos_window_bg(ns_window: *mut std::ffi::c_void, dark: bool, clear: bool) {
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send};
 
@@ -48,13 +49,16 @@ pub(crate) fn set_macos_window_bg(ns_window: *mut std::ffi::c_void, dark: bool) 
     // methods and -setBackgroundColor: run on the main thread.
     unsafe {
         let ns_window = ns_window as *mut AnyObject;
-        let color: *mut AnyObject = if dark {
+        let color: *mut AnyObject = if clear {
+            msg_send![class!(NSColor), clearColor]
+        } else if dark {
             // Facebook dark, matching splash_background.
             msg_send![class!(NSColor), colorWithSRGBRed: 24.0f64 / 255.0, green: 25.0f64 / 255.0, blue: 26.0f64 / 255.0, alpha: 1.0f64]
         } else {
             msg_send![class!(NSColor), whiteColor]
         };
         let _: () = msg_send![ns_window, setBackgroundColor: color];
+        let _: () = msg_send![ns_window, setOpaque: !clear];
     }
 }
 
@@ -142,9 +146,11 @@ objc2::define_class!(
             let is_system = app.state::<AppState>().settings.lock().unwrap().theme
                 == crate::settings::ThemeChoice::System;
             if is_system && now_dark != was_dark {
-                for (_, window) in tauri::Manager::webview_windows(app) {
+                for (label, window) in tauri::Manager::webview_windows(app) {
                     if let Ok(ns_window) = window.ns_window() {
-                        set_macos_window_bg(ns_window, now_dark);
+                        let clear = crate::backdrop::is_active(&label)
+                            && !crate::macos::title_bar::viewer_open(&label);
+                        set_macos_window_bg(ns_window, now_dark, clear);
                     }
                 }
                 crate::app_icon::apply_app_icon_from_state(app);
