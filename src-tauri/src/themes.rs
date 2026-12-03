@@ -829,6 +829,26 @@ fn palette_mapping(tokens: &[&str], chat_background: bool) -> String {
     css
 }
 
+/// The marks layout themes style (#424). Finding them costs the page a little
+/// on every pass, so it only looks for them while the theme names one.
+const HOOK_MARKS: &[&str] = &[
+    "data-chatpane-ui",
+    "data-chatpane-list",
+    "data-chatpane-media",
+    "data-chatpane-theme-hooks",
+];
+
+/// Whether a theme styles Chatpane's marks: it names one of them whole, not
+/// a longer mark that starts the same (`data-chatpane-list-column`).
+fn uses_hooks(css: &str) -> bool {
+    HOOK_MARKS.iter().any(|mark| {
+        css.match_indices(mark).any(|(at, _)| {
+            !css[at + mark.len()..]
+                .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        })
+    })
+}
+
 /// A theme's CSS as the page gets it: the file, Chatpane's mapping for the
 /// tokens it sets, and a light- or dark-only wrapper when its header asks.
 fn page_theme_css(css: &str) -> String {
@@ -896,6 +916,8 @@ struct AppearancePayload {
     font: String,
     /// The window's backdrop while it is on (backdrop.rs), else null.
     translucent: Option<crate::backdrop::PageBackdrop>,
+    /// The theme styles Chatpane's marks, so the page puts them on.
+    hooks: bool,
 }
 
 fn appearance_payload(
@@ -908,6 +930,7 @@ fn appearance_payload(
         accent: accent_css(&s.accent_color),
         font: font_css(&s.message_font),
         translucent,
+        hooks: theme.is_some_and(uses_hooks),
     }
 }
 
@@ -951,6 +974,8 @@ fn appearance_script(payload: &AppearancePayload) -> String {
   put('data-chatpane-accent', p.accent);
   put('data-chatpane-font', p.font);
   ({MARK_TRANSLUCENT})(p.translucent);
+  // features/theme-marks.ts marks the page while this is set.
+  document.documentElement.toggleAttribute('data-chatpane-theme-hooks', p.hooks);
 }})();"#
     )
 }
@@ -1688,6 +1713,18 @@ mod tests {
     }
 
     #[test]
+    fn only_themes_that_name_a_mark_turn_the_marks_on() {
+        assert!(uses_hooks(r#"[data-chatpane-ui="send"] { color: red }"#));
+        assert!(uses_hooks("html[data-chatpane-media] .x { display: none }"));
+        assert!(uses_hooks("[data-chatpane-list] { width: 300px }"));
+        // Marks that are always there, or merely start the same, don't.
+        assert!(!uses_hooks("html[data-chatpane-chats] body { color: red }"));
+        assert!(!uses_hooks("[data-chatpane-list-column] { padding: 0 }"));
+        assert!(!uses_hooks("[data-chatpane-media-viewer] { opacity: 1 }"));
+        assert!(!uses_hooks(include_str!("../themes/terminal.css")));
+    }
+
+    #[test]
     fn deeply_nested_css_is_refused_not_a_stack_overflow() {
         let error = check_css(&"(".repeat(1_000_000)).unwrap_err();
         assert!(matches!(error, ThemeError::TooDeep(_)), "{error:?}");
@@ -1708,6 +1745,7 @@ mod tests {
             accent: String::new(),
             font: String::new(),
             translucent: None,
+            hooks: false,
         };
         let script = appearance_script(&payload);
         assert!(script.contains("insertBefore(style, custom)"));

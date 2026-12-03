@@ -370,6 +370,39 @@ html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]):
   --mwp-message-row-background: var(--chatpane-translucent-page) !important;
 }
 
+/* -------------------------- Layout theme marks -------------------------- */
+/* While the theme styles Chatpane's marks (data-chatpane-ui and the like,
+   features/theme-marks.ts), themes.rs sets html[data-chatpane-theme-hooks].
+   Layout themes draw their panes edge to edge, so the chats lose Facebook's
+   gaps, rounded corners and shadows around them, and on Windows and Linux
+   the chat starts right below the window controls' strip, which took the
+   place of that gap. The bar above the message box (a reply, a link's
+   preview) has fixed heights made for Facebook's type; a theme's larger type
+   overflowed them. */
+html[data-chatpane-theme-hooks][data-chatpane-chats],
+html[data-chatpane-theme-hooks][data-chatpane-chats]
+  :is(.__fb-light-mode, .__fb-dark-mode, [style*="--messenger-card-"]) {
+  --messenger-card-spacing: 0px !important;
+  --messenger-card-corner-radius: 0px !important;
+  --messenger-card-box-shadow: none !important;
+}
+html[data-chatpane-theme-hooks][data-chatpane-chats]:is(
+    [data-chatpane-title-bar="windows"],
+    [data-chatpane-title-bar="linux"]
+  )
+  [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+  padding-bottom: 0 !important;
+}
+html[data-chatpane-theme-hooks][data-chatpane-chats] [data-chatpane-ui="composer-bar"],
+html[data-chatpane-theme-hooks][data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div,
+html[data-chatpane-theme-hooks][data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div > div {
+  height: auto !important;
+}
+html[data-chatpane-theme-hooks][data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
+  padding-bottom: 8px !important;
+}
+
 /* ------------------- Text selection like a native app ------------------- */
 /* selection.ts marks <html> with data-chatpane-chats on the chats. There, only
    text worth copying is selectable: messages, the pinned message and the

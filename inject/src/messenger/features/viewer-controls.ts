@@ -14,6 +14,8 @@ const CONTROL = 'a[href], button, [role="button"]';
 const BANNER_ATTR = "data-chatpane-media-controls";
 const ACTIONS_ATTR = "data-chatpane-media-actions";
 const OFFSET = "--chatpane-media-controls-offset";
+/** On <html> while a photo or video viewer is open. */
+const MEDIA_ATTR = "data-chatpane-media";
 
 const visibleControls = (root: HTMLElement) =>
   [...root.querySelectorAll<HTMLElement>(CONTROL)]
@@ -86,6 +88,10 @@ export function initViewerControls() {
     }
     viewers = nextViewers;
     reportMediaViewer(viewers.size > 0);
+    // For themes: hide what they draw over the window while a viewer is open.
+    if (document.documentElement.hasAttribute(MEDIA_ATTR) !== viewers.size > 0) {
+      document.documentElement.toggleAttribute(MEDIA_ATTR, viewers.size > 0);
+    }
     const previouslyMarked = markedControls;
     markedControls = new Set();
 

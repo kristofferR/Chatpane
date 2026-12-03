@@ -944,6 +944,13 @@
           reply(designProbe());
           return;
         }
+        // Which theme marks are on the page (#424, features/theme-marks.ts):
+        // the gate, each data-chatpane-ui mark with its element's shape and
+        // size, never text or labels.
+        if (code === "__chatpane_mcp_theme_marks_probe__") {
+          reply(themeMarksProbe());
+          return;
+        }
         // UI icon glyphs for design-replica work: serialized <svg> markup
         // from the nav/main chrome, with identity-bearing svgs skipped.
         if (code === "__chatpane_mcp_icon_probe__") {
@@ -4287,6 +4294,30 @@
     // synchronously (restored before returning, so nothing repaints).
     // Reports rects, computed styles, tag/role outlines, and counts only —
     // never text, hrefs, IDs, or image sources.
+    function themeMarksProbe() {
+      var html = document.documentElement;
+      var marks = {};
+      document.querySelectorAll("[data-chatpane-ui]").forEach(function (el) {
+        var r = el.getBoundingClientRect();
+        var name = el.getAttribute("data-chatpane-ui");
+        (marks[name] = marks[name] || []).push(
+          el.tagName.toLowerCase() +
+            (el.getAttribute("role") ? "[" + el.getAttribute("role") + "]" : "") +
+            " " +
+            Math.round(r.width) +
+            "x" +
+            Math.round(r.height),
+        );
+      });
+      return {
+        hooks: html.hasAttribute("data-chatpane-theme-hooks"),
+        chats: html.hasAttribute("data-chatpane-chats"),
+        media: html.hasAttribute("data-chatpane-media"),
+        list: document.querySelectorAll("[data-chatpane-list]").length,
+        marks: marks,
+      };
+    }
+
     function designProbe() {
       var html = document.documentElement;
       var PROPS = [
