@@ -3,13 +3,13 @@
 
 use tauri::WebviewWindow;
 
-use super::{Effect, Unavailable};
+use super::{Apply, Effect, Unavailable};
 
 pub(super) fn offer() -> Result<&'static [Effect], Unavailable> {
     Err(Unavailable::Unsupported)
 }
 
-pub(super) fn apply(_window: &WebviewWindow, _effect: Effect) -> Result<(), String> {
+pub(super) fn apply(_window: &WebviewWindow, _effect: Effect) -> Result<Apply, String> {
     Err("no backdrop on this system".into())
 }
 

@@ -35,7 +35,7 @@ use wayland_protocols::ext::background_effect::v1::client::ext_background_effect
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur::OrgKdeKwinBlur;
 use wayland_protocols_plasma::blur::client::org_kde_kwin_blur_manager::OrgKdeKwinBlurManager;
 
-use super::{Effect, Unavailable};
+use super::{Apply, Effect, Unavailable};
 
 /// Larger than any window: the compositor clips the region to the surface.
 /// Not `i32::MAX`, so scaling it to buffer pixels can't overflow.
@@ -183,6 +183,7 @@ pub(super) fn init(app: &tauri::AppHandle) {
         }
         Err(error) => {
             log::warn!("backdrop: could not reach the Wayland compositor: {error}");
+            *OFFER.lock().unwrap() = Err(Unavailable::Failed);
             return;
         }
     };
@@ -276,24 +277,29 @@ fn dispatch() {
     }
 }
 
-pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<(), String> {
-    offer().map_err(|reason| format!("{reason:?}"))?;
+pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<Apply, String> {
+    // A capability change can overtake a queued reconcile. Let the offer
+    // sync retry it rather than latching a permanent application failure.
+    if offer().is_err() {
+        return Ok(Apply::Deferred);
+    }
     let gtk_window = window.gtk_window().map_err(|error| error.to_string())?;
-    set_wanted(&gtk_window, true)
+    set_wanted(window, &gtk_window, true)
 }
 
 pub(super) fn clear(window: &WebviewWindow) {
     if let Ok(gtk_window) = window.gtk_window()
-        && let Err(error) = set_wanted(&gtk_window, false)
+        && let Err(error) = set_wanted(window, &gtk_window, false)
     {
         log::warn!("backdrop: could not clear the blur: {error}");
     }
 }
 
-fn set_wanted(gtk_window: &gtk::ApplicationWindow, wanted: bool) -> Result<(), String> {
-    // WebKitGTK draws a background with alpha only into an app-painted
-    // window, which `follow_surface` then clears on every frame.
-    gtk_window.set_app_paintable(wanted);
+fn set_wanted(
+    window: &WebviewWindow,
+    gtk_window: &gtk::ApplicationWindow,
+    wanted: bool,
+) -> Result<Apply, String> {
     let new = WINDOWS.with_borrow_mut(|windows| {
         windows.retain(|blur| blur.window.upgrade().is_some());
         match windows
@@ -316,14 +322,18 @@ fn set_wanted(gtk_window: &gtk::ApplicationWindow, wanted: bool) -> Result<(), S
         }
     });
     if new {
-        follow_surface(gtk_window);
+        follow_surface(window, gtk_window);
     }
-    refresh(gtk_window)
+    let result = refresh(gtk_window);
+    // WebKitGTK draws alpha only into an app-painted window. Keep deferred
+    // windows solid until their surface has a confirmed effect.
+    gtk_window.set_app_paintable(wanted && matches!(result, Ok(Apply::Confirmed)));
+    result
 }
 
 /// GTK makes the surface when it maps the window, may drop it when it hides
 /// it, and destroys it when it unrealizes the window.
-fn follow_surface(gtk_window: &gtk::ApplicationWindow) {
+fn follow_surface(window: &WebviewWindow, gtk_window: &gtk::ApplicationWindow) {
     // GDK fills a new frame with the window background GTK set when it
     // realized the window (the solid splash color). Clear it, as Tauri does
     // for windows built transparent, so only the page paints.
@@ -336,29 +346,36 @@ fn follow_surface(gtk_window: &gtk::ApplicationWindow) {
         }
         glib::Propagation::Proceed
     });
-    // After GTK mapped or hid the window: attach to a new surface, or let go
-    // of one GTK dropped.
-    gtk_window.connect_map(|window| {
-        if let Err(error) = refresh(window) {
-            log::warn!("backdrop: could not blur the shown window: {error}");
-        }
-    });
-    gtk_window.connect_unmap(|window| {
-        if let Err(error) = refresh(window) {
-            log::warn!("backdrop: could not let go of the hidden window's surface: {error}");
-        }
-    });
+    // A map must go through the core so attachment failures and deferred
+    // applications update the window's confirmation and Settings too.
+    let target = window.clone();
+    let changed = move |_: &gtk::ApplicationWindow| {
+        // GTK also emits unmap while Tauri is destroying its window. Wait
+        // until Tauri releases its window store before calling back into it.
+        let target = target.clone();
+        glib::idle_add_local_once(move || super::surface_changed(&target));
+    };
+    gtk_window.connect_map(changed.clone());
+    // Drop the old proxy synchronously: GTK may reuse its surface pointer
+    // before the idle callback runs.
+    gtk_window.connect_unmap(detach);
+    gtk_window.connect_unmap(changed);
     // Before GTK destroys the surface, while the effect is still valid.
-    gtk_window.connect_unrealize(|window| {
-        WINDOWS.with_borrow_mut(|windows| {
-            if let Some(blur) = windows
-                .iter_mut()
-                .find(|blur| blur.window.upgrade().as_ref() == Some(window))
-                && let Some(attached) = blur.attached.take()
-            {
+    gtk_window.connect_unrealize(detach);
+}
+
+fn detach(window: &gtk::ApplicationWindow) {
+    window.set_app_paintable(false);
+    WINDOWS.with_borrow_mut(|windows| {
+        if let Some(blur) = windows
+            .iter_mut()
+            .find(|blur| blur.window.upgrade().as_ref() == Some(window))
+        {
+            blur.wanted = false;
+            if let Some(attached) = blur.attached.take() {
                 destroy(attached.effect);
             }
-        });
+        }
     });
 }
 
@@ -390,7 +407,7 @@ fn destroy(effect: SurfaceEffect) {
 }
 
 /// Bring a window's surface in line with whether it wants blur.
-fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<(), String> {
+fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<Apply, String> {
     let surface = surface_of(gtk_window);
     WAYLAND.with_borrow_mut(|wayland| {
         let wayland = wayland.as_mut().ok_or("not a Wayland session")?;
@@ -399,7 +416,7 @@ fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<(), String> {
                 .iter_mut()
                 .find(|blur| blur.window.upgrade().as_ref() == Some(gtk_window))
             else {
-                return Ok(());
+                return Ok(Apply::Deferred);
             };
             // GTK dropped or replaced the surface; its effect is inert.
             if blur
@@ -410,7 +427,11 @@ fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<(), String> {
                 destroy(blur.attached.take().unwrap().effect);
             }
             if surface.is_null() {
-                return Ok(());
+                return Ok(if blur.wanted {
+                    Apply::Deferred
+                } else {
+                    Apply::Confirmed
+                });
             }
             // SAFETY: GTK's live wl_surface for this window, a foreign proxy.
             let id = unsafe { ObjectId::from_ptr(WlSurface::interface(), surface.cast()) }
@@ -436,10 +457,10 @@ fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<(), String> {
                 });
             }
             let Some(attached) = blur.attached.as_mut() else {
-                return Ok(());
+                return Ok(Apply::Confirmed);
             };
             if attached.blurs == blur.wanted {
-                return Ok(());
+                return Ok(Apply::Confirmed);
             }
             if !blur.wanted && matches!(attached.effect, SurfaceEffect::Kde(_)) {
                 // KDE takes blur away by surface, and the object goes with it.
@@ -473,7 +494,7 @@ fn refresh(gtk_window: &gtk::ApplicationWindow) -> Result<(), String> {
             wayland.conn.flush().map_err(|error| error.to_string())?;
             // GTK commits the surface, and with it the region, on its next frame.
             gtk_window.queue_draw();
-            Ok(())
+            Ok(Apply::Confirmed)
         })
     })
 }
