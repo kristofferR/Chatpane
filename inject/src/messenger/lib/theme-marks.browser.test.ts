@@ -114,7 +114,11 @@ async function runFixture(initThemeMarks: () => void) {
       throw new Error(`${name}: ${String(actual)}, expected ${String(expected)}`);
   };
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-  const frame = () => new Promise((resolve) => requestAnimationFrame(() => resolve(null)));
+  // Headless virtual time runs timers but not always animation frames, which
+  // the marks wait for after typing: a timer stands in for each frame.
+  window.requestAnimationFrame = (callback) =>
+    window.setTimeout(() => callback(performance.now()), 16);
+  const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
   try {
     initThemeMarks();
     await tick();
