@@ -934,7 +934,8 @@ pub(crate) mod preview {
             // the page right after the appearance, and the preview's mode
             // has to come after them.
             let _ = window.eval(format!(
-                "setTimeout(function () {{ \
+                "clearTimeout(window.__CHATPANE_PREVIEW_TIMER__); \
+                 window.__CHATPANE_PREVIEW_TIMER__ = setTimeout(function () {{ \
                    (window.__CHATPANE_SETTINGS__ = window.__CHATPANE_SETTINGS__ || {{}}).theme = '{mode}'; \
                    window.dispatchEvent(new Event('chatpane:settings')); \
                  }}, 50);"
@@ -998,7 +999,8 @@ pub(crate) mod preview {
                     for (label, window) in handle.webview_windows() {
                         if crate::window::is_messenger_window_label(&label) {
                             let _ = window.eval(
-                                "document.getElementById('chatpane-translucent-preview')?.remove();",
+                                "clearTimeout(window.__CHATPANE_PREVIEW_TIMER__); \
+                                 document.getElementById('chatpane-translucent-preview')?.remove();",
                             );
                         }
                     }
