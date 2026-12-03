@@ -11,6 +11,9 @@
 import { chatGradientCss, collectBubbleClasses, GRADIENT_VAR } from "../lib/chat-gradient";
 
 const CHECK_MS = 1_000;
+/** On <html> once bubbles paint the gradient: translucent themes clear the
+ * message rows only then (messenger.css). */
+const READY_ATTR = "data-chatpane-bubble-gradients";
 
 export function initChatGradient() {
   const style = document.createElement("style");
@@ -43,5 +46,6 @@ export function initChatGradient() {
     applied = classes.size;
     style.textContent = chatGradientCss([...classes]);
     if (!style.isConnected) document.documentElement.append(style);
+    document.documentElement.setAttribute(READY_ATTR, "");
   }, CHECK_MS);
 }

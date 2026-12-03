@@ -580,6 +580,19 @@ fn appearance_payload(theme: Option<&str>, s: &Settings) -> AppearancePayload {
     }
 }
 
+/// Marks the page for a translucent window (#526): `t` is the appearance
+/// payload's `translucent`, `null` or `{ hint: "wallpaper" | "blur" }`.
+/// messenger.css keys every translucent rule on the attribute, so without it
+/// the theme renders solid. Engines without color-mix() (macOS 10.15's WebKit)
+/// never get it.
+const MARK_TRANSLUCENT: &str = r#"function (t) {
+    var root = document.documentElement;
+    var hint = t && t.hint;
+    if (hint && window.CSS && CSS.supports('color', 'color-mix(in srgb, red 50%, transparent)')) {
+      if (root.getAttribute('data-chatpane-translucent') !== hint) root.setAttribute('data-chatpane-translucent', hint);
+    } else root.removeAttribute('data-chatpane-translucent');
+  }"#;
+
 fn appearance_script(payload: &AppearancePayload) -> String {
     // JSON permits U+2028/U+2029 unescaped; older engines did not in strings.
     let literal = serde_json::to_string(payload)
@@ -606,6 +619,7 @@ fn appearance_script(payload: &AppearancePayload) -> String {
   put('data-chatpane-theme', p.theme);
   put('data-chatpane-accent', p.accent);
   put('data-chatpane-font', p.font);
+  ({MARK_TRANSLUCENT})(p.translucent);
 }})();"#
     )
 }
@@ -623,14 +637,27 @@ fn selected_theme_css(app: &tauri::AppHandle, s: &Settings) -> Option<String> {
 /// Whether the selected theme has a translucent design in the current light
 /// or dark mode, so the Translucent window switch applies (#533). Default has
 /// none yet (#532).
-#[expect(
-    dead_code,
-    reason = "the window backdrop (#527) is the first caller; remove this then"
+#[cfg_attr(
+    not(all(feature = "mcp", debug_assertions)),
+    expect(
+        dead_code,
+        reason = "the window backdrop (#527) is the first caller; remove this then"
+    )
 )]
 pub(crate) fn selected_theme_translucent(app: &tauri::AppHandle, s: &Settings) -> bool {
     selected_theme_css(app, s)
         .and_then(|css| parse_header(&css).ok())
-        .is_some_and(|header| header.translucent_in(|| crate::window::is_dark(s)))
+        .is_some_and(|header| header.translucent_in(|| renders_dark(s)))
+}
+
+/// Whether the Messenger windows render dark: the saved choice, or in debug
+/// builds the mode the theme preview shows.
+fn renders_dark(s: &Settings) -> bool {
+    #[cfg(all(feature = "mcp", debug_assertions))]
+    if let Some(dark) = preview::dark() {
+        return dark;
+    }
+    crate::window::is_dark(s)
 }
 
 /// Put the chosen theme, accent and font into one Messenger window. Fails
@@ -648,7 +675,7 @@ pub(crate) fn apply_appearance(window: &WebviewWindow, s: &Settings) {
         log::warn!("could not apply the theme: {error}");
     }
     #[cfg(all(feature = "mcp", debug_assertions))]
-    preview::page_loaded(window);
+    preview::page_loaded(window, s);
 }
 
 /// Re-apply the appearance to every Messenger window (when a theme file
@@ -828,7 +855,11 @@ pub(crate) fn open_theme_guide(app: tauri::AppHandle) {
 /// - `on`: show `theme-preview.css` from the config folder instead of the
 ///   chosen theme. Send it again after editing the file.
 /// - `light` / `dark`: render the Messenger windows in that mode.
-/// - `off`: back to the saved theme and mode.
+/// - `translucent-wallpaper` / `translucent-blur`: act as if the window's
+///   backdrop effect were on with that hint (#526), over a checkerboard that
+///   shows what is see-through. Like the real effect, only for a theme that
+///   is translucent in the current mode.
+/// - `off`: back to the saved theme, mode and backdrop.
 ///
 /// The page only names a command; the file is always the same one, so a page
 /// script can't make Chatpane read anything else.
@@ -838,13 +869,31 @@ pub(crate) mod preview {
 
     use tauri::{Listener, Manager, WebviewWindow};
 
-    use super::{apply_appearance_everywhere, check_css, parse_header, read_user_theme};
-    use crate::settings::AppState;
+    use super::{
+        MARK_TRANSLUCENT, apply_appearance_everywhere, check_css, parse_header, read_user_theme,
+        selected_theme_translucent,
+    };
+    use crate::settings::{AppState, Settings};
 
     const FILE: &str = "theme-preview.css";
     static ACTIVE: AtomicBool = AtomicBool::new(false);
     /// 0: the saved mode, 1: light, 2: dark.
     static MODE: AtomicU8 = AtomicU8::new(0);
+    /// 0: the real backdrop, 1: wallpaper, 2: blur.
+    static TRANSLUCENT: AtomicU8 = AtomicU8::new(0);
+    /// Stands in for the desktop behind a forced translucent window.
+    /// Only where messenger.css makes the page translucent, as the real
+    /// desktop would only show there.
+    const CHECKERBOARD: &str = "html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])::before { content: ''; position: fixed; inset: 0; z-index: -1; pointer-events: none; background: repeating-conic-gradient(#8a8f99 0 25%, #c9ccd1 0 50%) 0 0 / 32px 32px; }";
+
+    /// The mode the preview shows, if it sets one.
+    pub(super) fn dark() -> Option<bool> {
+        match MODE.load(Ordering::Relaxed) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
 
     /// The preview's CSS while it is on: `Some(None)` shows Messenger's own
     /// look when the file is missing or broken (the reason goes to the log).
@@ -866,18 +915,44 @@ pub(crate) mod preview {
         }
     }
 
-    /// The page forces Facebook's light/dark class from its settings copy
-    /// (force-theme.ts), so the previewed mode goes there too, in memory only.
-    /// Runs again on every page load while a mode is previewed.
-    pub(super) fn page_loaded(window: &WebviewWindow) {
-        let mode = match MODE.load(Ordering::Relaxed) {
-            1 => "light",
-            2 => "dark",
+    /// The previewed mode goes to the window, also one opened during the
+    /// preview, and to the page's settings copy, from which it forces
+    /// Facebook's light/dark class (force-theme.ts), in memory only. A forced
+    /// backdrop replaces the real one after the appearance script. Runs again
+    /// on every page load while either is previewed.
+    pub(super) fn page_loaded(window: &WebviewWindow, s: &Settings) {
+        if let Some(dark) = dark() {
+            let (theme, mode) = if dark {
+                (tauri::Theme::Dark, "dark")
+            } else {
+                (tauri::Theme::Light, "light")
+            };
+            // Always: WebKitGTK can render another mode than the window
+            // reports (a Settings window switches GTK's).
+            let _ = window.set_theme(Some(theme));
+            let _ = window.eval(format!(
+                "(window.__CHATPANE_SETTINGS__ = window.__CHATPANE_SETTINGS__ || {{}}).theme = '{mode}'; \
+                 window.dispatchEvent(new Event('chatpane:settings'));"
+            ));
+        }
+        let hint = match TRANSLUCENT.load(Ordering::Relaxed) {
+            1 => "wallpaper",
+            2 => "blur",
             _ => return,
         };
+        let value = if selected_theme_translucent(window.app_handle(), s) {
+            format!("{{ hint: '{hint}' }}")
+        } else {
+            "null".into()
+        };
         let _ = window.eval(format!(
-            "(window.__CHATPANE_SETTINGS__ = window.__CHATPANE_SETTINGS__ || {{}}).theme = '{mode}'; \
-             window.dispatchEvent(new Event('chatpane:settings'));"
+            "({MARK_TRANSLUCENT})({value}); \
+             if (!document.getElementById('chatpane-translucent-preview')) {{ \
+               var style = document.createElement('style'); \
+               style.id = 'chatpane-translucent-preview'; \
+               style.textContent = \"{CHECKERBOARD}\"; \
+               document.documentElement.appendChild(style); \
+             }}"
         ));
     }
 
@@ -886,10 +961,10 @@ pub(crate) mod preview {
             if theme == tauri::Theme::Dark { 2 } else { 1 },
             Ordering::Relaxed,
         );
+        let settings = app.state::<AppState>().settings.lock().unwrap().clone();
         for (label, window) in app.webview_windows() {
             if crate::window::is_messenger_window_label(&label) {
-                let _ = window.set_theme(Some(theme));
-                page_loaded(&window);
+                page_loaded(&window, &settings);
             }
         }
     }
@@ -906,9 +981,22 @@ pub(crate) mod preview {
                 }
                 "light" => set_mode(&handle, tauri::Theme::Light),
                 "dark" => set_mode(&handle, tauri::Theme::Dark),
+                "translucent-wallpaper" | "translucent-blur" => {
+                    let hint = if command.ends_with("blur") { 2 } else { 1 };
+                    TRANSLUCENT.store(hint, Ordering::Relaxed);
+                    apply_appearance_everywhere(&handle);
+                }
                 "off" => {
                     ACTIVE.store(false, Ordering::Relaxed);
                     MODE.store(0, Ordering::Relaxed);
+                    TRANSLUCENT.store(0, Ordering::Relaxed);
+                    for (label, window) in handle.webview_windows() {
+                        if crate::window::is_messenger_window_label(&label) {
+                            let _ = window.eval(
+                                "document.getElementById('chatpane-translucent-preview')?.remove();",
+                            );
+                        }
+                    }
                     let settings = handle.state::<AppState>().settings.lock().unwrap().clone();
                     crate::settings::apply_settings(&handle, &settings);
                     // `set_theme(None)` leaves WebKitGTK in the previewed mode;
@@ -1160,5 +1248,8 @@ mod tests {
         assert!(script.contains("insertBefore(style, custom)"));
         assert!(script.contains("\\u2028"));
         assert!(!script.contains("innerHTML"));
+        // The page is only marked translucent behind a color-mix() check.
+        assert!(script.contains("})(p.translucent);"));
+        assert!(script.contains("CSS.supports('color', 'color-mix("));
     }
 }

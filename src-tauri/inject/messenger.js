@@ -3539,6 +3539,7 @@ ${button.innerHTML}`)
 
   // inject/src/messenger/features/chat-gradient.ts
   var CHECK_MS = 1e3;
+  var READY_ATTR = "data-chatpane-bubble-gradients";
   function initChatGradient() {
     const style = document.createElement("style");
     style.id = "chatpane-chat-gradient";
@@ -3566,6 +3567,7 @@ ${button.innerHTML}`)
       applied2 = classes.size;
       style.textContent = chatGradientCss([...classes]);
       if (!style.isConnected) document.documentElement.append(style);
+      document.documentElement.setAttribute(READY_ATTR, "");
     }, CHECK_MS);
   }
 

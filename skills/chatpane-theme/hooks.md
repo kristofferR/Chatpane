@@ -72,10 +72,30 @@ same selectors the mapping uses):
 `--header-height` is forced to `0px` by `messenger.css` (Facebook's top bar is
 hidden). Leave it alone.
 
+### Translucent windows
+
+Under `html[data-chatpane-translucent]`, `messenger.css` (measured on the live
+page) clears `html`, `body` (Facebook's wash) and the chat background, paints
+the list pane with `--chatpane-page` at `--chatpane-list-opacity` (default
+0.3), and inside the panes sets, with `!important`:
+
+| Where | Variables |
+|---|---|
+| the list pane and its islands | `--surface-background`, `--messenger-card-background`: transparent (the pane paints the mix) |
+| `[role="main"]`, its islands and chat color hosts | `--messenger-card-background`: `--chatpane-page` at `--chatpane-chat-opacity` (default 0.7), for the chat and details cards; `--mwp-header-background-color`, `--mwp-message-row-background`, `--chat-composer-background-color`: transparent |
+
+In a chat with a gradient, the rows keep the page color until your bubbles
+paint the gradient themselves (`lib/chat-gradient.ts`, which then marks
+`html[data-chatpane-bubble-gradients]`). `--web-wash` itself is untouched: Facebook paints light
+incoming bubbles with it. Floating layers sit outside the panes and keep the
+root's solid colors. A theme without `--chatpane-page` mixes Messenger's own
+card color instead.
+
 ## Marks Chatpane puts on the page
 
 | Hook | Where / when | Use it for |
 |---|---|---|
+| `html[data-chatpane-translucent="wallpaper" \| "blur"]` | the window's backdrop effect is on and the theme says `translucent: yes` (in its `mode`, if any). `wallpaper`: only the desktop picture shows through (Mica); `blur`: other windows too | translucent rules and per-effect opacity (themes/README.md, "Translucent windows"). Without it the theme must render solid |
 | `html[data-chatpane-dark]` | Messenger renders dark (follows `prefers-color-scheme`, which Chatpane sets from the light/dark choice). `data-fmess-dark` is set too, for fMess themes | dark colors when a selector suits better than `@media (prefers-color-scheme: dark)`. It is set by script, so prefer the media query for tokens: it applies from the first paint |
 | `html[data-chatpane-chats]` | the path is `/messages…` or `/messenger_media…` | scoping anything drawn on `html`/`body` to the chats |
 | `html[data-chatpane-login]` | the login page (Chatpane tidies it; its dark mode is Chatpane's own) | leave the login page alone: scope rules to `[data-chatpane-chats]` |

@@ -287,6 +287,86 @@ div[role="banner"] div[role="navigation"] {
   height: auto !important;
 }
 
+/* --------------------- Translucent window themes ------------------------ */
+/* themes.rs sets html[data-chatpane-translucent="wallpaper" | "blur"] while the
+   window's backdrop effect is on and the selected theme has a translucent
+   design (`translucent: yes`); "wallpaper" when only the wallpaper shows
+   through (Mica), "blur" when other windows do too. Facebook paints every
+   surface solid, so these rules clear the window's own layers and make the
+   panes see-through: the chat list at --chatpane-list-opacity, the chat (its
+   card, header and composer bar) at --chatpane-chat-opacity, both mixed into
+   the theme's page color. Themes may set either token, per mode or per hint.
+   Menus, dialogs, tooltips, pickers and the photo viewer live in layers
+   outside the panes, so they keep the solid page color. The login page stays
+   solid. Facebook also makes light incoming bubbles from --web-wash, so the
+   window's wash is cleared on <body>, not through that variable. */
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]) {
+  /* The solid page color, read here before the panes change the variables. */
+  --chatpane-translucent-page: var(--chatpane-page, var(--messenger-card-background));
+}
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]),
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]) body,
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
+  [role="main"]
+  [data-mw-file-dropzone] {
+  background: transparent !important;
+}
+/* The chat list. Its inner column and a light/dark island inside it repaint
+   the list with their own variables, so those go clear under it. */
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
+  :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])) {
+  background-color: color-mix(
+    in srgb,
+    var(--chatpane-translucent-page) calc(var(--chatpane-list-opacity, 0.3) * 100%),
+    transparent
+  ) !important;
+}
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
+  :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])),
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
+  [data-chatpane-pane="list"]
+  :is(.__fb-light-mode, .__fb-dark-mode) {
+  --surface-background: transparent !important;
+  --messenger-card-background: transparent !important;
+}
+/* The chat and details cards paint --messenger-card-background. The header,
+   the message rows and the composer bar sit on the card, so they go clear over
+   it. Each chat's color host and Facebook's islands declare these again. */
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]) [role="main"],
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
+  [role="main"]
+  :is(
+    .__fb-light-mode,
+    .__fb-dark-mode,
+    [style*="--chat-outgoing-message-bubble-background-color"]
+  ) {
+  --messenger-card-background: color-mix(
+    in srgb,
+    var(--chatpane-translucent-page) calc(var(--chatpane-chat-opacity, 0.7) * 100%),
+    transparent
+  ) !important;
+  --mwp-header-background-color: transparent !important;
+  --chat-composer-background-color: transparent !important;
+  --mwp-message-row-background: transparent !important;
+}
+/* A gradient chat paints its gradient on a box behind the messages, and its
+   opaque rows leave only your bubbles to show it. Until your bubbles paint the
+   gradient themselves and the box goes without (features/chat-gradient.ts),
+   the rows keep the page color, so the gradient doesn't fill the chat. */
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]):not(
+    [data-chatpane-bubble-gradients]
+  )
+  [role="main"]
+  [style*="--chat-outgoing-message-background-gradient"],
+html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]):not(
+    [data-chatpane-bubble-gradients]
+  )
+  [role="main"]
+  [style*="--chat-outgoing-message-background-gradient"]
+  :is(.__fb-light-mode, .__fb-dark-mode) {
+  --mwp-message-row-background: var(--chatpane-translucent-page) !important;
+}
+
 /* ------------------- Text selection like a native app ------------------- */
 /* selection.ts marks <html> with data-chatpane-chats on the chats. There, only
    text worth copying is selectable: messages, the pinned message and the

@@ -974,9 +974,14 @@
         }
         // Try a theme without saving it (themes.rs `preview`): ":on" shows
         // theme-preview.css from the config folder (send again after editing
-        // it), ":light"/":dark" render the window in that mode, ":off" goes
-        // back to the saved theme and mode.
-        var themePreview = /^__chatpane_mcp_theme_preview__:(on|light|dark|off)$/.exec(code);
+        // it), ":light"/":dark" render the window in that mode,
+        // ":translucent-wallpaper"/":translucent-blur" act as if the window's
+        // backdrop effect were on, ":off" goes back to the saved theme, mode
+        // and backdrop.
+        var themePreview =
+          /^__chatpane_mcp_theme_preview__:(on|light|dark|off|translucent-wallpaper|translucent-blur)$/.exec(
+            code,
+          );
         if (themePreview) {
           emit("chatpane:mcp-theme-preview", themePreview[1]).then(
             function () {

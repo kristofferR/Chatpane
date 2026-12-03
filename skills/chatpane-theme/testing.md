@@ -57,6 +57,10 @@ The preview never touches `settings.json` or the themes folder:
    again after each edit of the file.
 3. `__chatpane_mcp_theme_preview__:dark` and `:light` render the windows in that
    mode without changing the user's light/dark setting.
+   `:translucent-blur` and `:translucent-wallpaper` act as if the window's
+   backdrop effect were on with that hint, for a theme with `translucent: yes`
+   (themes/README.md, "Translucent windows"). A checkerboard stands in for
+   the desktop, so whatever is see-through shows it.
 4. **Always finish with `__chatpane_mcp_theme_preview__:off`**, also after a
    failure: it puts the saved theme and mode back. Then delete
    `theme-preview.css`.
