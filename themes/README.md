@@ -29,6 +29,11 @@ Every theme starts with a comment like this:
 - `preview` is five `#rrggbb` colors for the card in Settings: the window, the
   chat list, the chat, your messages, theirs. Without it the card has no
   colors.
+- `translucent` is optional: `yes` says the theme has a translucent design,
+  so Settings' **Translucent window** switch applies to it. The system picks
+  the effect (Mica, Acrylic, Liquid Glass or the desktop's blur); a theme never
+  names one. With `mode`, the theme is translucent only in that mode. Any other
+  value is ignored.
 
 ## The rules
 
