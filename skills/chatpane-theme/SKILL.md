@@ -99,7 +99,7 @@ One row per region of the target: **target region → Chatpane hook → techniqu
 | Chat background or pattern | `--chatpane-chat`; a pattern on `[data-mw-file-dropzone]::before` | |
 | Bubbles | `--chatpane-out`, `--chatpane-in` and their `-text`, `--chat-bubble-border-radius` | no first/last-in-group mark: no tails |
 | Group sender names, date dividers | `[data-scope="messages_table"] h4 span`, `[data-scope="date_break"] > span > span` | |
-| Message lines without bubbles (IRC, Slack) | per-message marks with #425 | can't until then |
+| Message lines without bubbles (IRC, Slack) | `data-chatpane-sender`, `-time`, `-run-start` and the rest (hooks.md, "Marks on each message") | |
 | Reactions | `--reaction-pill-*` variables | |
 | Composer | `--chat-composer-*` variables, `[data-chatpane-ui="composer"]` and its parts (hooks.md, "Marks for layout themes") | |
 | Details pane | `[data-chatpane-chat-row] > :nth-child(2)` | |

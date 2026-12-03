@@ -10593,6 +10593,350 @@ ${time}`;
     };
   }
 
+  // inject/src/messenger/lib/message-marks.ts
+  var MESSAGE_ROW = '[data-scope="messages_table"]';
+  var OWN_COLUMN = ':scope > [role="presentation"]:first-child > [role="presentation"] > [role="none"]';
+  var SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
+  var REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
+  function clock(ms) {
+    const at = new Date(ms);
+    return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+  }
+  function messageMarks(rows, context2) {
+    const marks = rows.map((row) => ({
+      sender: null,
+      name: null,
+      repeat: false,
+      time: null,
+      date: row.date,
+      reactions: false,
+      runStart: false,
+      picture: null
+    }));
+    const who = rows.map(() => null);
+    let run = [];
+    let runSender = null;
+    let runs = 0;
+    const close = () => {
+      let sender = null;
+      let own = false;
+      let picture = null;
+      for (const at of run) {
+        const row = rows[at];
+        sender ?? (sender = row.id && context2.sent.get(row.id)?.sender || null);
+        own || (own = row.own);
+        picture = row.picture ?? picture;
+      }
+      if (sender !== null && context2.me !== null) own = sender === context2.me;
+      const name = own ? context2.meName : (sender !== null ? context2.names.get(sender) : void 0) ?? picture?.name ?? null;
+      const unknown = `run ${runs++}`;
+      run.forEach((at, index) => {
+        const row = rows[at];
+        const sent = row.id ? context2.sent.get(row.id) : void 0;
+        who[at] = own ? "me" : sent?.sender ?? sender ?? unknown;
+        Object.assign(marks[at], {
+          sender: own ? "me" : "them",
+          name: name || null,
+          time: sent ? clock(sent.at) : null,
+          reactions: row.reactions,
+          runStart: index === 0,
+          picture: index === 0 && !own ? picture?.src ?? null : null
+        });
+      });
+      run = [];
+      runSender = null;
+    };
+    rows.forEach((row, at) => {
+      if (row.date || !row.id) {
+        close();
+        return;
+      }
+      const sender = context2.sent.get(row.id)?.sender ?? null;
+      if (row.heading || sender && runSender && sender !== runSender) close();
+      run.push(at);
+      runSender ?? (runSender = sender);
+    });
+    close();
+    rows.forEach((_, at) => {
+      marks[at].repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
+    });
+    return marks;
+  }
+  function handleFor(username, name) {
+    const plain = username && /^[\w.]+$/.test(username) ? username : null;
+    const fromName = name?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, "");
+    return (plain ?? fromName)?.slice(0, 24) || null;
+  }
+
+  // inject/src/messenger/features/message-marks.ts
+  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var HIDE_NAMES = "data-chatpane-hide-names";
+  var HIDE_AVATARS = "data-chatpane-hide-avatars";
+  var ME_VARS = [
+    "--chatpane-me-name",
+    "--chatpane-me-picture",
+    "--chatpane-me-handle",
+    "--chatpane-me-handle-length"
+  ];
+  var NEWEST = 1e3;
+  var READ_EVERY_MS = 3e3;
+  var READ_TRIES = 3;
+  var cssString = (text2) => JSON.stringify(text2);
+  var cssUrl = (url) => `url(${JSON.stringify(url)})`;
+  var VAULTED2 = /\d{10}##\d{10}/;
+  function readRow2(element2) {
+    const picture = element2.querySelector(SENDER_PICTURE);
+    return {
+      id: element2.getAttribute("data-message-id"),
+      date: Boolean(element2.querySelector('[data-scope="date_break"]')),
+      heading: Boolean(element2.querySelector("h4")),
+      own: [...element2.children].some((part) => part.querySelector(OWN_COLUMN)),
+      picture: picture?.src ? { src: picture.src, name: picture.alt.trim() } : null,
+      reactions: Boolean(element2.querySelector(REACTION_PILL))
+    };
+  }
+  function put(element2, name, value) {
+    if (value === null) element2.removeAttribute(name);
+    else if (element2.getAttribute(name) !== value) element2.setAttribute(name, value);
+  }
+  function putVar(element2, name, value) {
+    if (value === null) element2.style.removeProperty(name);
+    else if (element2.style.getPropertyValue(name) !== value) element2.style.setProperty(name, value);
+  }
+  function initMessageMarks() {
+    const root = document.documentElement;
+    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    let log = null;
+    let frame = 0;
+    let thread2 = null;
+    const sent = /* @__PURE__ */ new Map();
+    const tries = /* @__PURE__ */ new Map();
+    let readAt = 0;
+    let reading = false;
+    const names = /* @__PURE__ */ new Map();
+    const namesAsked = /* @__PURE__ */ new Set();
+    let me = { id: null, name: null, username: null, picture: null };
+    let profileRead = false;
+    let readingMe = false;
+    const contactOf = (load, id) => readMessengerDatabase(
+      load,
+      ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
+    );
+    const readChat = async (id, load, asked) => {
+      reading = true;
+      readAt = Date.now();
+      try {
+        const rows = await readMessengerDatabase(
+          load,
+          async ({ db, i64, load: load2 }) => {
+            const q = load2("ReQL");
+            const messages = db.tables.messages;
+            return q.toArrayAsync(
+              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST)
+            );
+          },
+          3e3
+        );
+        if (thread2 !== id || !Array.isArray(rows)) return;
+        for (const row of rows) {
+          const sender = pageId(row.senderId, load);
+          const at = messengerMillis(row.timestampMs, load);
+          if (typeof row.messageId === "string" && sender && at)
+            sent.set(row.messageId, { sender, at });
+        }
+        for (const message of asked) {
+          if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
+        }
+      } finally {
+        reading = false;
+        schedule();
+      }
+    };
+    const readNames = async (senders, load) => {
+      let found = false;
+      for (const id of senders) {
+        const contact = await contactOf(load, id);
+        if (contact === null)
+          setTimeout(() => {
+            namesAsked.delete(id);
+            schedule();
+          }, READ_EVERY_MS);
+        const name = contact?.name;
+        if (typeof name === "string" && name.trim() && !VAULTED2.test(name)) {
+          names.set(id, name.trim());
+          found = true;
+        }
+      }
+      if (found) schedule();
+    };
+    const readMe = async (load) => {
+      const id = accountId(document.cookie);
+      if (!id || readingMe) return;
+      readingMe = true;
+      try {
+        const contact = await contactOf(load, id);
+        if (contact === null) return;
+        let name = null;
+        try {
+          const current2 = load("CurrentUser").getName?.();
+          if (typeof current2 === "string" && current2.trim()) name = current2.trim();
+        } catch {
+        }
+        if (!name && typeof contact?.name === "string" && !VAULTED2.test(contact.name))
+          name = contact.name;
+        let picture = null;
+        try {
+          const pictureOf = defaultExport(load("getLSMediaContactProfilePictureUrl"));
+          const url = contact && typeof pictureOf === "function" ? pictureOf(contact) : null;
+          if (typeof url === "string" && url.startsWith("https://")) picture = url;
+        } catch {
+        }
+        me = {
+          id,
+          name,
+          username: typeof contact?.username === "string" ? contact.username : null,
+          picture
+        };
+        profileRead = true;
+        showMe();
+        schedule();
+      } finally {
+        readingMe = false;
+      }
+    };
+    const showMe = () => {
+      const on2 = hooked();
+      const hideNames = root.hasAttribute(HIDE_NAMES);
+      const handle = handleFor(me.username, me.name);
+      putVar(root, "--chatpane-me-name", on2 && !hideNames && me.name ? cssString(me.name) : null);
+      putVar(root, "--chatpane-me-handle", on2 && !hideNames && handle ? cssString(handle) : null);
+      putVar(
+        root,
+        "--chatpane-me-handle-length",
+        on2 && !hideNames && handle ? String(handle.length) : null
+      );
+      putVar(
+        root,
+        "--chatpane-me-picture",
+        on2 && !root.hasAttribute(HIDE_AVATARS) && me.picture ? cssUrl(me.picture) : null
+      );
+    };
+    const marked = /* @__PURE__ */ new Set();
+    const apply2 = (element2, marks) => {
+      if (marks) marked.add(element2);
+      else marked.delete(element2);
+      const hideNames = root.hasAttribute(HIDE_NAMES);
+      const hideAvatars = root.hasAttribute(HIDE_AVATARS);
+      put(element2, "data-chatpane-sender", marks?.sender ?? null);
+      put(element2, "data-chatpane-sender-name", !hideNames ? marks?.name ?? null : null);
+      put(element2, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
+      put(element2, "data-chatpane-time", marks?.time ?? null);
+      put(element2, "data-chatpane-date", marks?.date ? "" : null);
+      put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
+      put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
+      putVar(
+        element2,
+        "--chatpane-sender-picture",
+        marks?.picture && !hideAvatars ? cssUrl(marks.picture) : null
+      );
+      putVar(
+        element2,
+        "--chatpane-sender-name",
+        marks?.runStart && marks.name && !hideNames ? cssString(marks.name) : null
+      );
+    };
+    const clearRows = (scope) => {
+      for (const element2 of scope.querySelectorAll(MESSAGE_ROW)) apply2(element2, null);
+    };
+    const mark = () => {
+      frame = 0;
+      if (!hooked()) return;
+      for (const element2 of marked) if (!element2.isConnected) apply2(element2, null);
+      if (!log?.isConnected) return;
+      const load = pageRequire();
+      const id = threadIdFromHref(location.pathname);
+      if (id !== thread2) {
+        thread2 = id;
+        sent.clear();
+        tries.clear();
+        readAt = 0;
+      }
+      me.id ?? (me.id = accountId(document.cookie));
+      const elements = [...log.querySelectorAll(MESSAGE_ROW)];
+      const rows = elements.map(readRow2);
+      const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
+      elements.forEach((element2, at) => apply2(element2, marks[at] ?? null));
+      if (!id || !load) return;
+      const unknown = rows.filter(
+        (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES
+      );
+      if (unknown.length && !reading) {
+        const wait = READ_EVERY_MS - (Date.now() - readAt);
+        if (wait > 0) setTimeout(schedule, wait);
+        else
+          readChat(
+            id,
+            load,
+            unknown.map((row) => row.id)
+          ).catch(() => {
+          });
+      }
+      const senders = /* @__PURE__ */ new Set();
+      for (const row of rows) {
+        const sender = row.id ? sent.get(row.id)?.sender : void 0;
+        if (sender && sender !== me.id && !namesAsked.has(sender)) senders.add(sender);
+      }
+      for (const sender of senders) namesAsked.add(sender);
+      if (senders.size) readNames([...senders], load).catch(() => {
+      });
+    };
+    const schedule = () => {
+      if (!frame && hooked()) frame = requestAnimationFrame(mark);
+    };
+    const observer = new MutationObserver(schedule);
+    const clear = () => {
+      observer.disconnect();
+      log = null;
+      for (const element2 of marked) apply2(element2, null);
+      for (const name of ME_VARS) root.style.removeProperty(name);
+    };
+    const watch = () => {
+      if (!hooked()) return;
+      const load = pageRequire();
+      if (load && !profileRead) readMe(load).catch(() => {
+      });
+      const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
+      if (next === log) return;
+      observer.disconnect();
+      if (log) clearRows(log);
+      log = next;
+      if (log) {
+        observer.observe(log, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["data-message-id", "src", "alt"]
+        });
+        schedule();
+      }
+    };
+    setInterval(watch, 1e3);
+    new MutationObserver(() => {
+      if (!hooked()) return clear();
+      showMe();
+      for (const element2 of marked) {
+        if (root.hasAttribute(HIDE_NAMES)) {
+          element2.removeAttribute("data-chatpane-sender-name");
+          element2.style.removeProperty("--chatpane-sender-name");
+        }
+        if (root.hasAttribute(HIDE_AVATARS))
+          element2.style.removeProperty("--chatpane-sender-picture");
+      }
+      watch();
+      schedule();
+    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR, HIDE_NAMES, HIDE_AVATARS] });
+  }
+
   // inject/src/messenger/lib/message-reply.ts
   var REPLACED = /* @__PURE__ */ new Set(["img", "video", "svg", "canvas", "picture", "iframe"]);
   function isTransparent(color) {
@@ -17291,12 +17635,12 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/theme-marks.ts
-  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
   var LIST_ATTR = "data-chatpane-list";
   var PASS_MS = 1e3;
   function initThemeMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
     const clear = () => {
       for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
         element2.removeAttribute(UI_ATTR);
@@ -17359,7 +17703,7 @@ ${text2}`)) {
     );
     new MutationObserver(() => hooked() ? pass() : clear()).observe(root, {
       attributes: true,
-      attributeFilter: [HOOKS_ATTR]
+      attributeFilter: [HOOKS_ATTR2]
     });
   }
 
@@ -18052,6 +18396,7 @@ ${text2}`)) {
     initFeature("hide-names", initHideNames);
     initFeature("pane-resize", initPaneResize);
     initFeature("theme-marks", initThemeMarks);
+    initFeature("message-marks", initMessageMarks);
     initFeature("system-emoji", initSystemEmoji);
     initFeature("media-permissions", initMediaPermissionWarning);
     initFeature("linux-call-notice", initLinuxCallNotice);

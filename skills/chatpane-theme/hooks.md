@@ -165,10 +165,35 @@ not the element it was found on. Icon-found marks break when Facebook redraws
 that icon: the button then counts as `more-actions`.
 `__chatpane_mcp_theme_marks_probe__` lists the marks on the page.
 
-**Coming with [#425](https://github.com/kristofferR/Chatpane/issues/425)** (not
-on the page yet): per-message `data-chatpane-sender`, `data-chatpane-time` and
-run marks, under the same gate. Until then, a theme selects messages by
-structure (below) and lists what it couldn't reach.
+### Marks on each message
+
+For themes that draw messages without bubbles (lines with sender and time, or
+runs with the sender's picture over the first message), under the same gate
+(`features/message-marks.ts`). On each message row
+(`[data-scope="messages_table"]`):
+
+| Hook | What |
+|---|---|
+| `data-chatpane-sender="me" \| "them"` | who sent it |
+| `data-chatpane-sender-name` | their full name, or yours (for `attr()`) |
+| `data-chatpane-sender-repeat` | the same sender as the message before |
+| `data-chatpane-run-start` | the first message of a run, with `--chatpane-sender-picture` (`url(…)`, someone else's) and `--chatpane-sender-name` (a CSS string) |
+| `data-chatpane-time` | when it was sent: `"14:32"`, local, 24-hour |
+| `data-chatpane-reactions` | it has reaction pills |
+| `data-chatpane-date` | on a date between messages; it ends a run |
+
+On `<html>`: `--chatpane-me-name` and `--chatpane-me-handle` (CSS strings;
+the handle is your Facebook username, else your name lower-cased without
+accents or spaces, at most 24 characters), `--chatpane-me-handle-length` (a
+number, for `calc(… * 1ch)`) and `--chatpane-me-picture` (`url(…)`). Your runs
+have no `--chatpane-sender-picture`: use
+`var(--chatpane-sender-picture, var(--chatpane-me-picture))`.
+
+Nothing is read from Facebook's text: senders, times and names come from
+Messenger's database (a chat's newest 1000 messages), the read-receipt column
+on your rows and the sender pictures. A message the database doesn't hold has
+no time, and its run is named from the picture beside it. While Hide Names &
+Avatars is on, the names and pictures are left out.
 
 ## The selector rule
 

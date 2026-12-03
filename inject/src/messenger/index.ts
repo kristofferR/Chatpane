@@ -33,6 +33,7 @@ import { initLoginTidy } from "./features/login-tidy";
 import { initMediaAutoplay } from "./features/media-autoplay";
 import { initMediaPermissionWarning } from "./features/media-permissions";
 import { initMediaViewer } from "./features/media-viewer";
+import { initMessageMarks } from "./features/message-marks";
 import { initMessageReply } from "./features/message-reply";
 import { initMessengerDnd } from "./features/messenger-dnd";
 import { initNotificationActions } from "./features/notification-actions";
@@ -130,6 +131,7 @@ function main() {
   initFeature("pane-resize", initPaneResize);
   // After pane-resize: it marks the row the chat's details sit in.
   initFeature("theme-marks", initThemeMarks);
+  initFeature("message-marks", initMessageMarks);
   initFeature("system-emoji", initSystemEmoji);
   initFeature("media-permissions", initMediaPermissionWarning);
   initFeature("linux-call-notice", initLinuxCallNotice);
