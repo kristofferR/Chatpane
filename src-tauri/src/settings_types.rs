@@ -20,6 +20,7 @@ fn settings_types_match_native() {
         crate::commands::SettingsBoot::decl(&config),
         crate::autostart::Status::decl(&config),
         crate::themes::ThemeMode::decl(&config),
+        crate::themes::ThemeSource::decl(&config),
         crate::themes::ThemeInfo::decl(&config),
         crate::sound::SoundOption::decl(&config),
         crate::account::MessengerAccountState::decl(&config),

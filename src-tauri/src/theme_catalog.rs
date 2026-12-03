@@ -15,11 +15,6 @@
 //! `parse_header` and refuses a theme `check_css` would refuse, and `cargo
 //! test` fails while the index is out of date.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the theme store (#427) is the first reader")
-)]
-
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 

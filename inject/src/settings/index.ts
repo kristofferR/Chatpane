@@ -483,7 +483,7 @@ function selectRow<Value extends string | number>(
 
 // ----- Appearance: theme gallery, accent color, font, app icon -----
 
-let themes: ThemeInfo[] | null = null; // [{ id, name, author, mode, preview, builtIn }]
+let themes: ThemeInfo[] | null = null;
 let fonts: string[] | null = null; // installed font families
 let themeNotice: { kind: "error" | "ok"; text: string } | null = null; // { kind: "error" | "ok", text }
 
@@ -644,7 +644,7 @@ function themeCard(theme: ThemeInfo, dark: boolean) {
   }
   if (selected) preview.append(checkMark());
   const name = el("span", "name", theme.name);
-  if (!theme.builtIn) {
+  if (theme.source.kind !== "builtIn") {
     name.append(" ");
     const by = el(
       "span",
@@ -745,7 +745,7 @@ function themeSection() {
   guide.onclick = () => invoke("open_theme_guide").catch((e) => setStatus(String(e)));
   links.append(guide);
   const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
-  if (selected && !selected.builtIn) {
+  if (selected?.downloaded && selected.source.kind !== "builtIn") {
     const remove = el(
       "button",
       "link-button",

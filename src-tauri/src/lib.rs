@@ -67,6 +67,7 @@ mod settings_change;
 mod settings_types;
 mod sound;
 mod theme_catalog;
+mod theme_store;
 mod themes;
 mod title_bar;
 mod tray;
@@ -1275,6 +1276,9 @@ pub fn run() {
             themes::remove_theme,
             themes::open_themes_folder,
             themes::open_theme_guide,
+            theme_store::refresh_theme_catalogs,
+            theme_store::choose_catalog_theme,
+            theme_store::catalog_theme_preview,
             themes::list_fonts,
             sound::notification_sounds,
             sound::choose_notification_sound,
@@ -2084,6 +2088,7 @@ pub fn run() {
 
             if let tauri::RunEvent::Ready = event {
                 commands::spawn_automatic_update_checks(app.clone());
+                theme_store::spawn_updates(app.clone());
                 #[cfg(feature = "diagnostics")]
                 debug_install::spawn_staged_build_notices(app.clone());
                 // macOS needs notification authorization (for banners + the
@@ -2344,6 +2349,17 @@ mod tests {
         assert!(allowed("update_setting", "settings", &local));
         assert!(allowed("connect_messenger", "main", &local));
         assert!(!allowed("connect_messenger", "main", &messenger));
+        // Only Settings reaches the theme store; the Messenger page can't
+        // make Chatpane download anything.
+        for command in [
+            "refresh_theme_catalogs",
+            "choose_catalog_theme",
+            "catalog_theme_preview",
+        ] {
+            assert!(allowed(command, "settings", &local), "{command}");
+            assert!(!allowed(command, "main", &messenger), "{command}");
+            assert!(!allowed(command, "main", &local), "{command}");
+        }
     }
 
     #[cfg(all(feature = "mcp", debug_assertions))]

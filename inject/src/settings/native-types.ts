@@ -272,11 +272,25 @@ export type Status = "on" | "off" | "needs-approval";
 
 export type ThemeMode = "light" | "dark";
 
-export type ThemeInfo = { id: string, name: string, author: string | null, mode: ThemeMode | null, preview: [string, string, string, string, string] | null, builtIn: boolean, 
+export type ThemeSource = { "kind": "builtIn" } | { "kind": "imported" } | { "kind": "catalog", id: string, name: string, };
+
+export type ThemeInfo = { id: string, name: string, author: string | null, mode: ThemeMode | null, preview: [string, string, string, string, string] | null, 
 /**
  * The theme has a translucent design (in its `mode`, if it has one).
  */
-translucent: boolean, };
+translucent: boolean, source: ThemeSource, 
+/**
+ * Its CSS is on this computer. Only a catalog theme can be without.
+ */
+downloaded: boolean, 
+/**
+ * It can be chosen: false for a catalog theme that needs a newer Chatpane.
+ */
+available: boolean, 
+/**
+ * A catalog theme's description and size.
+ */
+description: string | null, bytes: number | null, };
 
 export type SoundOption = { label: string, sound: NotificationSound, };
 

@@ -761,7 +761,7 @@
     }
     if (selected) preview.append(checkMark());
     const name = el("span", "name", theme.name);
-    if (!theme.builtIn) {
+    if (theme.source.kind !== "builtIn") {
       name.append(" ");
       const by = el(
         "span",
@@ -851,7 +851,7 @@
     guide.onclick = () => invoke("open_theme_guide").catch((e) => setStatus(String(e)));
     links.append(guide);
     const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
-    if (selected && !selected.builtIn) {
+    if (selected?.downloaded && selected.source.kind !== "builtIn") {
       const remove = el(
         "button",
         "link-button",
