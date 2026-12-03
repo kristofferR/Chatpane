@@ -70,9 +70,8 @@ A file that breaks a rule shows Messenger's own look; the reason is in the log:
 and read `query_logs({between: id})` to see only what it produced.
 
 `:dark` and `:light` also set the page's own copy of the light/dark choice (in
-memory, again after each reload), so Facebook's classes match. If the user
-changes a setting while you preview, Chatpane re-applies their mode; send
-`:dark` or `:light` again.
+memory), so Facebook's classes match. The mode holds through reloads, new
+windows and settings changes until `:off`.
 
 ### Looking at the page
 

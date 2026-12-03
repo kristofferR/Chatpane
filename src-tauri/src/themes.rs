@@ -930,9 +930,14 @@ pub(crate) mod preview {
             // Always: WebKitGTK can render another mode than the window
             // reports (a Settings window switches GTK's).
             let _ = window.set_theme(Some(theme));
+            // A moment later: a settings change pushes the saved settings to
+            // the page right after the appearance, and the preview's mode
+            // has to come after them.
             let _ = window.eval(format!(
-                "(window.__CHATPANE_SETTINGS__ = window.__CHATPANE_SETTINGS__ || {{}}).theme = '{mode}'; \
-                 window.dispatchEvent(new Event('chatpane:settings'));"
+                "setTimeout(function () {{ \
+                   (window.__CHATPANE_SETTINGS__ = window.__CHATPANE_SETTINGS__ || {{}}).theme = '{mode}'; \
+                   window.dispatchEvent(new Event('chatpane:settings')); \
+                 }}, 50);"
             ));
         }
         let hint = match TRANSLUCENT.load(Ordering::Relaxed) {
