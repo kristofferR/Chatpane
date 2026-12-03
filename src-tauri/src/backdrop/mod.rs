@@ -30,6 +30,10 @@ use tauri::{Emitter, Manager, WebviewWindow};
 
 use crate::settings::{AppState, Settings, WindowEffect};
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(not(target_os = "linux"))]
 #[path = "unsupported.rs"]
 mod platform;
 
