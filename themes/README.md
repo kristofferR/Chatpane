@@ -98,7 +98,10 @@ A theme can style anything with plain CSS. Facebook's class names are
 generated and change often, and its labels are translated, so select by roles
 and structure (`[role="main"]`, `[role="log"]`, `[data-message-id]`), never by
 class names or English labels alone. The skill's
-[hooks reference](../skills/chatpane-theme/hooks.md) lists what is stable.
+[hooks reference](../skills/chatpane-theme/hooks.md) lists what is stable,
+including the marks Chatpane puts on the message box, the headers and the
+reaction picker for layout themes (`[data-chatpane-ui="send"]`). They are only
+on the page while the theme uses one.
 
 Keep these in mind:
 

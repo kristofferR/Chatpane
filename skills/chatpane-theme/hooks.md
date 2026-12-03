@@ -135,14 +135,40 @@ worked examples; themes/README.md has the block they share):
 | `html[data-chatpane-system-emoji]`, `[data-chatpane-emoji-sprite]`, `[data-chatpane-system-emoji-glyph]` | System emoji is on: Facebook's emoji pictures are hidden and a text glyph shown | an emoji picture swap (`img[alt] { content: … }`) doesn't apply there |
 | `[data-chatpane-settings-button]` | Chatpane's Settings button in the chat list header | may be restyled; keep it visible and clickable |
 
-**Coming with [#424](https://github.com/kristofferR/Chatpane/issues/424) and
-[#425](https://github.com/kristofferR/Chatpane/issues/425)** (not on the page
-yet; check the issues before using them): `data-chatpane-ui` marks on the
-composer and its buttons, the chat header and its buttons, the list header and
-the reaction picker; `data-chatpane-list`; `html[data-chatpane-media]`;
-per-message `data-chatpane-sender`, `data-chatpane-time` and run marks. They
-only run while the theme's CSS mentions them. Until they land, a layout theme
-selects by structure (below) and lists what it couldn't reach.
+## Marks for layout themes
+
+Layout themes need names for Messenger's parts. Chatpane puts its own marks on
+them (`features/theme-marks.ts`, `lib/theme-marks.ts`), found by structure and
+icons, never by translated labels. They cost a little on every page change, so
+they are only on the page while the theme's CSS names one of
+`data-chatpane-ui`, `data-chatpane-list`, `data-chatpane-media` or
+`data-chatpane-theme-hooks` (`uses_hooks` in `themes.rs`). Then `<html>`
+carries `data-chatpane-theme-hooks`.
+
+| Hook | What |
+|---|---|
+| `html[data-chatpane-theme-hooks]` | the theme uses the marks. Under it the chats lose Facebook's card gaps, corners and shadows (`--messenger-card-spacing: 0` and friends), the chat starts right below Chatpane's window controls on Windows and Linux, and the bar above the message box loses its fixed heights |
+| `html[data-chatpane-media]` | a photo or video viewer is open (always set, also without a theme) |
+| `[data-chatpane-list]` | the chat list beside `[role="main"]` |
+| `[data-chatpane-ui="list-header"]`, `"list-menu"` | the row with the "Chats" title, ⋯ and new message; its ⋯ |
+| `[data-chatpane-ui="chat-header"]`, `"info"`, `"audio-call"`, `"video-call"` | the chat's header; its buttons for the details and the calls |
+| `[data-chatpane-ui="details"]` | the details beside the messages, once the window has shown them |
+| `[data-chatpane-ui="composer"]` | the message box's region; in it `composer-tools` (the buttons before the field: `more-actions`, `attach`, `sticker`, `gif`, `voice-clip`), `composer-field` (the field and its `emoji`), and `like`, which turns into `send` while there is text |
+| `[data-chatpane-ui="composer-bar"]` | the bar above the box while replying or with a link's preview; replying, `reply-text` holds `reply-title` and `reply-quote` |
+| `record-bar`, `record-play`, `record-stop`, `record-cancel` | recording a voice clip: the bar with its timer, and its buttons |
+| `edit-composer`, `edit-bar`, `edit-cancel`, `edit-box`, `edit-field`, `edit-emoji`, `edit-done` | editing a message, in place of the message box |
+| `[data-chatpane-ui="reactions"]`, `"more-emojis"` | the reaction picker, and its button for more |
+
+The page looks again once a second, after clicks, and at the message box on
+input. A mark that no longer fits goes in the same pass, so style the mark,
+not the element it was found on. Icon-found marks break when Facebook redraws
+that icon: the button then counts as `more-actions`.
+`__chatpane_mcp_theme_marks_probe__` lists the marks on the page.
+
+**Coming with [#425](https://github.com/kristofferR/Chatpane/issues/425)** (not
+on the page yet): per-message `data-chatpane-sender`, `data-chatpane-time` and
+run marks, under the same gate. Until then, a theme selects messages by
+structure (below) and lists what it couldn't reach.
 
 ## The selector rule
 

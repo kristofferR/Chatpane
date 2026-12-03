@@ -15798,10 +15798,11 @@ ${text2}`)) {
 
   // inject/src/messenger/features/selection.ts
   var CHATS_ATTR2 = "data-chatpane-chats";
+  var onChatsPath = (path) => isMessengerContentPath(path) || path === "/messenger_media" || path.startsWith("/messenger_media/");
   function initSelection() {
     const html = document.documentElement;
     const sync2 = () => {
-      const onChats = isMessengerContentPath(location.pathname);
+      const onChats = onChatsPath(location.pathname);
       if (html.hasAttribute(CHATS_ATTR2) !== onChats) html.toggleAttribute(CHATS_ATTR2, onChats);
     };
     for (const method2 of ["pushState", "replaceState"]) {
@@ -17158,6 +17159,210 @@ ${text2}`)) {
     }
   }
 
+  // inject/src/messenger/lib/theme-marks.ts
+  var UI_ATTR = "data-chatpane-ui";
+  var RECORD_CANCEL = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
+  var COMPOSER_ICONS = [
+    ["M102 926.75 102 929", "voice-clip"],
+    ["M8 .5A3.5 3.5 0 0 0 4.5 4", "voice-clip"],
+    ["M7 4.25a1.25 1.25 0 1 1-2.5 0", "attach"],
+    ["M8.305 1h-.61c-1.368", "sticker"],
+    ["M7.695 1h.61c1.367", "gif"],
+    [RECORD_CANCEL, "record-cancel"],
+    ["M16.6915026,12.4744748", "send"],
+    // Replaying a recorded clip (its pause icon has no entry).
+    ["M10 25.5v-15a1.5 1.5 0 012.17-1.34l15 7.5a1.5", "record-play"],
+    ["M99.825 918.322", "attach"],
+    ["M106.617 923.049", "sticker"],
+    ["M460.25 1079a", "gif"],
+    ["M210.5,405 C209.121", "emoji"]
+  ];
+  var THUMBS_UP = "M16,9.1c";
+  function composerButtonMark(button) {
+    const icon3 = COMPOSER_ICONS.find(([start]) => button.path.startsWith(start))?.[1];
+    if (icon3) return icon3;
+    if (!button.path && button.svg) return "record-stop";
+    if (button.inTail) return button.picture || button.path.startsWith(THUMBS_UP) ? "like" : "send";
+    if (button.inField) return null;
+    return button.recording ? "record-play" : "more-actions";
+  }
+  var BUTTON = '[role="button"]';
+  var pathOf = (button) => button.querySelector("svg path")?.getAttribute("d") ?? "";
+  function composerMarks(composer2, marks) {
+    marks.set(composer2, "composer");
+    const bar = composer2.previousElementSibling;
+    if (bar) marks.set(bar, "composer-bar");
+    const title = bar?.querySelector("h3")?.parentElement;
+    if (title?.parentElement && title !== bar && title.parentElement !== bar) {
+      marks.set(title.parentElement, "reply-text");
+      marks.set(title, "reply-title");
+      if (title.nextElementSibling) marks.set(title.nextElementSibling, "reply-quote");
+    }
+    const parts = [...composer2.children];
+    const field = parts.find((part) => part.querySelector('[role="textbox"]')) ?? null;
+    if (field) marks.set(field, "composer-field");
+    let tail = null;
+    for (const part of parts) if (part.tagName === "SPAN") tail = part;
+    const fieldAt = field ? parts.indexOf(field) : parts.length;
+    parts.forEach((part, at) => {
+      if (part === field || part === tail || at > fieldAt) return;
+      if (part.querySelector('[role="timer"]')) marks.set(part, "record-bar");
+      else if (part.querySelector(BUTTON)) marks.set(part, "composer-tools");
+    });
+    const buttons = [...composer2.querySelectorAll(BUTTON)];
+    const recording = buttons.some((button) => pathOf(button).startsWith(RECORD_CANCEL));
+    for (const button of buttons) {
+      const name = composerButtonMark({
+        path: pathOf(button),
+        svg: Boolean(button.querySelector("svg")),
+        picture: Boolean(button.querySelector("img")),
+        inField: Boolean(field?.contains(button)),
+        inTail: Boolean(tail?.contains(button)),
+        recording
+      });
+      if (name) marks.set(button, name);
+    }
+  }
+  function aroundWithButton(element2, log) {
+    for (let box = element2.parentElement; box && !box.contains(log); box = box.parentElement) {
+      for (const button of box.querySelectorAll(BUTTON)) if (!element2.contains(button)) return box;
+    }
+    return null;
+  }
+  function editMarks(textbox, log, marks) {
+    const field = aroundWithButton(textbox, log);
+    const row = field && aroundWithButton(field, log);
+    const panel = row && aroundWithButton(row, log);
+    if (!field || !panel || panel.children.length !== 2) return null;
+    const box = [...panel.children].find((child) => child.contains(row)) ?? null;
+    const bar = [...panel.children].find((child) => child !== box) ?? null;
+    if (!box || !bar) return null;
+    marks.set(panel, "edit-composer");
+    marks.set(bar, "edit-bar");
+    marks.set(box, "edit-box");
+    marks.set(field, "edit-field");
+    for (const button of panel.querySelectorAll(BUTTON)) {
+      marks.set(
+        button,
+        field.contains(button) ? "edit-emoji" : box.contains(button) ? "edit-done" : "edit-cancel"
+      );
+    }
+    return panel;
+  }
+  function headerMarks(info, log, marks) {
+    let header = info;
+    while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
+    marks.set(header, "chat-header");
+    marks.set(info, "info");
+    const buttons = [...header.querySelectorAll(BUTTON)];
+    const calls = buttons.slice(0, buttons.indexOf(info)).filter((button) => pathOf(button)).slice(-2);
+    if (calls.length === 2) {
+      marks.set(calls[0], "audio-call");
+      marks.set(calls[1], "video-call");
+    }
+  }
+  function listHeaderMarks(list, marks) {
+    const title = list.querySelector("h1");
+    let header = list.querySelector('a[href="/messages/new/"]');
+    while (header && title && header !== list && !header.contains(title)) {
+      header = header.parentElement;
+    }
+    if (!header || !title || header === list) return;
+    while (header.parentElement && header.parentElement !== list && header.parentElement.children.length === 1) {
+      header = header.parentElement;
+    }
+    marks.set(header, "list-header");
+    const menu = header.querySelector(`${BUTTON}[aria-haspopup="menu"]`);
+    if (menu) marks.set(menu, "list-menu");
+  }
+  function reactionMarks(root, marks) {
+    for (const menu of root.querySelectorAll('[role="menu"]')) {
+      if (!menu.querySelector('[role="menuitemradio"] img[alt]')) continue;
+      marks.set(menu, "reactions");
+      const more = menu.querySelector(BUTTON);
+      if (more) marks.set(more, "more-emojis");
+    }
+  }
+  function applyMarks(marks, marked) {
+    for (const element2 of marked) if (!marks.has(element2)) element2.removeAttribute(UI_ATTR);
+    for (const [element2, name] of marks) {
+      if (element2.getAttribute(UI_ATTR) !== name) element2.setAttribute(UI_ATTR, name);
+    }
+  }
+
+  // inject/src/messenger/features/theme-marks.ts
+  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var LIST_ATTR = "data-chatpane-list";
+  var PASS_MS = 1e3;
+  function initThemeMarks() {
+    const root = document.documentElement;
+    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const clear = () => {
+      for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
+        element2.removeAttribute(UI_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`))
+        element2.removeAttribute(LIST_ATTR);
+    };
+    const pass = () => {
+      if (document.hidden || !hooked()) return;
+      const marks = /* @__PURE__ */ new Map();
+      const main2 = document.querySelector('[role="main"]');
+      const log = main2?.querySelector('[role="log"]') ?? null;
+      const list = main2?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`)) {
+        if (element2 !== list) element2.removeAttribute(LIST_ATTR);
+      }
+      if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
+      if (list) listHeaderMarks(list, marks);
+      const textbox = main2?.querySelector('[role="textbox"][contenteditable="true"]');
+      const region = textbox?.closest('[role="region"]');
+      const composer2 = region && !(log && region.contains(log)) ? region : null;
+      if (composer2) composerMarks(composer2, marks);
+      else if (textbox && log) editMarks(textbox, log, marks);
+      const details = document.querySelector("[data-chatpane-chat-row]")?.children[1];
+      if (details && log && !details.contains(log)) marks.set(details, "details");
+      if (main2 && log) {
+        const info = [...main2.querySelectorAll('[role="button"][aria-expanded]')].find(
+          (button) => !log.contains(button) && !composer2?.contains(button) && !details?.contains(button)
+        );
+        if (info) headerMarks(info, log, marks);
+      }
+      reactionMarks(document, marks);
+      applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
+    };
+    setInterval(pass, PASS_MS);
+    document.addEventListener(
+      "click",
+      () => {
+        if (!hooked()) return;
+        setTimeout(pass, 60);
+        setTimeout(pass, 400);
+      },
+      { capture: true, passive: true }
+    );
+    let typed = 0;
+    document.addEventListener(
+      "input",
+      (event) => {
+        if (typed || !hooked() || !(event.target instanceof Element)) return;
+        const composer2 = event.target.closest(`[${UI_ATTR}="composer"]`);
+        if (!composer2) return;
+        typed = requestAnimationFrame(() => {
+          typed = 0;
+          if (!hooked()) return;
+          const marks = /* @__PURE__ */ new Map();
+          composerMarks(composer2, marks);
+          applyMarks(marks, composer2.querySelectorAll(`[${UI_ATTR}]`));
+        });
+      },
+      { capture: true, passive: true }
+    );
+    new MutationObserver(() => hooked() ? pass() : clear()).observe(root, {
+      attributes: true,
+      attributeFilter: [HOOKS_ATTR]
+    });
+  }
+
   // inject/src/messenger/lib/typing-block.ts
   /*! Includes code adapted from fMess (https://github.com/toanbku/fmess).
    *
@@ -17621,6 +17826,7 @@ ${text2}`)) {
   var BANNER_ATTR = "data-chatpane-media-controls";
   var ACTIONS_ATTR = "data-chatpane-media-actions";
   var OFFSET = "--chatpane-media-controls-offset";
+  var MEDIA_ATTR = "data-chatpane-media";
   var visibleControls = (root) => [...root.querySelectorAll(CONTROL2)].map((control) => control.getBoundingClientRect()).filter(
     (rect) => rect.width >= 16 && rect.height >= 16 && rect.bottom > 0 && // Controls sit near the top; Chatpane's strip (and the offset clearing
     // it) can move them further down, so the band grows with it.
@@ -17675,6 +17881,9 @@ ${text2}`)) {
       }
       viewers = nextViewers;
       reportMediaViewer(viewers.size > 0);
+      if (document.documentElement.hasAttribute(MEDIA_ATTR) !== viewers.size > 0) {
+        document.documentElement.toggleAttribute(MEDIA_ATTR, viewers.size > 0);
+      }
       const previouslyMarked = markedControls;
       markedControls = /* @__PURE__ */ new Set();
       if (viewers.size) {
@@ -17842,6 +18051,7 @@ ${text2}`)) {
     initFeature("scheduled-send", initScheduledSend);
     initFeature("hide-names", initHideNames);
     initFeature("pane-resize", initPaneResize);
+    initFeature("theme-marks", initThemeMarks);
     initFeature("system-emoji", initSystemEmoji);
     initFeature("media-permissions", initMediaPermissionWarning);
     initFeature("linux-call-notice", initLinuxCallNotice);

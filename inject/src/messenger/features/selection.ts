@@ -10,10 +10,16 @@ import { isMessengerContentPath } from "../lib/threads";
 /** On <html> while a chats page shows. Other page CSS keys on it too. */
 export const CHATS_ATTR = "data-chatpane-chats";
 
+/** The chats, and the photo viewer's route, which shows over them. */
+const onChatsPath = (path: string) =>
+  isMessengerContentPath(path) ||
+  path === "/messenger_media" ||
+  path.startsWith("/messenger_media/");
+
 export function initSelection() {
   const html = document.documentElement;
   const sync = () => {
-    const onChats = isMessengerContentPath(location.pathname);
+    const onChats = onChatsPath(location.pathname);
     if (html.hasAttribute(CHATS_ATTR) !== onChats) html.toggleAttribute(CHATS_ATTR, onChats);
   };
   // Facebook moves between pages through the History API.

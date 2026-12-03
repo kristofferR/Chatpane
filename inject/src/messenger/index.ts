@@ -56,6 +56,7 @@ import { initSpellcheck } from "./features/spellcheck";
 import { initSyncHealth } from "./features/sync-health";
 import { initSystemEmoji } from "./features/system-emoji";
 import { initTelemetryBlocking } from "./features/telemetry";
+import { initThemeMarks } from "./features/theme-marks";
 import { initThreadNav } from "./features/thread-nav";
 import { initTitleBar } from "./features/title-bar";
 import { initTypingBlock } from "./features/typing-block";
@@ -127,6 +128,8 @@ function main() {
   initFeature("scheduled-send", initScheduledSend);
   initFeature("hide-names", initHideNames);
   initFeature("pane-resize", initPaneResize);
+  // After pane-resize: it marks the row the chat's details sit in.
+  initFeature("theme-marks", initThemeMarks);
   initFeature("system-emoji", initSystemEmoji);
   initFeature("media-permissions", initMediaPermissionWarning);
   initFeature("linux-call-notice", initLinuxCallNotice);
