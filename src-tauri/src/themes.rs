@@ -515,15 +515,39 @@ const HOOK_MARKS: &[&str] = &[
     "data-chatpane-theme-hooks",
 ];
 
-/// Whether a theme styles Chatpane's marks: it names one of them whole, not
-/// a longer mark that starts the same (`data-chatpane-list-column`).
+/// Whether a theme selects Chatpane's marks, ignoring comments, strings and
+/// longer attribute names such as `data-chatpane-list-column`.
 fn uses_hooks(css: &str) -> bool {
-    HOOK_MARKS.iter().any(|mark| {
-        css.match_indices(mark).any(|(at, _)| {
-            !css[at + mark.len()..]
-                .starts_with(|c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-        })
-    })
+    fn scan(parser: &mut Parser<'_>, depth: usize) -> Result<bool, ParseError<()>> {
+        if depth > MAX_CSS_DEPTH {
+            return Ok(false);
+        }
+        let mut found = false;
+        while let Ok(token) = parser.next().cloned() {
+            match token {
+                Token::SquareBracketBlock => {
+                    found |= parser.parse_nested_block(|parser| {
+                        // Unnamespaced attributes also match `|name` and `*|name`.
+                        let _ = parser.try_parse(|parser| {
+                            let _ = parser.try_parse(|parser| parser.expect_delim('*'));
+                            parser.expect_delim('|')
+                        });
+                        let mark = parser
+                            .expect_ident()
+                            .is_ok_and(|name| HOOK_MARKS.contains(&name.as_ref()));
+                        while parser.next().is_ok() {}
+                        Ok(mark)
+                    })?;
+                }
+                Token::Function(_) | Token::ParenthesisBlock | Token::CurlyBracketBlock => {
+                    found |= parser.parse_nested_block(|parser| scan(parser, depth + 1))?;
+                }
+                _ => {}
+            }
+        }
+        Ok(found)
+    }
+    scan(&mut Parser::new(css), 0).unwrap_or(false)
 }
 
 /// What a theme that uses the marks gets with its own CSS, so a `mode:` theme
@@ -1321,11 +1345,29 @@ mod tests {
         assert!(uses_hooks(r#"[data-chatpane-ui="send"] { color: red }"#));
         assert!(uses_hooks("html[data-chatpane-media] .x { display: none }"));
         assert!(uses_hooks("[data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[|data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[*|data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[data-chatpane-ui|=send] { color: red }"));
         // Marks that are always there, or merely start the same, don't.
         assert!(!uses_hooks("html[data-chatpane-chats] body { color: red }"));
         assert!(!uses_hooks("[data-chatpane-list-column] { padding: 0 }"));
         assert!(!uses_hooks("[data-chatpane-media-viewer] { opacity: 1 }"));
         assert!(!uses_hooks(include_str!("../themes/terminal.css")));
+    }
+
+    #[test]
+    fn hook_references_in_comments_and_strings_do_not_change_layout() {
+        let css = format!(
+            "{HEADER}/* This theme does not use [data-chatpane-ui]. */\n\
+             :root {{ --chatpane-out: #5e81ac; }}\n\
+             a::after {{ content: '[data-chatpane-list]'; }}"
+        );
+        assert!(!uses_hooks(&css));
+        assert!(!page_theme_css(&css).contains("--messenger-card-spacing"));
+        assert!(uses_hooks(&format!(
+            "{css}\n@media (prefers-color-scheme: dark) {{\n\
+             :is([data-chatpane-\\75 i=\"send\"]) {{ color: red; }} }}"
+        )));
     }
 
     #[test]
