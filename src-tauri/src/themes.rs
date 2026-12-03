@@ -452,13 +452,20 @@ pub(crate) fn themes_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
 }
 
 pub(crate) fn read_user_theme(path: &Path) -> Option<String> {
+    read_theme(path).map(|css| crate::custom_css::upgrade_css_file(path, css))
+}
+
+/// Catalog files must keep their verified bytes; migrate names only in memory.
+pub(crate) fn read_catalog_theme(path: &Path) -> Option<String> {
+    read_theme(path).map(|css| crate::custom_css::convert_legacy_css(&css).unwrap_or(css))
+}
+
+fn read_theme(path: &Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > THEME_MAX_BYTES {
         return None;
     }
-    std::fs::read_to_string(path)
-        .ok()
-        .map(|css| crate::custom_css::upgrade_css_file(path, css))
+    std::fs::read_to_string(path).ok()
 }
 
 /// The CSS for a theme id, or None for themes that are gone or no longer pass
@@ -468,12 +475,11 @@ fn theme_css(app: &tauri::AppHandle, id: &str) -> Option<String> {
         return Some((*css).to_string());
     }
     let dir = themes_dir(app).ok()?;
-    let path = match crate::theme_store::theme_path(&dir, id) {
-        Some(path) => path,
-        None if is_user_theme_id(id) => dir.join(format!("{id}.css")),
+    let css = match crate::theme_store::theme_path(&dir, id) {
+        Some(path) => read_catalog_theme(&path)?,
+        None if is_user_theme_id(id) => read_user_theme(&dir.join(format!("{id}.css")))?,
         None => return None,
     };
-    let css = read_user_theme(&path)?;
     match parse_header(&css).and_then(|_| check_css(&css)) {
         Ok(()) => Some(css),
         Err(error) => {

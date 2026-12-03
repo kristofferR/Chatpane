@@ -629,6 +629,8 @@ function cardColors(theme: ThemeInfo, dark: boolean) {
 function themeCard(theme: ThemeInfo, dark: boolean) {
   const card = el("button", "theme-card");
   card.type = "button";
+  // Catalog downloads are wired by the store gallery; keep these cards inert until then.
+  card.disabled = !theme.downloaded || !theme.available;
   card.setAttribute("role", "radio");
   const selected = (settings.color_theme || "default") === theme.id;
   card.setAttribute("aria-checked", String(selected));

@@ -369,7 +369,7 @@
   "theme.store.error.offline_theme": "{name} බාගත කිරීමට අන්තර්ජාල සම්බන්ධතාවක් අවශ්‍යයි.",
   "theme.store.error.unreadable": "තේමා නාමාවලිය කියවිය නොහැකි විය. පසුව නැවත උත්සාහ කරන්න.",
   "theme.store.error.gone": "මෙම තේමාව තවදුරටත් නාමාවලියේ නැත.",
-  "theme.store.error.newer_app": "{name} සඳහා {app} හි නවතම අනුවාදයක් අවශ්‍යයි.",
+  "theme.store.error.newer_app": "{name} සඳහා {app} හි වඩා නව අනුවාදයක් අවශ්‍යයි.",
   "theme.store.error.mismatch": "{name} තේමා නාමාවලියට නොගැළපුණු නිසා එය භාවිත නොකළේය. පසුව නැවත උත්සාහ කරන්න.",
   "theme.store.notice.kept": "{name} යාවත්කාලීන කළ නොහැකි වූ නිසා, ඔබ සතුව දැනටමත් ඇති අනුවාදය භාවිත වේ.",
   "update.error.in_progress": "යාවත්කාලීනයක් ස්ථාපනය කිරීම දැනටමත් සිදු වෙමින් පවතී",

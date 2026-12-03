@@ -199,6 +199,8 @@ mod tests {
     use super::*;
     use crate::themes::{check_css, parse_header};
 
+    const PNG: &[u8] = include_bytes!("../icons/32x32.png");
+
     /// Rebuild the index from the files in `dir`: an entry's derived fields
     /// from its theme's header and bytes, the author's fields from
     /// `committed`. Also returns what has to be fixed by hand.
@@ -401,11 +403,7 @@ mod tests {
     fn new_themes_get_an_entry_from_their_header_and_bytes() {
         let dir = temp_catalog("new");
         std::fs::write(dir.join("fjord.css"), THEME).unwrap();
-        std::fs::write(
-            dir.join("previews/fjord-dark.png"),
-            include_bytes!("../icons/32x32.png"),
-        )
-        .unwrap();
+        std::fs::write(dir.join("previews/fjord-dark.png"), PNG).unwrap();
         let (index, problems) = build_index(&dir, &empty());
         let entry = &index.themes[0];
         assert_eq!(entry.name, "Fjord");
@@ -448,8 +446,8 @@ mod tests {
         std::fs::write(dir.join("graphite.css"), THEME).unwrap();
         std::fs::write(dir.join("fjord.css"), THEME).unwrap();
         // A dark-only theme with a light screenshot, and a stray file.
-        std::fs::write(dir.join("previews/fjord-light.png"), b"\x89PNG\r\n\x1a\n").unwrap();
-        std::fs::write(dir.join("previews/gone-dark.png"), b"\x89PNG\r\n\x1a\n").unwrap();
+        std::fs::write(dir.join("previews/fjord-light.png"), PNG).unwrap();
+        std::fs::write(dir.join("previews/gone-dark.png"), PNG).unwrap();
         let mut committed = empty();
         let (mut index, _) = build_index(&dir, &committed);
         index.themes.iter_mut().for_each(|entry| {

@@ -37,7 +37,7 @@ use crate::theme_catalog::{
 };
 use crate::themes::{
     ThemeError, ThemeInfo, ThemeMode, ThemeSource, check_css, info_for, is_user_theme_id,
-    parse_header, read_user_theme,
+    parse_header, read_catalog_theme,
 };
 
 const CHATPANE_CATALOG: &str =
@@ -48,8 +48,10 @@ const CATALOGS_DIR: &str = "catalogs";
 const STORE_FILE: &str = "store.json";
 const CACHE_DIR: &str = "theme-catalogs";
 
-/// One download, update or removal at a time.
+/// Only local file and record mutations; never held across network work.
 static STORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// A slower index response must not overwrite a newer one.
+static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Runs the update loop now (`wake_updates`).
 static WAKE_UPDATES: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
@@ -236,7 +238,8 @@ impl Store {
         let Ok(json) = std::fs::read(themes.join(STORE_FILE)) else {
             return Self::default();
         };
-        // A lost record only means that theme is downloaded again.
+        // Files still work without a record; installation refuses to overwrite
+        // unrecorded bytes until the theme is removed and downloaded again.
         serde_json::from_slice(&json).unwrap_or_else(|error| {
             log::warn!("{STORE_FILE} is unreadable: {error}");
             Self::default()
@@ -475,8 +478,20 @@ fn install(
     entry: &CatalogEntry,
     css: &str,
 ) -> Result<(), StoreError> {
-    write_atomic(&theme.path(&dirs.themes), css.as_bytes()).map_err(StoreError::Io)?;
+    // A failed record write can leave newer CSS behind. Refuse to replace
+    // that file using an older record's version (including a lost record).
     let mut store = Store::load(&dirs.themes);
+    if theme.path(&dirs.themes).is_file() {
+        let bytes = std::fs::read(theme.path(&dirs.themes)).map_err(StoreError::Io)?;
+        if !store.themes.iter().any(|record| {
+            record.catalog == theme.catalog
+                && record.id == theme.theme
+                && record.sha256 == sha256_hex(&bytes)
+        }) {
+            return Err(StoreError::Mismatch);
+        }
+    }
+    write_atomic(&theme.path(&dirs.themes), css.as_bytes()).map_err(StoreError::Io)?;
     store.forget(theme);
     store.themes.push(Record {
         catalog: theme.catalog.clone(),
@@ -484,8 +499,8 @@ fn install(
         version: entry.version,
         sha256: entry.sha256.clone(),
     });
-    // The theme is in place either way; without its record the next update
-    // downloads it again.
+    // The CSS is installed even if recording it fails. Report success so it
+    // is applied; the byte check above prevents a later rollback.
     if let Err(error) = store.save(&dirs.themes) {
         log::warn!("could not record theme {}: {error}", theme.id());
     }
@@ -495,6 +510,16 @@ fn install(
 /// A catalog's index: the cached one while it is less than a day old, unless
 /// `force`, otherwise fetched and cached.
 async fn index(dirs: &Dirs, fetcher: &Fetcher, force: bool) -> Result<CatalogIndex, StoreError> {
+    let _index = INDEX_LOCK.lock().await;
+    cached_or_fetch_index(dirs, fetcher, force).await
+}
+
+/// Called with INDEX_LOCK held, after any background-update settings check.
+async fn cached_or_fetch_index(
+    dirs: &Dirs,
+    fetcher: &Fetcher,
+    force: bool,
+) -> Result<CatalogIndex, StoreError> {
     let path = dirs.index(&fetcher.catalog.id);
     if !force && let Some(cached) = CachedIndex::load(&path).filter(|cached| cached.is_fresh(now()))
     {
@@ -518,8 +543,13 @@ async fn download(
     catalog: &Catalog,
     theme: &ThemeRef,
 ) -> Result<Option<StoreError>, StoreError> {
-    let downloaded = theme.path(&dirs.themes).is_file();
-    let version = Store::load(&dirs.themes).version(theme);
+    let (downloaded, version) = {
+        let _store = STORE_LOCK.lock().await;
+        (
+            theme.path(&dirs.themes).is_file(),
+            Store::load(&dirs.themes).version(theme),
+        )
+    };
     if downloaded {
         let outdated = CachedIndex::load(&dirs.index(&catalog.id)).is_some_and(|cached| {
             cached.index.themes.iter().any(|entry| {
@@ -542,16 +572,32 @@ async fn download(
         if !entry.compatible() {
             return Err(StoreError::NeedsNewerApp);
         }
-        // Never a step back, should the catalog roll a theme back.
-        if downloaded && entry.version <= version {
-            return Ok(());
+        {
+            let _store = STORE_LOCK.lock().await;
+            let exists = theme.path(&dirs.themes).is_file();
+            if downloaded && !exists {
+                return Err(StoreError::Gone);
+            }
+            // Never a step back, including an install during the index fetch.
+            if exists && entry.version <= Store::load(&dirs.themes).version(theme) {
+                return Ok(());
+            }
         }
         let css = fetcher.theme(entry).await?;
+        let _store = STORE_LOCK.lock().await;
+        if downloaded && !theme.path(&dirs.themes).is_file() {
+            return Err(StoreError::Gone);
+        }
+        if theme.path(&dirs.themes).is_file()
+            && entry.version <= Store::load(&dirs.themes).version(theme)
+        {
+            return Ok(());
+        }
         install(dirs, theme, entry, &css)
     };
     match fetched.await {
         Ok(()) => Ok(None),
-        Err(error) if downloaded => {
+        Err(error) if downloaded && theme.path(&dirs.themes).is_file() => {
             log::warn!("theme {} was not updated: {error:?}", theme.id());
             Ok(Some(error))
         }
@@ -562,12 +608,25 @@ async fn download(
 /// Bring a catalog's downloaded themes up to their index version, fetching
 /// the index first when it is a day old. A theme the catalog dropped stays as
 /// it is. Returns the ids of the themes replaced.
-async fn update(dirs: &Dirs, catalog: &Catalog) -> Result<Vec<String>, StoreError> {
+async fn update(
+    dirs: &Dirs,
+    catalog: &Catalog,
+    enabled: impl Fn() -> bool,
+) -> Result<Vec<String>, StoreError> {
     let fetcher = Fetcher::new(catalog)?;
-    let index = index(dirs, &fetcher, false).await?;
+    let index = {
+        let _index = INDEX_LOCK.lock().await;
+        if !enabled() {
+            return Ok(Vec::new());
+        }
+        cached_or_fetch_index(dirs, &fetcher, false).await?
+    };
     let store = Store::load(&dirs.themes);
     let mut updated = Vec::new();
     for entry in &index.themes {
+        if !enabled() {
+            break;
+        }
         let theme = ThemeRef {
             catalog: catalog.id.clone(),
             theme: entry.id.clone(),
@@ -578,12 +637,23 @@ async fn update(dirs: &Dirs, catalog: &Catalog) -> Result<Vec<String>, StoreErro
         {
             continue;
         }
-        match fetcher
-            .theme(entry)
-            .await
-            .and_then(|css| install(dirs, &theme, entry, &css))
-        {
-            Ok(()) => updated.push(theme.id()),
+        match fetcher.theme(entry).await {
+            Ok(css) => {
+                let _store = STORE_LOCK.lock().await;
+                if !enabled() {
+                    break;
+                }
+                // Removal and another download may have happened while fetching.
+                if !theme.path(&dirs.themes).is_file()
+                    || entry.version <= Store::load(&dirs.themes).version(&theme)
+                {
+                    continue;
+                }
+                match install(dirs, &theme, entry, &css) {
+                    Ok(()) => updated.push(theme.id()),
+                    Err(error) => log::warn!("theme {} was not updated: {error:?}", theme.id()),
+                }
+            }
             // The next update tries again; the old version keeps working.
             Err(error) => log::warn!("theme {} was not updated: {error:?}", theme.id()),
         }
@@ -625,7 +695,7 @@ async fn preview(
     let folder = dirs.previews(theme);
     let name = format!("{}-{}.png", entry.version, mode_name(mode));
     let png = match std::fs::read(folder.join(&name)) {
-        Ok(png) if is_png(&png) && png.len() as u64 <= PREVIEW_MAX_BYTES => png,
+        Ok(png) if png.len() as u64 <= PREVIEW_MAX_BYTES && is_png(&png) => png,
         _ => {
             let png = Fetcher::new(catalog)?
                 .get(catalog.file(file)?, PREVIEW_MAX_BYTES)
@@ -634,10 +704,12 @@ async fn preview(
                 return Err(StoreError::Unreadable(format!("{file} is not a PNG")));
             }
             // Screenshots of older versions go.
-            let version = format!("{}-", entry.version);
             for old in std::fs::read_dir(&folder).into_iter().flatten().flatten() {
                 let old_name = old.file_name().to_string_lossy().into_owned();
-                if old_name.ends_with(".png") && !old_name.starts_with(&version) {
+                let version = old_name
+                    .split_once('-')
+                    .and_then(|(v, _)| v.parse::<u32>().ok());
+                if old_name.ends_with(".png") && version.is_some_and(|v| v < entry.version) {
                     let _ = std::fs::remove_file(old.path());
                 }
             }
@@ -680,7 +752,7 @@ fn list(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
             else {
                 continue;
             };
-            let Some(mut info) = read_user_theme(&path)
+            let Some(mut info) = read_catalog_theme(&path)
                 .and_then(|css| info_for(&theme.id(), &css, catalog.source()))
             else {
                 continue;
@@ -729,11 +801,18 @@ async fn update_all(app: &tauri::AppHandle) -> Result<(), StoreError> {
     let mut failed = None;
     {
         let _store = STORE_LOCK.lock().await;
-        for catalog in catalogs() {
-            match update(&dirs, &catalog).await {
-                Ok(ids) => updated.extend(ids),
-                Err(error) => failed = Some(error),
-            }
+        if !updates_enabled(app) || !has_downloads(app) {
+            return Ok(());
+        }
+    }
+    for catalog in catalogs() {
+        match update(&dirs, &catalog, || {
+            updates_enabled(app) && has_downloads(app)
+        })
+        .await
+        {
+            Ok(ids) => updated.extend(ids),
+            Err(error) => failed = Some(error),
         }
     }
     let selected = app
@@ -770,14 +849,7 @@ fn has_downloads(app: &tauri::AppHandle) -> bool {
 pub(crate) fn spawn_updates(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         loop {
-            let enabled = crate::install_environment::is_snap()
-                || app
-                    .state::<AppState>()
-                    .settings
-                    .lock()
-                    .unwrap()
-                    .automatic_update_checks;
-            if enabled
+            if updates_enabled(&app)
                 && has_downloads(&app)
                 && let Err(error) = update_all(&app).await
             {
@@ -787,6 +859,16 @@ pub(crate) fn spawn_updates(app: tauri::AppHandle) {
                 tokio::time::timeout(Duration::from_secs(60 * 60), WAKE_UPDATES.notified()).await;
         }
     });
+}
+
+fn updates_enabled(app: &tauri::AppHandle) -> bool {
+    crate::install_environment::is_snap()
+        || app
+            .state::<AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .automatic_update_checks
 }
 
 /// Check for theme updates now, as the app's update check does when its
@@ -809,7 +891,7 @@ pub(crate) async fn remove_theme(app: &tauri::AppHandle, id: &str) -> Option<Res
 
 /// The theme's name for a message: from its file or the cached index.
 fn display_name(dirs: &Dirs, theme: &ThemeRef) -> String {
-    read_user_theme(&theme.path(&dirs.themes))
+    read_catalog_theme(&theme.path(&dirs.themes))
         .and_then(|css| parse_header(&css).ok().map(|header| header.name))
         .or_else(|| {
             CachedIndex::load(&dirs.index(&theme.catalog))?
@@ -831,8 +913,6 @@ pub(crate) async fn refresh_theme_catalogs(
     app: tauri::AppHandle,
 ) -> Result<Vec<ThemeInfo>, String> {
     let dirs = Dirs::of(&app)?;
-    // A download's fresh index must not be overwritten by a slower response.
-    let _store = STORE_LOCK.lock().await;
     for catalog in catalogs() {
         let fetched = match Fetcher::new(&catalog) {
             Ok(fetcher) => index(&dirs, &fetcher, false).await.map(drop),
@@ -869,7 +949,6 @@ pub(crate) async fn choose_catalog_theme(
     let catalog = find_catalog(&theme.catalog).ok_or_else(gone)?;
     let dirs = Dirs::of(&app)?;
     let kept = {
-        let _store = STORE_LOCK.lock().await;
         match download(&dirs, &catalog, &theme).await {
             Ok(kept) => kept,
             Err(error) => {
@@ -922,13 +1001,14 @@ mod tests {
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
-    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{Arc, Mutex, mpsc};
 
     use super::*;
     use crate::theme_catalog::{Previews, THEME_HOOKS_VERSION};
 
     const FJORD: &str = "/* Chatpane theme\n   name: Fjord\n   author: ingrid\n   mode: dark\n   translucent: yes\n*/\n:root { --chatpane-out: #5e81ac; }\n";
-    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nnot really";
+    const PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
     #[derive(Clone)]
     enum Reply {
@@ -936,6 +1016,7 @@ mod tests {
         /// No Content-Length: the body ends when the connection closes.
         Stream(Vec<u8>),
         Redirect(String),
+        Delayed(Vec<u8>, mpsc::Sender<()>, Arc<Mutex<mpsc::Receiver<()>>>),
     }
 
     /// A catalog served over HTTP from 127.0.0.1, at `/themes/`.
@@ -978,6 +1059,14 @@ mod tests {
                             stream,
                             "HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
                         ),
+                        Some(Reply::Delayed(body, entered, release)) => {
+                            if entered.send(()).is_err() || release.lock().unwrap().recv().is_err()
+                            {
+                                continue;
+                            }
+                            write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len())
+                                .and_then(|()| stream.write_all(&body))
+                        }
                         None => write!(
                             stream,
                             "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
@@ -1002,6 +1091,16 @@ mod tests {
         fn serve_index(&self, entries: &[CatalogEntry]) {
             let index = serde_json::json!({ "version": 1, "themes": entries });
             self.serve("index.json", Reply::Ok(index.to_string().into_bytes()));
+        }
+
+        fn delay(&self, path: &str, body: Vec<u8>) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+            let (entered_tx, entered_rx) = mpsc::channel();
+            let (release_tx, release_rx) = mpsc::channel();
+            self.serve(
+                path,
+                Reply::Delayed(body, entered_tx, Arc::new(Mutex::new(release_rx))),
+            );
+            (entered_rx, release_tx)
         }
 
         fn catalog(&self, id: &str) -> Catalog {
@@ -1239,9 +1338,12 @@ mod tests {
         server.serve_index(&[entry("fjord", &v2, 2)]);
         server.serve("fjord.css", Reply::Ok(v2.clone().into()));
         // The index is a minute old: nothing is fetched yet.
-        assert!(run(update(&dirs, &catalog)).unwrap().is_empty());
+        assert!(run(update(&dirs, &catalog, || true)).unwrap().is_empty());
         age_index(&dirs, "test");
-        assert_eq!(run(update(&dirs, &catalog)).unwrap(), ["test:fjord"]);
+        assert_eq!(
+            run(update(&dirs, &catalog, || true)).unwrap(),
+            ["test:fjord"]
+        );
         assert_eq!(
             std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
             v2
@@ -1254,20 +1356,16 @@ mod tests {
         server.serve_index(&[entry("fjord", &v3, 3)]);
         server.serve("fjord.css", Reply::Ok(v3.clone().into()));
         run(index(&dirs, &Fetcher::new(&catalog).unwrap(), true)).unwrap();
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
         let offline = Catalog::new(
             "test",
             "Test",
-            &format!("http://127.0.0.1:{port}/themes/"),
+            // Port zero cannot be assigned to a listening TCP endpoint.
+            "http://127.0.0.1:0/themes/",
             "index.json",
         )
         .unwrap();
         let kept = run(download(&dirs, &offline, &fjord("test"))).unwrap();
-        assert!(kept.is_some(), "the failed update is reported");
+        assert!(matches!(kept, Some(StoreError::Offline)), "{kept:?}");
         assert_eq!(
             std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
             v2
@@ -1310,7 +1408,7 @@ mod tests {
         }]);
         server.serve("fjord.css", Reply::Ok(v4.into()));
         age_index(&dirs, "test");
-        assert!(run(update(&dirs, &catalog)).unwrap().is_empty());
+        assert!(run(update(&dirs, &catalog, || true)).unwrap().is_empty());
         assert_eq!(
             std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
             v2
@@ -1325,6 +1423,169 @@ mod tests {
     }
 
     #[test]
+    fn choosing_an_existing_theme_does_not_restore_it_after_removal_during_a_fetch() {
+        for phase in ["index", "css"] {
+            let server = Server::start();
+            let catalog = server.catalog("test");
+            let dirs = Arc::new(dirs(&format!("choose-removed-{phase}")));
+            let theme = fjord("test");
+            install(&dirs, &theme, &entry("fjord", FJORD, 1), FJORD).unwrap();
+            server.serve_index(&[entry("fjord", FJORD, 2)]);
+            run(index(&dirs, &Fetcher::new(&catalog).unwrap(), true)).unwrap();
+            let (entered, release) = if phase == "index" {
+                // Also cover the early return when the live catalog rolled back.
+                let body = serde_json::json!({"version": 1, "themes": [entry("fjord", FJORD, 1)]});
+                server.delay("index.json", body.to_string().into_bytes())
+            } else {
+                server.delay("fjord.css", FJORD.into())
+            };
+            let worker_dirs = dirs.clone();
+            let worker =
+                std::thread::spawn(move || run(download(&worker_dirs, &catalog, &fjord("test"))));
+            entered.recv_timeout(Duration::from_secs(5)).unwrap();
+            {
+                let _store = run(async {
+                    tokio::time::timeout(Duration::from_secs(5), STORE_LOCK.lock())
+                        .await
+                        .expect("network work must not hold the store lock")
+                });
+                remove(&dirs, &theme).unwrap();
+            }
+            release.send(()).unwrap();
+            assert!(matches!(worker.join().unwrap(), Err(StoreError::Gone)));
+            assert!(nothing_written(&dirs));
+        }
+    }
+
+    #[test]
+    fn disabled_updates_do_not_fetch_after_waiting_for_the_index_lock() {
+        let server = Server::start();
+        let catalog = server.catalog("test");
+        let dirs = dirs("queued-disabled");
+        let enabled = AtomicBool::new(true);
+        run(async {
+            let lock = INDEX_LOCK.lock().await;
+            let mut pending = Box::pin(update(&dirs, &catalog, || enabled.load(Ordering::SeqCst)));
+            std::future::poll_fn(|cx| {
+                assert!(std::future::Future::poll(pending.as_mut(), cx).is_pending());
+                std::task::Poll::Ready(())
+            })
+            .await;
+            enabled.store(false, Ordering::SeqCst);
+            drop(lock);
+            assert!(pending.await.unwrap().is_empty());
+        });
+    }
+
+    #[test]
+    fn updates_recheck_removal_versions_and_settings_after_fetching_without_the_store_lock() {
+        for action in ["remove", "newer", "disable"] {
+            let server = Server::start();
+            let catalog = server.catalog("test");
+            let dirs = Arc::new(dirs(&format!("{action}-during-update")));
+            let theme = fjord("test");
+            install(&dirs, &theme, &entry("fjord", FJORD, 1), FJORD).unwrap();
+            let v2 = FJORD.replace("#5e81ac", "#88c0d0");
+            let v3 = FJORD.replace("#5e81ac", "#a3be8c");
+            server.serve_index(&[entry("fjord", &v2, 2)]);
+            let (entered, release) = server.delay("fjord.css", v2.into());
+            let worker_dirs = dirs.clone();
+            let enabled = Arc::new(AtomicBool::new(true));
+            let worker_enabled = enabled.clone();
+            let worker = std::thread::spawn(move || {
+                run(update(&worker_dirs, &catalog, || {
+                    worker_enabled.load(Ordering::SeqCst)
+                }))
+            });
+            entered.recv_timeout(Duration::from_secs(5)).unwrap();
+            {
+                let _store = run(async {
+                    tokio::time::timeout(Duration::from_secs(5), STORE_LOCK.lock())
+                        .await
+                        .expect("network work must not hold the store lock")
+                });
+                match action {
+                    "remove" => remove(&dirs, &theme).unwrap(),
+                    "newer" => install(&dirs, &theme, &entry("fjord", &v3, 3), &v3).unwrap(),
+                    _ => enabled.store(false, Ordering::SeqCst),
+                }
+            }
+            release.send(()).unwrap();
+            assert!(worker.join().unwrap().unwrap().is_empty());
+            if action == "remove" {
+                assert!(!theme.path(&dirs.themes).exists());
+            } else {
+                assert_eq!(
+                    std::fs::read_to_string(theme.path(&dirs.themes)).unwrap(),
+                    if action == "newer" { &v3 } else { FJORD }
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn mismatched_records_cannot_roll_back_installed_css() {
+        let server = Server::start();
+        let catalog = server.catalog("test");
+        let dirs = dirs("record-mismatch");
+        let theme = fjord("test");
+        install(&dirs, &theme, &entry("fjord", FJORD, 1), FJORD).unwrap();
+        let v3 = FJORD.replace("#5e81ac", "#a3be8c");
+        // State left by a successful CSS replacement and failed record write.
+        write_atomic(&theme.path(&dirs.themes), v3.as_bytes()).unwrap();
+        server.serve_index(&[entry("fjord", FJORD, 2)]);
+        server.serve("fjord.css", Reply::Ok(FJORD.into()));
+        assert!(run(update(&dirs, &catalog, || true)).unwrap().is_empty());
+        assert!(matches!(
+            run(download(&dirs, &catalog, &theme)).unwrap(),
+            Some(StoreError::Mismatch)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(theme.path(&dirs.themes)).unwrap(),
+            v3
+        );
+        assert_eq!(Store::load(&dirs.themes).version(&theme), 1);
+    }
+
+    #[test]
+    fn record_write_failure_keeps_install_successful_and_unrecorded_css_is_preserved() {
+        let dirs = dirs("record-failure");
+        let theme = fjord("test");
+        std::fs::create_dir_all(dirs.themes.join(STORE_FILE)).unwrap();
+        install(&dirs, &theme, &entry("fjord", FJORD, 3), FJORD).unwrap();
+        assert!(matches!(
+            install(&dirs, &theme, &entry("fjord", FJORD, 2), FJORD),
+            Err(StoreError::Mismatch)
+        ));
+        assert_eq!(
+            std::fs::read_to_string(theme.path(&dirs.themes)).unwrap(),
+            FJORD
+        );
+    }
+
+    #[test]
+    fn reading_and_listing_catalog_css_only_migrates_names_in_memory() {
+        let dirs = dirs("legacy");
+        let theme = fjord("test");
+        let legacy = FJORD.replace("--chatpane-", "--carrier-");
+        install(&dirs, &theme, &entry("fjord", &legacy, 1), &legacy).unwrap();
+        assert_eq!(
+            read_catalog_theme(&theme.path(&dirs.themes)).unwrap(),
+            FJORD
+        );
+        let catalog = Catalog::new("test", "Test", CHATPANE_CATALOG, "index.json").unwrap();
+        assert_eq!(list(&dirs, &[catalog]).0.len(), 1);
+        assert_eq!(
+            std::fs::read_to_string(theme.path(&dirs.themes)).unwrap(),
+            legacy
+        );
+        assert_eq!(
+            Store::load(&dirs.themes).themes[0].sha256,
+            sha256_hex(legacy.as_bytes())
+        );
+    }
+
+    #[test]
     fn a_theme_dropped_from_the_catalog_keeps_working() {
         let server = Server::start();
         let catalog = server.catalog("test");
@@ -1334,7 +1595,7 @@ mod tests {
         run(download(&dirs, &catalog, &fjord("test"))).unwrap();
         server.serve_index(&[]);
         age_index(&dirs, "test");
-        assert!(run(update(&dirs, &catalog)).unwrap().is_empty());
+        assert!(run(update(&dirs, &catalog, || true)).unwrap().is_empty());
         assert!(fjord("test").path(&dirs.themes).is_file());
         let (downloaded, rest) = list(&dirs, std::slice::from_ref(&catalog));
         assert_eq!(downloaded[0].id, "test:fjord");
@@ -1352,19 +1613,9 @@ mod tests {
         server.serve("fjord.css", Reply::Ok(FJORD.into()));
         run(download(&dirs, &catalog, &fjord("test"))).unwrap();
 
-        // Nothing listens on the catalog's port any more.
-        let port = TcpListener::bind("127.0.0.1:0")
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port();
-        let offline = Catalog::new(
-            "test",
-            "Test",
-            &format!("http://127.0.0.1:{port}/themes/"),
-            "index.json",
-        )
-        .unwrap();
+        // No listener can acquire port zero, even in a parallel test.
+        let offline =
+            Catalog::new("test", "Test", "http://127.0.0.1:0/themes/", "index.json").unwrap();
         let (downloaded, rest) = list(&dirs, std::slice::from_ref(&offline));
         assert_eq!(downloaded[0].id, "test:fjord");
         assert_eq!(rest[0].id, "test:sand");
@@ -1376,7 +1627,7 @@ mod tests {
         assert!(error.message(Some("Sand")).contains("internet connection"));
         age_index(&dirs, "test");
         assert!(matches!(
-            run(update(&dirs, &offline)),
+            run(update(&dirs, &offline, || true)),
             Err(StoreError::Offline)
         ));
     }
@@ -1473,11 +1724,41 @@ mod tests {
         assert!(run(preview(&dirs, &catalog, &fjord("test"), ThemeMode::Dark)).is_err());
         server.serve(
             "previews/fjord-dark.png",
+            Reply::Ok(b"\x89PNG\r\n\x1a\nnot really".to_vec()),
+        );
+        assert!(run(preview(&dirs, &catalog, &fjord("test"), ThemeMode::Dark)).is_err());
+        server.serve(
+            "previews/fjord-dark.png",
             Reply::Stream(vec![0; 2 * 1024 * 1024]),
         );
         assert!(matches!(
             run(preview(&dirs, &catalog, &fjord("test"), ThemeMode::Dark)),
             Err(StoreError::TooLarge)
         ));
+    }
+
+    #[test]
+    fn a_late_preview_keeps_newer_cached_versions() {
+        let server = Server::start();
+        let catalog = server.catalog("test");
+        let dirs = Arc::new(dirs("late-preview"));
+        server.serve_index(&[entry("fjord", FJORD, 1)]);
+        run(index(&dirs, &Fetcher::new(&catalog).unwrap(), true)).unwrap();
+        let (entered, release) = server.delay("previews/fjord-dark.png", PNG.into());
+        let worker_dirs = dirs.clone();
+        let worker = std::thread::spawn(move || {
+            run(preview(
+                &worker_dirs,
+                &catalog,
+                &fjord("test"),
+                ThemeMode::Dark,
+            ))
+        });
+        entered.recv_timeout(Duration::from_secs(5)).unwrap();
+        let newer = dirs.previews(&fjord("test")).join("2-dark.png");
+        write_atomic(&newer, PNG).unwrap();
+        release.send(()).unwrap();
+        assert!(worker.join().unwrap().unwrap().is_some());
+        assert_eq!(std::fs::read(newer).unwrap(), PNG);
     }
 }

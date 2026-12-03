@@ -749,6 +749,7 @@
   function themeCard(theme, dark) {
     const card = el("button", "theme-card");
     card.type = "button";
+    card.disabled = !theme.downloaded || !theme.available;
     card.setAttribute("role", "radio");
     const selected = (settings.color_theme || "default") === theme.id;
     card.setAttribute("aria-checked", String(selected));
