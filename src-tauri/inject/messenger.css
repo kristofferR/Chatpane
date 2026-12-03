@@ -35,17 +35,39 @@ html:has(body [role="navigation"] [role="grid"]) {
    keeps the strip free under them. The padding goes inside the list's column,
    which title-bar.ts marks, so the list's own colour fills the strip, the list
    still ends at the window's edge, and the chat beside it keeps even gaps above
-   and below. Until the column is marked (the skeleton Messenger shows while
-   loading), the padding goes on its wrapper, so nothing moves once it is. */
+   and below. Until the column is marked, the padding goes on the list itself:
+   the skeleton Messenger shows while loading has its placeholders right in it,
+   and nothing moves once the column is marked. */
 html[data-chatpane-title-bar="macos"]
   :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(
     :has([data-chatpane-list-column])
-  )
-  > div:first-child
-  > div:first-child,
+  ),
 html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   padding-top: var(--chatpane-title-bar-inset, 0px) !important;
   box-sizing: border-box !important;
+}
+
+/* Narrow windows: Messenger shows the chat list or the chat, not both, as a
+   card spaced from the window's edges, and marks the other pane aria-hidden.
+   The window controls would sit on the card's corner, so the card starts below
+   the strip instead and keeps its gap below. On Windows and Linux the chat
+   already does (below); the macOS list then needs no strip padding of its own. */
+html[data-chatpane-title-bar="macos"] [role="navigation"][aria-hidden="true"] ~ [role="main"] {
+  margin-top: calc(
+    var(--chatpane-title-bar-inset, 0px) - var(--messenger-card-spacing, 16px)
+  ) !important;
+  padding-bottom: var(--messenger-card-spacing, 16px) !important;
+  box-sizing: border-box !important;
+}
+html[data-chatpane-title-bar] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]) {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+  margin-bottom: var(--messenger-card-spacing, 16px) !important;
+}
+html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]),
+html[data-chatpane-title-bar="macos"]
+  [role="navigation"]:has(~ [role="main"][aria-hidden="true"])
+  [data-chatpane-list-column] {
+  padding-top: 0 !important;
 }
 
 /* Windows and Linux: Chatpane draws minimize, maximize and close at the top

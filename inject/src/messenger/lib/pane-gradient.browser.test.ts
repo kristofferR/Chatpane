@@ -88,6 +88,7 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     document.head.append(sheet);
     let saves = 0;
     Object.assign(window, {
+      __CHATPANE_SETTINGS__: { pane_widths: { list: 330, details: null } },
       __TAURI_INTERNALS__: {
         invoke: async (_command: string, args: { event: string }) => {
           if (args.event === "chatpane:pane-widths") saves++;
@@ -96,6 +97,21 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     });
     gradient();
     panes();
+    const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
+    const assertStoredWidth = (width: number) => {
+      const style = getComputedStyle(nav);
+      assert("stored flex basis", style.flexBasis === `${width}px`);
+      const cap = host.getBoundingClientRect().width - 660;
+      assert(
+        "stored width respects cap",
+        Math.abs(Number.parseFloat(style.width) - Math.min(width, cap)) < 1,
+      );
+    };
+    // A stored width holds from the first paint, before the list is marked.
+    assertStoredWidth(330);
+    host.append(nav);
+    assertStoredWidth(330);
+    host.prepend(nav);
     await settle();
     const css = document.getElementById("chatpane-chat-gradient")!;
     assert("initial bubble class", css.textContent!.includes(".early"));
@@ -106,7 +122,6 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     await settle();
     assert("late bubble class", css.textContent!.includes(".late"));
 
-    const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
     assert("unpositioned pane gets relative", getComputedStyle(nav).position === "relative");
     nav.classList.add("fb-narrow-hidden");
     assert(
@@ -135,11 +150,24 @@ async function runFixtures(gradient: () => void, panes: () => void) {
       assert("edge marker cleared", !edge.classList.contains("dragging"));
       // Messenger's own inline width comes back once the drag's sizing goes.
       assert("original inline width restored", edge.parentElement!.style.width === "240px");
+      assertStoredWidth(window.__CHATPANE_SETTINGS__!.pane_widths!.list!);
       const saved = saves;
       assert("changed width saved once", saved === before + 1);
       edge.dispatchEvent(new PointerEvent("lostpointercapture", { pointerId }));
       document.body.dispatchEvent(new PointerEvent("pointerup", { pointerId, bubbles: true }));
       assert("duplicate termination does not save twice", saves === saved);
+    }
+
+    // Narrow windows show the list alone, filling the window, with the chat hidden.
+    const main = host.querySelector('[role="main"]')!;
+    for (const listFirst of [true, false]) {
+      if (listFirst) host.prepend(nav);
+      else host.append(nav);
+      assertStoredWidth(window.__CHATPANE_SETTINGS__!.pane_widths!.list!);
+      main.setAttribute("aria-hidden", "true");
+      assert("list shown alone keeps its own width", getComputedStyle(nav).width === "240px");
+      assert("list shown alone has no edge", getComputedStyle(edge).display === "none");
+      main.removeAttribute("aria-hidden");
     }
     result.textContent = "PASS";
   } catch (error) {

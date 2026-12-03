@@ -14023,13 +14023,17 @@ ${time}`;
   var CHAT_ROW_ATTR = "data-chatpane-chat-row";
   var RESIZING_ATTR = "data-chatpane-resizing";
   var EDGE_CLASS = "chatpane-pane-edge";
+  var ALONE = `:is([role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
   var SELECTORS = {
-    list: `[role="navigation"][${PANE_ATTR}="list"]`,
+    // By its place beside the chat, so the width holds from the first paint,
+    // for the skeleton Messenger shows while loading too.
+    list: `:is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(${ALONE})`,
     details: `[${CHAT_ROW_ATTR}] > :nth-child(2)`
   };
   var EDGE_CSS = `
   :where([${PANE_ATTR}="list"], [${CHAT_ROW_ATTR}] > :nth-child(2)) { position: relative; }
   .${EDGE_CLASS} { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
+  [${PANE_ATTR}="list"]${ALONE} > .${EDGE_CLASS} { display: none; }
   /* The list's edge sits half over the chat (the list's scroll bar is at its
      own edge); the details' edge sits inside them (the chat's scroll bar is
      at theirs). */
@@ -14096,6 +14100,7 @@ ${time}`;
       if (!widthStyle.isConnected) root.append(widthStyle);
       return true;
     };
+    attachStyles();
     const save = () => {
       showWidths();
       rememberLocally(widths);
