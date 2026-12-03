@@ -510,9 +510,14 @@ async fn index(dirs: &Dirs, fetcher: &Fetcher, force: bool) -> Result<CatalogInd
 }
 
 /// Download a catalog theme when this Chatpane doesn't have it, or has an
-/// older version than the cached index lists. A downloaded copy is used when
-/// the newer one can't be had, offline too.
-async fn download(dirs: &Dirs, catalog: &Catalog, theme: &ThemeRef) -> Result<(), StoreError> {
+/// older version than the cached index lists. When the newer version can't be
+/// had, offline or failing a check, the downloaded copy is kept and the reason
+/// returned, so the user hears that the update failed.
+async fn download(
+    dirs: &Dirs,
+    catalog: &Catalog,
+    theme: &ThemeRef,
+) -> Result<Option<StoreError>, StoreError> {
     let downloaded = theme.path(&dirs.themes).is_file();
     let version = Store::load(&dirs.themes).version(theme);
     if downloaded {
@@ -522,7 +527,7 @@ async fn download(dirs: &Dirs, catalog: &Catalog, theme: &ThemeRef) -> Result<()
             })
         });
         if !outdated {
-            return Ok(());
+            return Ok(None);
         }
     }
     let fetched = async {
@@ -545,11 +550,12 @@ async fn download(dirs: &Dirs, catalog: &Catalog, theme: &ThemeRef) -> Result<()
         install(dirs, theme, entry, &css)
     };
     match fetched.await {
+        Ok(()) => Ok(None),
         Err(error) if downloaded => {
             log::warn!("theme {} was not updated: {error:?}", theme.id());
-            Ok(())
+            Ok(Some(error))
         }
-        result => result,
+        Err(error) => Err(error),
     }
 }
 
@@ -840,27 +846,50 @@ pub(crate) async fn refresh_theme_catalogs(
     Ok(crate::themes::list_themes(app).await)
 }
 
+/// What choosing a catalog theme did: the settings with it selected, and a
+/// notice when the downloaded copy is used because its update failed.
+#[derive(Debug, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChosenTheme {
+    pub(crate) settings: Settings,
+    pub(crate) notice: Option<String>,
+}
+
 /// Use a catalog theme: download it first when this Chatpane doesn't have
 /// it, then select it. On failure the current theme stays and the error says
-/// why.
+/// why. A downloaded copy whose update failed is still used, with a notice.
 #[tauri::command]
 pub(crate) async fn choose_catalog_theme(
     app: tauri::AppHandle,
     id: String,
-) -> Result<Settings, String> {
+) -> Result<ChosenTheme, String> {
     let gone = || StoreError::Gone.message(None);
     let theme = ThemeRef::parse(&id).ok_or_else(gone)?;
     let catalog = find_catalog(&theme.catalog).ok_or_else(gone)?;
     let dirs = Dirs::of(&app)?;
-    {
+    let kept = {
         let _store = STORE_LOCK.lock().await;
-        if let Err(error) = download(&dirs, &catalog, &theme).await {
-            log::warn!("theme {id} was not downloaded: {error:?}");
-            return Err(error.message(Some(&display_name(&dirs, &theme))));
+        match download(&dirs, &catalog, &theme).await {
+            Ok(kept) => kept,
+            Err(error) => {
+                log::warn!("theme {id} was not downloaded: {error:?}");
+                return Err(error.message(Some(&display_name(&dirs, &theme))));
+            }
         }
-    }
-    crate::commands::update_setting(app, crate::settings_change::SettingsChange::ColorTheme(id))
-        .await
+    };
+    let notice = kept.map(|_| {
+        tf(
+            "theme.store.notice.kept",
+            &[("name", &display_name(&dirs, &theme))],
+        )
+    });
+    let settings = crate::commands::update_setting(
+        app,
+        crate::settings_change::SettingsChange::ColorTheme(id),
+    )
+    .await?;
+    Ok(ChosenTheme { settings, notice })
 }
 
 /// A catalog theme's screenshot for light or dark mode as a data URL, so
@@ -1237,12 +1266,26 @@ mod tests {
             "index.json",
         )
         .unwrap();
-        run(download(&dirs, &offline, &fjord("test"))).unwrap();
+        let kept = run(download(&dirs, &offline, &fjord("test"))).unwrap();
+        assert!(kept.is_some(), "the failed update is reported");
         assert_eq!(
             std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
             v2
         );
-        run(download(&dirs, &catalog, &fjord("test"))).unwrap();
+        // An update that fails its check keeps the copy and says why.
+        server.serve("fjord.css", Reply::Ok(v2.clone().into()));
+        let kept = run(download(&dirs, &catalog, &fjord("test"))).unwrap();
+        assert!(matches!(kept, Some(StoreError::Mismatch)), "{kept:?}");
+        assert_eq!(
+            std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
+            v2
+        );
+        server.serve("fjord.css", Reply::Ok(v3.clone().into()));
+        assert!(
+            run(download(&dirs, &catalog, &fjord("test")))
+                .unwrap()
+                .is_none()
+        );
         assert_eq!(
             std::fs::read_to_string(fjord("test").path(&dirs.themes)).unwrap(),
             v3

@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Este tema não está mais no catálogo.",
   "theme.store.error.newer_app": "{name} precisa de uma versão mais recente do {app}.",
   "theme.store.error.mismatch": "{name} não correspondeu ao catálogo de temas, então não foi usado. Tente de novo mais tarde.",
+  "theme.store.notice.kept": "Não foi possível atualizar {name}, então a versão que você já tem está sendo usada.",
   "update.error.in_progress": "uma atualização já está sendo instalada",
   "update.error.built_in": "Esta instalação do {app} é compatível com atualizações integradas.",
   "update.error.no_manual_page": "Nenhuma página de atualização manual está configurada para esta plataforma.",

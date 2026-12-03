@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Dieses Design ist nicht mehr im Katalog.",
   "theme.store.error.newer_app": "{name} braucht eine neuere Version von {app}.",
   "theme.store.error.mismatch": "{name} stimmte nicht mit dem Design-Katalog überein und wurde deshalb nicht verwendet. Versuche es später erneut.",
+  "theme.store.notice.kept": "{name} konnte nicht aktualisiert werden, deshalb wird die Version verwendet, die du schon hast.",
   "update.error.in_progress": "Es wird bereits ein Update installiert",
   "update.error.built_in": "Diese {app}-Installation unterstützt integrierte Updates.",
   "update.error.no_manual_page": "Für diese Plattform ist keine Seite für manuelle Updates eingerichtet.",

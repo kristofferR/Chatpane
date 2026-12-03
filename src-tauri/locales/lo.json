@@ -371,6 +371,7 @@
   "theme.store.error.gone": "ຊຸດຮູບແບບນີ້ບໍ່ມີຢູ່ໃນລາຍການແລ້ວ.",
   "theme.store.error.newer_app": "{name} ຕ້ອງໃຊ້ {app} ເວີຊັນໃໝ່ກວ່ານີ້.",
   "theme.store.error.mismatch": "{name} ບໍ່ກົງກັບລາຍການຊຸດຮູບແບບ, ຈຶ່ງບໍ່ໄດ້ໃຊ້. ລອງໃໝ່ພາຍຫຼັງ.",
+  "theme.store.notice.kept": "ບໍ່ສາມາດອັບເດດ {name} ໄດ້, ຈຶ່ງໃຊ້ເວີຊັນທີ່ທ່ານມີຢູ່ແລ້ວ.",
   "update.error.in_progress": "ກຳລັງຕິດຕັ້ງອັບເດດຢູ່ແລ້ວ",
   "update.error.built_in": "{app} ທີ່ຕິດຕັ້ງໄວ້ນີ້ຮອງຮັບການອັບເດດໃນແອັບ.",
   "update.error.no_manual_page": "ບໍ່ມີໜ້າອັບເດດດ້ວຍຕົນເອງທີ່ຕັ້ງໄວ້ສຳລັບແພລດຟອມນີ້.",

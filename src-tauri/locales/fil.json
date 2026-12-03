@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Wala na sa catalog ang theme na ito.",
   "theme.store.error.newer_app": "Kailangan ng {name} ng mas bagong bersyon ng {app}.",
   "theme.store.error.mismatch": "Hindi tumugma ang {name} sa theme catalog, kaya hindi ito ginamit. Subukang muli mamaya.",
+  "theme.store.notice.kept": "Hindi ma-update ang {name}, kaya ang bersyong mayroon ka na ang ginagamit.",
   "update.error.in_progress": "may update na kasalukuyang ini-install",
   "update.error.built_in": "Sinusuportahan ng installation na ito ng {app} ang built-in na mga update.",
   "update.error.no_manual_page": "Walang naka-configure na manual update page para sa platform na ito.",

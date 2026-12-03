@@ -371,6 +371,7 @@
   "theme.store.error.gone": "ธีมนี้ไม่อยู่ในแคตตาล็อกแล้ว",
   "theme.store.error.newer_app": "{name} ต้องใช้ {app} เวอร์ชันที่ใหม่กว่า",
   "theme.store.error.mismatch": "{name} ไม่ตรงกับแคตตาล็อกธีม จึงไม่ได้นำมาใช้ ลองอีกครั้งภายหลัง",
+  "theme.store.notice.kept": "อัปเดต {name} ไม่ได้ จึงใช้เวอร์ชันที่คุณมีอยู่แล้ว",
   "update.error.in_progress": "กำลังติดตั้งอัปเดตอยู่แล้ว",
   "update.error.built_in": "การติดตั้ง {app} นี้รองรับการอัปเดตในตัว",
   "update.error.no_manual_page": "ไม่ได้กำหนดหน้าอัปเดตด้วยตนเองสำหรับแพลตฟอร์มนี้",

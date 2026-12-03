@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Ez a téma már nincs a katalógusban.",
   "theme.store.error.newer_app": "A(z) {name} témához a {app} újabb verziója szükséges.",
   "theme.store.error.mismatch": "A(z) {name} téma nem egyezett a témakatalógussal, ezért nem lett használva. Próbáld újra később.",
+  "theme.store.notice.kept": "A(z) {name} témát nem sikerült frissíteni, ezért a már meglévő verzió van használatban.",
   "update.error.in_progress": "egy frissítés telepítése már folyamatban van",
   "update.error.built_in": "A {app} ezen telepítése támogatja a beépített frissítéseket.",
   "update.error.no_manual_page": "Ehhez a platformhoz nincs beállítva kézi frissítési oldal.",

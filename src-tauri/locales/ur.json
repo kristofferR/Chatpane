@@ -371,6 +371,7 @@
   "theme.store.error.gone": "یہ تھیم اب کیٹلاگ میں نہیں ہے۔",
   "theme.store.error.newer_app": "{name} کے لیے {app} کا نیا ورژن درکار ہے۔",
   "theme.store.error.mismatch": "{name} تھیم کیٹلاگ سے مطابقت نہیں رکھتی تھی، اس لیے استعمال نہیں کی گئی۔ بعد میں دوبارہ کوشش کریں۔",
+  "theme.store.notice.kept": "{name} اپ ڈیٹ نہیں ہو سکی، اس لیے آپ کے پاس پہلے سے موجود ورژن استعمال ہو رہا ہے۔",
   "update.error.in_progress": "ایک اپ ڈیٹ پہلے ہی انسٹال ہو رہی ہے",
   "update.error.built_in": "{app} کی یہ انسٹالیشن بلٹ اِن اپ ڈیٹس سپورٹ کرتی ہے۔",
   "update.error.no_manual_page": "اس پلیٹ فارم کے لیے کوئی دستی اپ ڈیٹ پیج سیٹ نہیں ہے۔",

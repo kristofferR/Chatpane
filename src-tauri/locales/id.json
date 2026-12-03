@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Tema ini sudah tidak ada di katalog.",
   "theme.store.error.newer_app": "{name} memerlukan versi {app} yang lebih baru.",
   "theme.store.error.mismatch": "{name} tidak cocok dengan katalog tema, jadi tidak digunakan. Coba lagi nanti.",
+  "theme.store.notice.kept": "{name} tidak dapat diperbarui, jadi versi yang sudah Anda miliki yang digunakan.",
   "update.error.in_progress": "pemasangan pembaruan sedang berlangsung",
   "update.error.built_in": "Instalasi {app} ini mendukung pembaruan bawaan.",
   "update.error.no_manual_page": "Tidak ada halaman pembaruan manual untuk platform ini.",

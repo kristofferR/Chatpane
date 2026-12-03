@@ -371,6 +371,7 @@
   "theme.store.error.gone": "لم تعد هذه السمة موجودة في الكتالوج.",
   "theme.store.error.newer_app": "تحتاج السمة {name} إلى إصدار أحدث من {app}.",
   "theme.store.error.mismatch": "لم تتطابق السمة {name} مع كتالوج السمات، لذا لم تُستخدم. حاول مرة أخرى لاحقًا.",
+  "theme.store.notice.kept": "تعذّر تحديث السمة {name}، لذا تستخدم الإصدار الموجود لديك.",
   "update.error.in_progress": "يجري تثبيت تحديث بالفعل",
   "update.error.built_in": "يدعم تثبيت {app} هذا التحديثات المدمجة.",
   "update.error.no_manual_page": "لا توجد صفحة تحديث يدوي مُعدّة لهذا النظام.",

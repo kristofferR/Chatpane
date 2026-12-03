@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Tego motywu nie ma już w katalogu.",
   "theme.store.error.newer_app": "Motyw {name} wymaga nowszej wersji aplikacji {app}.",
   "theme.store.error.mismatch": "Motyw {name} nie zgadzał się z katalogiem motywów, więc nie został użyty. Spróbuj ponownie później.",
+  "theme.store.notice.kept": "Nie udało się zaktualizować motywu {name}, więc używana jest wersja, którą już masz.",
   "update.error.in_progress": "instalacja aktualizacji już trwa",
   "update.error.built_in": "Ta instalacja aplikacji {app} obsługuje wbudowane aktualizacje.",
   "update.error.no_manual_page": "Dla tej platformy nie skonfigurowano strony ręcznej aktualizacji.",

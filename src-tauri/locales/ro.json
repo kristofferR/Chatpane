@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Această temă nu mai este în catalog.",
   "theme.store.error.newer_app": "{name} necesită o versiune mai nouă de {app}.",
   "theme.store.error.mismatch": "{name} nu corespundea catalogului de teme, așa că nu a fost folosită. Încearcă din nou mai târziu.",
+  "theme.store.notice.kept": "{name} nu a putut fi actualizată, așa că se folosește versiunea pe care o ai deja.",
   "update.error.in_progress": "o actualizare se instalează deja",
   "update.error.built_in": "Această instalare a aplicației {app} acceptă actualizări integrate.",
   "update.error.no_manual_page": "Nu există o pagină de actualizare manuală configurată pentru această platformă.",

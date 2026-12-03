@@ -292,6 +292,8 @@ available: boolean,
  */
 description: string | null, bytes: number | null, };
 
+export type ChosenTheme = { settings: Settings, notice: string | null, };
+
 export type SoundOption = { label: string, sound: NotificationSound, };
 
 export type MessengerAccountState = { activeStatus: boolean | null, 

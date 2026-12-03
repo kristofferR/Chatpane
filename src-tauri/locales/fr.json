@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Ce thème n'est plus dans le catalogue.",
   "theme.store.error.newer_app": "{name} nécessite une version plus récente de {app}.",
   "theme.store.error.mismatch": "{name} ne correspondait pas au catalogue de thèmes, il n'a donc pas été utilisé. Réessaie plus tard.",
+  "theme.store.notice.kept": "{name} n'a pas pu être mis à jour, la version que tu as déjà est donc utilisée.",
   "update.error.in_progress": "une installation de mise à jour est déjà en cours",
   "update.error.built_in": "Cette installation de {app} prend en charge les mises à jour intégrées.",
   "update.error.no_manual_page": "Aucune page de mise à jour manuelle n'est configurée pour cette plateforme.",

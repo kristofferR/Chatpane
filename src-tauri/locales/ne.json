@@ -371,6 +371,7 @@
   "theme.store.error.gone": "यो थिम अब क्याटलगमा छैन।",
   "theme.store.error.newer_app": "{name} लाई {app} को नयाँ संस्करण चाहिन्छ।",
   "theme.store.error.mismatch": "{name} थिम क्याटलगसँग मेल खाएन, त्यसैले यो प्रयोग गरिएन। पछि फेरि प्रयास गर्नुहोस्।",
+  "theme.store.notice.kept": "{name} अपडेट गर्न सकिएन, त्यसैले तपाईंसँग पहिले नै भएको संस्करण प्रयोग भइरहेको छ।",
   "update.error.in_progress": "एउटा अपडेट पहिल्यै इन्स्टल हुँदैछ",
   "update.error.built_in": "{app} को यो इन्स्टलेसनले बिल्ट-इन अपडेट समर्थन गर्छ।",
   "update.error.no_manual_page": "यो प्लेटफर्मका लागि कुनै म्यानुअल अपडेट पेज सेट गरिएको छैन।",

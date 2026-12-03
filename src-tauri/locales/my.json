@@ -371,6 +371,7 @@
   "theme.store.error.gone": "ဤ theme သည် catalog တွင် မရှိတော့ပါ။",
   "theme.store.error.newer_app": "{name} အတွက် {app} ဗားရှင်းအသစ် လိုအပ်ပါသည်။",
   "theme.store.error.mismatch": "{name} သည် theme catalog နှင့် မကိုက်ညီသဖြင့် အသုံးမပြုခဲ့ပါ။ နောက်မှ ထပ်စမ်းကြည့်ပါ။",
+  "theme.store.notice.kept": "{name} ကို အပ်ဒိတ်လုပ်၍မရသဖြင့် သင့်တွင်ရှိပြီးသား ဗားရှင်းကို အသုံးပြုနေပါသည်။",
   "update.error.in_progress": "အပ်ဒိတ် ထည့်သွင်းမှု လုပ်ဆောင်နေဆဲ ဖြစ်ပါတယ်",
   "update.error.built_in": "ဒီ {app} ထည့်သွင်းမှုက အက်ပ်ထဲက အပ်ဒိတ်ကို ပံ့ပိုးပါတယ်။",
   "update.error.no_manual_page": "ဒီပလက်ဖောင်းအတွက် ကိုယ်တိုင် အပ်ဒိတ်လုပ်ရမယ့် စာမျက်နှာ သတ်မှတ်မထားပါ။",

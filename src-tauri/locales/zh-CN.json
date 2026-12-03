@@ -371,6 +371,7 @@
   "theme.store.error.gone": "此主题已不在目录中。",
   "theme.store.error.newer_app": "“{name}”需要更新版本的 {app}。",
   "theme.store.error.mismatch": "“{name}”与主题目录不符，因此未使用。请稍后再试。",
+  "theme.store.notice.kept": "无法更新“{name}”，因此仍使用你已有的版本。",
   "update.error.in_progress": "已有更新正在安装",
   "update.error.built_in": "此 {app} 安装支持内置更新。",
   "update.error.no_manual_page": "此平台没有配置手动更新页面。",

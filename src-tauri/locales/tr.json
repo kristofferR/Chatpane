@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Bu tema artık katalogda değil.",
   "theme.store.error.newer_app": "{name} teması için {app} uygulamasının daha yeni bir sürümü gerekiyor.",
   "theme.store.error.mismatch": "{name} teması tema kataloğuyla eşleşmediği için kullanılmadı. Daha sonra tekrar dene.",
+  "theme.store.notice.kept": "{name} teması güncellenemedi, bu yüzden zaten sahip olduğun sürüm kullanılıyor.",
   "update.error.in_progress": "bir güncelleme kurulumu zaten sürüyor",
   "update.error.built_in": "Bu {app} kurulumu yerleşik güncellemeleri destekliyor.",
   "update.error.no_manual_page": "Bu platform için elle güncelleme sayfası yapılandırılmamış.",

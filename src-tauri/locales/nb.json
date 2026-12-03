@@ -371,6 +371,7 @@
   "theme.store.error.gone": "Dette temaet er ikke lenger i katalogen.",
   "theme.store.error.newer_app": "{name} krever en nyere versjon av {app}.",
   "theme.store.error.mismatch": "{name} stemte ikke med temakatalogen, så det ble ikke brukt. Prøv igjen senere.",
+  "theme.store.notice.kept": "{name} kunne ikke oppdateres, så du bruker versjonen du allerede har.",
   "update.error.in_progress": "en oppdatering installeres allerede",
   "update.error.built_in": "Denne installasjonen av {app} støtter innebygde oppdateringer.",
   "update.error.no_manual_page": "Ingen side for manuell oppdatering er satt opp for denne plattformen.",

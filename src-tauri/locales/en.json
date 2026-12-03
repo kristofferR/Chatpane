@@ -371,6 +371,7 @@
   "theme.store.error.gone": "This theme is no longer in the catalog.",
   "theme.store.error.newer_app": "{name} needs a newer version of {app}.",
   "theme.store.error.mismatch": "{name} didn't match the theme catalog, so it wasn't used. Try again later.",
+  "theme.store.notice.kept": "{name} couldn't be updated, so you're using the version you already have.",
   "update.error.in_progress": "an update install is already in progress",
   "update.error.built_in": "This {app} installation supports built-in updates.",
   "update.error.no_manual_page": "No manual update page is configured for this platform.",
