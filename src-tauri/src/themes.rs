@@ -526,6 +526,34 @@ fn uses_hooks(css: &str) -> bool {
     })
 }
 
+/// What a theme that uses the marks gets with its own CSS, so a `mode:` theme
+/// only has it in that mode. Layout themes draw their panes edge to edge, so
+/// the chats lose Facebook's gaps, rounded corners and shadows around them,
+/// and on Windows and Linux the chat starts right below the window controls'
+/// strip, which took the place of that gap. The bar above the message box (a
+/// reply, a link's preview) has fixed heights made for Facebook's type; a
+/// theme's larger type overflowed them.
+const HOOKED_LAYOUT: &str = r#"
+html[data-chatpane-chats],
+html[data-chatpane-chats] :is(.__fb-light-mode, .__fb-dark-mode, [style*="--messenger-card-"]) {
+  --messenger-card-spacing: 0px !important;
+  --messenger-card-corner-radius: 0px !important;
+  --messenger-card-box-shadow: none !important;
+}
+html[data-chatpane-chats]:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+  padding-bottom: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"],
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div,
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div > div {
+  height: auto !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
+  padding-bottom: 8px !important;
+}
+"#;
+
 /// A theme's CSS as the page gets it: the file, Chatpane's mapping for the
 /// tokens it sets, and a light- or dark-only wrapper when its header asks.
 fn page_theme_css(css: &str) -> String {
@@ -533,6 +561,9 @@ fn page_theme_css(css: &str) -> String {
     let mut full = String::with_capacity(css.len() + 2048);
     full.push_str(css);
     full.push_str(&palette_mapping(&defined_tokens(css), true));
+    if uses_hooks(css) {
+        full.push_str(HOOKED_LAYOUT);
+    }
     match mode {
         Some(ThemeMode::Light) => format!("@media (prefers-color-scheme: light) {{\n{full}\n}}"),
         Some(ThemeMode::Dark) => format!("@media (prefers-color-scheme: dark) {{\n{full}\n}}"),
@@ -1295,6 +1326,17 @@ mod tests {
         assert!(!uses_hooks("[data-chatpane-list-column] { padding: 0 }"));
         assert!(!uses_hooks("[data-chatpane-media-viewer] { opacity: 1 }"));
         assert!(!uses_hooks(include_str!("../themes/terminal.css")));
+    }
+
+    #[test]
+    fn layout_themes_go_edge_to_edge_in_their_own_mode_only() {
+        let dark = page_theme_css(
+            "/* Chatpane theme\n name: x\n mode: dark\n*/\n[data-chatpane-ui=\"send\"] { color: red }",
+        );
+        assert!(dark.starts_with("@media (prefers-color-scheme: dark)"));
+        assert!(dark.contains("--messenger-card-spacing: 0px"));
+        let graphite = page_theme_css(include_str!("../themes/graphite.css"));
+        assert!(!graphite.contains("--messenger-card-spacing"));
     }
 
     #[test]

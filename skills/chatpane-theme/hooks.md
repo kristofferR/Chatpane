@@ -147,7 +147,7 @@ carries `data-chatpane-theme-hooks`.
 
 | Hook | What |
 |---|---|
-| `html[data-chatpane-theme-hooks]` | the theme uses the marks. Under it the chats lose Facebook's card gaps, corners and shadows (`--messenger-card-spacing: 0` and friends), the chat starts right below Chatpane's window controls on Windows and Linux, and the bar above the message box loses its fixed heights |
+| `html[data-chatpane-theme-hooks]` | the theme uses the marks. With its CSS (in its `mode`, if it has one) it also gets a layout baseline (`HOOKED_LAYOUT` in `themes.rs`): the chats lose Facebook's card gaps, corners and shadows (`--messenger-card-spacing: 0` and friends), the chat starts right below Chatpane's window controls on Windows and Linux, and the bar above the message box loses its fixed heights |
 | `html[data-chatpane-media]` | a photo or video viewer is open (always set, also without a theme) |
 | `[data-chatpane-list]` | the chat list beside `[role="main"]` |
 | `[data-chatpane-ui="list-header"]`, `"list-menu"` | the row with the "Chats" title, ⋯ and new message; its ⋯ |
