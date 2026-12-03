@@ -829,13 +829,27 @@ fn palette_mapping(tokens: &[&str], chat_background: bool) -> String {
     css
 }
 
-/// The marks layout themes style (#424). Finding them costs the page a little
-/// on every pass, so it only looks for them while the theme names one.
+/// The marks layout themes style: on Messenger's parts (#424) and on each
+/// message (#425). Finding them costs the page a little on every pass, so it
+/// only looks for them while the theme names one.
 const HOOK_MARKS: &[&str] = &[
     "data-chatpane-ui",
     "data-chatpane-list",
     "data-chatpane-media",
     "data-chatpane-theme-hooks",
+    "data-chatpane-sender",
+    "data-chatpane-sender-name",
+    "data-chatpane-sender-repeat",
+    "data-chatpane-time",
+    "data-chatpane-date",
+    "data-chatpane-reactions",
+    "data-chatpane-run-start",
+    "--chatpane-sender-picture",
+    "--chatpane-sender-name",
+    "--chatpane-me-name",
+    "--chatpane-me-picture",
+    "--chatpane-me-handle",
+    "--chatpane-me-handle-length",
 ];
 
 /// Whether a theme selects Chatpane's marks, ignoring comments, strings and
@@ -1775,6 +1789,12 @@ mod tests {
         assert!(uses_hooks("[|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[*|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[data-chatpane-ui|=send] { color: red }"));
+        assert!(uses_hooks(
+            "[data-chatpane-time]::before { content: attr(data-chatpane-time) }"
+        ));
+        assert!(uses_hooks(
+            "a::before { content: var(--chatpane-me-handle) }"
+        ));
         // Marks that are always there, or merely start the same, don't.
         assert!(!uses_hooks("html[data-chatpane-chats] body { color: red }"));
         assert!(!uses_hooks("[data-chatpane-list-column] { padding: 0 }"));

@@ -32,7 +32,8 @@ the rest.
 | `.fmess-pane-edge` | `.chatpane-pane-edge` (don't restyle it) | rename |
 | `html[data-fmess-main]`, `[data-fmess-overlay-scrollbars]`, `#fmess-scroll-indicator` | Chatpane owns the scroll bars (hooks.md) | delete the rules |
 | `[data-fmess-ui="…"]` | `[data-chatpane-ui="…"]`, same names | rename |
-| `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name`, `--chatpane-me-picture` | waits for #425 |
+| `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name` (a CSS string: `content: var(--chatpane-me-name)`), `--chatpane-me-picture` | rename |
+| `data-fmess-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reacted`, `-sender-start`, `--fmess-sender-picture`, `--fmess-sender-name`, `--fmess-handle` | `data-chatpane-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reactions`, `-run-start`, `--chatpane-sender-picture`, `--chatpane-sender-name`, `--chatpane-me-handle` | rename |
 | `html[data-fmess-hide-avatars]`, `[data-fmess-avatar]` | Hide Names & Avatars blurs instead (hooks.md) | delete; never swap pictures with `content:` |
 | `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset` means something else | delete the title strip and anything placed under it |
 | `--header-height` raised for a title band | | delete; Chatpane keeps it at `0px` |

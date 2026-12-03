@@ -1,0 +1,349 @@
+/* ---------------------------- Message marks ----------------------------- */
+// Per-message marks for layout themes (lib/message-marks.ts), under the
+// theme-marks gate: html[data-chatpane-theme-hooks]. One MutationObserver on
+// the open chat's log, batched per frame; nothing while the gate is off.
+//
+// On each message row: data-chatpane-sender ("me" or "them"),
+// data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time,
+// data-chatpane-reactions, and on a run's first message
+// data-chatpane-run-start with --chatpane-sender-picture and
+// --chatpane-sender-name. data-chatpane-date on a date between messages. On
+// <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle and
+// --chatpane-me-handle-length.
+//
+// Hide Names & Avatars still hides: while it is on, the names and pictures
+// are left out, so a theme can't show what it blurs.
+import { defaultExport, type Load, pageRequire } from "../lib/facebook-loader";
+import {
+  handleFor,
+  MESSAGE_ROW,
+  type MessageRow,
+  messageMarks,
+  OWN_COLUMN,
+  REACTION_PILL,
+  type RowMarks,
+  SENDER_PICTURE,
+  type Sent,
+} from "../lib/message-marks";
+import { readMessengerDatabase } from "../lib/messenger-db";
+import { messengerMillis, pageId } from "../lib/page-notifications";
+import { accountId, threadIdFromHref } from "../lib/threads";
+
+const HOOKS_ATTR = "data-chatpane-theme-hooks";
+const HIDE_NAMES = "data-chatpane-hide-names";
+const HIDE_AVATARS = "data-chatpane-hide-avatars";
+const ME_VARS = [
+  "--chatpane-me-name",
+  "--chatpane-me-picture",
+  "--chatpane-me-handle",
+  "--chatpane-me-handle-length",
+] as const;
+// Messenger's database holds about this many of a chat's newest messages.
+const NEWEST = 1000;
+const READ_EVERY_MS = 3_000;
+/** How often a message the database doesn't hold is asked for. */
+const READ_TRIES = 3;
+
+const cssString = (text: string) => JSON.stringify(text);
+const cssUrl = (url: string) => `url(${JSON.stringify(url)})`;
+/** MAWVault's at-rest marker: such text is sealed, not a name. */
+const VAULTED = /\d{10}##\d{10}/;
+
+function readRow(element: Element): MessageRow {
+  const picture = element.querySelector<HTMLImageElement>(SENDER_PICTURE);
+  return {
+    id: element.getAttribute("data-message-id"),
+    date: Boolean(element.querySelector('[data-scope="date_break"]')),
+    heading: Boolean(element.querySelector("h4")),
+    own: [...element.children].some((part) => part.querySelector(OWN_COLUMN)),
+    picture: picture?.src ? { src: picture.src, name: picture.alt.trim() } : null,
+    reactions: Boolean(element.querySelector(REACTION_PILL)),
+  };
+}
+
+function put(element: Element, name: string, value: string | null) {
+  if (value === null) element.removeAttribute(name);
+  else if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+}
+
+function putVar(element: HTMLElement, name: string, value: string | null) {
+  if (value === null) element.style.removeProperty(name);
+  else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+}
+
+export function initMessageMarks() {
+  const root = document.documentElement;
+  const hooked = () => root.hasAttribute(HOOKS_ATTR);
+  let log: Element | null = null;
+  let frame = 0;
+
+  // What Messenger's database says about the open chat. A message it doesn't
+  // hold yet is asked for again, a few times (an old one never comes).
+  let thread: string | null = null;
+  const sent = new Map<string, Sent>();
+  const tries = new Map<string, number>();
+  let readAt = 0;
+  let reading = false;
+  const names = new Map<string, string>();
+  const namesAsked = new Set<string>();
+  let me: {
+    id: string | null;
+    name: string | null;
+    username: string | null;
+    picture: string | null;
+  } = { id: null, name: null, username: null, picture: null };
+  // Your name, username and picture, once Messenger's database answers.
+  let profileRead = false;
+  let readingMe = false;
+
+  const contactOf = (load: Load, id: string) =>
+    readMessengerDatabase(load, ({ db, i64 }) =>
+      (db.tables.contacts as { get(key: unknown): Promise<unknown> }).get(i64.of_string(id)),
+    ) as Promise<{ name?: unknown; username?: unknown } | null>;
+
+  /** Read the chat's newest messages; `asked` counts a try only if the read worked. */
+  const readChat = async (id: string, load: Load, asked: string[]) => {
+    reading = true;
+    readAt = Date.now();
+    try {
+      const rows = await readMessengerDatabase(
+        load,
+        async ({ db, i64, load }) => {
+          const q = load("ReQL") as {
+            fromTableDescending(table: unknown): {
+              getKeyRange(key: unknown): { take(n: number): unknown };
+            };
+            toArrayAsync(query: unknown): Promise<unknown>;
+          };
+          const messages = (db.tables as Record<string, unknown>).messages;
+          return q.toArrayAsync(
+            q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST),
+          );
+        },
+        3000,
+      );
+      if (thread !== id || !Array.isArray(rows)) return;
+      for (const row of rows as {
+        messageId?: unknown;
+        senderId?: unknown;
+        timestampMs?: unknown;
+      }[]) {
+        const sender = pageId(row.senderId, load);
+        const at = messengerMillis(row.timestampMs, load);
+        if (typeof row.messageId === "string" && sender && at)
+          sent.set(row.messageId, { sender, at });
+      }
+      for (const message of asked) {
+        if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
+      }
+    } finally {
+      reading = false;
+      schedule();
+    }
+  };
+
+  /** The names of senders shown in the chat, one lookup each; claimed in `mark`. */
+  const readNames = async (senders: string[], load: Load) => {
+    let found = false;
+    for (const id of senders) {
+      const contact = await contactOf(load, id);
+      // The database wasn't ready: ask again a while later.
+      if (contact === null)
+        setTimeout(() => {
+          namesAsked.delete(id);
+          schedule();
+        }, READ_EVERY_MS);
+      const name = contact?.name;
+      if (typeof name === "string" && name.trim() && !VAULTED.test(name)) {
+        names.set(id, name.trim());
+        found = true;
+      }
+    }
+    if (found) schedule();
+  };
+
+  const readMe = async (load: Load) => {
+    const id = accountId(document.cookie);
+    if (!id || readingMe) return;
+    readingMe = true;
+    try {
+      const contact = await contactOf(load, id);
+      // The database wasn't ready: the next watch asks again.
+      if (contact === null) return;
+      let name: string | null = null;
+      try {
+        const current = (load("CurrentUser") as { getName?(): unknown }).getName?.();
+        if (typeof current === "string" && current.trim()) name = current.trim();
+      } catch {}
+      if (!name && typeof contact?.name === "string" && !VAULTED.test(contact.name))
+        name = contact.name;
+      let picture: string | null = null;
+      try {
+        const pictureOf = defaultExport(load("getLSMediaContactProfilePictureUrl"));
+        const url = contact && typeof pictureOf === "function" ? pictureOf(contact) : null;
+        if (typeof url === "string" && url.startsWith("https://")) picture = url;
+      } catch {}
+      me = {
+        id,
+        name,
+        username: typeof contact?.username === "string" ? contact.username : null,
+        picture,
+      };
+      profileRead = true;
+      showMe();
+      schedule();
+    } finally {
+      readingMe = false;
+    }
+  };
+
+  /** Your name, picture and handle on <html>, unless Hide Names & Avatars hides them. */
+  const showMe = () => {
+    const on = hooked();
+    const hideNames = root.hasAttribute(HIDE_NAMES);
+    const handle = handleFor(me.username, me.name);
+    putVar(root, "--chatpane-me-name", on && !hideNames && me.name ? cssString(me.name) : null);
+    putVar(root, "--chatpane-me-handle", on && !hideNames && handle ? cssString(handle) : null);
+    putVar(
+      root,
+      "--chatpane-me-handle-length",
+      on && !hideNames && handle ? String(handle.length) : null,
+    );
+    putVar(
+      root,
+      "--chatpane-me-picture",
+      on && !root.hasAttribute(HIDE_AVATARS) && me.picture ? cssUrl(me.picture) : null,
+    );
+  };
+
+  // Every row that carries marks, in the page or not: Facebook takes rows and
+  // logs out and may put them back, and their marks must go with a theme
+  // change, and their names and pictures with Hide Names & Avatars.
+  const marked = new Set<HTMLElement>();
+
+  const apply = (element: HTMLElement, marks: RowMarks | null) => {
+    if (marks) marked.add(element);
+    else marked.delete(element);
+    const hideNames = root.hasAttribute(HIDE_NAMES);
+    const hideAvatars = root.hasAttribute(HIDE_AVATARS);
+    put(element, "data-chatpane-sender", marks?.sender ?? null);
+    put(element, "data-chatpane-sender-name", !hideNames ? (marks?.name ?? null) : null);
+    put(element, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
+    put(element, "data-chatpane-time", marks?.time ?? null);
+    put(element, "data-chatpane-date", marks?.date ? "" : null);
+    put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
+    put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);
+    putVar(
+      element,
+      "--chatpane-sender-picture",
+      marks?.picture && !hideAvatars ? cssUrl(marks.picture) : null,
+    );
+    putVar(
+      element,
+      "--chatpane-sender-name",
+      marks?.runStart && marks.name && !hideNames ? cssString(marks.name) : null,
+    );
+  };
+
+  /** Take every mark off the rows under `scope`. */
+  const clearRows = (scope: ParentNode) => {
+    for (const element of scope.querySelectorAll<HTMLElement>(MESSAGE_ROW)) apply(element, null);
+  };
+
+  const mark = () => {
+    frame = 0;
+    if (!hooked()) return;
+    // Rows that left the page lose their marks, and aren't kept.
+    for (const element of marked) if (!element.isConnected) apply(element, null);
+    if (!log?.isConnected) return;
+    const load = pageRequire();
+    const id = threadIdFromHref(location.pathname);
+    if (id !== thread) {
+      thread = id;
+      sent.clear();
+      tries.clear();
+      readAt = 0;
+    }
+    me.id ??= accountId(document.cookie);
+    const elements = [...log.querySelectorAll<HTMLElement>(MESSAGE_ROW)];
+    const rows = elements.map(readRow);
+    const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
+    elements.forEach((element, at) => apply(element, marks[at] ?? null));
+    if (!id || !load) return;
+    // Messages the database hasn't told about yet: ask again, at most every 3 s.
+    const unknown = rows.filter(
+      (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES,
+    );
+    if (unknown.length && !reading) {
+      const wait = READ_EVERY_MS - (Date.now() - readAt);
+      if (wait > 0) setTimeout(schedule, wait);
+      else
+        readChat(
+          id,
+          load,
+          unknown.map((row) => row.id!),
+        ).catch(() => {});
+    }
+    const senders = new Set<string>();
+    for (const row of rows) {
+      const sender = row.id ? sent.get(row.id)?.sender : undefined;
+      if (sender && sender !== me.id && !namesAsked.has(sender)) senders.add(sender);
+    }
+    for (const sender of senders) namesAsked.add(sender);
+    if (senders.size) readNames([...senders], load).catch(() => {});
+  };
+
+  const schedule = () => {
+    if (!frame && hooked()) frame = requestAnimationFrame(mark);
+  };
+  // New rows, and rows Facebook reuses for another message or sender.
+  const observer = new MutationObserver(schedule);
+
+  const clear = () => {
+    observer.disconnect();
+    log = null;
+    for (const element of marked) apply(element, null);
+    for (const name of ME_VARS) root.style.removeProperty(name);
+  };
+
+  // The open chat's log, which Facebook builds anew per chat; the old one's
+  // marks go with it.
+  const watch = () => {
+    if (!hooked()) return;
+    const load = pageRequire();
+    if (load && !profileRead) readMe(load).catch(() => {});
+    const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
+    if (next === log) return;
+    observer.disconnect();
+    // Also when Facebook already took it out: it may put it back.
+    if (log) clearRows(log);
+    log = next;
+    if (log) {
+      observer.observe(log, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-message-id", "src", "alt"],
+      });
+      schedule();
+    }
+  };
+  setInterval(watch, 1000);
+
+  new MutationObserver(() => {
+    if (!hooked()) return clear();
+    // Hide Names & Avatars changed too: names and pictures follow at once,
+    // on every marked row, in the page or not.
+    showMe();
+    for (const element of marked) {
+      if (root.hasAttribute(HIDE_NAMES)) {
+        element.removeAttribute("data-chatpane-sender-name");
+        element.style.removeProperty("--chatpane-sender-name");
+      }
+      if (root.hasAttribute(HIDE_AVATARS))
+        element.style.removeProperty("--chatpane-sender-picture");
+    }
+    watch();
+    schedule();
+  }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR, HIDE_NAMES, HIDE_AVATARS] });
+}
