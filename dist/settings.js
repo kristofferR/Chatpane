@@ -1608,6 +1608,7 @@
     let found = null;
     let asked = 0;
     let timer;
+    let closed = false;
     const showError = (message) => {
       const notice = el("div", "notice error");
       notice.append(el("span", "", message));
@@ -1643,6 +1644,11 @@
       input.disabled = true;
       try {
         const added = await invoke("add_theme_link", { link });
+        if (closed) {
+          await loadThemes();
+          render();
+          return;
+        }
         close();
         if (added.kind === "theme") {
           await loadThemes();
@@ -1665,6 +1671,11 @@
         } else openSheet();
         render();
       } catch (error) {
+        if (closed) {
+          themeNotice = { kind: "error", text: errorMessage(error) };
+          render();
+          return;
+        }
         showError(errorMessage(error));
         input.disabled = false;
         add.disabled = false;
@@ -1687,7 +1698,10 @@
     add.onclick = addLink;
     const close = showDialog(
       dialog,
-      () => clearTimeout(timer),
+      () => {
+        closed = true;
+        clearTimeout(timer);
+      },
       () => container.querySelector(`[data-focus="${CSS.escape(opener)}"]`)
     );
     input.focus();

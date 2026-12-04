@@ -1159,9 +1159,14 @@ pub(crate) async fn add_theme(app: tauri::AppHandle) -> Result<Option<String>, S
     };
     let source = picked.into_path().map_err(|error| error.to_string())?;
     let dir = themes_dir(&app)?;
-    let id = import_theme(&dir, &source)?;
-    // A file replaces a theme added from a link under the same id.
-    crate::theme_links::forget_link(&dir, &id);
+    let id = {
+        // A link can be adding a theme at the same time; both pick a free id.
+        let _store = crate::theme_store::STORE_LOCK.lock().await;
+        let id = import_theme(&dir, &source)?;
+        // A file replaces a theme added from a link under the same id.
+        crate::theme_links::forget_link(&dir, &id);
+        id
+    };
     apply_appearance_everywhere(&app);
     Ok(Some(id))
 }
@@ -1175,6 +1180,7 @@ pub(crate) async fn remove_theme(app: tauri::AppHandle, id: String) -> Result<()
         return Err(t("theme.error.built_in").into());
     }
     let dir = themes_dir(&app)?;
+    let _store = crate::theme_store::STORE_LOCK.lock().await;
     match std::fs::remove_file(dir.join(format!("{id}.css"))) {
         Ok(()) => {
             crate::theme_links::forget_link(&dir, &id);

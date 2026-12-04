@@ -503,8 +503,10 @@ async fn remove_source(dirs: &Dirs, id: &str) -> std::io::Result<bool> {
     if list.len() == before {
         return Ok(false);
     }
-    save_sources(&dirs.themes, list)?;
+    // Its themes go first: if that fails, the collection stays listed, so
+    // removing it can be tried again.
     forget_catalog(dirs, id)?;
+    save_sources(&dirs.themes, list)?;
     Ok(true)
 }
 

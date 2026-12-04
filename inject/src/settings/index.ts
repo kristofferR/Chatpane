@@ -1387,6 +1387,7 @@ function openAddDialog(opener: string) {
   let found: { link: string; what: FoundLink } | null = null;
   let asked = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
   const showError = (message: string) => {
     const notice = el("div", "notice error");
     notice.append(el("span", "", message));
@@ -1426,6 +1427,12 @@ function openAddDialog(opener: string) {
     input.disabled = true;
     try {
       const added = await invoke("add_theme_link", { link });
+      // Closed while adding: what was added is kept, and nothing else changes.
+      if (closed) {
+        await loadThemes();
+        render();
+        return;
+      }
       close();
       if (added.kind === "theme") {
         await loadThemes();
@@ -1449,6 +1456,11 @@ function openAddDialog(opener: string) {
       } else openSheet();
       render();
     } catch (error) {
+      if (closed) {
+        themeNotice = { kind: "error", text: errorMessage(error) };
+        render();
+        return;
+      }
       showError(errorMessage(error));
       input.disabled = false;
       add.disabled = false;
@@ -1472,7 +1484,10 @@ function openAddDialog(opener: string) {
   add.onclick = addLink;
   const close = showDialog(
     dialog,
-    () => clearTimeout(timer),
+    () => {
+      closed = true;
+      clearTimeout(timer);
+    },
     () => container.querySelector<HTMLElement>(`[data-focus="${CSS.escape(opener)}"]`),
   );
   input.focus();
