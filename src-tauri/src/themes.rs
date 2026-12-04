@@ -584,8 +584,9 @@ impl Scheme {
 enum PaletteRule {
     /// `@media (prefers-color-scheme: …)`, `@supports` or `@layer`: look inside.
     Group(Scheme),
-    /// A rule for the root element, where palette tokens are set.
-    Root(Scheme),
+    /// A rule for the root element, where palette tokens are set, and its
+    /// selector's specificity.
+    Root(Scheme, u32),
     Other,
 }
 
@@ -629,9 +630,22 @@ fn palette_rule(prelude: &str, scheme: Scheme) -> PaletteRule {
                 } else {
                     Scheme::Any
                 };
-            scheme.within(inner)
+            Some(PaletteRule::Root(
+                scheme.within(inner)?,
+                specificity(selector),
+            ))
         })
-        .map_or(PaletteRule::Other, PaletteRule::Root)
+        .unwrap_or(PaletteRule::Other)
+}
+
+/// A compound selector's specificity, as one number that orders like CSS's:
+/// IDs, then classes, attributes and pseudo-classes, then the element.
+fn specificity(selector: &str) -> u32 {
+    let ids = selector.matches('#').count();
+    let classes = selector.matches(['.', '[']).count() + selector.matches(':').count()
+        - 2 * selector.matches("::").count();
+    let element = usize::from(selector.starts_with("html"));
+    u32::try_from(ids * 10_000 + classes * 100 + element).unwrap_or(u32::MAX)
 }
 
 /// A plain color Settings can paint with and read for contrast: hex or
@@ -660,9 +674,16 @@ fn palette_reference(value: &str) -> Option<&str> {
         .filter(|token| PALETTE.iter().any(|(known, _)| known == token))
 }
 
-type PaletteValues = Vec<(Scheme, String, String)>;
+/// Each palette declaration in source order: its mode, its rule's specificity,
+/// the token and the value.
+type PaletteValues = Vec<(Scheme, u32, String, String)>;
 
-fn palette_declarations(parser: &mut Parser<'_>, scheme: Scheme, found: &mut PaletteValues) {
+fn palette_declarations(
+    parser: &mut Parser<'_>,
+    scheme: Scheme,
+    specificity: u32,
+    found: &mut PaletteValues,
+) {
     while !parser.is_exhausted() {
         let _ = parser.parse_until_after(cssparser::Delimiter::Semicolon, |parser| {
             let name = parser.expect_ident()?.to_ascii_lowercase();
@@ -674,7 +695,7 @@ fn palette_declarations(parser: &mut Parser<'_>, scheme: Scheme, found: &mut Pal
                 && PALETTE.iter().any(|(known, _)| *known == token)
                 && (is_palette_color(value) || palette_reference(value).is_some())
             {
-                found.push((scheme, token.to_string(), value.to_string()));
+                found.push((scheme, specificity, token.to_string(), value.to_string()));
             }
             Ok::<(), ParseError<()>>(())
         });
@@ -706,7 +727,9 @@ fn palette_rules(parser: &mut Parser<'_>, scheme: Scheme, found: &mut PaletteVal
                         PaletteRule::Group(inner) if depth < 4 => {
                             palette_rules(parser, inner, found, depth + 1);
                         }
-                        PaletteRule::Root(inner) => palette_declarations(parser, inner, found),
+                        PaletteRule::Root(inner, specificity) => {
+                            palette_declarations(parser, inner, specificity, found);
+                        }
                         _ => {}
                     }
                     Ok::<(), ParseError<()>>(())
@@ -729,15 +752,16 @@ fn palette(css: &str) -> Option<ThemePalette> {
         return None;
     }
     let colors = |mode: Scheme| {
-        // Later declarations win, and a mode's own rules win over shared ones.
+        // As in the cascade: the more specific rule wins, then the later one.
+        let mut applies: Vec<_> = found
+            .iter()
+            .filter(|(scheme, ..)| *scheme == Scheme::Any || *scheme == mode)
+            .collect();
+        applies.sort_by_key(|(_, specificity, ..)| *specificity);
         let mut values: Vec<(&str, &str)> = Vec::new();
-        for pass in [Scheme::Any, mode] {
-            for (scheme, token, value) in &found {
-                if *scheme == pass {
-                    values.retain(|(other, _)| other != token);
-                    values.push((token, value));
-                }
-            }
+        for (_, _, token, value) in applies {
+            values.retain(|(other, _)| other != token);
+            values.push((token, value));
         }
         let lookup = |token: &str| {
             values
@@ -1582,6 +1606,19 @@ mod tests {
         // Values that aren't plain colors are left out.
         assert_eq!(mixed.light.chat, None);
         assert_eq!(mixed.light.line, None);
+
+        // Source order decides between equally specific rules, as in the
+        // cascade; a more specific one wins wherever it is.
+        let ordered = palette(
+            "@media (prefers-color-scheme: dark) { :root { --chatpane-page: #111; } }\n\
+             :root { --chatpane-page: #eee; }\n\
+             html[data-chatpane-dark] { --chatpane-text: #fff; }\n\
+             :root { --chatpane-text: #000; }",
+        )
+        .unwrap();
+        assert_eq!(ordered.dark.page.as_deref(), Some("#eee"));
+        assert_eq!(ordered.dark.text.as_deref(), Some("#fff"));
+        assert_eq!(ordered.light.text.as_deref(), Some("#000"));
 
         assert_eq!(
             palette("/* Chatpane theme\n name: Bare\n*/\nbody { color: red; }"),
