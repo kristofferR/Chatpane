@@ -27,7 +27,7 @@ function theme(fields: Partial<ThemeInfo>): ThemeInfo {
     mode: null,
     preview: null,
     translucent: false,
-    source: { kind: "imported" },
+    source: { kind: "imported", from: null },
     downloaded: true,
     available: true,
     description: null,

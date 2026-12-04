@@ -7,16 +7,19 @@ import {
   FILTER_ORDER,
   type Filter,
   type Sort,
+  thirdParty,
   yourThemes,
 } from "./gallery";
 import { miniature, miniColors, previewMode } from "./miniature";
 import type {
+  FoundLink,
   MessengerAccountChange,
   MessengerAccountState,
   MessengerProfile,
   Settings,
   SettingsChange,
   SoundOption,
+  SourceInfo,
   Status,
   ThemeInfo,
 } from "./native-types";
@@ -814,16 +817,16 @@ function themeName(theme: ThemeInfo) {
   const name = el("span", "name", theme.name);
   if (theme.translucent) name.append(" ", translucentMark());
   if (theme.source.kind !== "builtIn") {
-    name.append(
-      " ",
-      el(
-        "span",
-        "by",
-        theme.author
-          ? t("settings.appearance.theme.author", { author: theme.author })
+    const from = thirdParty(theme);
+    const byline = [
+      theme.author
+        ? t("settings.appearance.theme.author", { author: theme.author })
+        : from
+          ? ""
           : t("settings.appearance.theme.added_by_you"),
-      ),
-    );
+      from ? t("settings.appearance.theme.from", { source: from }) : "",
+    ];
+    name.append(" ", el("span", "by", byline.filter(Boolean).join(" · ")));
   }
   return name;
 }
@@ -943,7 +946,18 @@ function themeNoticeBox() {
 
 // ----- The Browse sheet: the catalogs' themes, over Settings -----
 
-const browseState: BrowseState = { query: "", sort: "catalog", filter: "all" };
+const browseState: BrowseState = { query: "", sort: "catalog", filter: "all", source: "" };
+// The catalogs themes come from, for the sources menu; read as the sheet opens.
+let sources: SourceInfo[] = [];
+
+async function loadSources() {
+  try {
+    sources = await invoke("list_theme_sources");
+  } catch (error) {
+    console.error(error);
+  }
+  renderSheet();
+}
 // Settings asks for the catalogs' indexes when the gallery first shows and
 // whenever the Browse sheet opens; native fetches one only when its copy is
 // a day old. One request at a time.
@@ -975,6 +989,7 @@ function refreshCatalogs() {
 interface Sheet {
   dialog: HTMLDialogElement;
   search: HTMLInputElement;
+  sources: HTMLElement;
   chips: HTMLElement;
   notices: HTMLElement;
   grid: HTMLElement;
@@ -1048,7 +1063,12 @@ function openSheet() {
     browseState.sort = sort.value as Sort;
     renderSheet();
   };
-  tools.append(search, sort);
+  const sourcesBox = el("div", "sources");
+  const addLink = el("button", "secondary", t("settings.appearance.theme.browse.add_link"));
+  addLink.type = "button";
+  addLink.dataset.focus = "add-link";
+  addLink.onclick = () => openAddDialog("add-link");
+  tools.append(search, sort, sourcesBox, addLink);
 
   const chips = el("div", "chips");
   chips.setAttribute("role", "group");
@@ -1067,7 +1087,14 @@ function openSheet() {
     body,
   );
   dialog.append(inner);
-  sheet = { dialog, search, chips, notices, grid, empty };
+  sheet = { dialog, search, sources: sourcesBox, chips, notices, grid, empty };
+  // A click elsewhere closes the sources menu.
+  dialog.addEventListener("pointerdown", (event) => {
+    if (sourcesOpen && !sourcesBox.contains(event.target as Node)) {
+      sourcesOpen = false;
+      renderSheet();
+    }
+  });
   renderSheet();
   const close = showDialog(
     dialog,
@@ -1079,6 +1106,94 @@ function openSheet() {
   );
   search.focus();
   void refreshCatalogs();
+  void loadSources();
+}
+
+// The sources menu: show every source's themes or one's, and remove the
+// collections added from a link.
+let sourcesOpen = false;
+
+async function removeSource(source: SourceInfo) {
+  try {
+    settings = await invoke("remove_theme_source", { id: source.id });
+    if (browseState.source === source.id) browseState.source = "";
+    themeNotice = {
+      kind: "ok",
+      text: t("settings.appearance.theme.browse.removed_source", { name: source.name }),
+    };
+    await loadThemes();
+    await loadSources();
+  } catch (error) {
+    themeNotice = { kind: "error", text: errorMessage(error) };
+  }
+  render();
+}
+
+function sourcesMenu(box: HTMLElement) {
+  const current = sources.find((source) => source.id === browseState.source);
+  const button = el(
+    "button",
+    "sources-button",
+    current?.name ?? t("settings.appearance.theme.browse.all_sources"),
+  );
+  button.type = "button";
+  button.dataset.focus = "sources";
+  button.setAttribute("aria-expanded", String(sourcesOpen));
+  button.setAttribute("aria-controls", "sources-menu");
+  button.onclick = () => {
+    sourcesOpen = !sourcesOpen;
+    renderSheet();
+    if (sourcesOpen) box.querySelector<HTMLElement>('.sources-menu [aria-pressed="true"]')?.focus();
+  };
+  const menu = el("div", "sources-menu");
+  menu.id = "sources-menu";
+  menu.hidden = !sourcesOpen;
+  menu.setAttribute("role", "group");
+  menu.setAttribute("aria-label", t("settings.appearance.theme.browse.sources"));
+  const choice = (id: string, name: string) => {
+    const pick = el("button", "source-pick", name);
+    pick.type = "button";
+    pick.dataset.focus = `source:${id}`;
+    pick.setAttribute("aria-pressed", String(browseState.source === id));
+    pick.onclick = () => {
+      browseState.source = id;
+      sourcesOpen = false;
+      renderSheet();
+      box.querySelector<HTMLElement>(".sources-button")?.focus();
+    };
+    return pick;
+  };
+  menu.append(choice("", t("settings.appearance.theme.browse.all_sources")));
+  for (const source of sources) {
+    const row = el("div", "source-row");
+    row.append(choice(source.id, source.name));
+    if (source.added) {
+      const remove = el(
+        "button",
+        "link-button",
+        t("settings.appearance.theme.browse.remove_source"),
+      );
+      remove.type = "button";
+      remove.dataset.focus = `remove:${source.id}`;
+      remove.setAttribute(
+        "aria-label",
+        t("settings.appearance.theme.remove", { name: source.name }),
+      );
+      remove.onclick = () => removeSource(source);
+      row.append(remove);
+    }
+    menu.append(row);
+  }
+  // Esc closes the menu, not the sheet.
+  box.onkeydown = (event) => {
+    if (event.key !== "Escape" || !sourcesOpen) return;
+    event.preventDefault();
+    event.stopPropagation();
+    sourcesOpen = false;
+    renderSheet();
+    box.querySelector<HTMLElement>(".sources-button")?.focus();
+  };
+  box.replaceChildren(button, menu);
 }
 
 function renderSheet() {
@@ -1088,6 +1203,7 @@ function renderSheet() {
   current.search.placeholder = tn("settings.appearance.theme.browse.search", total);
   current.search.setAttribute("aria-label", current.search.placeholder);
   keepFocus(current.dialog, () => {
+    sourcesMenu(current.sources);
     current.chips.replaceChildren(
       ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter])),
     );
@@ -1134,6 +1250,8 @@ function openExpanded(theme: ThemeInfo, opener: HTMLElement) {
   const facts: string[] = [];
   if (theme.source.kind !== "builtIn" && theme.author)
     facts.push(t("settings.appearance.theme.author", { author: theme.author }));
+  const from = thirdParty(theme);
+  if (from) facts.push(t("settings.appearance.theme.from", { source: from }));
   if (theme.bytes) {
     facts.push(
       new Intl.NumberFormat(LOCALE, {
@@ -1215,6 +1333,170 @@ function openExpanded(theme: ThemeInfo, opener: HTMLElement) {
         : container.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`),
   );
   (use.disabled ? inner.querySelector<HTMLElement>(".dialog-close") : use)?.focus();
+}
+
+// ----- Add a theme: from a link, or a file -----
+
+// Paste a link, see what it holds, then add it: a theme, or a collection
+// whose themes join the Browse sheet (theme_links.rs).
+function openAddDialog(opener: string) {
+  const container = sheet?.dialog ?? byId("rows");
+  const dialog = el("dialog", "add-dialog");
+  dialog.setAttribute("aria-labelledby", "add-title");
+  const inner = el("div", "add-inner");
+  const title = el("h2", "", t("settings.appearance.theme.link.title"));
+  title.id = "add-title";
+  const input = el("input", "link-input");
+  input.type = "url";
+  // Links read left to right in every language.
+  input.dir = "ltr";
+  input.placeholder = "https://github.com/…";
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  input.setAttribute("aria-label", t("settings.appearance.theme.link.label"));
+  const result = el("div", "add-result");
+  result.setAttribute("role", "status");
+  const file = el("button", "link-button", t("settings.appearance.theme.link.file"));
+  file.type = "button";
+  file.onclick = () => {
+    close();
+    void addTheme();
+  };
+  const cancel = el("button", "secondary", t("settings.appearance.theme.link.cancel"));
+  cancel.type = "button";
+  cancel.onclick = () => close();
+  const add = el("button", "action", t("settings.appearance.theme.link.add_theme"));
+  add.type = "button";
+  add.disabled = true;
+  const foot = el("div", "add-foot");
+  const buttons = el("div", "row-controls");
+  buttons.append(cancel, add);
+  foot.append(file, buttons);
+  inner.append(
+    title,
+    el("p", "add-intro", t("settings.appearance.theme.link.intro")),
+    input,
+    result,
+    el("p", "add-note", t("settings.appearance.theme.link.note")),
+    foot,
+  );
+  dialog.append(inner);
+
+  // What the link holds, once native has looked; stale answers are dropped.
+  let found: { link: string; what: FoundLink } | null = null;
+  let asked = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const showError = (message: string) => {
+    const notice = el("div", "notice error");
+    notice.append(el("span", "", message));
+    result.replaceChildren(notice);
+  };
+  const look = async () => {
+    clearTimeout(timer);
+    const link = input.value.trim();
+    if (link === found?.link) return;
+    found = null;
+    add.disabled = true;
+    if (!link) {
+      result.replaceChildren();
+      return;
+    }
+    const ask = ++asked;
+    result.replaceChildren(el("p", "hint", t("settings.appearance.theme.link.looking")));
+    try {
+      const what = await invoke("inspect_theme_link", { link });
+      if (ask !== asked) return;
+      found = { link, what };
+      result.replaceChildren(foundBox(what));
+      add.textContent =
+        what.kind === "collection"
+          ? t("settings.appearance.theme.link.add_collection")
+          : t("settings.appearance.theme.link.add_theme");
+      add.disabled = false;
+    } catch (error) {
+      if (ask === asked) showError(errorMessage(error));
+    }
+  };
+  const addLink = async () => {
+    if (!found) return;
+    const { link } = found;
+    add.disabled = true;
+    input.disabled = true;
+    try {
+      const added = await invoke("add_theme_link", { link });
+      close();
+      if (added.kind === "theme") {
+        await loadThemes();
+        themeNotice = {
+          kind: "ok",
+          text: t("settings.appearance.theme.link.added_theme", { name: added.name }),
+        };
+        await persist({ key: "color_theme", value: added.id });
+        return;
+      }
+      themeNotice = {
+        kind: "ok",
+        text: t("settings.appearance.theme.link.added_collection", { name: added.name }),
+      };
+      await loadThemes();
+      // Show the collection's themes.
+      browseState.source = added.id;
+      if (sheet) await loadSources();
+      else openSheet();
+      render();
+    } catch (error) {
+      showError(errorMessage(error));
+      input.disabled = false;
+      add.disabled = false;
+    }
+  };
+  input.oninput = () => {
+    clearTimeout(timer);
+    timer = setTimeout(look, 600);
+  };
+  input.onkeydown = (event) => {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    if (found?.link === input.value.trim()) void addLink();
+    else void look();
+  };
+  add.onclick = addLink;
+  const close = showDialog(
+    dialog,
+    () => clearTimeout(timer),
+    () => container.querySelector<HTMLElement>(`[data-focus="${CSS.escape(opener)}"]`),
+  );
+  input.focus();
+}
+
+// What a link holds: its kind, where it is from, and a few previews.
+function foundBox(what: FoundLink) {
+  const box = el("div", "found");
+  const head = el("p", "found-head");
+  head.append(
+    el(
+      "b",
+      "",
+      what.kind === "collection"
+        ? t("settings.appearance.theme.link.collection")
+        : t("settings.appearance.theme.link.theme"),
+    ),
+  );
+  const facts = [what.source];
+  if (what.kind === "collection")
+    facts.push(tn("settings.appearance.theme.link.count", what.count));
+  for (const fact of facts) head.append(" · ", el("span", "", fact));
+  const previews = el("div", "found-previews");
+  const dark = pageIsDark();
+  for (const theme of what.kind === "collection" ? what.themes : [what.theme]) {
+    const item = el("figure", "found-theme");
+    const preview = el("span", "preview");
+    preview.append(miniature(miniColors(theme, dark, settings.accent_color)));
+    item.append(preview, el("figcaption", "", theme.name));
+    previews.append(item);
+  }
+  box.append(head, previews);
+  return box;
 }
 
 async function addTheme() {
@@ -1305,9 +1587,9 @@ function themeSection() {
   add.dataset.focus = "add";
   const addPreview = el("span", "preview");
   addPreview.innerHTML = ICON_SVG.add;
-  addPreview.append(el("span", "", t("settings.appearance.theme.add")));
+  addPreview.append(el("span", "", t("settings.appearance.theme.add_theme")));
   add.append(addPreview);
-  add.onclick = addTheme;
+  add.onclick = () => openAddDialog(add.dataset.focus!);
   grid.append(add);
   rovingCards(grid);
 

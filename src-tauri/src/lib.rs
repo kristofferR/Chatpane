@@ -67,6 +67,7 @@ mod settings_change;
 mod settings_types;
 mod sound;
 mod theme_catalog;
+mod theme_links;
 mod theme_store;
 mod themes;
 mod title_bar;
@@ -1279,6 +1280,10 @@ pub fn run() {
             theme_store::refresh_theme_catalogs,
             theme_store::choose_catalog_theme,
             theme_store::catalog_theme_preview,
+            theme_links::inspect_theme_link,
+            theme_links::add_theme_link,
+            theme_links::list_theme_sources,
+            theme_links::remove_theme_source,
             themes::list_fonts,
             sound::notification_sounds,
             sound::choose_notification_sound,
@@ -2355,6 +2360,10 @@ mod tests {
             "refresh_theme_catalogs",
             "choose_catalog_theme",
             "catalog_theme_preview",
+            "inspect_theme_link",
+            "add_theme_link",
+            "list_theme_sources",
+            "remove_theme_source",
         ] {
             assert!(allowed(command, "settings", &local), "{command}");
             assert!(!allowed(command, "main", &messenger), "{command}");

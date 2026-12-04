@@ -5,11 +5,12 @@ import type { ThemeInfo } from "./native-types";
 export type Sort = "catalog" | "newest" | "name";
 export type Filter = "all" | "both" | "dark" | "translucent" | "downloaded";
 
-/** What the Browse sheet is showing. */
+/** What the Browse sheet is showing. `source` is a catalog's id, or "" for all. */
 export interface BrowseState {
   query: string;
   sort: Sort;
   filter: Filter;
+  source: string;
 }
 
 const FILTERS: Record<Filter, (theme: ThemeInfo) => boolean> = {
@@ -23,6 +24,11 @@ const FILTERS: Record<Filter, (theme: ThemeInfo) => boolean> = {
 export const FILTER_ORDER = Object.keys(FILTERS) as Filter[];
 
 const isCatalog = (theme: ThemeInfo) => theme.source.kind === "catalog";
+/** Where a third-party theme came from: a collection or a link. Null otherwise. */
+export function thirdParty({ source }: ThemeInfo): string | null {
+  if (source.kind === "catalog") return source.added ? source.name : null;
+  return source.kind === "imported" ? source.from : null;
+}
 
 /** Themes from a catalog, in catalog order. */
 export function catalogThemes(themes: readonly ThemeInfo[]): ThemeInfo[] {
@@ -30,16 +36,24 @@ export function catalogThemes(themes: readonly ThemeInfo[]): ThemeInfo[] {
 }
 
 /**
- * The Appearance tab's themes: built-ins, then downloaded catalog themes,
- * then imported ones. Each group but the built-ins is by name.
+ * The Appearance tab's themes: built-ins, then downloaded themes from
+ * Chatpane's catalog, then imported and third-party ones. Each group but the
+ * built-ins is by name.
  */
 export function yourThemes(themes: readonly ThemeInfo[], locale: string): ThemeInfo[] {
   const byName = new Intl.Collator(locale).compare;
   const sorted = (list: ThemeInfo[]) => list.sort((a, b) => byName(a.name, b.name));
+  const own = ({ source }: ThemeInfo) => source.kind === "catalog" && !source.added;
   return [
     ...themes.filter((theme) => theme.source.kind === "builtIn"),
-    ...sorted(themes.filter((theme) => isCatalog(theme) && theme.downloaded)),
-    ...sorted(themes.filter((theme) => theme.source.kind === "imported")),
+    ...sorted(themes.filter((theme) => own(theme) && theme.downloaded)),
+    ...sorted(
+      themes.filter(
+        (theme) =>
+          theme.source.kind === "imported" ||
+          (theme.source.kind === "catalog" && theme.source.added && theme.downloaded),
+      ),
+    ),
   ];
 }
 
@@ -63,7 +77,9 @@ function matches(theme: ThemeInfo, query: string) {
  * new themes at the end.
  */
 export function browse(themes: readonly ThemeInfo[], state: BrowseState, locale: string) {
-  const all = catalogThemes(themes);
+  const all = catalogThemes(themes).filter(
+    ({ source }) => !state.source || (source.kind === "catalog" && source.id === state.source),
+  );
   const found = all.filter((theme) => matches(theme, state.query));
   const counts = Object.fromEntries(
     FILTER_ORDER.map((filter) => [filter, found.filter(FILTERS[filter]).length]),

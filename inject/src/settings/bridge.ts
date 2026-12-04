@@ -1,5 +1,7 @@
 import type {
+  AddedLink,
   ChosenTheme,
+  FoundLink,
   MessengerAccountChange,
   MessengerAccountState,
   MessengerProfile,
@@ -7,6 +9,7 @@ import type {
   Settings,
   SettingsChange,
   SoundOption,
+  SourceInfo,
   Status,
   ThemeInfo,
   UpdateInstallMode,
@@ -28,6 +31,10 @@ interface Commands {
   refresh_theme_catalogs: [undefined, ThemeInfo[]];
   choose_catalog_theme: [{ id: string }, ChosenTheme];
   catalog_theme_preview: [{ id: string; dark: boolean }, string | null];
+  inspect_theme_link: [{ link: string }, FoundLink];
+  add_theme_link: [{ link: string }, AddedLink];
+  list_theme_sources: [undefined, SourceInfo[]];
+  remove_theme_source: [{ id: string }, Settings];
   list_fonts: [undefined, string[]];
   notification_sounds: [undefined, SoundOption[]];
   choose_notification_sound: [undefined, NotificationSound | null];

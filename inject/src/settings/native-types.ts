@@ -272,7 +272,7 @@ export type Status = "on" | "off" | "needs-approval";
 
 export type ThemeMode = "light" | "dark";
 
-export type ThemeSource = { "kind": "builtIn" } | { "kind": "imported" } | { "kind": "catalog", id: string, name: string, };
+export type ThemeSource = { "kind": "builtIn" } | { "kind": "imported", from: string | null, } | { "kind": "catalog", id: string, name: string, added: boolean, };
 
 export type PaletteColors = { wash: string | null, page: string | null, chat: string | null, field: string | null, hover: string | null, line: string | null, text: string | null, text2: string | null, brand: string | null, brandSoft: string | null, out: string | null, outText: string | null, in: string | null, inText: string | null, };
 
@@ -302,6 +302,20 @@ description: string | null, bytes: number | null,
 palette: ThemePalette | null, };
 
 export type ChosenTheme = { settings: Settings, notice: string | null, };
+
+export type FoundLink = { "kind": "theme", source: string, theme: ThemeInfo, } | { "kind": "collection", source: string, count: number, 
+/**
+ * The first few, for previews.
+ */
+themes: Array<ThemeInfo>, };
+
+export type AddedLink = { "kind": "theme", id: string, name: string, } | { "kind": "collection", id: string, name: string, };
+
+export type SourceInfo = { id: string, name: string, 
+/**
+ * Added from a link, so it can be removed.
+ */
+added: boolean, };
 
 export type SoundOption = { label: string, sound: NotificationSound, };
 
