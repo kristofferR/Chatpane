@@ -572,7 +572,7 @@ function checkMark() {
 // stands in until then.
 const shots = new Map<string, string | null>();
 const shotsWanted: string[] = [];
-let shotsLoading = 0;
+const shotsLoading = new Set<string>();
 const shotObserver =
   "IntersectionObserver" in window
     ? new IntersectionObserver(
@@ -588,16 +588,16 @@ const shotObserver =
     : null;
 
 function wantShot(key: string) {
-  if (shots.has(key) || shotsWanted.includes(key)) return;
+  if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
   shotsWanted.push(key);
   void loadShots();
 }
 
 // A few at a time, so a long list doesn't queue every request at once.
 async function loadShots() {
-  while (shotsLoading < 3 && shotsWanted.length) {
+  while (shotsLoading.size < 3 && shotsWanted.length) {
     const key = shotsWanted.shift()!;
-    shotsLoading += 1;
+    shotsLoading.add(key);
     const [mode, ...id] = key.split(":");
     try {
       shots.set(
@@ -608,7 +608,7 @@ async function loadShots() {
       shots.set(key, null);
       console.error(error);
     }
-    shotsLoading -= 1;
+    shotsLoading.delete(key);
     const shot = shots.get(key);
     if (shot) {
       for (const box of document.querySelectorAll<HTMLElement>(
@@ -618,6 +618,13 @@ async function loadShots() {
       }
     }
   }
+}
+
+// Stop watching previews that are about to be thrown away; the observer would
+// otherwise keep each one, and its miniature, until it scrolled into view.
+function forgetPreviews(root: ParentNode) {
+  if (!shotObserver) return;
+  for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
 }
 
 function screenshot(src: string) {
@@ -1707,6 +1714,7 @@ function isCustomRow(key: RowKey): key is CustomRowKey {
 
 function renderBody() {
   const root = byId("rows");
+  forgetPreviews(root);
   root.innerHTML = "";
   const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0]!;
   for (const entry of tab.cards) {

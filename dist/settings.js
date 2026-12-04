@@ -866,7 +866,7 @@
   }
   var shots = /* @__PURE__ */ new Map();
   var shotsWanted = [];
-  var shotsLoading = 0;
+  var shotsLoading = /* @__PURE__ */ new Set();
   var shotObserver = "IntersectionObserver" in window ? new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
@@ -878,14 +878,14 @@
     { rootMargin: "200px" }
   ) : null;
   function wantShot(key) {
-    if (shots.has(key) || shotsWanted.includes(key)) return;
+    if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
     shotsWanted.push(key);
     void loadShots();
   }
   async function loadShots() {
-    while (shotsLoading < 3 && shotsWanted.length) {
+    while (shotsLoading.size < 3 && shotsWanted.length) {
       const key = shotsWanted.shift();
-      shotsLoading += 1;
+      shotsLoading.add(key);
       const [mode, ...id] = key.split(":");
       try {
         shots.set(
@@ -896,7 +896,7 @@
         shots.set(key, null);
         console.error(error);
       }
-      shotsLoading -= 1;
+      shotsLoading.delete(key);
       const shot = shots.get(key);
       if (shot) {
         for (const box of document.querySelectorAll(
@@ -906,6 +906,10 @@
         }
       }
     }
+  }
+  function forgetPreviews(root) {
+    if (!shotObserver) return;
+    for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
   }
   function screenshot(src) {
     const img = el("img", "shot");
@@ -1831,6 +1835,7 @@
   }
   function renderBody() {
     const root = byId("rows");
+    forgetPreviews(root);
     root.innerHTML = "";
     const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0];
     for (const entry of tab.cards) {
