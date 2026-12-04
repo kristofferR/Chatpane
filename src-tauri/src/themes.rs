@@ -610,6 +610,7 @@ fn palette_rule(prelude: &str, scheme: Scheme) -> PaletteRule {
             .map_or(PaletteRule::Other, PaletteRule::Group);
     }
     // One compound selector for the root, such as `:root` or `html[data-chatpane-dark]`.
+    // Previews show a solid window, so a translucent window's overrides don't count.
     prelude
         .split(',')
         .map(str::trim)
@@ -617,6 +618,7 @@ fn palette_rule(prelude: &str, scheme: Scheme) -> PaletteRule {
             (selector.starts_with(":root") || selector.starts_with("html"))
                 && !selector.contains(|c: char| c.is_whitespace() || "+>~".contains(c))
                 && !selector.contains(":not(")
+                && !selector.contains("data-chatpane-translucent")
         })
         .find_map(|selector| {
             let inner =
@@ -1561,6 +1563,7 @@ mod tests {
         let css = "/* Chatpane theme\n   name: Mixed\n*/\n\
             html { --chatpane-page: #fff; --chatpane-brand: #123456; --chatpane-out: var(--chatpane-brand); }\n\
             html[data-chatpane-dark] { --chatpane-page: #111; }\n\
+            html[data-chatpane-translucent] { --chatpane-page: #222; }\n\
             @media (prefers-color-scheme: light) { :root { --chatpane-in: rgb(250, 250, 250); --chatpane-text: white; } }\n\
             @media (min-width: 900px) { :root { --chatpane-text: #f00; } }\n\
             :root .x { --chatpane-text: #0f0; }\n\
