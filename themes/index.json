@@ -125,6 +125,106 @@
         "light": "previews/github-split-light.png",
         "dark": "previews/github-split-dark.png"
       }
+    },
+    {
+      "id": "terminal-classic",
+      "name": "Terminal Classic",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "A dark terminal, IRC-style lines, JetBrains Mono",
+      "mode": "dark",
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "terminal-classic.css",
+      "sha256": "8bd4e6843fddb0541ea00c4c1898ba7d4b6565924d7a6a5915a3cc69564d5cd8",
+      "bytes": 117634,
+      "colors": [
+        "#0b0d10",
+        "#0b0d10",
+        "#101216",
+        "#5fd787",
+        "#262b33"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-classic-dark.png"
+      }
+    },
+    {
+      "id": "terminal-green",
+      "name": "Terminal Green",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Green phosphor, IRC-style lines",
+      "mode": "dark",
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "terminal-green.css",
+      "sha256": "cc82f80c799449d0830a5ff0c0f008d213262438aad9c8c8750c2e251b349904",
+      "bytes": 117600,
+      "colors": [
+        "#030803",
+        "#030803",
+        "#050c06",
+        "#39ff6a",
+        "#12331a"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-green-dark.png"
+      }
+    },
+    {
+      "id": "terminal-amber",
+      "name": "Terminal Amber",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Amber monochrome, IRC-style lines",
+      "mode": "dark",
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "terminal-amber.css",
+      "sha256": "4201ddd92f6e4ce188514c67de5518532af3ddad63f6ec6aa6942a36ce84d7bf",
+      "bytes": 117601,
+      "colors": [
+        "#080500",
+        "#080500",
+        "#0d0900",
+        "#ffb000",
+        "#3a2a0f"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-amber-dark.png"
+      }
+    },
+    {
+      "id": "terminal-crt",
+      "name": "Terminal CRT",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Green phosphor with scanlines and a glow",
+      "mode": "dark",
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "terminal-crt.css",
+      "sha256": "176579b6caccdf84773c3d2c1a27883751667edd8e1f4090e850a238c9bdfb8c",
+      "bytes": 118582,
+      "colors": [
+        "#020602",
+        "#020602",
+        "#050c06",
+        "#39ff6a",
+        "#12331a"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-crt-dark.png"
+      }
     }
   ]
 }

@@ -230,6 +230,13 @@ previews. It refuses a theme Chatpane would refuse and lists what is still
 missing, such as the entry's `description` (a few words for the gallery).
 Write that, and for a port its `credit`, then run it again.
 
+Themes that share most of their CSS, such as the Terminal family, are built
+from parts in `themes/src/<family>/`: each `<id>.src.css` there becomes
+`themes/<id>.css`, with `{{include:file.css}}` and `{{font:file.woff2}}`
+filled in. Edit the parts, not the built file, and run
+`bun run build:theme-sources` before `bun run build:themes`; CI fails while a
+built theme differs from its parts.
+
 When you change a theme's CSS or its screenshots, raise its `version` and run
 `bun run build:themes` again. Automatic catalog downloads and updates require
 the theme store, which is not implemented in this revision. `hooks` is the
