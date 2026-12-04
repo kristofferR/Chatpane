@@ -17,7 +17,7 @@ use objc2::{class, msg_send};
 use tauri::WebviewWindow;
 use window_vibrancy::{LiquidGlassOptions, NSGlassEffectViewStyle, NSVisualEffectMaterial};
 
-use super::{Effect, Unavailable};
+use super::{Apply, Effect, Unavailable};
 
 /// Accessibility → Display → Reduce transparency, kept current by `init`.
 static REDUCES_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
@@ -75,7 +75,7 @@ pub(super) fn init(app: &tauri::AppHandle) {
 
 /// Main thread. The title bar's drag strip (macos::title_bar) stays above the
 /// effect, which goes in below every other view.
-pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<(), String> {
+pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<Apply, String> {
     offer().map_err(|reason| format!("{reason:?}"))?;
     // window-vibrancy adds another effect view on every call.
     clear(window);
@@ -83,7 +83,7 @@ pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<(), Strin
         window,
         LiquidGlassOptions::new(NSGlassEffectViewStyle::Regular),
     ) {
-        Ok(()) => Ok(()),
+        Ok(()) => Ok(Apply::Confirmed),
         // macOS 15 and earlier.
         Err(window_vibrancy::Error::UnsupportedPlatformVersion(_)) => {
             window_vibrancy::apply_vibrancy(
@@ -92,6 +92,7 @@ pub(super) fn apply(window: &WebviewWindow, _effect: Effect) -> Result<(), Strin
                 None,
                 None,
             )
+            .map(|()| Apply::Confirmed)
             .map_err(|error| error.to_string())
         }
         Err(error) => Err(error.to_string()),
