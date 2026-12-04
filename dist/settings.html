@@ -74,7 +74,7 @@
         display: flex; align-items: center; justify-content: space-between; gap: 16px;
         padding: 10px 0;
       }
-      .row + .row, .card-head + .row { border-top: 1px solid #ebedf0; }
+      .row + .row, .card-head + .row, .theme-grid + .row { border-top: 1px solid #ebedf0; }
       label.row { cursor: pointer; }
       .row > .text { flex: 1 1 auto; min-width: 0; }
       .row > :not(.text) { flex: 0 0 auto; }
@@ -166,6 +166,10 @@
       @media (prefers-reduced-motion: reduce) { .expand { transition: none; } }
       .translucent-mark { display: inline-flex; vertical-align: -2px; color: #8a8d91; }
       .translucent-mark svg { width: 14px; height: 14px; }
+      /* The Translucent window switch and the Windows effect, under the gallery. */
+      .theme-grid + .row { margin-top: 14px; }
+      .hint .translucent-mark { color: inherit; }
+      .hint .translucent-mark svg { width: 13px; height: 13px; }
       .preview .shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       /* A miniature Messenger (miniature.ts). Every size is a multiple of --u,
          1% of the preview's width, so any box draws the same picture. Older
@@ -421,7 +425,7 @@
         .sync-chip { background: #263a59; color: #5b9bff; }
         main { background: #18191a; }
         .card { background: #242526; border-color: #3a3b3c; }
-        .row + .row, .card-head + .row { border-color: #343536; }
+        .row + .row, .card-head + .row, .theme-grid + .row { border-color: #343536; }
         input.switch { background: #4e4f50; }
         input.switch:checked { background: #2d88ff; }
         button.secondary { background: #3a3b3c; color: #e4e6eb; }

@@ -49,6 +49,14 @@
     const bridge = window.__TAURI_INTERNALS__;
     return bridge.invoke(command, args[0]);
   }
+  function listen(event, handler) {
+    const bridge = window.__TAURI_INTERNALS__;
+    return bridge.invoke("plugin:event|listen", {
+      event,
+      target: { kind: "Any" },
+      handler: bridge.transformCallback(() => handler())
+    });
+  }
 
   // inject/src/settings/gallery.ts
   var FILTERS = {
@@ -1781,6 +1789,73 @@
     card.onclick = openSheet;
     return card;
   }
+  var backdrop = BOOT.backdrop;
+  var EFFECT_NAMES = {
+    mica: "Mica",
+    mica_alt: "Mica Alt",
+    acrylic: "Acrylic"
+  };
+  var MARK = "\0";
+  function markedHint(text2) {
+    const hint = el("div", "hint");
+    text2.split(MARK).forEach((part, at) => {
+      if (at) hint.append(translucentMark());
+      hint.append(part);
+    });
+    return hint;
+  }
+  function translucentBlocker(selected) {
+    const system = {
+      transparency_off: IS_MAC ? settingsText("settings.appearance.translucent.transparency_off_mac") : settingsText("settings.appearance.translucent.transparency_off_windows"),
+      system_too_old: IS_MAC ? settingsText("settings.appearance.translucent.too_old_mac") : settingsText("settings.appearance.translucent.too_old_windows"),
+      x11: settingsText("settings.appearance.translucent.x11"),
+      no_blur: settingsText("settings.appearance.translucent.no_blur"),
+      unsupported: settingsText("settings.appearance.translucent.unsupported")
+    };
+    const reason = backdrop.unavailable;
+    if (reason && reason !== "failed") return { hint: system[reason], blocks: true };
+    if (selected && !selected.translucent) {
+      const name = selected.name;
+      return {
+        hint: settingsText("settings.appearance.translucent.no_design", { name, icon: MARK }),
+        blocks: true
+      };
+    }
+    if (selected?.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
+      const name = selected.name;
+      const only = selected.mode === "dark" ? settingsText("settings.appearance.theme.dark_only_title", { name }) : settingsText("settings.appearance.theme.light_only_title", { name });
+      return { hint: only, blocks: true };
+    }
+    if (reason === "failed")
+      return { hint: settingsText("settings.appearance.translucent.failed"), blocks: false };
+    return null;
+  }
+  function translucentRows(selected) {
+    const blocker = translucentBlocker(selected);
+    const blocked = !!blocker?.blocks;
+    const row = el("label", "row");
+    const input = switchInput(settings.translucent_window && !blocked);
+    input.disabled = blocked;
+    input.dataset.focus = "translucent";
+    input.onchange = () => persist({ key: "translucent_window", value: input.checked });
+    const text2 = rowText(settingsText("settings.appearance.translucent.label"));
+    text2.append(
+      markedHint(blocker?.hint ?? settingsText("settings.appearance.translucent.hint", { icon: MARK }))
+    );
+    row.append(text2, input);
+    if (backdrop.effects.length < 2) return [row];
+    const effect = selectRow(
+      settings.window_effect,
+      backdrop.effects[0],
+      backdrop.effects.map((value) => [value, EFFECT_NAMES[value]]),
+      settingsText("settings.appearance.translucent.effect.label"),
+      settingsText("settings.appearance.translucent.effect.hint"),
+      blocked || !settings.translucent_window,
+      (value) => persist({ key: "window_effect", value })
+    );
+    effect.querySelector("select").dataset.focus = "effect";
+    return [row, effect];
+  }
   function themeSection() {
     const wrap = titledCard(
       settingsText("settings.appearance.theme.title"),
@@ -1804,6 +1879,7 @@
       void refreshCatalogs();
     }
     const dark = pageIsDark();
+    const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
     const grid = themeGrid(yourThemes(themes, LOCALE), dark, settingsText("settings.appearance.theme.title"));
     const more = catalogThemes(themes).filter((theme) => !theme.downloaded).length;
     grid.append(browseCard(more));
@@ -1826,7 +1902,6 @@
     guide.type = "button";
     guide.onclick = () => invoke("open_theme_guide").catch((e) => setStatus(String(e)));
     links.append(guide);
-    const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
     if (selected?.downloaded && selected.source.kind !== "builtIn") {
       const remove = el(
         "button",
@@ -1838,7 +1913,7 @@
       links.append(remove);
     }
     links.append(el("span", "hint", settingsText("settings.appearance.theme.custom_css_note")));
-    wrap.append(grid, links);
+    wrap.append(grid, ...translucentRows(selected), links);
     const notice = themeNoticeBox();
     if (notice) wrap.append(notice);
     return wrap;
@@ -2671,6 +2746,20 @@
   window.addEventListener("focus", () => {
     updateController.refresh().catch(() => {
     });
+  });
+  async function refreshBackdrop() {
+    try {
+      const status = await invoke("backdrop_status");
+      if (JSON.stringify(status) === JSON.stringify(backdrop)) return;
+      backdrop = status;
+      if (activeTab === "appearance") render();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+  window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+    if (settings.theme === "system" && activeTab === "appearance") render();
   });
   var updateButton = byId("check");
   var notesBox = byId("update-notes");

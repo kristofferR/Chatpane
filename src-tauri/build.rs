@@ -4,6 +4,7 @@
 const COMMANDS: &[&str] = &[
     "window_control",
     "get_settings",
+    "backdrop_status",
     "autostart_status",
     "open_login_items",
     "update_setting",

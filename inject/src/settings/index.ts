@@ -1,5 +1,5 @@
 import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
-import { invoke } from "./bridge";
+import { invoke, listen } from "./bridge";
 import {
   type BrowseState,
   browse,
@@ -12,6 +12,7 @@ import {
 } from "./gallery";
 import { miniature, miniColors, previewMode } from "./miniature";
 import type {
+  BackdropStatus,
   FoundLink,
   MessengerAccountChange,
   MessengerAccountState,
@@ -22,6 +23,7 @@ import type {
   SourceInfo,
   Status,
   ThemeInfo,
+  WindowEffect,
 } from "./native-types";
 import { UpdateConsentController, type UpdateUiState } from "./update-consent";
 
@@ -1577,6 +1579,98 @@ function browseCard(more: number) {
   return card;
 }
 
+// ----- Translucent window (#531): the switch and the Windows effect -----
+
+// What the system can show; native code sends changes (backdrop.rs).
+let backdrop: BackdropStatus = BOOT.backdrop;
+
+// Microsoft's names for its materials, the same in every language.
+const EFFECT_NAMES: Record<WindowEffect, string> = {
+  mica: "Mica",
+  mica_alt: "Mica Alt",
+  acrylic: "Acrylic",
+};
+
+// Stands in for `{icon}` in a hint until the translucent mark takes its place.
+const MARK = "\u0000";
+
+// A hint with the translucent mark where its text has MARK.
+function markedHint(text: string) {
+  const hint = el("div", "hint");
+  text.split(MARK).forEach((part, at) => {
+    if (at) hint.append(translucentMark());
+    hint.append(part);
+  });
+  return hint;
+}
+
+// Why the switch can't make windows translucent now: the system first, then
+// the selected theme (backdrop.rs decides the same way). A failed effect
+// leaves the switch usable, since turning it off and on again tries again.
+function translucentBlocker(selected: ThemeInfo | undefined) {
+  const system = {
+    transparency_off: IS_MAC
+      ? t("settings.appearance.translucent.transparency_off_mac")
+      : t("settings.appearance.translucent.transparency_off_windows"),
+    system_too_old: IS_MAC
+      ? t("settings.appearance.translucent.too_old_mac")
+      : t("settings.appearance.translucent.too_old_windows"),
+    x11: t("settings.appearance.translucent.x11"),
+    no_blur: t("settings.appearance.translucent.no_blur"),
+    unsupported: t("settings.appearance.translucent.unsupported"),
+  };
+  const reason = backdrop.unavailable;
+  if (reason && reason !== "failed") return { hint: system[reason], blocks: true };
+  if (selected && !selected.translucent) {
+    const name = selected.name;
+    return {
+      hint: t("settings.appearance.translucent.no_design", { name, icon: MARK }),
+      blocks: true,
+    };
+  }
+  // A theme limited to light or dark doesn't apply in the other mode.
+  if (selected?.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
+    const name = selected.name;
+    const only =
+      selected.mode === "dark"
+        ? t("settings.appearance.theme.dark_only_title", { name })
+        : t("settings.appearance.theme.light_only_title", { name });
+    return { hint: only, blocks: true };
+  }
+  if (reason === "failed")
+    return { hint: t("settings.appearance.translucent.failed"), blocks: false };
+  return null;
+}
+
+function translucentRows(selected: ThemeInfo | undefined) {
+  const blocker = translucentBlocker(selected);
+  const blocked = !!blocker?.blocks;
+  const row = el("label", "row");
+  // Shown off while it can't apply; the setting itself stays on.
+  const input = switchInput(settings.translucent_window && !blocked);
+  input.disabled = blocked;
+  input.dataset.focus = "translucent";
+  input.onchange = () => persist({ key: "translucent_window", value: input.checked });
+  const text = rowText(t("settings.appearance.translucent.label"));
+  text.append(
+    markedHint(blocker?.hint ?? t("settings.appearance.translucent.hint", { icon: MARK })),
+  );
+  row.append(text, input);
+  // Windows 11 offers a choice; elsewhere the system has one effect.
+  if (backdrop.effects.length < 2) return [row];
+  const effect = selectRow(
+    settings.window_effect,
+    backdrop.effects[0]!,
+    backdrop.effects.map((value) => [value, EFFECT_NAMES[value]] as const),
+    t("settings.appearance.translucent.effect.label"),
+    t("settings.appearance.translucent.effect.hint"),
+    blocked || !settings.translucent_window,
+    (value) => persist({ key: "window_effect", value }),
+  );
+  effect.querySelector("select")!.dataset.focus = "effect";
+  return [row, effect];
+}
+
 function themeSection() {
   const wrap = titledCard(
     t("settings.appearance.theme.title"),
@@ -1601,6 +1695,7 @@ function themeSection() {
     void refreshCatalogs();
   }
   const dark = pageIsDark();
+  const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
 
   // Your themes; the catalog is one click away in the Browse sheet.
   const grid = themeGrid(yourThemes(themes, LOCALE), dark, t("settings.appearance.theme.title"));
@@ -1626,7 +1721,6 @@ function themeSection() {
   guide.type = "button";
   guide.onclick = () => invoke("open_theme_guide").catch((e) => setStatus(String(e)));
   links.append(guide);
-  const selected = themes.find((theme) => theme.id === (settings.color_theme || "default"));
   if (selected?.downloaded && selected.source.kind !== "builtIn") {
     const remove = el(
       "button",
@@ -1638,7 +1732,7 @@ function themeSection() {
     links.append(remove);
   }
   links.append(el("span", "hint", t("settings.appearance.theme.custom_css_note")));
-  wrap.append(grid, links);
+  wrap.append(grid, ...translucentRows(selected), links);
   const notice = themeNoticeBox();
   if (notice) wrap.append(notice);
   return wrap;
@@ -2620,6 +2714,25 @@ window.addEventListener("focus", () => {
 // A newer discovery may have replaced or cleared the offered update.
 window.addEventListener("focus", () => {
   updateController.refresh().catch(() => {});
+});
+
+// What the system can show behind a translucent window, as it changes
+// (backdrop.rs), and once more in case it changed before Settings listened.
+async function refreshBackdrop() {
+  try {
+    const status = await invoke("backdrop_status");
+    if (JSON.stringify(status) === JSON.stringify(backdrop)) return;
+    backdrop = status;
+    if (activeTab === "appearance") render();
+  } catch (error) {
+    console.error(error);
+  }
+}
+listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+// The theme cards and the switch follow light or dark, which follows the OS
+// while Theme is System.
+window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
+  if (settings.theme === "system" && activeTab === "appearance") render();
 });
 
 const updateButton = byId("check") as HTMLButtonElement;
