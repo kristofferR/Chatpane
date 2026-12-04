@@ -1051,15 +1051,23 @@
       root.querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus();
     }
   }
-  var downloading = /* @__PURE__ */ new Set();
+  var downloading = /* @__PURE__ */ new Map();
   function chooseTheme(theme) {
     if (theme.source.kind !== "catalog") return persist({ key: "color_theme", value: theme.id });
-    if (downloading.has(theme.id)) return pendingSave;
-    downloading.add(theme.id);
+    const queued = downloading.get(theme.id);
+    if (queued) {
+      pendingSave = pendingSave.then(async () => {
+        if (queued.succeeded) await saveSetting({ key: "color_theme", value: theme.id });
+      });
+      return pendingSave;
+    }
+    const download = { succeeded: false };
+    downloading.set(theme.id, download);
     render();
     pendingSave = pendingSave.then(async () => {
       try {
         const chosen = await invoke("choose_catalog_theme", { id: theme.id });
+        download.succeeded = true;
         settings = chosen.settings;
         themeNotice = chosen.notice ? { kind: "error", text: chosen.notice } : null;
         setStatus(settingsText("settings.status.saved"), 1200);

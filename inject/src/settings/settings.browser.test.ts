@@ -383,9 +383,18 @@ async function exerciseSettings() {
         ?.textContent?.includes("Downloading"),
       "the card says it is downloading",
     );
+    sheet.querySelector<HTMLButtonElement>('[data-focus="card:chatpane:teams"]')!.click();
+    sheet.querySelector<HTMLButtonElement>('[data-focus="card:chatpane:ember"]')!.click();
+    fixture.download();
+    await settle();
     fixture.download();
     await settle();
     assert(fixture.calls[0] === "choose_catalog_theme", "the store downloads the theme");
+    assert(
+      fixture.calls.filter((call) => call === "choose_catalog_theme").length === 2,
+      "reselecting a queued theme reuses its download",
+    );
+    assert(fixture.current.color_theme === "chatpane:ember", "the last catalog choice wins");
     assert(
       sheet.querySelector('[data-focus="card:chatpane:ember"]')?.getAttribute("aria-checked") ===
         "true",
@@ -397,7 +406,24 @@ async function exerciseSettings() {
       document.activeElement === document.querySelector('[data-focus="browse"]'),
       "focus returns to the Browse card",
     );
-    assert(document.querySelectorAll("#rows .theme-tile").length === 2, "downloaded joins the tab");
+    assert(document.querySelectorAll("#rows .theme-tile").length === 3, "downloaded joins the tab");
+
+    // A built-in choice between two clicks on a downloading theme also keeps user order.
+    document.querySelector<HTMLButtonElement>('[data-focus="browse"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-focus="card:chatpane:fjord"]')!.click();
+    await settle();
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    document.querySelector<HTMLButtonElement>('[data-focus="card:default"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-focus="browse"]')!.click();
+    document.querySelector<HTMLButtonElement>('[data-focus="card:chatpane:fjord"]')!.click();
+    fixture.download();
+    await settle();
+    assert(fixture.current.color_theme === "chatpane:fjord", "the last choice beats a built-in");
+    assert(
+      fixture.calls.filter((call) => call === "choose_catalog_theme").length === 3,
+      "reselecting after a built-in choice also reuses its download",
+    );
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
 
     fixture.current.app_icon = "mono-light";
     document.querySelector<HTMLInputElement>(".icon-switch input")!.click();

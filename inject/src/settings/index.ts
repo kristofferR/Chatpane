@@ -749,18 +749,27 @@ function keepFocus(root: HTMLElement, rebuild: () => void) {
 }
 
 // Catalog themes being downloaded; their cards say so.
-const downloading = new Set<string>();
+const downloading = new Map<string, { succeeded: boolean }>();
 
 // Use a theme. A catalog theme downloads first (theme_store.rs); like every
 // save it waits for the ones before it, so the last click wins.
 function chooseTheme(theme: ThemeInfo) {
   if (theme.source.kind !== "catalog") return persist({ key: "color_theme", value: theme.id });
-  if (downloading.has(theme.id)) return pendingSave;
-  downloading.add(theme.id);
+  const queued = downloading.get(theme.id);
+  if (queued) {
+    // Reuse the download, but keep this click after any intervening saves.
+    pendingSave = pendingSave.then(async () => {
+      if (queued.succeeded) await saveSetting({ key: "color_theme", value: theme.id });
+    });
+    return pendingSave;
+  }
+  const download = { succeeded: false };
+  downloading.set(theme.id, download);
   render();
   pendingSave = pendingSave.then(async () => {
     try {
       const chosen = await invoke("choose_catalog_theme", { id: theme.id });
+      download.succeeded = true;
       settings = chosen.settings;
       themeNotice = chosen.notice ? { kind: "error", text: chosen.notice } : null;
       setStatus(t("settings.status.saved"), 1200);
