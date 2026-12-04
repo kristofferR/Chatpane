@@ -852,9 +852,22 @@ const HOOK_MARKS: &[&str] = &[
     "--chatpane-me-handle-length",
 ];
 
-/// Whether a theme selects Chatpane's marks, ignoring comments, strings and
-/// longer attribute names such as `data-chatpane-list-column`.
+/// Whether a theme selects or reads Chatpane's marks, ignoring comments,
+/// strings and longer attribute names such as `data-chatpane-list-column`.
 fn uses_hooks(css: &str) -> bool {
+    /// Whether an attribute selector or `attr()` names a mark.
+    fn names_mark(parser: &mut Parser<'_>) -> Result<bool, ParseError<()>> {
+        // Unnamespaced attributes also match `|name` and `*|name`.
+        let _ = parser.try_parse(|parser| {
+            let _ = parser.try_parse(|parser| parser.expect_delim('*'));
+            parser.expect_delim('|')
+        });
+        let mark = parser
+            .expect_ident()
+            .is_ok_and(|name| HOOK_MARKS.contains(&name.as_ref()));
+        while parser.next().is_ok() {}
+        Ok(mark)
+    }
     fn scan(parser: &mut Parser<'_>, depth: usize) -> Result<bool, ParseError<()>> {
         if depth > MAX_CSS_DEPTH {
             return Ok(false);
@@ -862,19 +875,11 @@ fn uses_hooks(css: &str) -> bool {
         let mut found = false;
         while let Ok(token) = parser.next().cloned() {
             match token {
-                Token::SquareBracketBlock => {
-                    found |= parser.parse_nested_block(|parser| {
-                        // Unnamespaced attributes also match `|name` and `*|name`.
-                        let _ = parser.try_parse(|parser| {
-                            let _ = parser.try_parse(|parser| parser.expect_delim('*'));
-                            parser.expect_delim('|')
-                        });
-                        let mark = parser
-                            .expect_ident()
-                            .is_ok_and(|name| HOOK_MARKS.contains(&name.as_ref()));
-                        while parser.next().is_ok() {}
-                        Ok(mark)
-                    })?;
+                Token::SquareBracketBlock => found |= parser.parse_nested_block(names_mark)?,
+                // A theme can show a mark without selecting it, as in
+                // `content: attr(data-chatpane-time)`.
+                Token::Function(name) if name.eq_ignore_ascii_case("attr") => {
+                    found |= parser.parse_nested_block(names_mark)?;
                 }
                 Token::Function(_) | Token::ParenthesisBlock | Token::CurlyBracketBlock => {
                     found |= parser.parse_nested_block(|parser| scan(parser, depth + 1))?;
@@ -1798,6 +1803,16 @@ mod tests {
         ));
         assert!(uses_hooks(
             "a::before { content: var(--chatpane-me-handle) }"
+        ));
+        // Reading a mark is enough, without selecting it.
+        assert!(uses_hooks(
+            r#"[data-scope="messages_table"]::before { content: attr(data-chatpane-time) }"#
+        ));
+        assert!(uses_hooks(
+            "a::before { content: ATTR(data-chatpane-sender-name string, '') }"
+        ));
+        assert!(!uses_hooks(
+            "a::before { content: attr(data-chatpane-chats) }"
         ));
         // Marks that are always there, or merely start the same, don't.
         assert!(!uses_hooks("html[data-chatpane-chats] body { color: red }"));
