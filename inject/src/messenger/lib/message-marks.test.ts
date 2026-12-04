@@ -79,6 +79,20 @@ test("a message repeats its sender across Messenger's pause, not across a date",
   expect(marks.map((m) => m.repeat)).toEqual([false, true, false, false]);
 });
 
+test("your older rows separate runs from another database sender without headings", () => {
+  const sent = { incoming: { sender: "2", at: at(9, 5) } };
+  for (const rows of [
+    [row("older", { own: true }), row("incoming")],
+    [row("incoming"), row("older", { own: true })],
+  ]) {
+    const marks = messageMarks(rows, context(sent, { 2: "Bo" }));
+    expect(marks.map((m) => m.sender)).toEqual(rows.map((r) => (r.id === "older" ? "me" : "them")));
+    expect(marks.map((m) => m.name)).toEqual(rows.map((r) => (r.id === "older" ? "Ada" : "Bo")));
+    expect(marks.map((m) => m.runStart)).toEqual([true, true]);
+    expect(marks.map((m) => m.repeat)).toEqual([false, false]);
+  }
+});
+
 test("reactions are marked on their row only", () => {
   const marks = messageMarks([row("a", { heading: true, reactions: true }), row("b")], context());
   expect(marks.map((m) => m.reactions)).toEqual([true, false]);
