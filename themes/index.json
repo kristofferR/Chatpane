@@ -75,6 +75,56 @@
         "light": "previews/google-chat-light.png",
         "dark": "previews/google-chat-dark.png"
       }
+    },
+    {
+      "id": "github",
+      "name": "GitHub style",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Chats as a diff: yours added lines, theirs removed, dates as hunks",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "github.css",
+      "sha256": "14fff07247c62a8efab34fc7565bee069c36bfc3f29840c4f7a383b7440df1d6",
+      "bytes": 39365,
+      "colors": [
+        "#f6f8fa",
+        "#ffffff",
+        "#ffffff",
+        "#dafbe1",
+        "#ffebe9"
+      ],
+      "preview": {
+        "light": "previews/github-light.png",
+        "dark": "previews/github-dark.png"
+      }
+    },
+    {
+      "id": "github-split",
+      "name": "GitHub Split style",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "The GitHub style as a side-by-side diff, theirs left and yours right",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "github-split.css",
+      "sha256": "aa0be6daa8af7c3018124ea4d3cb5b64db1229cbfd80994d780223cbb35df110",
+      "bytes": 41780,
+      "colors": [
+        "#f6f8fa",
+        "#ffffff",
+        "#f6f8fa",
+        "#dafbe1",
+        "#ffebe9"
+      ],
+      "preview": {
+        "light": "previews/github-split-light.png",
+        "dark": "previews/github-split-dark.png"
+      }
     }
   ]
 }
