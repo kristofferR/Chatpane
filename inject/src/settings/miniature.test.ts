@@ -65,6 +65,10 @@ test("header colors get readable text", () => {
   expect(colors.text).toBe("#e2e5e9");
   expect(colors.outText).toBe("#000000");
   expect(colors.inText).toBe("#e2e5e9");
+  // Hex with alpha and rgb() are read too.
+  const palette = { light: { ...none, page: "#fafafaff", in: "rgb(20, 20, 20)" }, dark: none };
+  expect(miniColors(theme({ palette }), false, "").text).toBe("#080809");
+  expect(miniColors(theme({ palette }), false, "").inText).toBe("#e2e5e9");
 });
 
 test("a dark-only theme shows dark, and the accent recolors your messages", () => {

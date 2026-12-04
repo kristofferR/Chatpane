@@ -632,24 +632,22 @@ fn palette_rule(prelude: &str, scheme: Scheme) -> PaletteRule {
         .map_or(PaletteRule::Other, PaletteRule::Root)
 }
 
-/// A plain color Settings can paint with: hex, `rgb()`/`hsl()` or a color name.
+/// A plain color Settings can paint with and read for contrast: hex or
+/// `rgb()`/`rgba()` with numbers.
 fn is_palette_color(value: &str) -> bool {
     let value = value.to_ascii_lowercase();
-    if value.len() > 60 {
-        return false;
-    }
     if let Some(hex) = value.strip_prefix('#') {
         return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
     }
-    if let Some((function, arguments)) = value.split_once('(') {
-        return matches!(function, "rgb" | "rgba" | "hsl" | "hsla")
-            && arguments.strip_suffix(')').is_some_and(|arguments| {
-                arguments
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b" .,%/+-".contains(&b))
-            });
-    }
-    !value.is_empty() && value.bytes().all(|b| b.is_ascii_lowercase())
+    value.len() <= 60
+        && value.split_once('(').is_some_and(|(function, arguments)| {
+            matches!(function, "rgb" | "rgba")
+                && arguments.strip_suffix(')').is_some_and(|arguments| {
+                    arguments
+                        .bytes()
+                        .all(|b| b.is_ascii_digit() || b" .,%/".contains(&b))
+                })
+        })
 }
 
 /// The token a `var(--chatpane-…)` value refers to.
@@ -1563,7 +1561,7 @@ mod tests {
         let css = "/* Chatpane theme\n   name: Mixed\n*/\n\
             html { --chatpane-page: #fff; --chatpane-brand: #123456; --chatpane-out: var(--chatpane-brand); }\n\
             html[data-chatpane-dark] { --chatpane-page: #111; }\n\
-            @media (prefers-color-scheme: light) { :root { --chatpane-in: white; } }\n\
+            @media (prefers-color-scheme: light) { :root { --chatpane-in: rgb(250, 250, 250); --chatpane-text: white; } }\n\
             @media (min-width: 900px) { :root { --chatpane-text: #f00; } }\n\
             :root .x { --chatpane-text: #0f0; }\n\
             :root { --chatpane-chat: url(data:x); --chatpane-line: #fff !important; --chatpane-field: #eee; }\n\
@@ -1575,7 +1573,7 @@ mod tests {
         assert_eq!(mixed.dark.out.as_deref(), Some("#123456"));
         assert_eq!(mixed.light.field.as_deref(), Some("#ddd"));
         // Only the light mode's rule, and nothing from other media or elements.
-        assert_eq!(mixed.light.incoming.as_deref(), Some("white"));
+        assert_eq!(mixed.light.incoming.as_deref(), Some("rgb(250, 250, 250)"));
         assert_eq!(mixed.dark.incoming, None);
         assert_eq!(mixed.light.text, None);
         // Values that aren't plain colors are left out.

@@ -56,11 +56,12 @@ const MESSENGER: Record<Mode, MiniColors> = {
   },
 };
 
-/** The sRGB channels of `#rgb`, `#rrggbb` or `rgb(r, g, b)`; null otherwise. */
+/** The sRGB channels of a hex or `rgb()` color, the kinds a palette holds
+ * (themes.rs), without alpha; null otherwise. */
 function channels(color: string): [number, number, number] | null {
   const hex = /^#([0-9a-f]{3,8})$/i.exec(color)?.[1];
-  if (hex && (hex.length === 3 || hex.length === 6)) {
-    const full = hex.length === 3 ? [...hex].map((c) => c + c).join("") : hex;
+  if (hex && hex.length !== 5 && hex.length !== 7) {
+    const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
     return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
   }
   const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color);
