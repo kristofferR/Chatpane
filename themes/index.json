@@ -175,6 +175,81 @@
         "light": "previews/slack-light.png",
         "dark": "previews/slack-dark.png"
       }
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Green bubbles on beige, a floating message box and pill filters",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "whatsapp.css",
+      "sha256": "daed10c1c732fc7e448fd7aef384994b6d3ae4a07903a3d49d3e9fd8a1a71f58",
+      "bytes": 318007,
+      "colors": [
+        "#ffffff",
+        "#ffffff",
+        "#f5f1eb",
+        "#d9fdd3",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/whatsapp-light.png",
+        "dark": "previews/whatsapp-dark.png"
+      }
+    },
+    {
+      "id": "teams",
+      "name": "Teams style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Lavender bubbles on a white card, Fluent icons and emoji",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "teams.css",
+      "sha256": "5936a028d8ad9c753c48b6c08ee5f5277fef11a99da90b51e09211260c506dde",
+      "bytes": 409180,
+      "colors": [
+        "#ebebeb",
+        "#ebebeb",
+        "#ffffff",
+        "#e8ebfa",
+        "#f5f5f5"
+      ],
+      "preview": {
+        "light": "previews/teams-light.png",
+        "dark": "previews/teams-dark.png"
+      }
+    },
+    {
+      "id": "google-chat",
+      "name": "Google Chat style",
+      "author": "toanbku & Hlong-Dev",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Material 3 cards and pills, Material icons and Noto emoji",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "google-chat.css",
+      "sha256": "469a0248e36a084566ff5787ae6b00a432a41e284d7d699a1d5ade18b9bdc0b0",
+      "bytes": 837930,
+      "colors": [
+        "#f8fafd",
+        "#ffffff",
+        "#ffffff",
+        "#d3e3fd",
+        "#f2f2f2"
+      ],
+      "preview": {
+        "light": "previews/google-chat-light.png",
+        "dark": "previews/google-chat-dark.png"
+      }
     }
   ]
 }
