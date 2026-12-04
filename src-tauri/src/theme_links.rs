@@ -51,8 +51,6 @@ pub(crate) struct Source {
     pub(crate) id: String,
     /// Shown on its themes: `owner/repo`, or the site and folder.
     pub(crate) name: String,
-    /// The link it was added from.
-    pub(crate) link: String,
     /// The folder its themes are fetched from, and its index.
     pub(crate) base: String,
     pub(crate) index: String,
@@ -182,17 +180,19 @@ impl From<StoreError> for LinkError {
     }
 }
 
-const GITHUB_RAW: &str = "https://raw.githubusercontent.com/";
+const GITHUB_RAW: &str = "https://raw.githubusercontent.com";
+
+/// `segments` on `origin` (`https://host[:port]`). They come percent-encoded
+/// from the pasted link and stay as they are.
+fn url_at(origin: &str, segments: &[&str]) -> Option<Url> {
+    Url::parse(&format!("{origin}/{}", segments.join("/"))).ok()
+}
 
 /// The raw file URL of `path` in a GitHub repository, at `reference`.
 fn github_raw(owner: &str, repo: &str, reference: &str, path: &[&str]) -> Option<Url> {
-    let mut url = Url::parse(GITHUB_RAW).ok()?;
-    url.path_segments_mut()
-        .ok()?
-        .pop_if_empty()
-        .extend([owner, repo, reference])
-        .extend(path);
-    Some(url)
+    let mut segments = vec![owner, repo, reference];
+    segments.extend(path);
+    url_at(GITHUB_RAW, &segments)
 }
 
 /// A file named in `segments`: a theme (`.css`), an index (`.json`), or a
@@ -284,11 +284,8 @@ pub(crate) fn classify(link: &str) -> Result<Link, LinkError> {
                 .chain(path.iter().copied().filter(|segment| !is_file(segment)))
                 .collect::<Vec<_>>()
                 .join("/");
-            by_extension(path, name, |path| {
-                let mut file = url.clone();
-                file.path_segments_mut().ok()?.clear().extend(path);
-                Some(file)
-            })
+            let origin = url.origin().ascii_serialization();
+            by_extension(path, name, |path| url_at(&origin, path))
         }
     };
     found.ok_or(LinkError::Unusable)
@@ -441,7 +438,7 @@ fn source_id(name: &str, taken: &[Source]) -> String {
     id
 }
 
-async fn add(dirs: &Dirs, link: &Link, original: &str) -> Result<AddedLink, LinkError> {
+async fn add(dirs: &Dirs, link: &Link) -> Result<AddedLink, LinkError> {
     match link {
         Link::File { url, name } => {
             let (file, css) = fetch_theme(url, name).await?;
@@ -469,13 +466,14 @@ async fn add(dirs: &Dirs, link: &Link, original: &str) -> Result<AddedLink, Link
             let source = Source {
                 id: source_id(name, &list),
                 name: name.clone(),
-                link: original.trim().into(),
                 base: folder.into(),
                 index: url.into(),
             };
             if Catalog::added(&source).is_none() {
                 return Err(LinkError::Unusable);
             }
+            // Nothing left over from a collection that had this id before.
+            forget_catalog(dirs, &source.id).map_err(StoreError::Io)?;
             let added = AddedLink::Collection {
                 id: source.id.clone(),
                 name: source.name.clone(),
@@ -532,7 +530,7 @@ pub(crate) async fn add_theme_link(
 ) -> Result<AddedLink, String> {
     let dirs = Dirs::of(&app)?;
     let parsed = classify(&link).map_err(|error| error.message(&link))?;
-    let added = add(&dirs, &parsed, &link)
+    let added = add(&dirs, &parsed)
         .await
         .inspect_err(|error| log::warn!("theme link {link}: {error:?}"))
         .map_err(|error| error.message(parsed.name()))?;
@@ -619,9 +617,7 @@ mod tests {
         assert_eq!((count, themes[0].name.as_str()), (1, "Fjord"));
         assert!(sources(&dirs.themes).is_empty());
 
-        let AddedLink::Collection { id, .. } =
-            run(add(&dirs, &link, "https://github.com/aiko/themes")).unwrap()
-        else {
+        let AddedLink::Collection { id, .. } = run(add(&dirs, &link)).unwrap() else {
             panic!("not a collection");
         };
         assert_eq!(id, "aiko-themes");
@@ -640,7 +636,7 @@ mod tests {
         );
         // Once only.
         assert!(matches!(
-            run(add(&dirs, &link, "again")),
+            run(add(&dirs, &link)),
             Err(LinkError::Duplicate(_))
         ));
         assert!(matches!(
@@ -681,10 +677,7 @@ mod tests {
                 .contains("/themes/a/index.json")
         );
         server.serve_index(&[]);
-        assert!(matches!(
-            run(add(&dirs, &link, "x")),
-            Err(LinkError::Empty(_))
-        ));
+        assert!(matches!(run(add(&dirs, &link)), Err(LinkError::Empty(_))));
         assert!(sources(&dirs.themes).is_empty());
     }
 
@@ -703,8 +696,7 @@ mod tests {
         };
         assert_eq!(theme.name, "Fjord");
         assert!(!dirs.themes.join("frost.css").exists());
-        let AddedLink::Theme { id, name } = run(add(&dirs, &file("frost.css"), "x")).unwrap()
-        else {
+        let AddedLink::Theme { id, name } = run(add(&dirs, &file("frost.css"))).unwrap() else {
             panic!("not a theme");
         };
         assert_eq!((id.as_str(), name.as_str()), ("frost", "Fjord"));
@@ -733,7 +725,7 @@ mod tests {
             ("moved.css", "moved.css"),
             ("gone.css", "gone.css"),
         ] {
-            let error = run(add(&dirs, &file(path), "x")).unwrap_err();
+            let error = run(add(&dirs, &file(path))).unwrap_err();
             assert!(
                 error.message("aiko/themes").contains(problem),
                 "{path}: {}",
@@ -817,6 +809,15 @@ mod tests {
             file("https://raw.githubusercontent.com/aiko/x/main/frost.css").0,
             "https://raw.githubusercontent.com/aiko/x/main/frost.css"
         );
+        // Names that need escaping keep their escapes, once.
+        assert_eq!(
+            collection("https://example.com/my%20themes/").0,
+            ["https://example.com/my%20themes/index.json"]
+        );
+        assert_eq!(
+            file("https://github.com/aiko/x/blob/main/my%20theme.css").0,
+            "https://raw.githubusercontent.com/aiko/x/main/my%20theme.css"
+        );
         assert_eq!(
             file("https://example.com/themes/Frost.CSS?v=2"),
             (
@@ -860,7 +861,6 @@ mod tests {
                 .map(|id| Source {
                     id: (*id).into(),
                     name: String::new(),
-                    link: String::new(),
                     base: String::new(),
                     index: String::new(),
                 })

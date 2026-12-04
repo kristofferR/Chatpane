@@ -515,6 +515,16 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Whether a collection is still added, the same one: removing it while one
+/// of its themes downloads must not bring the theme back. Called with
+/// STORE_LOCK held.
+fn still_added(dirs: &Dirs, catalog: &Catalog) -> bool {
+    !catalog.added
+        || crate::theme_links::sources(&dirs.themes)
+            .iter()
+            .any(|source| source.id == catalog.id && source.index == catalog.index.as_str())
+}
+
 /// Write a verified theme and record where it came from.
 fn install(
     dirs: &Dirs,
@@ -629,7 +639,7 @@ async fn download(
         }
         let css = fetcher.theme(entry).await?;
         let _store = STORE_LOCK.lock().await;
-        if downloaded && !theme.path(&dirs.themes).is_file() {
+        if (downloaded && !theme.path(&dirs.themes).is_file()) || !still_added(dirs, catalog) {
             return Err(StoreError::Gone);
         }
         if theme.path(&dirs.themes).is_file()
@@ -684,7 +694,7 @@ async fn update(
         match fetcher.theme(entry).await {
             Ok(css) => {
                 let _store = STORE_LOCK.lock().await;
-                if !enabled() {
+                if !enabled() || !still_added(dirs, catalog) {
                     break;
                 }
                 // Removal and another download may have happened while fetching.
