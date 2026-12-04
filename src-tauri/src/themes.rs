@@ -556,6 +556,10 @@ fn uses_hooks(css: &str) -> bool {
                 Token::Function(_) | Token::ParenthesisBlock | Token::CurlyBracketBlock => {
                     found |= parser.parse_nested_block(|parser| scan(parser, depth + 1))?;
                 }
+                // The marks' custom properties, as in `var(--chatpane-me-handle)`.
+                Token::Ident(name) if name.starts_with("--") => {
+                    found |= HOOK_MARKS.contains(&name.as_ref());
+                }
                 _ => {}
             }
         }
