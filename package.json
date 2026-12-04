@@ -19,7 +19,8 @@
     "build:debug": "tauri build --debug --features diagnostics",
     "debug:update": "bun scripts/debug/update.ts --check",
     "build:settings-types": "CHATPANE_UPDATE_SETTINGS_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml --lib settings_types_match_native",
-    "build:themes": "CHATPANE_UPDATE_THEME_INDEX=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_catalog_index_matches_its_files"
+    "build:themes": "CHATPANE_UPDATE_THEME_INDEX=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_catalog_index_matches_its_files",
+    "build:theme-sources": "bun scripts/themes/sources.ts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",
