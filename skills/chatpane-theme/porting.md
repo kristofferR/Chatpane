@@ -40,7 +40,7 @@ the rest.
 | `html[data-fmess-unread]` | | delete (it fed a rail badge) |
 | `--fmess-buttons`, `--fmess-window-buttons`, `#fmess-account`, `data-fmess-hover`, `data-fmess-window-hover`, `data-fmess-sidebar-collapsed` | | delete: fake buttons and the account menu |
 | `--fmess-search-box`, `#fmess-search-box` | | delete; style Messenger's own search field in place |
-| `--fmess-quick-reactions`, `.fmess-quick-reactions`, `data-fmess-reacted` | | delete |
+| `--fmess-quick-reactions`, `.fmess-quick-reactions` | | delete the quick-reaction controls; rename the message's `data-fmess-reacted` mark as above |
 
 fMess's `UNDER_EVERY_THEME` released the reply bar's fixed height, and fMess set
 `--messenger-card-spacing: 0` (edge-to-edge panes) in the chats. Chatpane does

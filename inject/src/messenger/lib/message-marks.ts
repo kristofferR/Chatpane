@@ -132,7 +132,9 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
       close();
       return;
     }
-    const sender = context.sent.get(row.id)?.sender ?? null;
+    // Your read-receipt column also separates runs when this message has
+    // fallen out of the database. Missing columns say nothing about ownership.
+    const sender = context.sent.get(row.id)?.sender ?? (row.own ? context.me : null);
     if (row.heading || (sender && runSender && sender !== runSender)) close();
     run.push(at);
     runSender ??= sender;

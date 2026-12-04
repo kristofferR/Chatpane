@@ -10651,7 +10651,7 @@ ${time}`;
         close();
         return;
       }
-      const sender = context2.sent.get(row.id)?.sender ?? null;
+      const sender = context2.sent.get(row.id)?.sender ?? (row.own ? context2.me : null);
       if (row.heading || sender && runSender && sender !== runSender) close();
       run.push(at);
       runSender ?? (runSender = sender);
