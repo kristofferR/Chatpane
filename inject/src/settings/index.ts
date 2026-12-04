@@ -1,5 +1,14 @@
-import { formatLocale, settingsText as t } from "../i18n";
+import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
 import { invoke } from "./bridge";
+import {
+  type BrowseState,
+  browse,
+  catalogThemes,
+  FILTER_ORDER,
+  type Filter,
+  type Sort,
+  yourThemes,
+} from "./gallery";
 import { miniature, miniColors, previewMode } from "./miniature";
 import type {
   MessengerAccountChange,
@@ -635,8 +644,9 @@ function screenshot(src: string) {
 }
 
 // A theme's preview: its catalog screenshot once there is one, otherwise a
-// miniature Messenger in its colors (miniature.ts).
-function themePreview(theme: ThemeInfo, dark: boolean) {
+// miniature Messenger in its colors (miniature.ts). Cards fetch the
+// screenshot as they scroll into view, the expanded preview `now`.
+function themePreview(theme: ThemeInfo, dark: boolean, now = false) {
   const box = el("span", "preview");
   const key = `${previewMode(theme, dark)}:${theme.id}`;
   const shot = shots.get(key);
@@ -646,51 +656,517 @@ function themePreview(theme: ThemeInfo, dark: boolean) {
     box.append(miniature(miniColors(theme, dark, settings.accent_color)));
     if (theme.source.kind === "catalog" && shot === undefined) {
       box.dataset.shot = key;
-      if (shotObserver) shotObserver.observe(box);
+      if (shotObserver && !now) shotObserver.observe(box);
       else wantShot(key);
     }
   }
   return box;
 }
 
-function themeCard(theme: ThemeInfo, dark: boolean) {
+const ICON_SVG = {
+  // A small checkerboard: the theme has a translucent design (#533).
+  translucent:
+    '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4.5h3.5V8H4.5zM8 8h3.5v3.5H8z" fill="currentColor"/></svg>',
+  expand:
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+  close:
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  grid: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+  add: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+};
+
+// The translucent mark after a theme's name, named for screen readers.
+function translucentMark() {
+  const mark = el("span", "translucent-mark");
+  mark.setAttribute("role", "img");
+  mark.setAttribute("aria-label", t("settings.appearance.theme.translucent"));
+  mark.title = t("settings.appearance.theme.translucent");
+  mark.innerHTML = ICON_SVG.translucent;
+  return mark;
+}
+
+// Show a dialog over Settings. However it closes (Esc, its close button or
+// a click on the backdrop), it goes away at once, and focus goes to `focus`
+// after the browser has put it back where it was before the dialog opened,
+// which isn't always the control that opened it (WebKit doesn't focus a
+// clicked button). Returns the function that closes it.
+function showDialog(
+  dialog: HTMLDialogElement,
+  onClose: () => void,
+  focus: () => HTMLElement | null,
+) {
+  let closed = false;
+  const close = () => {
+    if (closed) return;
+    closed = true;
+    if (dialog.open) dialog.close();
+    dialog.remove();
+    onClose();
+    setTimeout(() => focus()?.focus());
+  };
+  dialog.addEventListener("cancel", (event) => {
+    event.preventDefault();
+    close();
+  });
+  dialog.addEventListener("close", close);
+  // A click on the backdrop lands on the dialog itself.
+  dialog.addEventListener("click", (event) => {
+    if (event.target === dialog) close();
+  });
+  document.body.append(dialog);
+  dialog.showModal();
+  return close;
+}
+
+function closeButton(onClick: () => void) {
+  const close = el("button", "dialog-close");
+  close.type = "button";
+  close.title = t("settings.window.close");
+  close.setAttribute("aria-label", close.title);
+  close.innerHTML = ICON_SVG.close;
+  close.onclick = onClick;
+  return close;
+}
+
+// Rebuilds part of the page and puts focus back on the control that had it
+// (by its data-focus key), so keyboard users keep their place.
+function keepFocus(root: HTMLElement, rebuild: () => void) {
+  const active = document.activeElement as HTMLElement | null;
+  const key = active && root.contains(active) ? active.dataset.focus : undefined;
+  rebuild();
+  if (key && !root.contains(document.activeElement)) {
+    root.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`)?.focus();
+  }
+}
+
+// Catalog themes being downloaded; their cards say so.
+const downloading = new Set<string>();
+
+// Use a theme. A catalog theme downloads first (theme_store.rs); like every
+// save it waits for the ones before it, so the last click wins.
+function chooseTheme(theme: ThemeInfo) {
+  if (theme.source.kind !== "catalog") return persist({ key: "color_theme", value: theme.id });
+  if (downloading.has(theme.id)) return pendingSave;
+  downloading.add(theme.id);
+  render();
+  pendingSave = pendingSave.then(async () => {
+    try {
+      const chosen = await invoke("choose_catalog_theme", { id: theme.id });
+      settings = chosen.settings;
+      themeNotice = chosen.notice ? { kind: "error", text: chosen.notice } : null;
+      setStatus(t("settings.status.saved"), 1200);
+    } catch (error) {
+      themeNotice = { kind: "error", text: errorMessage(error) };
+    }
+    downloading.delete(theme.id);
+    await loadThemes();
+    render();
+  });
+  return pendingSave;
+}
+
+// The line under a card's picture: the name, the translucent mark and,
+// for themes that aren't built in, who made it.
+function themeName(theme: ThemeInfo) {
+  const name = el("span", "name", theme.name);
+  if (theme.translucent) name.append(" ", translucentMark());
+  if (theme.source.kind !== "builtIn") {
+    name.append(
+      " ",
+      el(
+        "span",
+        "by",
+        theme.author
+          ? t("settings.appearance.theme.author", { author: theme.author })
+          : t("settings.appearance.theme.added_by_you"),
+      ),
+    );
+  }
+  return name;
+}
+
+// A theme's card: click to use it, with an expand button in its corner.
+function themeTile(theme: ThemeInfo, dark: boolean) {
+  const tile = el("div", "theme-tile");
   const card = el("button", "theme-card");
   card.type = "button";
-  // Catalog downloads are wired by the store gallery; keep these cards inert until then.
-  card.disabled = !theme.downloaded || !theme.available;
   card.setAttribute("role", "radio");
+  card.dataset.focus = `card:${theme.id}`;
   const selected = (settings.color_theme || "default") === theme.id;
   card.setAttribute("aria-checked", String(selected));
-  const unavailable = theme.mode && theme.mode !== (dark ? "dark" : "light");
-  if (unavailable) card.classList.add("unavailable");
+  const otherMode = !!theme.mode && theme.mode !== (dark ? "dark" : "light");
+  if (otherMode || !theme.available) card.classList.add("unavailable");
+  // Needs a newer Chatpane: shown, but it can't be used.
+  card.disabled = !theme.available;
   const preview = themePreview(theme, dark);
-  if (theme.mode) {
-    const only =
-      theme.mode === "dark"
-        ? t("settings.appearance.theme.dark_only")
-        : t("settings.appearance.theme.light_only");
-    preview.append(el("span", "pill", only));
-  }
+  let state = "";
+  if (!theme.available) state = t("settings.appearance.theme.needs_newer");
+  else if (downloading.has(theme.id)) state = t("settings.appearance.theme.downloading");
+  else if (theme.mode === "dark") state = t("settings.appearance.theme.dark_only");
+  else if (theme.mode === "light") state = t("settings.appearance.theme.light_only");
+  if (state) preview.append(el("span", "pill", state));
   if (selected) preview.append(checkMark());
-  const name = el("span", "name", theme.name);
-  if (theme.source.kind !== "builtIn") {
-    name.append(" ");
-    const by = el(
-      "span",
-      "by",
-      theme.author
-        ? t("settings.appearance.theme.author", { author: theme.author })
-        : t("settings.appearance.theme.added_by_you"),
-    );
-    name.append(by);
-  }
-  card.append(preview, name);
-  if (!unavailable) card.title = theme.name;
+  card.append(preview, themeName(theme));
+  if (!otherMode) card.title = theme.name;
   else if (theme.mode === "dark")
     card.title = t("settings.appearance.theme.dark_only_title", { name: theme.name });
   else card.title = t("settings.appearance.theme.light_only_title", { name: theme.name });
-  card.onclick = () => persist({ key: "color_theme", value: theme.id });
-  return card;
+  card.onclick = () => chooseTheme(theme);
+
+  const expand = el("button", "expand");
+  expand.type = "button";
+  expand.tabIndex = -1;
+  expand.dataset.focus = `expand:${theme.id}`;
+  expand.title = t("settings.appearance.theme.expand", { name: theme.name });
+  expand.setAttribute("aria-label", expand.title);
+  expand.innerHTML = ICON_SVG.expand;
+  expand.onclick = () => openExpanded(theme, expand);
+  tile.append(card, expand);
+  return tile;
+}
+
+// A grid of theme cards is one radio group with one Tab stop: the arrow
+// keys move between cards (choosing one takes Enter or Space, since it
+// may download), and Tab goes on to that card's expand button.
+function rovingCards(grid: HTMLElement) {
+  const cards = [...grid.querySelectorAll<HTMLButtonElement>(".theme-card[role=radio]")].filter(
+    (card) => !card.disabled,
+  );
+  if (!cards.length) return;
+  const activate = (card: HTMLButtonElement) => {
+    for (const other of cards) {
+      other.tabIndex = other === card ? 0 : -1;
+      other.parentElement!.querySelector<HTMLElement>(".expand")!.tabIndex =
+        other === card ? 0 : -1;
+    }
+  };
+  activate(cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]!);
+  grid.addEventListener("focusin", (event) => {
+    const card = (event.target as HTMLElement)
+      .closest(".theme-tile")
+      ?.querySelector<HTMLButtonElement>(".theme-card");
+    if (card && cards.includes(card)) activate(card);
+  });
+  grid.onkeydown = (event) => {
+    const at = cards.indexOf(event.target as HTMLButtonElement);
+    if (at < 0) return;
+    const [next, previous] =
+      I18N.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+    let target: HTMLButtonElement | undefined;
+    if (event.key === next) target = cards[at + 1];
+    else if (event.key === previous) target = cards[at - 1];
+    else if (event.key === "Home") target = cards[0];
+    else if (event.key === "End") target = cards.at(-1);
+    else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      // The nearest card in the row below or above.
+      const tile = (card: HTMLButtonElement) => card.parentElement!;
+      const here = tile(cards[at]!);
+      const rows = [...new Set(cards.map((card) => tile(card).offsetTop))].sort((a, b) => a - b);
+      const row = rows[rows.indexOf(here.offsetTop) + (event.key === "ArrowDown" ? 1 : -1)];
+      if (row === undefined) return;
+      const distance = (card: HTMLButtonElement) =>
+        Math.abs(tile(card).offsetLeft - here.offsetLeft);
+      target = cards
+        .filter((card) => tile(card).offsetTop === row)
+        .sort((a, b) => distance(a) - distance(b))[0];
+    } else return;
+    event.preventDefault();
+    target?.focus();
+  };
+}
+
+function themeGrid(list: readonly ThemeInfo[], dark: boolean, label: string) {
+  const grid = el("div", "theme-grid");
+  grid.setAttribute("role", "radiogroup");
+  grid.setAttribute("aria-label", label);
+  for (const theme of list) grid.append(themeTile(theme, dark));
+  return grid;
+}
+
+function themeNoticeBox() {
+  if (!themeNotice) return null;
+  const notice = el("div", `notice ${themeNotice.kind}`);
+  notice.setAttribute("role", themeNotice.kind === "error" ? "alert" : "status");
+  notice.append(el("span", "", themeNotice.text));
+  const dismiss = el("button", "link-button", t("settings.appearance.theme.dismiss"));
+  dismiss.type = "button";
+  dismiss.onclick = () => {
+    themeNotice = null;
+    render();
+  };
+  notice.append(dismiss);
+  return notice;
+}
+
+// ----- The Browse sheet: the catalogs' themes, over Settings -----
+
+const browseState: BrowseState = { query: "", sort: "catalog", filter: "all" };
+// Settings asks for the catalogs' indexes once a session, as the gallery
+// first shows; native fetches one only when its copy is a day old.
+let catalogRefresh: Promise<void> | null = null;
+let catalogsLoading = false;
+let catalogError = "";
+
+function refreshCatalogs() {
+  catalogRefresh ??= (async () => {
+    catalogsLoading = true;
+    try {
+      await invoke("refresh_theme_catalogs");
+      catalogError = "";
+      // Read the list again rather than use the returned one, which a
+      // download that finished meanwhile may have outdated.
+      await loadThemes();
+    } catch (error) {
+      catalogError = errorMessage(error);
+      // The sheet tries again when it opens next.
+      catalogRefresh = null;
+    }
+    catalogsLoading = false;
+    render();
+  })();
+  return catalogRefresh;
+}
+
+interface Sheet {
+  dialog: HTMLDialogElement;
+  search: HTMLInputElement;
+  chips: HTMLElement;
+  notices: HTMLElement;
+  grid: HTMLElement;
+  empty: HTMLElement;
+}
+let sheet: Sheet | null = null;
+
+const FILTER_LABELS: Record<Filter, string> = {
+  all: t("settings.appearance.theme.browse.all"),
+  both: t("settings.appearance.theme.browse.both"),
+  dark: t("settings.appearance.theme.dark_only"),
+  translucent: t("settings.appearance.theme.translucent"),
+  downloaded: t("settings.appearance.theme.browse.downloaded"),
+};
+
+function filterChip(filter: Filter, count: number) {
+  const chip = el("button", "chip");
+  chip.type = "button";
+  chip.dataset.focus = `chip:${filter}`;
+  chip.setAttribute("aria-pressed", String(browseState.filter === filter));
+  chip.append(el("span", "", FILTER_LABELS[filter]));
+  if (filter === "translucent") {
+    const mark = el("span", "translucent-mark");
+    mark.innerHTML = ICON_SVG.translucent;
+    chip.append(mark);
+  }
+  chip.append(el("span", "count", count.toLocaleString(LOCALE)));
+  chip.onclick = () => {
+    browseState.filter = filter;
+    renderSheet();
+  };
+  return chip;
+}
+
+function openSheet() {
+  if (sheet) return;
+  const dialog = el("dialog", "sheet");
+  dialog.setAttribute("aria-labelledby", "sheet-title");
+  const inner = el("div", "sheet-inner");
+  const head = el("div", "sheet-head");
+  const title = el("h2", "", t("settings.appearance.theme.browse.title"));
+  title.id = "sheet-title";
+  head.append(
+    title,
+    closeButton(() => close()),
+  );
+
+  const tools = el("div", "sheet-tools");
+  const search = el("input", "search");
+  search.type = "search";
+  search.autocomplete = "off";
+  search.spellcheck = false;
+  search.oninput = () => {
+    browseState.query = search.value;
+    renderSheet();
+  };
+  const sort = el("select");
+  sort.setAttribute("aria-label", t("settings.appearance.theme.browse.sort"));
+  for (const [value, text] of [
+    ["catalog", t("settings.appearance.theme.browse.sort_catalog")],
+    ["newest", t("settings.appearance.theme.browse.sort_newest")],
+    ["name", t("settings.appearance.theme.browse.sort_name")],
+  ] as const) {
+    const option = el("option", "", text);
+    option.value = value;
+    option.selected = browseState.sort === value;
+    sort.append(option);
+  }
+  sort.onchange = () => {
+    browseState.sort = sort.value as Sort;
+    renderSheet();
+  };
+  tools.append(search, sort);
+
+  const chips = el("div", "chips");
+  chips.setAttribute("role", "group");
+  chips.setAttribute("aria-label", t("settings.appearance.theme.browse.filter"));
+  const body = el("div", "sheet-body");
+  const notices = el("div");
+  const empty = el("p", "sheet-empty");
+  empty.setAttribute("role", "status");
+  const grid = el("div");
+  body.append(notices, grid, empty);
+  inner.append(
+    head,
+    el("p", "sheet-intro", t("settings.appearance.theme.browse.intro")),
+    tools,
+    chips,
+    body,
+  );
+  dialog.append(inner);
+  sheet = { dialog, search, chips, notices, grid, empty };
+  renderSheet();
+  const close = showDialog(
+    dialog,
+    () => {
+      sheet = null;
+    },
+    () => document.querySelector<HTMLElement>('[data-focus="browse"]'),
+  );
+  search.focus();
+  void refreshCatalogs();
+}
+
+function renderSheet() {
+  if (!sheet) return;
+  const current = sheet;
+  const { total, counts, shown } = browse(themes ?? [], browseState, LOCALE);
+  current.search.placeholder = tn("settings.appearance.theme.browse.search", total);
+  current.search.setAttribute("aria-label", current.search.placeholder);
+  keepFocus(current.dialog, () => {
+    current.chips.replaceChildren(
+      ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter])),
+    );
+    const notices: HTMLElement[] = [];
+    if (catalogError) {
+      const notice = el("div", "notice error");
+      notice.setAttribute("role", "alert");
+      notice.append(el("span", "", catalogError));
+      notices.push(notice);
+    }
+    const notice = themeNoticeBox();
+    if (notice) notices.push(notice);
+    current.notices.replaceChildren(...notices);
+    const grid = themeGrid(shown, pageIsDark(), t("settings.appearance.theme.browse.title"));
+    current.grid.replaceWith(grid);
+    current.grid = grid;
+    rovingCards(grid);
+  });
+  current.empty.hidden = shown.length > 0;
+  current.empty.textContent = catalogsLoading
+    ? t("settings.appearance.theme.browse.loading")
+    : browseState.query.trim()
+      ? t("settings.appearance.theme.browse.no_match")
+      : t("settings.appearance.theme.browse.empty");
+}
+
+// ----- The expanded preview: a bigger picture and what the theme is -----
+
+function openExpanded(theme: ThemeInfo, opener: HTMLElement) {
+  // Focus goes back to the expand button, or its replacement after a redraw.
+  const container = opener.closest("dialog") ?? byId("rows");
+  const key = opener.dataset.focus!;
+  let dark = theme.mode ? theme.mode === "dark" : pageIsDark();
+  const dialog = el("dialog", "expanded");
+  dialog.setAttribute("aria-labelledby", "expanded-title");
+  const inner = el("div", "expanded-inner");
+  const frame = el("div", "expanded-frame");
+  const draw = () => frame.replaceChildren(themePreview(theme, dark, true));
+  draw();
+  const title = el("h2", "", theme.name);
+  title.id = "expanded-title";
+  if (theme.translucent) title.append(" ", translucentMark());
+  const facts: string[] = [];
+  if (theme.source.kind !== "builtIn" && theme.author)
+    facts.push(t("settings.appearance.theme.author", { author: theme.author }));
+  if (theme.bytes) {
+    facts.push(
+      new Intl.NumberFormat(LOCALE, {
+        style: "unit",
+        unit: "kilobyte",
+        unitDisplay: "short",
+        maximumFractionDigits: 0,
+      }).format(Math.max(1, Math.round(theme.bytes / 1024))),
+    );
+  }
+  const text = el("div", "expanded-text");
+  text.append(title);
+  if (facts.length) text.append(el("p", "expanded-facts", facts.join(" · ")));
+  if (theme.description) text.append(el("p", "", theme.description));
+  if (theme.translucent) {
+    const line = el("p", "expanded-translucent");
+    line.append(
+      translucentMark(),
+      el("span", "", t("settings.appearance.theme.translucent_design")),
+    );
+    line.firstElementChild!.removeAttribute("role");
+    line.firstElementChild!.setAttribute("aria-hidden", "true");
+    text.append(line);
+  }
+  const foot = el("div", "expanded-foot");
+  const modes = el("div");
+  const drawModes = () => {
+    if (theme.mode) {
+      modes.replaceChildren(
+        el(
+          "span",
+          "hint",
+          theme.mode === "dark"
+            ? t("settings.appearance.theme.dark_only")
+            : t("settings.appearance.theme.light_only"),
+        ),
+      );
+      return;
+    }
+    const seg = segmented(
+      t("settings.appearance.theme.preview_mode"),
+      [
+        ["light", t("settings.appearance.theme.mode.light")],
+        ["dark", t("settings.appearance.theme.mode.dark")],
+      ],
+      dark ? "dark" : "light",
+      (value) => {
+        dark = value === "dark";
+        draw();
+        drawModes();
+        modes.querySelector<HTMLElement>('[aria-checked="true"]')?.focus();
+      },
+    );
+    modes.replaceChildren(seg);
+  };
+  drawModes();
+  const use = el("button", "action", t("settings.appearance.theme.use"));
+  use.type = "button";
+  use.disabled = !theme.available;
+  if (!theme.available) use.textContent = t("settings.appearance.theme.needs_newer");
+  use.onclick = () => {
+    close();
+    void chooseTheme(theme);
+  };
+  foot.append(modes, use);
+  inner.append(
+    closeButton(() => close()),
+    frame,
+    text,
+    foot,
+  );
+  dialog.append(inner);
+  const close = showDialog(
+    dialog,
+    () => {},
+    () =>
+      opener.isConnected
+        ? opener
+        : container.querySelector<HTMLElement>(`[data-focus="${CSS.escape(key)}"]`),
+  );
+  (use.disabled ? inner.querySelector<HTMLElement>(".dialog-close") : use)?.focus();
 }
 
 async function addTheme() {
@@ -729,6 +1205,24 @@ async function removeTheme(theme: ThemeInfo) {
   }
 }
 
+function browseCard(more: number) {
+  const card = el("button", "theme-card theme-browse");
+  card.type = "button";
+  card.dataset.focus = "browse";
+  const box = el("span", "preview");
+  if (more > 0) {
+    box.append(
+      el("span", "count", more.toLocaleString(LOCALE)),
+      el("span", "", tn("settings.appearance.theme.more_themes", more)),
+    );
+  } else {
+    box.innerHTML = ICON_SVG.grid;
+  }
+  card.append(box, el("span", "name", t("settings.appearance.theme.browse")));
+  card.onclick = openSheet;
+  return card;
+}
+
 function themeSection() {
   const wrap = titledCard(
     t("settings.appearance.theme.title"),
@@ -747,22 +1241,24 @@ function themeSection() {
     loadThemes().then(render);
     return wrap;
   }
+  // The Browse card's count comes from the catalogs' indexes.
+  if (!catalogRefresh && !catalogError) void refreshCatalogs();
   const dark = pageIsDark();
 
-  const grid = el("div", "theme-grid");
-  grid.setAttribute("role", "radiogroup");
-  grid.setAttribute("aria-label", t("settings.appearance.theme.title"));
-  for (const theme of themes) grid.append(themeCard(theme, dark));
-
+  // Your themes; the catalog is one click away in the Browse sheet.
+  const grid = themeGrid(yourThemes(themes, LOCALE), dark, t("settings.appearance.theme.title"));
+  const more = catalogThemes(themes).filter((theme) => !theme.downloaded).length;
+  grid.append(browseCard(more));
   const add = el("button", "theme-card theme-add");
   add.type = "button";
+  add.dataset.focus = "add";
   const addPreview = el("span", "preview");
-  addPreview.innerHTML =
-    '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+  addPreview.innerHTML = ICON_SVG.add;
   addPreview.append(el("span", "", t("settings.appearance.theme.add")));
   add.append(addPreview);
   add.onclick = addTheme;
   grid.append(add);
+  rovingCards(grid);
 
   const links = el("div", "theme-links");
   const folder = el("button", "link-button", t("settings.appearance.theme.open_folder"));
@@ -786,20 +1282,8 @@ function themeSection() {
   }
   links.append(el("span", "hint", t("settings.appearance.theme.custom_css_note")));
   wrap.append(grid, links);
-
-  if (themeNotice) {
-    const notice = el("div", `notice ${themeNotice.kind}`);
-    notice.setAttribute("role", themeNotice.kind === "error" ? "alert" : "status");
-    notice.append(el("span", "", themeNotice.text));
-    const dismiss = el("button", "link-button", t("settings.appearance.theme.dismiss"));
-    dismiss.type = "button";
-    dismiss.onclick = () => {
-      themeNotice = null;
-      render();
-    };
-    notice.append(dismiss);
-    wrap.append(notice);
-  }
+  const notice = themeNoticeBox();
+  if (notice) wrap.append(notice);
   return wrap;
 }
 
@@ -1734,7 +2218,8 @@ function renderBody() {
 
 function render() {
   renderTabs();
-  renderBody();
+  keepFocus(byId("rows"), renderBody);
+  renderSheet();
 }
 
 byId("share").onclick = async (e) => {

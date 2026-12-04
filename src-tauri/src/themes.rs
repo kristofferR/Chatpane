@@ -1039,13 +1039,13 @@ pub(crate) fn info_for(id: &str, css: &str, source: ThemeSource) -> Option<Theme
         downloaded: true,
         available: true,
         description: None,
-        bytes: None,
+        bytes: (!css.is_empty()).then_some(css.len() as u64),
         palette: palette(css),
     })
 }
 
-/// Built-in themes; imported and downloaded catalog themes by name; then the
-/// rest of each catalog, in its order.
+/// Built-in themes; imported themes by name; then each catalog's themes in
+/// its order, downloaded or not (theme_store.rs).
 #[tauri::command]
 pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
     let mut themes: Vec<ThemeInfo> = BUILT_IN
@@ -1074,11 +1074,9 @@ pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
             }
         }
     }
-    let (downloaded, rest) = crate::theme_store::catalog_themes(&app);
-    imported.extend(downloaded);
     imported.sort_by_key(|info| info.name.to_lowercase());
     themes.extend(imported);
-    themes.extend(rest);
+    themes.extend(crate::theme_store::catalog_themes(&app));
     themes
 }
 

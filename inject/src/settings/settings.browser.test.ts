@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import type { Settings, SettingsChange } from "./native-types";
+import type { Settings, SettingsChange, ThemeInfo } from "./native-types";
 
 const chromium =
   (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
@@ -73,6 +73,9 @@ interface Fixture {
   failNext: boolean;
   /** Lets native replies through, once the first frame has been checked. */
   release: () => void;
+  themes: ThemeInfo[];
+  /** Finishes a catalog theme's download. */
+  download: () => void;
 }
 
 declare global {
@@ -102,7 +105,30 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     calls: [],
     failNext: false,
     release,
+    themes: [],
+    download: () => {},
   };
+  const theme = (id: string, name: string, fields: Partial<ThemeInfo> = {}): ThemeInfo => ({
+    id,
+    name,
+    author: null,
+    mode: null,
+    preview: null,
+    translucent: false,
+    source: { kind: "catalog", id: "chatpane", name: "Chatpane" },
+    downloaded: false,
+    available: true,
+    description: null,
+    bytes: null,
+    palette: null,
+    ...fields,
+  });
+  fixture.themes = [
+    theme("default", "Default", { source: { kind: "builtIn" }, downloaded: true }),
+    theme("chatpane:teams", "Teams", { author: "toanbku" }),
+    theme("chatpane:fjord", "Fjord", { translucent: true, mode: "dark" }),
+    theme("chatpane:ember", "Ember", { description: "Warm coals" }),
+  ];
   window.settingsFixture = fixture;
   window.__CHATPANE_SETTINGS_BOOT__ = {
     settings: structuredClone(fixture.current) as Settings,
@@ -133,7 +159,17 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
         case "messenger_profile":
           return { name: "Ada Lovelace", picture: "data:image/png;base64,iVBORw0KGgo=" };
         case "list_themes":
-          return [{ id: "default", name: "Default", source: { kind: "builtIn" } }];
+        case "refresh_theme_catalogs":
+          return structuredClone(fixture.themes);
+        case "choose_catalog_theme": {
+          await new Promise<void>((resolve) => {
+            fixture.download = resolve;
+          });
+          const chosen = fixture.themes.find((theme) => theme.id === args?.id)!;
+          chosen.downloaded = true;
+          fixture.current.color_theme = chosen.id;
+          return { settings: structuredClone(fixture.current), notice: null };
+        }
         case "notification_sounds":
         case "list_fonts":
           return [];
@@ -301,7 +337,68 @@ async function exerciseSettings() {
       "sound selection keeps its wire variant",
     );
 
+    // The tab shows your themes and a card for the rest of the catalog.
     tab("appearance");
+    await settle();
+    const browseCard = document.querySelector<HTMLButtonElement>(".theme-browse")!;
+    assert(browseCard.textContent!.includes("3"), "the Browse card counts the catalog");
+    assert(document.querySelectorAll("#rows .theme-tile").length === 1, "only your themes");
+    browseCard.click();
+    await settle();
+    const sheet = document.querySelector<HTMLDialogElement>("dialog.sheet")!;
+    const search = sheet.querySelector<HTMLInputElement>("input[type=search]")!;
+    assert(sheet.open && document.activeElement === search, "the sheet opens on its search");
+    const names = () =>
+      [...sheet.querySelectorAll(".theme-card .name")].map((n) => n.firstChild!.textContent);
+    search.value = "coals";
+    search.dispatchEvent(new Event("input"));
+    assert(names().join() === "Ember", "search reads descriptions");
+    search.value = "";
+    search.dispatchEvent(new Event("input"));
+    assert(
+      sheet.querySelector('.chip[aria-pressed="true"]')?.textContent?.endsWith("3"),
+      "filter chips count",
+    );
+    // The arrow keys move between cards, and Tab reaches the card's expand button.
+    const cards = [...sheet.querySelectorAll<HTMLButtonElement>(".theme-card")];
+    cards[0]!.focus();
+    cards[0]!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
+    assert(document.activeElement === cards[1], "arrow keys move between cards");
+    const expand = cards[1]!.parentElement!.querySelector<HTMLButtonElement>(".expand")!;
+    assert(expand.tabIndex === 0 && cards[0]!.tabIndex === -1, "one Tab stop per grid");
+    expand.click();
+    await settle();
+    const expanded = document.querySelector<HTMLDialogElement>("dialog.expanded")!;
+    assert(expanded.textContent!.includes("Translucent design"), "the expanded preview");
+    expanded.querySelector<HTMLButtonElement>(".dialog-close")!.click();
+    await settle();
+    assert(document.activeElement === expand, "focus returns to the expand button");
+    // Choosing a catalog theme downloads it first, then selects it.
+    fixture.calls.length = 0;
+    cards[2]!.click();
+    await settle();
+    assert(
+      sheet
+        .querySelector('[data-focus="card:chatpane:ember"]')
+        ?.textContent?.includes("Downloading"),
+      "the card says it is downloading",
+    );
+    fixture.download();
+    await settle();
+    assert(fixture.calls[0] === "choose_catalog_theme", "the store downloads the theme");
+    assert(
+      sheet.querySelector('[data-focus="card:chatpane:ember"]')?.getAttribute("aria-checked") ===
+        "true",
+      "the downloaded theme is selected",
+    );
+    sheet.querySelector<HTMLButtonElement>(".dialog-close")!.click();
+    await settle();
+    assert(
+      document.activeElement === document.querySelector('[data-focus="browse"]'),
+      "focus returns to the Browse card",
+    );
+    assert(document.querySelectorAll("#rows .theme-tile").length === 2, "downloaded joins the tab");
+
     fixture.current.app_icon = "mono-light";
     document.querySelector<HTMLInputElement>(".icon-switch input")!.click();
     await settle();

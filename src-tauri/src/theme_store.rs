@@ -730,17 +730,18 @@ fn mode_name(mode: ThemeMode) -> &'static str {
     }
 }
 
-/// Catalog themes for the gallery: the downloaded ones, and the rest of each
-/// catalog in its index's order (from the cached index, so offline too).
-fn list(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
-    let (mut downloaded, mut rest) = (Vec::new(), Vec::new());
+/// Catalog themes for the gallery, each catalog's in its index's order (from
+/// the cached index, so offline too), downloaded or not, then the downloaded
+/// ones it no longer lists.
+fn list(dirs: &Dirs, catalogs: &[Catalog]) -> Vec<ThemeInfo> {
+    let mut themes = Vec::new();
     for catalog in catalogs {
         let entries = CachedIndex::load(&dirs.index(&catalog.id))
             .map(|cached| cached.index.themes)
             .unwrap_or_default();
         // Every downloaded file counts, listed or not: a theme the catalog
         // dropped keeps working.
-        let mut have = Vec::new();
+        let mut downloaded = Vec::new();
         let folder = catalog_folder(&dirs.themes, &catalog.id);
         for file in std::fs::read_dir(folder).into_iter().flatten().flatten() {
             let path = file.path();
@@ -760,36 +761,40 @@ fn list(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
             let entry = entries.iter().find(|entry| entry.id == theme.theme);
             info.description = entry.map(|entry| entry.description.clone());
             info.bytes = std::fs::metadata(&path).ok().map(|metadata| metadata.len());
-            have.push(theme.theme);
-            downloaded.push(info);
+            downloaded.push((theme.theme, info));
         }
-        for entry in entries.iter().filter(|entry| !have.contains(&entry.id)) {
-            rest.push(ThemeInfo {
-                id: format!("{}:{}", catalog.id, entry.id),
-                name: entry.name.clone(),
-                author: entry.author.clone(),
-                mode: entry.mode,
-                preview: entry.colors.clone(),
-                translucent: entry.translucent,
-                source: catalog.source(),
-                downloaded: false,
-                available: entry.compatible(),
-                description: Some(entry.description.clone()),
-                bytes: Some(entry.bytes),
-                palette: None,
-            });
+        for entry in &entries {
+            match downloaded.iter().position(|(id, _)| *id == entry.id) {
+                Some(at) => themes.push(downloaded.remove(at).1),
+                None => themes.push(ThemeInfo {
+                    id: format!("{}:{}", catalog.id, entry.id),
+                    name: entry.name.clone(),
+                    author: entry.author.clone(),
+                    mode: entry.mode,
+                    preview: entry.colors.clone(),
+                    translucent: entry.translucent,
+                    source: catalog.source(),
+                    downloaded: false,
+                    available: entry.compatible(),
+                    description: Some(entry.description.clone()),
+                    bytes: Some(entry.bytes),
+                    palette: None,
+                }),
+            }
         }
+        downloaded.sort_by_key(|(_, info)| info.name.to_lowercase());
+        themes.extend(downloaded.into_iter().map(|(_, info)| info));
     }
-    (downloaded, rest)
+    themes
 }
 
-/// Downloaded catalog themes, and the catalogs' other themes.
-pub(crate) fn catalog_themes(app: &tauri::AppHandle) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
+/// The catalogs' themes, in their order.
+pub(crate) fn catalog_themes(app: &tauri::AppHandle) -> Vec<ThemeInfo> {
     match Dirs::of(app) {
         Ok(dirs) => list(&dirs, &catalogs()),
         Err(error) => {
             log::warn!("theme store: {error}");
-            (Vec::new(), Vec::new())
+            Vec::new()
         }
     }
 }
@@ -1150,6 +1155,13 @@ mod tests {
     }
 
     /// Nothing was written: no theme file, no record.
+    /// The listed themes, downloaded and not.
+    fn listed(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
+        list(dirs, catalogs)
+            .into_iter()
+            .partition(|info| info.downloaded)
+    }
+
     fn nothing_written(dirs: &Dirs) -> bool {
         !fjord("test").path(&dirs.themes).exists() && Store::load(&dirs.themes).themes.is_empty()
     }
@@ -1245,7 +1257,7 @@ mod tests {
                 sha256: sha256_hex(FJORD.as_bytes()),
             }]
         );
-        let (downloaded, rest) = list(&dirs, &[catalog]);
+        let (downloaded, rest) = listed(&dirs, &[catalog]);
         assert!(rest.is_empty());
         let info = &downloaded[0];
         assert_eq!(info.id, "test:fjord");
@@ -1575,7 +1587,7 @@ mod tests {
             FJORD
         );
         let catalog = Catalog::new("test", "Test", CHATPANE_CATALOG, "index.json").unwrap();
-        assert_eq!(list(&dirs, &[catalog]).0.len(), 1);
+        assert_eq!(listed(&dirs, &[catalog]).0.len(), 1);
         assert_eq!(
             std::fs::read_to_string(theme.path(&dirs.themes)).unwrap(),
             legacy
@@ -1598,7 +1610,7 @@ mod tests {
         age_index(&dirs, "test");
         assert!(run(update(&dirs, &catalog, || true)).unwrap().is_empty());
         assert!(fjord("test").path(&dirs.themes).is_file());
-        let (downloaded, rest) = list(&dirs, std::slice::from_ref(&catalog));
+        let (downloaded, rest) = listed(&dirs, std::slice::from_ref(&catalog));
         assert_eq!(downloaded[0].id, "test:fjord");
         assert!(rest.is_empty());
         // Choosing it again needs no catalog.
@@ -1617,7 +1629,7 @@ mod tests {
         // No listener can acquire port zero, even in a parallel test.
         let offline =
             Catalog::new("test", "Test", "http://127.0.0.1:0/themes/", "index.json").unwrap();
-        let (downloaded, rest) = list(&dirs, std::slice::from_ref(&offline));
+        let (downloaded, rest) = listed(&dirs, std::slice::from_ref(&offline));
         assert_eq!(downloaded[0].id, "test:fjord");
         assert_eq!(rest[0].id, "test:sand");
         assert!(!rest[0].downloaded && rest[0].available);
@@ -1663,7 +1675,7 @@ mod tests {
             "imported"
         );
         assert_eq!(Store::load(&dirs.themes).themes.len(), 2);
-        let (downloaded, _) = list(&dirs, &[a, b]);
+        let (downloaded, _) = listed(&dirs, &[a, b]);
         let ids: Vec<_> = downloaded.iter().map(|info| info.id.as_str()).collect();
         assert_eq!(ids, ["one:fjord", "two:fjord"]);
 
@@ -1685,7 +1697,7 @@ mod tests {
         server.serve("fjord.css", Reply::Ok(FJORD.into()));
         let error = run(download(&dirs, &catalog, &fjord("test"))).unwrap_err();
         assert!(matches!(error, StoreError::NeedsNewerApp), "{error:?}");
-        let (_, rest) = list(&dirs, &[catalog]);
+        let (_, rest) = listed(&dirs, &[catalog]);
         assert!(!rest[0].available);
         assert!(nothing_written(&dirs));
         // Gone from the catalog altogether.
