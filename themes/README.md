@@ -116,6 +116,41 @@ Keep these in mind:
 - Hide Names & Avatars blurs names and pictures. A theme must not undo that
   blur or show names and pictures anywhere else.
 
+## Translucent windows
+
+With `translucent: yes` in its header, a theme works with Settings'
+**Translucent window** switch. While the window's effect is on, Chatpane
+marks the page `html[data-chatpane-translucent]` and makes Messenger
+see-through for you:
+
+- The window behind the panes and the chat background go clear, so
+  `--chatpane-wash` and `--chatpane-chat` don't show.
+- The chat list shows `--chatpane-page` at `--chatpane-list-opacity`
+  (default 0.3), and the chat, with its header and message bar, at
+  `--chatpane-chat-opacity` (default 0.7).
+- Menus, dialogs, tooltips, pickers and the photo viewer keep the solid page
+  color. The login page stays solid.
+
+A theme built on the palette tokens needs only the header line. To tune it,
+set the opacity tokens, for light and dark or for one effect:
+
+```css
+:root {
+  --chatpane-list-opacity: 0.4;
+}
+/* Where only the desktop picture shows through (Mica), panes can be lighter. */
+html[data-chatpane-translucent="wallpaper"] {
+  --chatpane-chat-opacity: 0.55;
+}
+```
+
+The attribute says what shows through: `wallpaper` when only the desktop
+picture does (Mica on Windows), `blur` when other windows do too (Acrylic,
+Liquid Glass, the desktop's blur). Scope any other translucent rules to
+`html[data-chatpane-translucent]`, so the theme stays solid wherever the
+effect is off or unavailable. A rule of the theme's own that paints a pane
+solid covers the effect.
+
 What the user picks in Settings comes after the theme: the accent color
 replaces `--chatpane-brand` and your bubble colors, and a message font
 replaces the theme's message font. `custom.css` (Settings → Advanced) applies
