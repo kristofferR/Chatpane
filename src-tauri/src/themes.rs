@@ -16,8 +16,10 @@
 //!
 //! `preview` is five colors for the card in Settings: window, conversation
 //! list, chat, your messages, theirs. `mode` limits a theme to light or dark;
-//! in the other mode Messenger's own colors show. Headers written for other
-//! Messenger apps with the same shape are accepted too.
+//! in the other mode Messenger's own colors show. `translucent: yes` says the
+//! theme has a translucent design for the Translucent window switch (#533);
+//! it never names a platform effect. Headers written for other Messenger apps
+//! with the same shape are accepted too.
 //!
 //! A theme is CSS and nothing more: at most 2 MB, no `@import`, and no URL
 //! other than `data:`, so it can't load or send anything. Themes can set
@@ -135,12 +137,28 @@ pub(crate) enum ThemeMode {
 }
 
 /// What a theme's header says about it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct ThemeHeader {
     pub(crate) name: String,
     pub(crate) author: Option<String>,
     pub(crate) mode: Option<ThemeMode>,
     pub(crate) preview: Option<[String; 5]>,
+    /// `translucent: yes`: the theme has a translucent design.
+    pub(crate) translucent: bool,
+}
+
+impl ThemeHeader {
+    /// Whether the theme is translucent in the current light or dark mode: a
+    /// theme limited by `mode:` is translucent only in that mode. `is_dark` is
+    /// only asked then, since reading the system's mode can be slow.
+    pub(crate) fn translucent_in(&self, is_dark: impl FnOnce() -> bool) -> bool {
+        self.translucent
+            && match self.mode {
+                Some(ThemeMode::Dark) => is_dark(),
+                Some(ThemeMode::Light) => !is_dark(),
+                None => true,
+            }
+    }
 }
 
 /// A theme as the Settings gallery shows it.
@@ -154,6 +172,8 @@ pub(crate) struct ThemeInfo {
     pub(crate) mode: Option<ThemeMode>,
     pub(crate) preview: Option<[String; 5]>,
     pub(crate) built_in: bool,
+    /// The theme has a translucent design (in its `mode`, if it has one).
+    pub(crate) translucent: bool,
 }
 
 fn is_hex_color(value: &str) -> bool {
@@ -243,6 +263,7 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
         return Err(ThemeError::NoHeader);
     }
     let (mut name, mut author, mut mode, mut preview) = (None, None, None, None);
+    let mut translucent = false;
     for line in lines {
         let Some((key, value)) = line.split_once(':') else {
             continue;
@@ -268,6 +289,9 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
                 }
                 preview = colors.try_into().ok();
             }
+            // Only `yes` counts. Other values are ignored rather than
+            // rejected, so a value added later doesn't break this version.
+            "translucent" if value.eq_ignore_ascii_case("yes") => translucent = true,
             _ => {}
         }
     }
@@ -277,6 +301,7 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
         author,
         mode,
         preview,
+        translucent,
     })
 }
 
@@ -585,6 +610,29 @@ fn appearance_script(payload: &AppearancePayload) -> String {
     )
 }
 
+/// The CSS of the theme the Messenger windows show: the chosen one, or in
+/// debug builds the theme preview while it is on.
+fn selected_theme_css(app: &tauri::AppHandle, s: &Settings) -> Option<String> {
+    #[cfg(all(feature = "mcp", debug_assertions))]
+    if let Some(css) = preview::theme_css(app) {
+        return css;
+    }
+    theme_css(app, &s.color_theme)
+}
+
+/// Whether the selected theme has a translucent design in the current light
+/// or dark mode, so the Translucent window switch applies (#533). Default has
+/// none yet (#532).
+#[expect(
+    dead_code,
+    reason = "the window backdrop (#527) is the first caller; remove this then"
+)]
+pub(crate) fn selected_theme_translucent(app: &tauri::AppHandle, s: &Settings) -> bool {
+    selected_theme_css(app, s)
+        .and_then(|css| parse_header(&css).ok())
+        .is_some_and(|header| header.translucent_in(|| crate::window::is_dark(s)))
+}
+
 /// Put the chosen theme, accent and font into one Messenger window. Fails
 /// soft: a broken theme must never block the app.
 pub(crate) fn apply_appearance(window: &WebviewWindow, s: &Settings) {
@@ -594,11 +642,7 @@ pub(crate) fn apply_appearance(window: &WebviewWindow, s: &Settings) {
     if !window.url().is_ok_and(|url| is_messenger_web_url(&url)) {
         return;
     }
-    let app = window.app_handle();
-    #[cfg(all(feature = "mcp", debug_assertions))]
-    let theme = preview::theme_css(app).unwrap_or_else(|| theme_css(app, &s.color_theme));
-    #[cfg(not(all(feature = "mcp", debug_assertions)))]
-    let theme = theme_css(app, &s.color_theme);
+    let theme = selected_theme_css(window.app_handle(), s);
     let payload = appearance_payload(theme.as_deref(), s);
     if let Err(error) = window.eval(appearance_script(&payload)) {
         log::warn!("could not apply the theme: {error}");
@@ -634,12 +678,7 @@ fn built_in_name(id: &str) -> Option<&'static str> {
 
 fn info_for(id: &str, css: &str, built_in: bool) -> Option<ThemeInfo> {
     let header = if id == DEFAULT_THEME {
-        ThemeHeader {
-            name: String::new(),
-            author: None,
-            mode: None,
-            preview: None,
-        }
+        ThemeHeader::default()
     } else {
         parse_header(css).ok()?
     };
@@ -654,6 +693,7 @@ fn info_for(id: &str, css: &str, built_in: bool) -> Option<ThemeInfo> {
         mode: header.mode,
         preview: header.preview,
         built_in,
+        translucent: header.translucent,
     })
 }
 
@@ -934,6 +974,28 @@ mod tests {
         let header = parse_header("\u{feff}/* fMess theme\n name: Night\n mode: dark\n*/").unwrap();
         assert_eq!(header.name, "Night");
         assert_eq!(header.mode, Some(ThemeMode::Dark));
+    }
+
+    #[test]
+    fn only_translucent_yes_opts_in() {
+        let header = |line: &str| parse_header(&format!("/* Chatpane theme\n name: x\n{line}\n*/"));
+        assert!(header(" translucent: yes").unwrap().translucent);
+        assert!(header(" Translucent: YES").unwrap().translucent);
+        // Values added later are ignored, never rejected.
+        assert!(!header(" translucent: frosted").unwrap().translucent);
+        assert!(!header(" translucent:").unwrap().translucent);
+        assert!(!header("").unwrap().translucent);
+    }
+
+    #[test]
+    fn a_single_mode_theme_is_translucent_only_in_its_mode() {
+        let header =
+            parse_header("/* Chatpane theme\n name: x\n mode: dark\n translucent: yes\n*/")
+                .unwrap();
+        assert!(header.translucent_in(|| true));
+        assert!(!header.translucent_in(|| false));
+        let both = parse_header("/* Chatpane theme\n name: x\n translucent: yes\n*/").unwrap();
+        assert!(both.translucent_in(|| unreachable!("both modes need no lookup")));
     }
 
     #[test]

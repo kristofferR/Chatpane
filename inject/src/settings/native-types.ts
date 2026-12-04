@@ -272,7 +272,11 @@ export type Status = "on" | "off" | "needs-approval";
 
 export type ThemeMode = "light" | "dark";
 
-export type ThemeInfo = { id: string, name: string, author: string | null, mode: ThemeMode | null, preview: [string, string, string, string, string] | null, builtIn: boolean, };
+export type ThemeInfo = { id: string, name: string, author: string | null, mode: ThemeMode | null, preview: [string, string, string, string, string] | null, builtIn: boolean, 
+/**
+ * The theme has a translucent design (in its `mode`, if it has one).
+ */
+translucent: boolean, };
 
 export type SoundOption = { label: string, sound: NotificationSound, };
 
