@@ -149,7 +149,7 @@
       }
       .theme-card[aria-checked="true"] .preview { outline: 2.5px solid #0866ff; outline-offset: 2px; }
       .theme-card.unavailable .preview { opacity: .45; }
-      .theme-card:disabled { cursor: default; }
+      .theme-card[aria-disabled="true"] { cursor: default; }
       /* A card and the expand button over its picture's corner, shown on
          hover and when it has keyboard focus. */
       .theme-tile { position: relative; min-width: 0; }
@@ -257,6 +257,11 @@
         animation: dialog-in .16s ease-out;
       }
       @keyframes dialog-in { from { opacity: 0; } }
+      /* WebKit without <dialog> (showDialog in settings.js). */
+      dialog.no-modal {
+        display: block; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 10;
+        box-shadow: 0 0 0 100vmax rgba(0,0,0,.42), 0 16px 48px rgba(0,0,0,.28);
+      }
       @media (prefers-reduced-motion: reduce) {
         dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop { animation: none; }
       }

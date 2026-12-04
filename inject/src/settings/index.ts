@@ -714,7 +714,16 @@ function showDialog(
     if (event.target === dialog) close();
   });
   document.body.append(dialog);
-  dialog.showModal();
+  if (typeof dialog.showModal === "function") dialog.showModal();
+  else {
+    // WebKit before Safari 15.4 (macOS 10.15 as it shipped) has no <dialog>:
+    // show it over the page, and close it on Esc.
+    dialog.setAttribute("open", "");
+    dialog.classList.add("no-modal");
+    dialog.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") close();
+    });
+  }
   return close;
 }
 
@@ -796,8 +805,8 @@ function themeTile(theme: ThemeInfo, dark: boolean) {
   card.setAttribute("aria-checked", String(selected));
   const otherMode = !!theme.mode && theme.mode !== (dark ? "dark" : "light");
   if (otherMode || !theme.available) card.classList.add("unavailable");
-  // Needs a newer Chatpane: shown, but it can't be used.
-  card.disabled = !theme.available;
+  // Needs a newer Chatpane: shown and previewable, but it can't be used.
+  if (!theme.available) card.setAttribute("aria-disabled", "true");
   const preview = themePreview(theme, dark);
   let state = "";
   if (!theme.available) state = t("settings.appearance.theme.needs_newer");
@@ -811,7 +820,9 @@ function themeTile(theme: ThemeInfo, dark: boolean) {
   else if (theme.mode === "dark")
     card.title = t("settings.appearance.theme.dark_only_title", { name: theme.name });
   else card.title = t("settings.appearance.theme.light_only_title", { name: theme.name });
-  card.onclick = () => chooseTheme(theme);
+  card.onclick = () => {
+    if (theme.available) void chooseTheme(theme);
+  };
 
   const expand = el("button", "expand");
   expand.type = "button";
@@ -829,9 +840,7 @@ function themeTile(theme: ThemeInfo, dark: boolean) {
 // keys move between cards (choosing one takes Enter or Space, since it
 // may download), and Tab goes on to that card's expand button.
 function rovingCards(grid: HTMLElement) {
-  const cards = [...grid.querySelectorAll<HTMLButtonElement>(".theme-card[role=radio]")].filter(
-    (card) => !card.disabled,
-  );
+  const cards = [...grid.querySelectorAll<HTMLButtonElement>(".theme-card[role=radio]")];
   if (!cards.length) return;
   const activate = (card: HTMLButtonElement) => {
     for (const other of cards) {
@@ -901,9 +910,11 @@ function themeNoticeBox() {
 // ----- The Browse sheet: the catalogs' themes, over Settings -----
 
 const browseState: BrowseState = { query: "", sort: "catalog", filter: "all" };
-// Settings asks for the catalogs' indexes once a session, as the gallery
-// first shows; native fetches one only when its copy is a day old.
+// Settings asks for the catalogs' indexes when the gallery first shows and
+// whenever the Browse sheet opens; native fetches one only when its copy is
+// a day old. One request at a time.
 let catalogRefresh: Promise<void> | null = null;
+let galleryShown = false;
 let catalogsLoading = false;
 let catalogError = "";
 
@@ -918,10 +929,9 @@ function refreshCatalogs() {
       await loadThemes();
     } catch (error) {
       catalogError = errorMessage(error);
-      // The sheet tries again when it opens next.
-      catalogRefresh = null;
     }
     catalogsLoading = false;
+    catalogRefresh = null;
     render();
   })();
   return catalogRefresh;
@@ -982,6 +992,7 @@ function openSheet() {
   search.type = "search";
   search.autocomplete = "off";
   search.spellcheck = false;
+  search.value = browseState.query;
   search.oninput = () => {
     browseState.query = search.value;
     renderSheet();
@@ -1242,7 +1253,10 @@ function themeSection() {
     return wrap;
   }
   // The Browse card's count comes from the catalogs' indexes.
-  if (!catalogRefresh && !catalogError) void refreshCatalogs();
+  if (!galleryShown) {
+    galleryShown = true;
+    void refreshCatalogs();
+  }
   const dark = pageIsDark();
 
   // Your themes; the catalog is one click away in the Browse sheet.

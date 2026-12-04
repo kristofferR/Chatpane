@@ -1024,7 +1024,14 @@
       if (event.target === dialog) close();
     });
     document.body.append(dialog);
-    dialog.showModal();
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else {
+      dialog.setAttribute("open", "");
+      dialog.classList.add("no-modal");
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") close();
+      });
+    }
     return close;
   }
   function closeButton(onClick) {
@@ -1090,7 +1097,7 @@
     card.setAttribute("aria-checked", String(selected));
     const otherMode = !!theme.mode && theme.mode !== (dark ? "dark" : "light");
     if (otherMode || !theme.available) card.classList.add("unavailable");
-    card.disabled = !theme.available;
+    if (!theme.available) card.setAttribute("aria-disabled", "true");
     const preview = themePreview(theme, dark);
     let state = "";
     if (!theme.available) state = settingsText("settings.appearance.theme.needs_newer");
@@ -1104,7 +1111,9 @@
     else if (theme.mode === "dark")
       card.title = settingsText("settings.appearance.theme.dark_only_title", { name: theme.name });
     else card.title = settingsText("settings.appearance.theme.light_only_title", { name: theme.name });
-    card.onclick = () => chooseTheme(theme);
+    card.onclick = () => {
+      if (theme.available) void chooseTheme(theme);
+    };
     const expand = el("button", "expand");
     expand.type = "button";
     expand.tabIndex = -1;
@@ -1117,9 +1126,7 @@
     return tile;
   }
   function rovingCards(grid) {
-    const cards = [...grid.querySelectorAll(".theme-card[role=radio]")].filter(
-      (card) => !card.disabled
-    );
+    const cards = [...grid.querySelectorAll(".theme-card[role=radio]")];
     if (!cards.length) return;
     const activate = (card) => {
       for (const other of cards) {
@@ -1177,6 +1184,7 @@
   }
   var browseState = { query: "", sort: "catalog", filter: "all" };
   var catalogRefresh = null;
+  var galleryShown = false;
   var catalogsLoading = false;
   var catalogError = "";
   function refreshCatalogs() {
@@ -1188,9 +1196,9 @@
         await loadThemes();
       } catch (error) {
         catalogError = errorMessage(error);
-        catalogRefresh = null;
       }
       catalogsLoading = false;
+      catalogRefresh = null;
       render();
     })());
     return catalogRefresh;
@@ -1238,6 +1246,7 @@
     search.type = "search";
     search.autocomplete = "off";
     search.spellcheck = false;
+    search.value = browseState.query;
     search.oninput = () => {
       browseState.query = search.value;
       renderSheet();
@@ -1477,7 +1486,10 @@
       loadThemes().then(render);
       return wrap;
     }
-    if (!catalogRefresh && !catalogError) void refreshCatalogs();
+    if (!galleryShown) {
+      galleryShown = true;
+      void refreshCatalogs();
+    }
     const dark = pageIsDark();
     const grid = themeGrid(yourThemes(themes, LOCALE), dark, settingsText("settings.appearance.theme.title"));
     const more = catalogThemes(themes).filter((theme) => !theme.downloaded).length;
