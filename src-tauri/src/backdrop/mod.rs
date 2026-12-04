@@ -37,6 +37,13 @@ mod platform;
 #[path = "unsupported.rs"]
 mod platform;
 
+/// Linux: the base a translucent window paints under its page follows the
+/// light or dark choice.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_tint(window: &WebviewWindow, dark: bool) {
+    platform::set_tint(window, dark);
+}
+
 /// A native backdrop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code, reason = "each system makes some of them")]

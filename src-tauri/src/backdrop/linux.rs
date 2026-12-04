@@ -18,10 +18,11 @@ use std::cell::RefCell;
 use std::ffi::c_void;
 use std::os::fd::AsRawFd;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use gtk::glib::{self, translate::ToGlibPtr};
 use gtk::prelude::WidgetExt;
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 use wayland_client::backend::{Backend, ObjectId};
 use wayland_client::protocol::wl_compositor::WlCompositor;
 use wayland_client::protocol::wl_region::WlRegion;
@@ -43,6 +44,30 @@ const WHOLE_SURFACE: i32 = 1 << 16;
 
 /// What the compositor offers, kept current by the connection below.
 static OFFER: Mutex<Result<(), Unavailable>> = Mutex::new(Err(Unavailable::NoBlur));
+
+/// How opaque the base a translucent window paints under its page. Compositor
+/// blur has no tint of its own, unlike Mica, Acrylic and Liquid Glass, so a
+/// bright window behind a dark Chatpane (or the reverse) showed straight
+/// through and gray text faded into it.
+const TINT_ALPHA: f64 = 0.5;
+
+/// Whether that base is dark, like the window's solid background
+/// (`window::solid_background`). Set from the light or dark choice.
+static TINT_DARK: AtomicBool = AtomicBool::new(false);
+
+/// Follow the light or dark choice, repainting a translucent window's base.
+/// Any thread.
+pub(super) fn set_tint(window: &WebviewWindow, dark: bool) {
+    TINT_DARK.store(dark, Ordering::Relaxed);
+    let target = window.clone();
+    let _ = window.run_on_main_thread(move || {
+        if let Ok(gtk_window) = target.gtk_window()
+            && gtk_window.is_app_paintable()
+        {
+            gtk_window.queue_draw();
+        }
+    });
+}
 
 pub(super) fn offer() -> Result<&'static [Effect], Unavailable> {
     (*OFFER.lock().unwrap()).map(|()| &[Effect::Blur][..])
@@ -174,6 +199,15 @@ thread_local! {
 /// Connect to GTK's Wayland display and keep the offer current. Main thread,
 /// once, before the first window.
 pub(super) fn init(app: &tauri::AppHandle) {
+    // Settled before any window paints; the light or dark read may ask the
+    // desktop portal, so not under the settings lock.
+    let settings = app
+        .state::<crate::settings::AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .clone();
+    TINT_DARK.store(crate::window::is_dark(&settings), Ordering::Relaxed);
     let wayland = match connect(app) {
         Ok(Some(wayland)) => wayland,
         Ok(None) => {
@@ -399,11 +433,16 @@ fn set_wanted(
 /// it, and destroys it when it unrealizes the window.
 fn follow_surface(window: &WebviewWindow, gtk_window: &gtk::ApplicationWindow) {
     // GDK fills a new frame with the window background GTK set when it
-    // realized the window (the solid splash color). Clear it, as Tauri does
-    // for windows built transparent, so only the page paints.
+    // realized the window (the solid splash color). Replace it, as Tauri
+    // clears windows built transparent, with the half-opaque base.
     gtk_window.connect_draw(|window, cr| {
         if window.is_app_paintable() {
-            cr.set_source_rgba(0.0, 0.0, 0.0, 0.0);
+            let (red, green, blue) = if TINT_DARK.load(Ordering::Relaxed) {
+                (24.0 / 255.0, 25.0 / 255.0, 26.0 / 255.0)
+            } else {
+                (1.0, 1.0, 1.0)
+            };
+            cr.set_source_rgba(red, green, blue, TINT_ALPHA);
             cr.set_operator(gtk::cairo::Operator::Source);
             let _ = cr.paint();
             cr.set_operator(gtk::cairo::Operator::Over);

@@ -126,6 +126,8 @@ pub(crate) fn paint_background(window: &WebviewWindow, s: &Settings) {
             }
         });
     }
+    #[cfg(target_os = "linux")]
+    crate::backdrop::set_tint(window, is_dark(s));
     #[cfg(not(target_os = "macos"))]
     let _ = window.set_background_color(Some(splash_background(window.label(), s)));
 }
