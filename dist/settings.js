@@ -1007,11 +1007,13 @@
   }
   function showDialog(dialog, onClose, focus) {
     let closed = false;
+    let backdrop = null;
     const close = () => {
       if (closed) return;
       closed = true;
       if (dialog.open) dialog.close();
       dialog.remove();
+      backdrop?.remove();
       onClose();
       setTimeout(() => focus()?.focus());
     };
@@ -1028,11 +1030,30 @@
     else {
       dialog.setAttribute("open", "");
       dialog.classList.add("no-modal");
+      backdrop = el("div", "dialog-backdrop");
+      backdrop.onclick = close;
+      dialog.before(backdrop);
       dialog.addEventListener("keydown", (event) => {
         if (event.key === "Escape") close();
+        else if (event.key === "Tab") keepTabInside(dialog, event);
       });
     }
     return close;
+  }
+  function keepTabInside(dialog, event) {
+    const stops = [
+      ...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")
+    ].filter(
+      (stop) => stop.tabIndex >= 0 && !stop.hasAttribute("disabled") && stop.getClientRects().length > 0
+    );
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!first || !last) return;
+    const edge = event.shiftKey ? first : last;
+    if (document.activeElement === edge || !dialog.contains(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
   }
   function closeButton(onClick) {
     const close = el("button", "dialog-close");
@@ -1298,6 +1319,7 @@
     const close = showDialog(
       dialog,
       () => {
+        forgetPreviews(dialog);
         sheet = null;
       },
       () => document.querySelector('[data-focus="browse"]')
@@ -1326,6 +1348,7 @@
       if (notice) notices.push(notice);
       current2.notices.replaceChildren(...notices);
       const grid = themeGrid(shown2, pageIsDark(), settingsText("settings.appearance.theme.browse.title"));
+      forgetPreviews(current2.grid);
       current2.grid.replaceWith(grid);
       current2.grid = grid;
       rovingCards(grid);

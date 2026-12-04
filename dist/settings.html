@@ -260,8 +260,8 @@
       /* WebKit without <dialog> (showDialog in settings.js). */
       dialog.no-modal {
         display: block; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 10;
-        box-shadow: 0 0 0 100vmax rgba(0,0,0,.42), 0 16px 48px rgba(0,0,0,.28);
       }
+      .dialog-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; background: rgba(0,0,0,.42); }
       @media (prefers-reduced-motion: reduce) {
         dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop { animation: none; }
       }
