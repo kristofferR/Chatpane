@@ -29,12 +29,11 @@ Every theme starts with a comment like this:
 - `preview` is five `#rrggbb` colors for the card in Settings: the window, the
   chat list, the chat, your messages, theirs. Without it the card has no
   colors.
-- `translucent` is optional: `yes` says the theme has a translucent design,
-  opting into the upcoming **Translucent window** switch in Settings. This
-  header does not currently change the window's appearance. The system will pick
-  the effect (Mica, Acrylic, Liquid Glass or the desktop's blur); a theme never
-  names one. With `mode`, the theme is translucent only in that mode. Any other
-  value is ignored.
+- `translucent` is optional: `yes` says the theme has a translucent design for
+  the **Translucent window** switch in Settings ([Translucent
+  windows](#translucent-windows)). The system picks the effect (Mica, Acrylic,
+  Liquid Glass or the desktop's blur); a theme never names one. With `mode`,
+  the theme is translucent only in that mode. Any other value is ignored.
 
 ## The rules
 
@@ -116,6 +115,11 @@ Keep these in mind:
 - Hide Names & Avatars blurs names and pictures. A theme must not undo that
   blur or show names and pictures anywhere else.
 
+What the user picks in Settings comes after the theme: the accent color
+replaces `--chatpane-brand` and your bubble colors, and a message font
+replaces the theme's message font. `custom.css` (Settings → Advanced) applies
+last of all.
+
 ## Translucent windows
 
 With `translucent: yes` in its header, a theme works with Settings'
@@ -131,30 +135,65 @@ see-through for you:
 - Menus, dialogs, tooltips, pickers and the photo viewer keep the solid page
   color. The login page stays solid.
 
-A theme built on the palette tokens needs only the header line. To tune it,
-set the opacity tokens, for light and dark or for one effect:
+The attribute says what shows through: `wallpaper` when only the desktop
+picture does (Mica on Windows), `blur` when other windows do too (Acrylic,
+Liquid Glass, the desktop's blur). It means the same on every system, so a
+theme tested on one works on the others.
+
+A theme built on the palette tokens needs only the header line. Every
+built-in theme but OLED Black has a translucent design; copy one of them
+(`src-tauri/themes/`) as a starting point. They were tuned over busy
+wallpapers and windows and use:
 
 ```css
-:root {
+/* A translucent window: the panes at these opacities, and gray text moved
+   40% toward the main text, so it stays readable over what shows through. */
+html[data-chatpane-translucent] {
   --chatpane-list-opacity: 0.4;
+  --chatpane-chat-opacity: 0.75;
+  --chatpane-text-2: #4a4d51;
 }
-/* Where only the desktop picture shows through (Mica), panes can be lighter. */
+/* Where only the tinted wallpaper shows through, the panes can be lighter. */
 html[data-chatpane-translucent="wallpaper"] {
-  --chatpane-chat-opacity: 0.55;
+  --chatpane-list-opacity: 0.25;
+  --chatpane-chat-opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-chatpane-translucent] {
+    --chatpane-text-2: #bbbdc1;
+  }
 }
 ```
 
-The attribute says what shows through: `wallpaper` when only the desktop
-picture does (Mica on Windows), `blur` when other windows do too (Acrylic,
-Liquid Glass, the desktop's blur). Scope any other translucent rules to
-`html[data-chatpane-translucent]`, so the theme stays solid wherever the
-effect is off or unavailable. A rule of the theme's own that paints a pane
-solid covers the effect.
+- **The opacity tokens** set how much of `--chatpane-page` the chat list and
+  the chat paint over the effect, from 0 (clear) to 1 (solid). Lower is more
+  glass; higher keeps text readable over a busy backdrop. A dark theme that
+  should stay dark, such as Terminal, can go higher.
+- **Gray text** (`--chatpane-text-2`: previews, times, the filter tabs, date
+  dividers) suffers first, because what shows through changes the color
+  behind it. Moving it toward `--chatpane-text` helps more than raising the
+  opacity.
+- Scope any other translucent rules to `html[data-chatpane-translucent]`, so
+  the theme stays solid wherever the effect is off or unavailable. A rule of
+  the theme's own that paints a pane solid covers the effect.
 
-What the user picks in Settings comes after the theme: the accent color
-replaces `--chatpane-brand` and your bubble colors, and a message font
-replaces the theme's message font. `custom.css` (Settings → Advanced) applies
-last of all.
+### Testing a translucent theme
+
+Turn on **Translucent window** in Settings and check light and dark with:
+
+- **A busy wallpaper**: a photo with bright and dark parts, not a flat color.
+- **A busy window behind Chatpane** (`blur` only): a web page or document,
+  both a light and a dark one, overlapping the chat list and the chat.
+- **Both hints** where you can: on Windows 11, Mica gives `wallpaper` and
+  Acrylic gives `blur`. The desktop's blur on Linux adds no tint of its own,
+  so it is the strictest test: text that reads there reads everywhere. Its
+  hardest case is a window of the opposite brightness right behind the chat
+  list. Gray text fades there, and over a white window under a blur that
+  doesn't darken, names lose contrast too.
+
+Look at the chat list's names, previews and times, the filter tabs, the
+chat's date dividers and incoming bubbles, and the composer. Menus, the
+reaction and emoji pickers, tooltips and the photo viewer should stay solid.
 
 ## Trying it
 

@@ -113,6 +113,12 @@ One row per region of the target: **target region → Chatpane hook → techniqu
 (dark only), rename it in the header, set the tokens and the five preview
 colors. The file is the theme.
 
+**Translucent:** `translucent: yes` in the header opts into Settings'
+Translucent window switch. Add the tuned block the built-ins share
+(themes/README.md, "Translucent windows"; hooks.md has the details) and test
+both hints (testing.md, "A translucent theme"). Leave it out when the theme's
+point is solid, as OLED Black's is.
+
 **Copy of an app or a port:** one file, in this order:
 
 1. The header and a credit comment.
@@ -179,6 +185,8 @@ a translated name (`theme.name.<id>` in all 30 locales, see AGENTS.md) and
 - [ ] No selector depends on a translated label alone
 - [ ] Scroll fps within about 10% of Default
 - [ ] Hide Names & Avatars still hides
+- [ ] Translucent themes: both hints, light and dark, readable over a busy
+      wallpaper and a light and a dark window behind
 - [ ] The user's app restored: preview off, `theme-preview.css` deleted, nothing
       left open
 - [ ] Shipping: the file, previews, credit and licenses in place

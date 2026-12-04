@@ -1,6 +1,7 @@
 /* Chatpane theme
    name: Sage
    author: Chatpane
+   translucent: yes
    preview: #e1e7dc #f5f7f1 #fbfcf8 #4f7a4a #e8ede1
 */
 
@@ -43,5 +44,24 @@
     --chatpane-in: #2d362c;
     --chatpane-in-text: #e4ece0;
     --chatpane-selection: rgba(143, 191, 134, 0.3);
+  }
+}
+
+/* A translucent window: the chat list and the chat show the page color at
+   these opacities, and gray text moves 40% toward the main text so it stays
+   readable over what shows through. Where only the tinted wallpaper shows
+   through, the panes can be lighter. */
+html[data-chatpane-translucent] {
+  --chatpane-list-opacity: 0.4;
+  --chatpane-chat-opacity: 0.75;
+  --chatpane-text-2: #4a5645;
+}
+html[data-chatpane-translucent="wallpaper"] {
+  --chatpane-list-opacity: 0.25;
+  --chatpane-chat-opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-chatpane-translucent] {
+    --chatpane-text-2: #b8c3b2;
   }
 }

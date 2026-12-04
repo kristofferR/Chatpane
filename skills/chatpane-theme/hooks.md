@@ -91,6 +91,31 @@ incoming bubbles with it. Floating layers sit outside the panes and keep the
 root's solid colors. A theme without `--chatpane-page` mixes Messenger's own
 card color instead.
 
+Tuning a translucent design (the built-in themes in `src-tauri/themes/` are
+worked examples; themes/README.md has the block they share):
+
+- Set `--chatpane-list-opacity` and `--chatpane-chat-opacity` on
+  `html[data-chatpane-translucent]`, and lighter values on
+  `html[data-chatpane-translucent="wallpaper"]`, where only the tinted
+  wallpaper shows through. The built-ins use 0.4 and 0.75, and 0.25 and 0.6
+  for `wallpaper`; Terminal, a dark glass, 0.6 and 0.8, and 0.45 and 0.7.
+- Gray text fails first: move `--chatpane-text-2` about 40% toward
+  `--chatpane-text` on the same selector (dark values inside
+  `@media (prefers-color-scheme: dark)`). That reads better than raising the
+  opacities, which costs the glass.
+- Declare tokens on `html[data-chatpane-translucent]`, not `:root`: it
+  outranks the theme's own `:root` values, and the palette mapping picks the
+  new value up on the root and every island.
+- A theme without palette tokens (Default, `src-tauri/themes/default.css`)
+  sets Messenger's variables itself (`--secondary-text`, `--secondary-icon`,
+  `--placeholder-text`, `--placeholder-icon`), on
+  `html[data-chatpane-translucent]:not([data-chatpane-dark])` with
+  `.__fb-light-mode` islands and `[data-chatpane-dark]` with `.__fb-dark-mode`
+  islands. Every one of its rules waits for the attribute, so the solid window
+  stays Messenger's own.
+- Never name a platform effect in a theme, also not in comments: the hint is
+  all a theme knows.
+
 ## Marks Chatpane puts on the page
 
 | Hook | Where / when | Use it for |
