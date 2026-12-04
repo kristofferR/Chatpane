@@ -56,38 +56,56 @@ const MESSENGER: Record<Mode, MiniColors> = {
   },
 };
 
-/** The sRGB channels of a hex or `rgb()` color, the kinds a palette holds
- * (themes.rs), without alpha; null otherwise. */
-function channels(color: string): [number, number, number] | null {
+type Rgba = [number, number, number, number];
+
+/** A hex or `rgb()` color, the kinds a palette holds (themes.rs), as 0–255
+ * channels and 0–1 alpha; null otherwise. */
+function parse(color: string): Rgba | null {
   const hex = /^#([0-9a-f]{3,8})$/i.exec(color)?.[1];
   if (hex && hex.length !== 5 && hex.length !== 7) {
     const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
-    return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16)) as [number, number, number];
+    const [r = 0, g = 0, b = 0, a = 255] = (full.match(/../g) ?? []).map((pair) =>
+      parseInt(pair, 16),
+    );
+    return [r, g, b, a / 255];
   }
-  const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color);
-  return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
+  const parts = /^rgba?\(([^)]*)\)$/i
+    .exec(color)?.[1]
+    ?.split(/[\s,/]+/)
+    .filter(Boolean);
+  if (!parts || parts.length < 3) return null;
+  const read = (part: string, scale: number) =>
+    part.endsWith("%") ? (parseFloat(part) / 100) * scale : parseFloat(part);
+  const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((part) => read(part, 255));
+  const a = parts[3] === undefined ? 1 : read(parts[3], 1);
+  return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
 }
 
-/** WCAG relative luminance, or null for a color it can't read. */
-function luminance(color: string): number | null {
-  const rgb = channels(color);
-  if (!rgb) return null;
-  const [r, g, b] = rgb.map((value) => {
+const over = ([r, g, b, a]: Rgba, under: readonly number[]) =>
+  [r, g, b].map((value, i) => value * a + under[i]! * (1 - a));
+
+/** `color` as it shows over `under`, itself over the mode's own page. */
+function shown(color: string, under: string | undefined, mode: Mode) {
+  const page = parse(MESSENGER[mode].page)!;
+  const base = under && parse(under);
+  const fg = parse(color);
+  return fg && over(fg, base ? over(base, page) : page);
+}
+
+/** Whether `color`, over `under`, is dark; the mode's guess when unreadable. */
+function isDark(color: string, mode: Mode, under?: string): boolean {
+  const rgb = shown(color, under, mode);
+  if (!rgb) return mode === "dark";
+  const [r = 0, g = 0, b = 0] = rgb.map((value) => {
     const c = value / 255;
     return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
-  }) as [number, number, number];
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** Whether `color` is dark; `fallback` when it can't be read. */
-export function isDark(color: string, fallback = false): boolean {
-  const l = luminance(color);
-  return l === null ? fallback : l <= 0.179;
+  });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.179;
 }
 
 /** Messenger's text color for whichever mode reads better on `background`. */
-function textOn(background: string, mode: Mode, secondary = false): string {
-  const scheme = MESSENGER[isDark(background, mode === "dark") ? "dark" : "light"];
+function textOn(background: string, under: string, mode: Mode, secondary = false): string {
+  const scheme = MESSENGER[isDark(background, mode, under) ? "dark" : "light"];
   return secondary ? scheme.text2 : scheme.text;
 }
 
@@ -112,21 +130,22 @@ export function miniColors(theme: ThemeInfo, dark: boolean, accent: string): Min
   const chat = tokens.chat ?? preview?.[2] ?? tokens.page ?? base.chat;
   const incoming = tokens.in ?? preview?.[4] ?? base.in;
   const out = accent || (tokens.out ?? tokens.brand ?? preview?.[3] ?? base.out);
-  const darkPage = isDark(page, mode === "dark");
+  const wash = tokens.wash ?? preview?.[0] ?? base.wash;
+  const darkPage = isDark(page, mode, wash);
   const field = tokens.field ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.05)");
   return {
-    wash: tokens.wash ?? preview?.[0] ?? base.wash,
+    wash,
     page,
     chat,
     field,
     line: tokens.line ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"),
     selected: tokens.brandSoft ?? tokens.hover ?? field,
-    text: tokens.text ?? textOn(page, mode),
-    text2: tokens.text2 ?? textOn(page, mode, true),
+    text: tokens.text ?? textOn(page, wash, mode),
+    text2: tokens.text2 ?? textOn(page, wash, mode, true),
     out,
-    outText: (!accent && tokens.outText) || (isDark(out, true) ? "#ffffff" : "#000000"),
+    outText: (!accent && tokens.outText) || (isDark(out, mode, chat) ? "#ffffff" : "#000000"),
     in: incoming,
-    inText: tokens.inText ?? textOn(incoming, mode),
+    inText: tokens.inText ?? textOn(incoming, chat, mode),
   };
 }
 

@@ -69,30 +69,40 @@
       inText: "#e4e6eb"
     }
   };
-  function channels(color) {
+  function parse(color) {
     const hex = /^#([0-9a-f]{3,8})$/i.exec(color)?.[1];
     if (hex && hex.length !== 5 && hex.length !== 7) {
       const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
-      return [0, 2, 4].map((i) => parseInt(full.slice(i, i + 2), 16));
+      const [r2 = 0, g2 = 0, b2 = 0, a2 = 255] = (full.match(/../g) ?? []).map(
+        (pair) => parseInt(pair, 16)
+      );
+      return [r2, g2, b2, a2 / 255];
     }
-    const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(color);
-    return rgb ? [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])] : null;
+    const parts = /^rgba?\(([^)]*)\)$/i.exec(color)?.[1]?.split(/[\s,/]+/).filter(Boolean);
+    if (!parts || parts.length < 3) return null;
+    const read = (part, scale) => part.endsWith("%") ? parseFloat(part) / 100 * scale : parseFloat(part);
+    const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((part) => read(part, 255));
+    const a = parts[3] === void 0 ? 1 : read(parts[3], 1);
+    return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
   }
-  function luminance(color) {
-    const rgb = channels(color);
-    if (!rgb) return null;
-    const [r, g, b] = rgb.map((value) => {
+  var over = ([r, g, b, a], under) => [r, g, b].map((value, i) => value * a + under[i] * (1 - a));
+  function shown(color, under, mode) {
+    const page = parse(MESSENGER[mode].page);
+    const base = under && parse(under);
+    const fg = parse(color);
+    return fg && over(fg, base ? over(base, page) : page);
+  }
+  function isDark(color, mode, under) {
+    const rgb = shown(color, under, mode);
+    if (!rgb) return mode === "dark";
+    const [r = 0, g = 0, b = 0] = rgb.map((value) => {
       const c = value / 255;
       return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
     });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.179;
   }
-  function isDark(color, fallback = false) {
-    const l = luminance(color);
-    return l === null ? fallback : l <= 0.179;
-  }
-  function textOn(background, mode, secondary = false) {
-    const scheme = MESSENGER[isDark(background, mode === "dark") ? "dark" : "light"];
+  function textOn(background, under, mode, secondary = false) {
+    const scheme = MESSENGER[isDark(background, mode, under) ? "dark" : "light"];
     return secondary ? scheme.text2 : scheme.text;
   }
   function previewMode(theme, dark) {
@@ -107,21 +117,22 @@
     const chat = tokens.chat ?? preview?.[2] ?? tokens.page ?? base.chat;
     const incoming = tokens.in ?? preview?.[4] ?? base.in;
     const out = accent || (tokens.out ?? tokens.brand ?? preview?.[3] ?? base.out);
-    const darkPage = isDark(page, mode === "dark");
+    const wash = tokens.wash ?? preview?.[0] ?? base.wash;
+    const darkPage = isDark(page, mode, wash);
     const field = tokens.field ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.05)");
     return {
-      wash: tokens.wash ?? preview?.[0] ?? base.wash,
+      wash,
       page,
       chat,
       field,
       line: tokens.line ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"),
       selected: tokens.brandSoft ?? tokens.hover ?? field,
-      text: tokens.text ?? textOn(page, mode),
-      text2: tokens.text2 ?? textOn(page, mode, true),
+      text: tokens.text ?? textOn(page, wash, mode),
+      text2: tokens.text2 ?? textOn(page, wash, mode, true),
       out,
-      outText: !accent && tokens.outText || (isDark(out, true) ? "#ffffff" : "#000000"),
+      outText: !accent && tokens.outText || (isDark(out, mode, chat) ? "#ffffff" : "#000000"),
       in: incoming,
-      inText: tokens.inText ?? textOn(incoming, mode)
+      inText: tokens.inText ?? textOn(incoming, chat, mode)
     };
   }
   var CSS_NAMES = {
@@ -1227,7 +1238,7 @@
     }
     select.value = soundValue(current2);
     if (select.value !== soundValue(current2)) select.value = soundValue("default");
-    const shown = select.value;
+    const shown2 = select.value;
     const selectedSound = () => {
       const choice = options.find(
         ([sound]) => sound !== "choose" && soundValue(sound) === select.value
@@ -1249,7 +1260,7 @@
           try {
             await invoke("copy_messenger_sound");
           } catch (e) {
-            select.value = shown;
+            select.value = shown2;
             select.disabled = false;
             setStatus(errorMessage(e));
             return;
@@ -1258,7 +1269,7 @@
         if (sound) await persist({ key: "notification_sound_choice", value: sound });
         return;
       }
-      select.value = shown;
+      select.value = shown2;
       try {
         const picked = await invoke("choose_notification_sound");
         if (!picked) return;
@@ -1270,7 +1281,7 @@
     };
     const preview = el("button", "secondary", settingsText("settings.notifications.notification_sound.preview"));
     preview.type = "button";
-    preview.disabled = shown === soundValue("off");
+    preview.disabled = shown2 === soundValue("off");
     preview.onclick = () => {
       const sound = selectedSound();
       if (sound)

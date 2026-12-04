@@ -69,6 +69,15 @@ test("header colors get readable text", () => {
   const palette = { light: { ...none, page: "#fafafaff", in: "rgb(20, 20, 20)" }, dark: none };
   expect(miniColors(theme({ palette }), false, "").text).toBe("#080809");
   expect(miniColors(theme({ palette }), false, "").inText).toBe("#e2e5e9");
+  // Percentages, and a see-through page read over the wash below it.
+  const white = { ...none, page: "rgb(100%, 100%, 100%)" };
+  expect(miniColors(theme({ palette: { light: none, dark: white } }), true, "").text).toBe(
+    "#080809",
+  );
+  const clear = { ...none, wash: "#ffffff", page: "#00000000" };
+  expect(miniColors(theme({ palette: { light: none, dark: clear } }), true, "").text).toBe(
+    "#080809",
+  );
 });
 
 test("a dark-only theme shows dark, and the accent recolors your messages", () => {
