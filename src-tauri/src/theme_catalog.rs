@@ -446,7 +446,8 @@ mod tests {
         std::fs::write(dir.join("graphite.css"), THEME).unwrap();
         std::fs::write(dir.join("fjord.css"), THEME).unwrap();
         // A dark-only theme with a light screenshot, and a stray file.
-        std::fs::write(dir.join("previews/fjord-light.png"), PNG).unwrap();
+        // A PNG header alone is not a PNG.
+        std::fs::write(dir.join("previews/fjord-light.png"), b"\x89PNG\r\n\x1a\n").unwrap();
         std::fs::write(dir.join("previews/gone-dark.png"), PNG).unwrap();
         let mut committed = empty();
         let (mut index, _) = build_index(&dir, &committed);
