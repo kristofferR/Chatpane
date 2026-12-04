@@ -1339,10 +1339,10 @@
     dialog.append(inner);
     sheet = { dialog, search, sources: sourcesBox, chips, notices, grid, empty };
     dialog.addEventListener("pointerdown", (event) => {
-      if (sourcesOpen && !sourcesBox.contains(event.target)) {
-        sourcesOpen = false;
-        renderSheet();
-      }
+      if (!sourcesOpen || sourcesBox.contains(event.target)) return;
+      sourcesOpen = false;
+      sourcesBox.querySelector(".sources-menu").hidden = true;
+      sourcesBox.querySelector(".sources-button").setAttribute("aria-expanded", "false");
     });
     renderSheet();
     const close = showDialog(
@@ -1637,7 +1637,7 @@
       }
     };
     const addLink = async () => {
-      if (!found) return;
+      if (!found || found.link !== input.value.trim()) return;
       const { link } = found;
       add.disabled = true;
       input.disabled = true;
@@ -1658,9 +1658,11 @@
           text: settingsText("settings.appearance.theme.link.added_collection", { name: added.name })
         };
         await loadThemes();
-        browseState.source = added.id;
-        if (sheet) await loadSources();
-        else openSheet();
+        Object.assign(browseState, { source: added.id, query: "", filter: "all" });
+        if (sheet) {
+          sheet.search.value = "";
+          await loadSources();
+        } else openSheet();
         render();
       } catch (error) {
         showError(errorMessage(error));
@@ -1669,6 +1671,10 @@
       }
     };
     input.oninput = () => {
+      asked += 1;
+      found = null;
+      add.disabled = true;
+      result.replaceChildren();
       clearTimeout(timer);
       timer = setTimeout(look, 600);
     };

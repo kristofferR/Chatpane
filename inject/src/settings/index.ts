@@ -1090,10 +1090,11 @@ function openSheet() {
   sheet = { dialog, search, sources: sourcesBox, chips, notices, grid, empty };
   // A click elsewhere closes the sources menu.
   dialog.addEventListener("pointerdown", (event) => {
-    if (sourcesOpen && !sourcesBox.contains(event.target as Node)) {
-      sourcesOpen = false;
-      renderSheet();
-    }
+    if (!sourcesOpen || sourcesBox.contains(event.target as Node)) return;
+    // Hide it in place: redrawing would replace what is being clicked.
+    sourcesOpen = false;
+    sourcesBox.querySelector<HTMLElement>(".sources-menu")!.hidden = true;
+    sourcesBox.querySelector(".sources-button")!.setAttribute("aria-expanded", "false");
   });
   renderSheet();
   const close = showDialog(
@@ -1418,7 +1419,8 @@ function openAddDialog(opener: string) {
     }
   };
   const addLink = async () => {
-    if (!found) return;
+    // Only what the dialog shows for the link in the field.
+    if (!found || found.link !== input.value.trim()) return;
     const { link } = found;
     add.disabled = true;
     input.disabled = true;
@@ -1440,9 +1442,11 @@ function openAddDialog(opener: string) {
       };
       await loadThemes();
       // Show the collection's themes.
-      browseState.source = added.id;
-      if (sheet) await loadSources();
-      else openSheet();
+      Object.assign(browseState, { source: added.id, query: "", filter: "all" });
+      if (sheet) {
+        sheet.search.value = "";
+        await loadSources();
+      } else openSheet();
       render();
     } catch (error) {
       showError(errorMessage(error));
@@ -1451,6 +1455,11 @@ function openAddDialog(opener: string) {
     }
   };
   input.oninput = () => {
+    // What was found was for the old text, and so is any answer on its way.
+    asked += 1;
+    found = null;
+    add.disabled = true;
+    result.replaceChildren();
     clearTimeout(timer);
     timer = setTimeout(look, 600);
   };

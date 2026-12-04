@@ -461,8 +461,16 @@ async function exerciseSettings() {
     link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
     await settle();
     assert(adding.textContent!.includes("Theme collection"), "the dialog says what it found");
+    // Editing the link drops what was found for the old one.
+    const addButton = adding.querySelector<HTMLButtonElement>(".add-foot .action")!;
+    link.value = "https://github.com/aiko/other";
+    link.dispatchEvent(new Event("input"));
+    assert(addButton.disabled && !adding.textContent!.includes("Theme collection"), "stale find");
+    link.value = "https://github.com/aiko/themes";
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
     fixture.calls.length = 0;
-    adding.querySelector<HTMLButtonElement>(".add-foot .action")!.click();
+    addButton.click();
     await settle();
     assert(fixture.calls.includes("add_theme_link"), "adding goes through native");
     const opened = document.querySelector<HTMLDialogElement>("dialog.sheet");
