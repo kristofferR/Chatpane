@@ -78,6 +78,15 @@ test("header colors get readable text", () => {
   expect(miniColors(theme({ palette: { light: none, dark: clear } }), true, "").text).toBe(
     "#080809",
   );
+  // Bubbles over a see-through chat over the wash; channels clamp as in CSS.
+  const layered = { ...none, wash: "#ffffff", chat: "#00000000", in: "#00000000" };
+  expect(miniColors(theme({ palette: { light: none, dark: layered } }), true, "").inText).toBe(
+    "#080809",
+  );
+  const bright = { ...none, wash: "#000000", page: "rgb(300 300 300 / 40%)" };
+  expect(miniColors(theme({ palette: { light: bright, dark: bright } }), true, "").text).toBe(
+    "#e2e5e9",
+  );
 });
 
 test("a dark-only theme shows dark, and the accent recolors your messages", () => {

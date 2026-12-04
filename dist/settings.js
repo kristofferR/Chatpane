@@ -80,20 +80,26 @@
     }
     const parts = /^rgba?\(([^)]*)\)$/i.exec(color)?.[1]?.split(/[\s,/]+/).filter(Boolean);
     if (!parts || parts.length < 3) return null;
-    const read = (part, scale) => part.endsWith("%") ? parseFloat(part) / 100 * scale : parseFloat(part);
+    const read = (part, scale) => Math.min(
+      scale,
+      Math.max(0, part.endsWith("%") ? parseFloat(part) / 100 * scale : parseFloat(part))
+    );
     const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((part) => read(part, 255));
     const a = parts[3] === void 0 ? 1 : read(parts[3], 1);
     return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
   }
-  var over = ([r, g, b, a], under) => [r, g, b].map((value, i) => value * a + under[i] * (1 - a));
-  function shown(color, under, mode) {
-    const page = parse(MESSENGER[mode].page);
-    const base = under && parse(under);
+  var over = (under, [r, g, b, a]) => [r, g, b].map((value, i) => value * a + under[i] * (1 - a));
+  function shown(color, layers, mode) {
     const fg = parse(color);
-    return fg && over(fg, base ? over(base, page) : page);
+    if (!fg) return null;
+    const below = layers.map(parse).reduce(
+      (under, layer) => layer ? over(under, layer) : under,
+      [...parse(MESSENGER[mode].page)]
+    );
+    return over(below, fg);
   }
-  function isDark(color, mode, under) {
-    const rgb = shown(color, under, mode);
+  function isDark(color, mode, layers = []) {
+    const rgb = shown(color, layers, mode);
     if (!rgb) return mode === "dark";
     const [r = 0, g = 0, b = 0] = rgb.map((value) => {
       const c = value / 255;
@@ -101,8 +107,8 @@
     });
     return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.179;
   }
-  function textOn(background, under, mode, secondary = false) {
-    const scheme = MESSENGER[isDark(background, mode, under) ? "dark" : "light"];
+  function textOn(background, layers, mode, secondary = false) {
+    const scheme = MESSENGER[isDark(background, mode, layers) ? "dark" : "light"];
     return secondary ? scheme.text2 : scheme.text;
   }
   function previewMode(theme, dark) {
@@ -118,7 +124,7 @@
     const incoming = tokens.in ?? preview?.[4] ?? base.in;
     const out = accent || (tokens.out ?? tokens.brand ?? preview?.[3] ?? base.out);
     const wash = tokens.wash ?? preview?.[0] ?? base.wash;
-    const darkPage = isDark(page, mode, wash);
+    const darkPage = isDark(page, mode, [wash]);
     const field = tokens.field ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.05)");
     return {
       wash,
@@ -127,12 +133,12 @@
       field,
       line: tokens.line ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"),
       selected: tokens.brandSoft ?? tokens.hover ?? field,
-      text: tokens.text ?? textOn(page, wash, mode),
-      text2: tokens.text2 ?? textOn(page, wash, mode, true),
+      text: tokens.text ?? textOn(page, [wash], mode),
+      text2: tokens.text2 ?? textOn(page, [wash], mode, true),
       out,
-      outText: !accent && tokens.outText || (isDark(out, mode, chat) ? "#ffffff" : "#000000"),
+      outText: !accent && tokens.outText || (isDark(out, mode, [wash, chat]) ? "#ffffff" : "#000000"),
       in: incoming,
-      inText: tokens.inText ?? textOn(incoming, chat, mode)
+      inText: tokens.inText ?? textOn(incoming, [wash, chat], mode)
     };
   }
   var CSS_NAMES = {

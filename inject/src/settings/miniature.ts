@@ -74,27 +74,36 @@ function parse(color: string): Rgba | null {
     ?.split(/[\s,/]+/)
     .filter(Boolean);
   if (!parts || parts.length < 3) return null;
+  // As CSS does: percentages scale, and values clamp to the range.
   const read = (part: string, scale: number) =>
-    part.endsWith("%") ? (parseFloat(part) / 100) * scale : parseFloat(part);
+    Math.min(
+      scale,
+      Math.max(0, part.endsWith("%") ? (parseFloat(part) / 100) * scale : parseFloat(part)),
+    );
   const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((part) => read(part, 255));
   const a = parts[3] === undefined ? 1 : read(parts[3], 1);
   return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
 }
 
-const over = ([r, g, b, a]: Rgba, under: readonly number[]) =>
+const over = (under: readonly number[], [r, g, b, a]: Rgba) =>
   [r, g, b].map((value, i) => value * a + under[i]! * (1 - a));
 
-/** `color` as it shows over `under`, itself over the mode's own page. */
-function shown(color: string, under: string | undefined, mode: Mode) {
-  const page = parse(MESSENGER[mode].page)!;
-  const base = under && parse(under);
+/** `color` as it shows over `layers` (bottom first), over the mode's page. */
+function shown(color: string, layers: readonly string[], mode: Mode) {
   const fg = parse(color);
-  return fg && over(fg, base ? over(base, page) : page);
+  if (!fg) return null;
+  const below = layers
+    .map(parse)
+    .reduce<number[]>(
+      (under, layer) => (layer ? over(under, layer) : under),
+      [...parse(MESSENGER[mode].page)!],
+    );
+  return over(below, fg);
 }
 
-/** Whether `color`, over `under`, is dark; the mode's guess when unreadable. */
-function isDark(color: string, mode: Mode, under?: string): boolean {
-  const rgb = shown(color, under, mode);
+/** Whether `color`, over `layers`, is dark; the mode's guess when unreadable. */
+function isDark(color: string, mode: Mode, layers: readonly string[] = []): boolean {
+  const rgb = shown(color, layers, mode);
   if (!rgb) return mode === "dark";
   const [r = 0, g = 0, b = 0] = rgb.map((value) => {
     const c = value / 255;
@@ -103,9 +112,15 @@ function isDark(color: string, mode: Mode, under?: string): boolean {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.179;
 }
 
-/** Messenger's text color for whichever mode reads better on `background`. */
-function textOn(background: string, under: string, mode: Mode, secondary = false): string {
-  const scheme = MESSENGER[isDark(background, mode, under) ? "dark" : "light"];
+/** Messenger's text color for whichever mode reads better on `background`,
+ * over `layers`. */
+function textOn(
+  background: string,
+  layers: readonly string[],
+  mode: Mode,
+  secondary = false,
+): string {
+  const scheme = MESSENGER[isDark(background, mode, layers) ? "dark" : "light"];
   return secondary ? scheme.text2 : scheme.text;
 }
 
@@ -131,7 +146,7 @@ export function miniColors(theme: ThemeInfo, dark: boolean, accent: string): Min
   const incoming = tokens.in ?? preview?.[4] ?? base.in;
   const out = accent || (tokens.out ?? tokens.brand ?? preview?.[3] ?? base.out);
   const wash = tokens.wash ?? preview?.[0] ?? base.wash;
-  const darkPage = isDark(page, mode, wash);
+  const darkPage = isDark(page, mode, [wash]);
   const field = tokens.field ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.05)");
   return {
     wash,
@@ -140,12 +155,13 @@ export function miniColors(theme: ThemeInfo, dark: boolean, accent: string): Min
     field,
     line: tokens.line ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"),
     selected: tokens.brandSoft ?? tokens.hover ?? field,
-    text: tokens.text ?? textOn(page, wash, mode),
-    text2: tokens.text2 ?? textOn(page, wash, mode, true),
+    text: tokens.text ?? textOn(page, [wash], mode),
+    text2: tokens.text2 ?? textOn(page, [wash], mode, true),
     out,
-    outText: (!accent && tokens.outText) || (isDark(out, mode, chat) ? "#ffffff" : "#000000"),
+    outText:
+      (!accent && tokens.outText) || (isDark(out, mode, [wash, chat]) ? "#ffffff" : "#000000"),
     in: incoming,
-    inText: tokens.inText ?? textOn(incoming, chat, mode),
+    inText: tokens.inText ?? textOn(incoming, [wash, chat], mode),
   };
 }
 
