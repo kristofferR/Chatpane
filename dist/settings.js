@@ -1193,10 +1193,10 @@
       try {
         await invoke("refresh_theme_catalogs");
         catalogError = "";
-        await loadThemes();
       } catch (error) {
         catalogError = errorMessage(error);
       }
+      await loadThemes();
       catalogsLoading = false;
       catalogRefresh = null;
       render();

@@ -924,12 +924,13 @@ function refreshCatalogs() {
     try {
       await invoke("refresh_theme_catalogs");
       catalogError = "";
-      // Read the list again rather than use the returned one, which a
-      // download that finished meanwhile may have outdated.
-      await loadThemes();
     } catch (error) {
       catalogError = errorMessage(error);
     }
+    // Read the list again rather than use the returned one, which a download
+    // that finished meanwhile may have outdated. Also after an error: other
+    // catalogs may have been refreshed.
+    await loadThemes();
     catalogsLoading = false;
     catalogRefresh = null;
     render();
