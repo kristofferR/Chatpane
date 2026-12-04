@@ -73,6 +73,34 @@ and read `query_logs({between: id})` to see only what it produced.
 memory), so Facebook's classes match. The mode holds through reloads, new
 windows and settings changes until `:off`.
 
+### A translucent theme
+
+Force the effect's state with the preview, in each mode:
+
+1. `__chatpane_mcp_theme_preview__:on` with the theme in `theme-preview.css`,
+   then `:light` or `:dark`.
+2. `:translucent-blur`, then `:translucent-wallpaper`. Each sets
+   `html[data-chatpane-translucent]` with that hint, as the real effect would,
+   and only when the theme is translucent in the current mode: a `mode: dark`
+   theme gets no attribute in light mode.
+3. `:off` removes the forced state with the rest of the preview.
+
+The checkerboard behind the page shows what is see-through: the panes, never
+menus, pickers, tooltips or the photo viewer, and never the login page. It
+says nothing about legibility. For that, test over a real effect with a busy
+wallpaper and a light and a dark window behind (themes/README.md, "Testing a
+translucent theme"). On Linux, Hyprland blurs for real once Settings →
+Translucent window is on. Where you can't see the real effect, estimate it:
+mix the page color at the pane's opacity over a mid gray (about 115, a busy
+photo blurred) and over samples of a window of the opposite brightness right
+behind, under a blur that adds no tint: about 30 and 190 where the blur also
+darkens, as Hyprland's does by default. Over the mid gray, gray text should
+reach 3:1 and the main text 4.5:1. Over the samples the built-ins' 0.4 keeps
+the main text near 3:1 while gray text fades to about 2:1; only an opacity
+near 0.6 keeps gray text at 3:1. Over a white window under a blur that
+doesn't darken, names lose contrast too. The built-ins accept that for the
+glass.
+
 ### Looking at the page
 
 - `take_screenshot` needs the window on screen, and fails while the Linux screen
@@ -164,13 +192,15 @@ pills, the composer (empty, with the reply bar), the details pane. Then: a
 tooltip, a menu, the reaction picker, a toast, the photo viewer (nothing the
 theme draws over it), Hide Names & Avatars on (still blurred), the window
 buttons (macOS over the list, Windows and Linux at the top right), and 125%
-zoom.
+zoom. A translucent theme: all of it again with each hint forced, in both
+modes.
 
 ## Restore
 
 Before you report, whatever happened:
 
-- `__chatpane_mcp_theme_preview__:off`, and delete `theme-preview.css`;
+- `__chatpane_mcp_theme_preview__:off` (it also ends a forced translucent
+  state), and delete `theme-preview.css`;
 - no menu, picker, viewer or reply bar left open, the message box empty;
 - Facebook's language as it was;
 - if you used the quick loop, the user's own theme selected again;

@@ -2,6 +2,7 @@
    name: Terminal
    author: Chatpane
    mode: dark
+   translucent: yes
    preview: #000000 #050805 #050805 #3dff6e #0c1a0e
 */
 
@@ -24,6 +25,20 @@
   --chatpane-in: #0c1a0e;
   --chatpane-in-text: #b6f5c0;
   --chatpane-selection: rgba(61, 255, 110, 0.25);
+}
+
+/* A translucent window: a dark terminal glass, more opaque than the other
+   themes so the green text keeps its contrast. Gray text moves 40% toward the
+   main text. Where only the tinted wallpaper shows through, the panes can be
+   lighter. */
+html[data-chatpane-translucent] {
+  --chatpane-list-opacity: 0.6;
+  --chatpane-chat-opacity: 0.8;
+  --chatpane-text-2: #78be84;
+}
+html[data-chatpane-translucent="wallpaper"] {
+  --chatpane-list-opacity: 0.45;
+  --chatpane-chat-opacity: 0.7;
 }
 
 /* Monospace across the chats: the list, headers, details, menus and messages.

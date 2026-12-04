@@ -1,6 +1,7 @@
 /* Chatpane theme
    name: Pink
    author: Chatpane
+   translucent: yes
    preview: #f8dfe9 #fff5f9 #fffafc #d1307a #fbe3ee
 */
 
@@ -43,5 +44,24 @@
     --chatpane-in: #3a2230;
     --chatpane-in-text: #fbe7f0;
     --chatpane-selection: rgba(255, 111, 174, 0.3);
+  }
+}
+
+/* A translucent window: the chat list and the chat show the page color at
+   these opacities, and gray text moves 40% toward the main text so it stays
+   readable over what shows through. Where only the tinted wallpaper shows
+   through, the panes can be lighter. */
+html[data-chatpane-translucent] {
+  --chatpane-list-opacity: 0.4;
+  --chatpane-chat-opacity: 0.75;
+  --chatpane-text-2: #6d3e54;
+}
+html[data-chatpane-translucent="wallpaper"] {
+  --chatpane-list-opacity: 0.25;
+  --chatpane-chat-opacity: 0.6;
+}
+@media (prefers-color-scheme: dark) {
+  html[data-chatpane-translucent] {
+    --chatpane-text-2: #d8b6c6;
   }
 }

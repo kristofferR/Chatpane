@@ -47,6 +47,7 @@ const BODY = `
     <div role="navigation" class="nav" id="nav" data-chatpane-pane="list">
       <div class="column" id="column"></div>
       <div class="__fb-dark-mode"><div class="column" id="island-column"></div></div>
+      <div class="layer-card" id="list-ring"></div>
     </div>
     <div role="main">
       <div class="card" id="card">
@@ -151,6 +152,8 @@ function runFixture() {
     expectPaint("nav", page, 0.5);
     expectPaint("column", null, 0);
     expectPaint("island-column", null, 0);
+    // --card-background rings a group's front picture: clear in the list too.
+    expectPaint("list-ring", null, 0);
     // The chat card at the default opacity; the header goes clear over it.
     expectPaint("card", page, 0.7);
     expectPaint("header", null, 0);

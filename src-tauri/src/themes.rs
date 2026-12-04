@@ -44,9 +44,10 @@ pub(crate) const DEFAULT_THEME: &str = "default";
 const THEMES_DIR: &str = "themes";
 const THEME_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
-/// Built-in themes, in gallery order. Default has no CSS: Messenger's own look.
+/// Built-in themes, in gallery order. Default is Messenger's own look: its file
+/// only has rules for a translucent window.
 const BUILT_IN: &[(&str, &str)] = &[
-    (DEFAULT_THEME, ""),
+    (DEFAULT_THEME, include_str!("../themes/default.css")),
     ("oled-black", include_str!("../themes/oled-black.css")),
     ("terminal", include_str!("../themes/terminal.css")),
     ("graphite", include_str!("../themes/graphite.css")),
@@ -438,11 +439,11 @@ fn read_user_theme(path: &Path) -> Option<String> {
         .map(|css| crate::custom_css::upgrade_css_file(path, css))
 }
 
-/// The CSS for a theme id, or None for Default and for themes that are gone
-/// or no longer pass the checks (Messenger's own look shows instead).
+/// The CSS for a theme id, or None for themes that are gone or no longer pass
+/// the checks (Messenger's own look shows instead).
 fn theme_css(app: &tauri::AppHandle, id: &str) -> Option<String> {
     if let Some((_, css)) = BUILT_IN.iter().find(|(built_in, _)| *built_in == id) {
-        return (!css.is_empty()).then(|| (*css).to_string());
+        return Some((*css).to_string());
     }
     if !is_user_theme_id(id) {
         return None;
@@ -635,8 +636,7 @@ fn selected_theme_css(app: &tauri::AppHandle, s: &Settings) -> Option<String> {
 }
 
 /// Whether the selected theme has a translucent design in the current light
-/// or dark mode, so the Translucent window switch applies (#533). Default has
-/// none yet (#532).
+/// or dark mode, so the Translucent window switch applies (#533).
 #[cfg_attr(
     not(all(feature = "mcp", debug_assertions)),
     expect(
@@ -704,11 +704,7 @@ fn built_in_name(id: &str) -> Option<&'static str> {
 }
 
 fn info_for(id: &str, css: &str, built_in: bool) -> Option<ThemeInfo> {
-    let header = if id == DEFAULT_THEME {
-        ThemeHeader::default()
-    } else {
-        parse_header(css).ok()?
-    };
+    let header = parse_header(css).ok()?;
     let name = built_in
         .then(|| built_in_name(id))
         .flatten()
@@ -1106,13 +1102,47 @@ mod tests {
 
     #[test]
     fn built_in_themes_have_headers_and_pass_the_checks() {
-        for (id, css) in BUILT_IN.iter().filter(|(id, _)| *id != DEFAULT_THEME) {
+        for (id, css) in BUILT_IN {
             let header = parse_header(css).unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            // Settings draws Default's card from Messenger's own colors.
             assert!(
-                header.preview.is_some(),
+                *id == DEFAULT_THEME || header.preview.is_some(),
                 "{id} needs a preview for its card"
             );
             check_css(css).unwrap_or_else(|e| panic!("{id}: {e:?}"));
+            // OLED Black stays solid: solid black is its purpose.
+            assert_eq!(header.translucent, *id != "oled-black", "{id}");
+        }
+    }
+
+    #[test]
+    fn default_changes_nothing_while_the_window_is_solid() {
+        let css = BUILT_IN[0].1;
+        // No palette tokens, so no mapping onto Messenger's colors…
+        assert!(defined_tokens(css).is_empty());
+        assert_eq!(page_theme_css(css), css);
+        // …and every rule waits for the translucent window.
+        let mut rules = String::new();
+        for (i, part) in css.split("/*").enumerate() {
+            rules.push_str(if i == 0 {
+                part
+            } else {
+                part.split_once("*/").unwrap().1
+            });
+        }
+        let selectors: Vec<&str> = rules
+            .split('}')
+            .filter_map(|rule| rule.split_once('{'))
+            .flat_map(|(prelude, _)| prelude.split(','))
+            .collect();
+        assert!(selectors.len() > 2);
+        for selector in selectors {
+            assert!(
+                selector
+                    .trim()
+                    .starts_with("html[data-chatpane-translucent"),
+                "{selector:?}"
+            );
         }
     }
 

@@ -312,7 +312,9 @@ html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
   background: transparent !important;
 }
 /* The chat list. Its inner column and a light/dark island inside it repaint
-   the list with their own variables, so those go clear under it. */
+   the list with their own variables, so those go clear under it. So does
+   --card-background, the ring that cuts a group's front picture out of the
+   back one: solid, it draws a page-colored ring on the glass. */
 html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
   :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])) {
   background-color: color-mix(
@@ -328,6 +330,7 @@ html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
   :is(.__fb-light-mode, .__fb-dark-mode) {
   --surface-background: transparent !important;
   --messenger-card-background: transparent !important;
+  --card-background: transparent !important;
 }
 /* The chat and details cards paint --messenger-card-background. The header,
    the message rows and the composer bar sit on the card, so they go clear over
