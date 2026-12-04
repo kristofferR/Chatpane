@@ -207,9 +207,70 @@ pub(super) fn init(app: &tauri::AppHandle) {
     // GTK reads the socket, and events for Chatpane's queue wait there until
     // dispatched. Capabilities can change at any time.
     glib::source::unix_fd_add_local(fd, glib::IOCondition::IN, |_, _| {
+        WAYLAND.with_borrow_mut(|wayland| {
+            if let Some(wayland) = wayland
+                && let Some(guard) = wayland.queue.prepare_read()
+            {
+                let _ = guard.read();
+            }
+        });
         dispatch();
         glib::ControlFlow::Continue
     });
+    watch_pending();
+}
+
+/// GDK can drain the shared socket without dispatching our private queue.
+/// Check that queue before sleeping, and after GDK's poll/check phase too.
+fn watch_pending() {
+    unsafe extern "C" fn prepare(
+        source: *mut glib::ffi::GSource,
+        timeout: *mut i32,
+    ) -> glib::ffi::gboolean {
+        // SAFETY: GLib passes a writable timeout for this prepare call.
+        unsafe { *timeout = -1 };
+        unsafe { check(source) }
+    }
+
+    unsafe extern "C" fn check(_: *mut glib::ffi::GSource) -> glib::ffi::gboolean {
+        WAYLAND.with_borrow_mut(|wayland| {
+            let Some(wayland) = wayland else {
+                return glib::ffi::GFALSE;
+            };
+            let drained = drain_pending(wayland);
+            // A registry event may queue a bind; give GDK another prepare
+            // cycle to flush it even if the offer has not changed yet.
+            i32::from(drained || wayland.globals.offer() != *OFFER.lock().unwrap())
+        })
+    }
+
+    unsafe extern "C" fn run(
+        _: *mut glib::ffi::GSource,
+        _: glib::ffi::GSourceFunc,
+        _: glib::ffi::gpointer,
+    ) -> glib::ffi::gboolean {
+        dispatch();
+        glib::ffi::GTRUE
+    }
+
+    static FUNCS: glib::ffi::GSourceFuncs = glib::ffi::GSourceFuncs {
+        prepare: Some(prepare),
+        check: Some(check),
+        dispatch: Some(run),
+        finalize: None,
+        closure_callback: None,
+        closure_marshal: None,
+    };
+    // SAFETY: the function table lives forever and is not modified by GLib.
+    // The default GTK context owns the source and calls it on the main thread.
+    unsafe {
+        let source = glib::ffi::g_source_new(
+            std::ptr::from_ref(&FUNCS).cast_mut(),
+            std::mem::size_of::<glib::ffi::GSource>() as u32,
+        );
+        glib::ffi::g_source_attach(source, std::ptr::null_mut());
+        glib::ffi::g_source_unref(source);
+    }
 }
 
 fn connect(app: &tauri::AppHandle) -> Result<Option<Wayland>, String> {
@@ -256,14 +317,7 @@ fn connect(app: &tauri::AppHandle) -> Result<Option<Wayland>, String> {
 fn dispatch() {
     let changed = WAYLAND.with_borrow_mut(|wayland| {
         let wayland = wayland.as_mut()?;
-        // GTK normally read them already; reading never blocks here, as GTK
-        // has finished its own read by the time sources dispatch.
-        if let Some(guard) = wayland.queue.prepare_read() {
-            let _ = guard.read();
-        }
-        if let Err(error) = wayland.queue.dispatch_pending(&mut wayland.globals) {
-            log::warn!("backdrop: Wayland events failed: {error}");
-        }
+        drain_pending(wayland);
         let offer = wayland.globals.offer();
         let mut current = OFFER.lock().unwrap();
         (*current != offer).then(|| {
@@ -274,6 +328,16 @@ fn dispatch() {
     });
     if let Some(app) = changed {
         super::sync(&app);
+    }
+}
+
+fn drain_pending(wayland: &mut Wayland) -> bool {
+    match wayland.queue.dispatch_pending(&mut wayland.globals) {
+        Ok(count) => count > 0,
+        Err(error) => {
+            log::warn!("backdrop: Wayland events failed: {error}");
+            false
+        }
     }
 }
 
