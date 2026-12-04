@@ -776,6 +776,7 @@ fn list(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
                 available: entry.compatible(),
                 description: Some(entry.description.clone()),
                 bytes: Some(entry.bytes),
+                palette: None,
             });
         }
     }

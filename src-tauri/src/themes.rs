@@ -197,6 +197,64 @@ pub(crate) struct ThemeInfo {
     /// A catalog theme's description and size.
     pub(crate) description: Option<String>,
     pub(crate) bytes: Option<u64>,
+    /// The palette tokens the theme's CSS sets, for its preview. None for a
+    /// theme that sets none or isn't downloaded.
+    pub(crate) palette: Option<ThemePalette>,
+}
+
+/// A theme's palette tokens in light and dark mode (`--chatpane-page` and
+/// so on), as Settings draws its preview. A theme limited by `mode:` sets
+/// them for its mode only, but they are read as for both.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+pub(crate) struct ThemePalette {
+    pub(crate) light: PaletteColors,
+    pub(crate) dark: PaletteColors,
+}
+
+/// The tokens a preview uses; None where the theme doesn't set one.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PaletteColors {
+    pub(crate) wash: Option<String>,
+    pub(crate) page: Option<String>,
+    pub(crate) chat: Option<String>,
+    pub(crate) field: Option<String>,
+    pub(crate) hover: Option<String>,
+    pub(crate) line: Option<String>,
+    pub(crate) text: Option<String>,
+    #[serde(rename = "text2")]
+    pub(crate) text_2: Option<String>,
+    pub(crate) brand: Option<String>,
+    pub(crate) brand_soft: Option<String>,
+    pub(crate) out: Option<String>,
+    pub(crate) out_text: Option<String>,
+    #[serde(rename = "in")]
+    pub(crate) incoming: Option<String>,
+    pub(crate) in_text: Option<String>,
+}
+
+impl PaletteColors {
+    fn slot(&mut self, token: &str) -> Option<&mut Option<String>> {
+        Some(match token {
+            "wash" => &mut self.wash,
+            "page" => &mut self.page,
+            "chat" => &mut self.chat,
+            "field" => &mut self.field,
+            "hover" => &mut self.hover,
+            "line" => &mut self.line,
+            "text" => &mut self.text,
+            "text-2" => &mut self.text_2,
+            "brand" => &mut self.brand,
+            "brand-soft" => &mut self.brand_soft,
+            "out" => &mut self.out,
+            "out-text" => &mut self.out_text,
+            "in" => &mut self.incoming,
+            "in-text" => &mut self.in_text,
+            _ => return None,
+        })
+    }
 }
 
 pub(crate) fn is_hex_color(value: &str) -> bool {
@@ -504,6 +562,212 @@ fn defined_tokens(css: &str) -> Vec<&'static str> {
         .collect()
 }
 
+/// Which light/dark mode a rule applies in, as far as the palette is concerned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Scheme {
+    Any,
+    Light,
+    Dark,
+}
+
+impl Scheme {
+    /// A rule for `inner` inside one for `self`; None when they exclude each other.
+    fn within(self, inner: Self) -> Option<Self> {
+        match (self, inner) {
+            (Self::Any, inner) => Some(inner),
+            (outer, Self::Any) => Some(outer),
+            (outer, inner) => (outer == inner).then_some(outer),
+        }
+    }
+}
+
+enum PaletteRule {
+    /// `@media (prefers-color-scheme: …)`, `@supports` or `@layer`: look inside.
+    Group(Scheme),
+    /// A rule for the root element, where palette tokens are set.
+    Root(Scheme),
+    Other,
+}
+
+/// What a rule's prelude (lowercased) means for the palette.
+fn palette_rule(prelude: &str, scheme: Scheme) -> PaletteRule {
+    if let Some(at_rule) = prelude.strip_prefix('@') {
+        let inner = if at_rule.starts_with("media") {
+            if !at_rule.contains("prefers-color-scheme") {
+                return PaletteRule::Other;
+            } else if at_rule.contains("dark") {
+                Scheme::Dark
+            } else {
+                Scheme::Light
+            }
+        } else if at_rule.starts_with("supports") || at_rule.starts_with("layer") {
+            Scheme::Any
+        } else {
+            return PaletteRule::Other;
+        };
+        return scheme
+            .within(inner)
+            .map_or(PaletteRule::Other, PaletteRule::Group);
+    }
+    // One compound selector for the root, such as `:root` or `html[data-chatpane-dark]`.
+    prelude
+        .split(',')
+        .map(str::trim)
+        .filter(|selector| {
+            (selector.starts_with(":root") || selector.starts_with("html"))
+                && !selector.contains(|c: char| c.is_whitespace() || "+>~".contains(c))
+                && !selector.contains(":not(")
+        })
+        .find_map(|selector| {
+            let inner =
+                if selector.contains("data-chatpane-dark") || selector.contains("__fb-dark-mode") {
+                    Scheme::Dark
+                } else if selector.contains("__fb-light-mode") {
+                    Scheme::Light
+                } else {
+                    Scheme::Any
+                };
+            scheme.within(inner)
+        })
+        .map_or(PaletteRule::Other, PaletteRule::Root)
+}
+
+/// A plain color Settings can paint with: hex, `rgb()`/`hsl()` or a color name.
+fn is_palette_color(value: &str) -> bool {
+    let value = value.to_ascii_lowercase();
+    if value.len() > 60 {
+        return false;
+    }
+    if let Some(hex) = value.strip_prefix('#') {
+        return matches!(hex.len(), 3 | 4 | 6 | 8) && hex.bytes().all(|b| b.is_ascii_hexdigit());
+    }
+    if let Some((function, arguments)) = value.split_once('(') {
+        return matches!(function, "rgb" | "rgba" | "hsl" | "hsla")
+            && arguments.strip_suffix(')').is_some_and(|arguments| {
+                arguments
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b" .,%/+-".contains(&b))
+            });
+    }
+    !value.is_empty() && value.bytes().all(|b| b.is_ascii_lowercase())
+}
+
+/// The token a `var(--chatpane-…)` value refers to.
+fn palette_reference(value: &str) -> Option<&str> {
+    value
+        .strip_prefix("var(--chatpane-")?
+        .strip_suffix(')')
+        .filter(|token| PALETTE.iter().any(|(known, _)| known == token))
+}
+
+type PaletteValues = Vec<(Scheme, String, String)>;
+
+fn palette_declarations(parser: &mut Parser<'_>, scheme: Scheme, found: &mut PaletteValues) {
+    while !parser.is_exhausted() {
+        let _ = parser.parse_until_after(cssparser::Delimiter::Semicolon, |parser| {
+            let name = parser.expect_ident()?.to_ascii_lowercase();
+            parser.expect_colon()?;
+            let start = parser.position();
+            while parser.next().is_ok() {}
+            let value = parser.slice_from(start).trim();
+            if let Some(token) = name.strip_prefix("--chatpane-")
+                && PALETTE.iter().any(|(known, _)| *known == token)
+                && (is_palette_color(value) || palette_reference(value).is_some())
+            {
+                found.push((scheme, token.to_string(), value.to_string()));
+            }
+            Ok::<(), ParseError<()>>(())
+        });
+    }
+}
+
+fn without_comments(css: &str) -> String {
+    let mut out = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some((before, after)) = rest.split_once("/*") {
+        out.push_str(before);
+        rest = after.split_once("*/").map_or("", |(_, after)| after);
+    }
+    out.push_str(rest);
+    out
+}
+
+fn palette_rules(parser: &mut Parser<'_>, scheme: Scheme, found: &mut PaletteValues, depth: usize) {
+    let mut start = parser.position();
+    loop {
+        match parser.next() {
+            Ok(Token::Semicolon) => start = parser.position(),
+            Ok(Token::CurlyBracketBlock) => {
+                let prelude = without_comments(parser.slice_from(start).trim_end_matches('{'))
+                    .trim()
+                    .to_ascii_lowercase();
+                let _ = parser.parse_nested_block(|parser| {
+                    match palette_rule(&prelude, scheme) {
+                        PaletteRule::Group(inner) if depth < 4 => {
+                            palette_rules(parser, inner, found, depth + 1);
+                        }
+                        PaletteRule::Root(inner) => palette_declarations(parser, inner, found),
+                        _ => {}
+                    }
+                    Ok::<(), ParseError<()>>(())
+                });
+                start = parser.position();
+            }
+            Ok(_) => {}
+            Err(_) => return,
+        }
+    }
+}
+
+/// The palette tokens a theme sets on the root element, in light and dark
+/// mode, for its preview in Settings. Only plain colors count, and
+/// references to other palette tokens.
+fn palette(css: &str) -> Option<ThemePalette> {
+    let mut found = Vec::new();
+    palette_rules(&mut Parser::new(css), Scheme::Any, &mut found, 0);
+    if found.is_empty() {
+        return None;
+    }
+    let colors = |mode: Scheme| {
+        // Later declarations win, and a mode's own rules win over shared ones.
+        let mut values: Vec<(&str, &str)> = Vec::new();
+        for pass in [Scheme::Any, mode] {
+            for (scheme, token, value) in &found {
+                if *scheme == pass {
+                    values.retain(|(other, _)| other != token);
+                    values.push((token, value));
+                }
+            }
+        }
+        let lookup = |token: &str| {
+            values
+                .iter()
+                .find(|(other, _)| *other == token)
+                .map(|(_, value)| *value)
+        };
+        let mut colors = PaletteColors::default();
+        for (token, value) in &values {
+            let mut value = *value;
+            for _ in 0..4 {
+                match palette_reference(value).and_then(lookup) {
+                    Some(referenced) => value = referenced,
+                    None => break,
+                }
+            }
+            if is_palette_color(value)
+                && let Some(slot) = colors.slot(token)
+            {
+                *slot = Some(value.to_string());
+            }
+        }
+        colors
+    };
+    Some(ThemePalette {
+        light: colors(Scheme::Light),
+        dark: colors(Scheme::Dark),
+    })
+}
+
 /// Map palette tokens onto Messenger's variables. Messenger declares its
 /// variables again on light/dark "islands" (tooltips, the media viewer) and on
 /// each chat's color host, so the mapping goes on the islands that match the
@@ -752,6 +1016,7 @@ pub(crate) fn info_for(id: &str, css: &str, source: ThemeSource) -> Option<Theme
         available: true,
         description: None,
         bytes: None,
+        palette: palette(css),
     })
 }
 
@@ -1281,6 +1546,46 @@ mod tests {
         assert!(!css.contains("data-mw-file-dropzone"));
         let graphite = page_theme_css(include_str!("../themes/graphite.css"));
         assert!(graphite.contains("background-color: var(--chatpane-chat)"));
+    }
+
+    #[test]
+    fn the_palette_is_read_for_light_and_dark() {
+        let graphite = BUILT_IN.iter().find(|(id, _)| *id == "graphite").unwrap().1;
+        let graphite = palette(graphite).unwrap();
+        assert_eq!(graphite.light.page.as_deref(), Some("#f6f6f7"));
+        assert_eq!(graphite.dark.page.as_deref(), Some("#1d1e20"));
+        assert_eq!(graphite.light.text_2.as_deref(), Some("#6c6f75"));
+        assert_eq!(
+            graphite.dark.hover.as_deref(),
+            Some("rgba(255, 255, 255, 0.06)")
+        );
+
+        let css = "/* Chatpane theme\n   name: Mixed\n*/\n\
+            html { --chatpane-page: #fff; --chatpane-brand: #123456; --chatpane-out: var(--chatpane-brand); }\n\
+            html[data-chatpane-dark] { --chatpane-page: #111; }\n\
+            @media (prefers-color-scheme: light) { :root { --chatpane-in: white; } }\n\
+            @media (min-width: 900px) { :root { --chatpane-text: #f00; } }\n\
+            :root .x { --chatpane-text: #0f0; }\n\
+            :root { --chatpane-chat: url(data:x); --chatpane-line: #fff !important; --chatpane-field: #eee; }\n\
+            :root { --chatpane-field: #ddd; }\n";
+        let mixed = palette(css).unwrap();
+        assert_eq!(mixed.light.page.as_deref(), Some("#fff"));
+        assert_eq!(mixed.dark.page.as_deref(), Some("#111"));
+        // References resolve; a later rule wins.
+        assert_eq!(mixed.dark.out.as_deref(), Some("#123456"));
+        assert_eq!(mixed.light.field.as_deref(), Some("#ddd"));
+        // Only the light mode's rule, and nothing from other media or elements.
+        assert_eq!(mixed.light.incoming.as_deref(), Some("white"));
+        assert_eq!(mixed.dark.incoming, None);
+        assert_eq!(mixed.light.text, None);
+        // Values that aren't plain colors are left out.
+        assert_eq!(mixed.light.chat, None);
+        assert_eq!(mixed.light.line, None);
+
+        assert_eq!(
+            palette("/* Chatpane theme\n name: Bare\n*/\nbody { color: red; }"),
+            None
+        );
     }
 
     #[test]
