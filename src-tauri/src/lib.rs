@@ -257,63 +257,19 @@ fn spawn_taskbar_dpi_watcher(app: tauri::AppHandle) {
 
 #[cfg(target_os = "windows")]
 fn spawn_taskbar_theme_watcher(app: tauri::AppHandle) {
-    use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey,
-        RegNotifyChangeKeyValue, RegOpenKeyExW,
-    };
-    let spawned = std::thread::Builder::new()
-        .name("taskbar-theme-watch".into())
-        .spawn(move || {
-            let subkey: Vec<u16> =
-                "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
-                    .encode_utf16()
-                    .chain(std::iter::once(0))
-                    .collect();
-            let mut key: HKEY = std::ptr::null_mut();
-            // SAFETY: opens a well-known HKCU subkey for notification only;
-            // the handle is closed on every exit path below.
-            let status = unsafe {
-                RegOpenKeyExW(HKEY_CURRENT_USER, subkey.as_ptr(), 0, KEY_NOTIFY, &mut key)
-            };
-            if status != 0 {
-                log::warn!("taskbar theme watcher could not open the Personalize key ({status})");
-                return;
-            }
-            loop {
-                // SAFETY: a synchronous (no event handle) blocking wait on the
-                // key opened above.
-                let status = unsafe {
-                    RegNotifyChangeKeyValue(
-                        key,
-                        0,
-                        REG_NOTIFY_CHANGE_LAST_SET,
-                        std::ptr::null_mut(),
-                        0,
-                    )
-                };
-                if status != 0 {
-                    log::warn!("taskbar theme watcher stopped ({status})");
-                    break;
-                }
-                // Queue the update and immediately re-arm the one-shot registry
-                // notification. Reading the effective theme in the queued task
-                // also collapses a burst of Personalize writes to its final
-                // value. Clone the tray handle out of the mutex before calling
-                // its setter so an off-main unread refresh cannot invert this
-                // lock against Tauri's main-thread dispatch.
-                let update_app = app.clone();
-                if let Err(error) = app.run_on_main_thread(move || {
-                    refresh_windows_tray_icon(&update_app);
-                }) {
-                    log::warn!("failed to queue taskbar theme update: {error}");
-                }
-            }
-            // SAFETY: closes the key opened above; the loop has exited.
-            unsafe { RegCloseKey(key) };
-        });
-    if let Err(error) = spawned {
-        log::warn!("failed to spawn the taskbar theme watcher: {error}");
-    }
+    crate::windows::watch_personalize("taskbar-theme-watch", move || {
+        // Reading the effective theme in the queued task also collapses a
+        // burst of Personalize writes to its final value. Clone the tray
+        // handle out of the mutex before calling its setter so an off-main
+        // unread refresh cannot invert this lock against Tauri's main-thread
+        // dispatch.
+        let update_app = app.clone();
+        if let Err(error) = app.run_on_main_thread(move || {
+            refresh_windows_tray_icon(&update_app);
+        }) {
+            log::warn!("failed to queue taskbar theme update: {error}");
+        }
+    });
 }
 
 #[derive(Deserialize)]

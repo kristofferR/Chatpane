@@ -90,6 +90,11 @@ libc = "0.2"
 dark-light = "3"
 # Keep Tauri's native tray path on macOS and Windows; Linux uses KSNI below.
 tauri = { version = "2", features = ["tray-icon"] }
+# Translucent windows (backdrop/macos.rs, backdrop/windows.rs): Liquid Glass
+# and the vibrancy material, Mica and Acrylic. The crate behind Tauri's
+# `set_effects`, which doesn't report whether an effect took; the same
+# version, so no extra build cost.
+window-vibrancy = "0.8.1"
 
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
@@ -159,10 +164,6 @@ objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationC
 # Still pulled in transitively via notify-rust (which Linux/Windows use), so it
 # adds no build cost; the macOS notification code no longer references it.
 mac-notification-sys = "0.6"
-# Translucent windows (backdrop/macos.rs): Liquid Glass and the vibrancy
-# material. The crate behind Tauri's `set_effects`, which doesn't report
-# whether an effect took; the same version, so no extra build cost.
-window-vibrancy = "0.8.1"
 # The Dock menu (recent conversations): Tauri exposes no Dock-menu API, so the
 # NSMenu is built with muda directly (the same crate Tauri's menus wrap — same
 # version, shared event handler) and served via an `applicationDockMenu:` hook.
@@ -179,7 +180,10 @@ muda = "0.20"
 # Win32_Media_Audio: PlaySound for a notification sound file chosen in Settings
 # (an unpackaged app's toast can't play one) and for Preview.
 # Win32_Security_Credentials: the unsent messages key in Credential Manager.
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+# Win32_Graphics_Dwm, _Gdi, Win32_System_Power and _SystemServices: translucent
+# windows (backdrop/windows.rs) and the energy saver they watch.
+# Win32_System_Threading: the event the Personalize watcher waits on.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # Register the chatpane:// URL scheme in HKCU (per-user, no admin) so protocol
 # launches reach Chatpane as argv and are parsed in one audited place by
 # actions::action_from_argv. Registration only — the plugin's JS API capability
