@@ -1,0 +1,188 @@
+/* Chatpane theme
+   name: Discord style
+   author: Dva204
+   mode: dark
+   preview: #5865f2 #2b2d31 #313338 #5865f2 #383a40
+*/
+
+/* Ported from aMess, Dva204's fork of fMess
+   (https://github.com/Dva204/fmess/blob/5600eca3c8606a117fec99fd4bdce9ea13ef78ca/src-tauri/themes/discord.css),
+   MIT, by Dva204, with Discord's logo in the server rail as the original
+   has it (it belongs to Discord Inc.). Not affiliated with Discord.
+
+   Discord's dark look: blurple on Discord's greys, a server rail beside the
+   chat list, rounded DM rows and message box, dark tooltips. The original
+   paints the same in light and dark, so this one is dark only. The rail is
+   a picture, not buttons.
+
+   The theme's licence (fMess):
+
+MIT License
+
+Copyright (c) 2026 fMess contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+
+/* Discord's dark palette. */
+:root {
+  --dc-input: #1e1f22;
+  --dc-selected: #404249;
+
+  --chatpane-wash: #1e1f22;
+  --chatpane-page: #2b2d31;
+  --chatpane-chat: #313338;
+  --chatpane-field: #383a40;
+  --chatpane-hover: rgba(78, 80, 88, 0.35);
+  --chatpane-line: #1f2023;
+  --chatpane-text: #f2f3f5;
+  --chatpane-text-2: #949ba4;
+  --chatpane-icon: #b5bac1;
+  --chatpane-brand: #5865f2;
+  --chatpane-brand-soft: rgba(88, 101, 242, 0.24);
+  --chatpane-brand-soft-text: #c9cdfb;
+  --chatpane-out: #5865f2;
+  --chatpane-out-text: #ffffff;
+  --chatpane-in: #2b2d31;
+  --chatpane-in-text: #dbdee1;
+  --chatpane-selection: rgba(88, 101, 242, 0.35);
+}
+
+/* What no token covers, and where Discord paints a variable differently
+   from its token. Doubled selectors so they win over Chatpane's mapping. */
+:root:root,
+.__fb-dark-mode.__fb-dark-mode,
+[style*="--chat-outgoing-message-bubble-background-color"][style] {
+  --primary-button-text: #ffffff !important;
+  --blue-link: #00a8fc !important;
+  --surface-background: var(--chatpane-chat) !important;
+  --popover-background: #111214 !important;
+  --input-background: var(--dc-input) !important;
+  --chat-bubble-border-radius: 8px !important;
+  --chat-outgoing-message-text-color: #ffffff !important;
+  --chat-composer-background-color: var(--chatpane-chat) !important;
+  --chat-composer-button-color: var(--chatpane-icon) !important;
+  --chat-composer-caret-color: var(--chatpane-text) !important;
+  --chat-scrollbar-thumb-color: #1a1b1e !important;
+  --mwp-header-background-color: var(--chatpane-chat) !important;
+  --mwp-header-button-color: var(--chatpane-icon) !important;
+  --mwp-message-row-background: transparent !important;
+}
+
+/* The dark canvas. */
+html[data-chatpane-chats],
+html[data-chatpane-chats] body {
+  background: var(--chatpane-chat) !important;
+  color: var(--chatpane-text) !important;
+  color-scheme: dark !important;
+}
+
+/* Discord's 56px server rail on the left of the DM sidebar. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  position: relative !important;
+  box-sizing: border-box !important;
+  padding-left: 56px !important;
+  background:
+    linear-gradient(var(--chatpane-wash), var(--chatpane-wash)) 0 0 / 56px 100% no-repeat,
+    var(--chatpane-page) !important;
+  --messenger-card-background: transparent !important;
+  --surface-background: transparent !important;
+}
+
+/* Active pill, the blurple Home badge, a separator and server circles. */
+html[data-chatpane-chats] [data-chatpane-list]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 56px;
+  height: 280px;
+  pointer-events: none;
+  z-index: 2;
+  background:
+    /* White active indicator pill */
+    linear-gradient(#ffffff, #ffffff) 0 16px / 4px 36px no-repeat,
+    /* Blurple Home squircle */
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='13' fill='%235865f2'/%3E%3Cpath fill='%23ffffff' d='M28.6 13.7a16.8 16.8 0 0 0-4.2-1.3l-.2.4a12 12 0 0 1 2.9 1.1 13.4 13.4 0 0 0-14.2 0 12 12 0 0 1 2.9-1.1l-.2-.4a16.8 16.8 0 0 0-4.2 1.3C8.8 17.6 8 21.4 8.3 25.1a17 17 0 0 0 5.2 2.6c.4-.6.8-1.2 1.1-1.8-.6-.2-1.2-.5-1.7-.8l.4-.3a12.1 12.1 0 0 0 13.4 0l.4.3c-.6.3-1.1.6-1.7.8.3.6.7 1.2 1.1 1.8a17 17 0 0 0 5.2-2.6c.4-4.3-.7-8.1-3.1-11.4ZM16.2 22.8c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.9.9 1.8 2c0 1.1-.8 2-1.8 2Zm7.6 0c-1 0-1.8-.9-1.8-2s.8-2 1.8-2 1.9.9 1.8 2c0 1.1-.8 2-1.8 2Z'/%3E%3C/svg%3E") 8px 14px / 40px 40px no-repeat,
+    /* Divider line */
+    linear-gradient(#35363c, #35363c) 14px 64px / 28px 2px no-repeat,
+    /* Decorative server circles */
+    radial-gradient(circle 19px at 28px 94px, #313338 98%, transparent 100%),
+    radial-gradient(circle 19px at 28px 142px, #313338 98%, transparent 100%),
+    radial-gradient(circle 19px at 28px 190px, #23a55a 98%, transparent 100%);
+}
+
+/* DM rows: Discord's rounded hover and selected state. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  border-radius: 6px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
+  background: var(--dc-selected) !important;
+  --hover-overlay: transparent !important;
+}
+
+/* The chat pane in Discord's #313338. */
+html[data-chatpane-chats] [role="main"],
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  background: var(--chatpane-chat) !important;
+  box-shadow: -1px 0 0 var(--chatpane-line) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+  background: transparent !important;
+}
+
+/* The header with Discord's crisp 1px bottom line. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  background: var(--chatpane-chat) !important;
+  border-bottom: 1px solid var(--chatpane-line) !important;
+  box-shadow: 0 1px 0 rgba(4, 4, 5, 0.2) !important;
+}
+
+/* The message box in Discord's rounded #383a40 bar. */
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
+  margin: 0 16px 16px !important;
+  border-radius: 8px !important;
+  background: var(--chatpane-field) !important;
+}
+
+/* The selected filter tab as Discord's blurple pill. */
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"][aria-selected="true"] {
+  background: var(--chatpane-brand) !important;
+  --primary-deemphasized-button-text: var(--chatpane-out-text) !important;
+  --primary-text: var(--chatpane-out-text) !important;
+}
+
+/* Tooltips on Discord's #111214. */
+[role="tooltip"],
+[role="tooltip"].__fb-dark-mode,
+[role="tooltip"] .__fb-dark-mode,
+[role="tooltip"] .__fb-light-mode {
+  background: #111214 !important;
+  --primary-text: #f2f3f5 !important;
+  --secondary-text: #b5bac1 !important;
+  --primary-icon: #f2f3f5 !important;
+  --secondary-icon: #b5bac1 !important;
+}
