@@ -53,8 +53,8 @@
   --tg-glass: rgba(255, 255, 255, 0.72);
   --tg-glass-text: #000000;
   /* The time and ticks in a bubble: grey in theirs, green in yours. */
-  --tg-meta-in: #a0acb6;
-  --tg-meta-out: #4fae4e;
+  --tg-meta-in: #707579;
+  --tg-meta-out: #327d32;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -84,8 +84,8 @@
     --tg-wallpaper: linear-gradient(var(--chatpane-chat), var(--chatpane-chat));
     --tg-glass: rgba(36, 47, 61, 0.92);
     --tg-glass-text: #ffffff;
-    --tg-meta-in: #6d7f8f;
-    --tg-meta-out: rgba(255, 255, 255, 0.6);
+    --tg-meta-in: #8a9aa9;
+    --tg-meta-out: #ffffff;
   }
 }
 
@@ -112,7 +112,6 @@
 @supports (color: color-mix(in srgb, red, blue)) {
   :root:has(style[data-chatpane-accent]:not(:empty)) {
     --tg-on-selected-2: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent);
-    --tg-meta-out: color-mix(in srgb, var(--chatpane-out-text) 60%, transparent);
   }
 }
 
