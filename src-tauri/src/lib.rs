@@ -66,6 +66,7 @@ mod settings_change;
 #[cfg(test)]
 mod settings_types;
 mod sound;
+mod theme_catalog;
 mod themes;
 mod title_bar;
 mod tray;

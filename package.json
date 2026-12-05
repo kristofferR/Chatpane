@@ -12,13 +12,14 @@
     "icon": "tauri icon",
     "build:inject": "bun inject/build.ts",
     "build:site": "bun scripts/site/build.ts",
-    "lint": "biome check inject scripts/debug scripts/i18n scripts/release scripts/site",
-    "format": "biome check --write inject scripts/debug scripts/i18n scripts/release scripts/site",
+    "lint": "biome check inject scripts/debug scripts/i18n scripts/release scripts/site scripts/themes",
+    "format": "biome check --write inject scripts/debug scripts/i18n scripts/release scripts/site scripts/themes",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.test.json && tsc --noEmit -p tsconfig.tools.json",
     "check": "bun run lint && bun run typecheck && bun test && bun run build:inject && bun run build:site",
     "build:debug": "tauri build --debug --features diagnostics",
     "debug:update": "bun scripts/debug/update.ts --check",
-    "build:settings-types": "CHATPANE_UPDATE_SETTINGS_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml --lib settings_types_match_native"
+    "build:settings-types": "CHATPANE_UPDATE_SETTINGS_TYPES=1 cargo test --manifest-path src-tauri/Cargo.toml --lib settings_types_match_native",
+    "build:themes": "CHATPANE_UPDATE_THEME_INDEX=1 cargo test --manifest-path src-tauri/Cargo.toml --lib the_catalog_index_matches_its_files"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.9",

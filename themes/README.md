@@ -210,15 +210,30 @@ earlier copy.
 
 ## Submitting a theme
 
-Themes are being moved into a catalog in this folder that Chatpane downloads
-from ([#426](https://github.com/kristofferR/Chatpane/issues/426)). To submit
-one, open a pull request that adds:
+This folder is Chatpane's theme catalog. To submit a theme, open a pull
+request that adds:
 
-- `themes/<id>.css`, where `<id>` is lowercase letters, digits and dashes;
+- `themes/<id>.css`, where `<id>` is lowercase letters, digits and dashes and
+  not the id of a built-in theme or a reserved Windows filename (such as `aux`);
 - `themes/previews/<id>-light.png` and `<id>-dark.png`: about 640×400, showing
   only a demo account or chats with no one else's names, pictures or messages
   in them (leave out the mode the theme doesn't have);
-- once the catalog is live, its entry in `themes/index.json`.
+- its entry in `themes/index.json`.
+
+Run `bun run build:themes` (it needs Rust, like a Chatpane build). It adds an
+entry for a new theme and fills in what comes from the files: the name,
+author, mode and colors from the header, the size and SHA-256, and the
+previews. It refuses a theme Chatpane would refuse and lists what is still
+missing, such as the entry's `description` (a few words for the gallery).
+Write that, and for a port its `credit`, then run it again.
+
+When you change a theme's CSS or its screenshots, raise its `version` and run
+`bun run build:themes` again. Automatic catalog downloads and updates require
+the theme store, which is not implemented in this revision. `hooks` is the
+version of Chatpane's page hooks the theme needs; a new entry gets the current
+one, and older Chatpane versions list the theme but can't use it. CI fails
+while `index.json` is out of date, a screenshot is missing or invalid, or a
+theme's CSS or screenshots changed without a higher version.
 
 Credit anyone whose work the theme builds on in its header and in the pull
 request, with their license. Only bundle fonts and pictures whose license

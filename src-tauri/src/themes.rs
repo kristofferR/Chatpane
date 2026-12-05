@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 
 use cssparser::{ParseError, Parser, Token};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{Manager, WebviewWindow};
 
 use crate::i18n::{t, tf};
@@ -42,7 +42,7 @@ use crate::url_rules::is_messenger_web_url;
 
 pub(crate) const DEFAULT_THEME: &str = "default";
 const THEMES_DIR: &str = "themes";
-const THEME_MAX_BYTES: u64 = 2 * 1024 * 1024;
+pub(crate) const THEME_MAX_BYTES: u64 = 2 * 1024 * 1024;
 
 /// Built-in themes, in gallery order. Default is Messenger's own look: its file
 /// only has rules for a translucent window.
@@ -129,7 +129,7 @@ const PALETTE: &[(&str, &[&str])] = &[
     ("selection", &["--text-highlight"]),
 ];
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "lowercase")]
 pub(crate) enum ThemeMode {
@@ -177,7 +177,7 @@ pub(crate) struct ThemeInfo {
     pub(crate) translucent: bool,
 }
 
-fn is_hex_color(value: &str) -> bool {
+pub(crate) fn is_hex_color(value: &str) -> bool {
     value.len() == 7 && value.starts_with('#') && value[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
@@ -202,7 +202,7 @@ pub(crate) enum ThemeError {
 
 impl ThemeError {
     /// "Couldn't add `file`: …" in the UI language.
-    fn message(&self, file: &str) -> String {
+    pub(crate) fn message(&self, file: &str) -> String {
         match self {
             Self::NoHeader => tf(
                 "theme.error.no_header",
@@ -413,7 +413,7 @@ fn theme_id_for(file_stem: &str) -> String {
     id
 }
 
-fn is_user_theme_id(id: &str) -> bool {
+pub(crate) fn is_user_theme_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 50
         && id

@@ -150,9 +150,9 @@ away.
 2. `themes/previews/<id>-light.png` and `-dark.png`, about 640×400, from a demo
    account or chats showing no one else (screenshots.md, "Pictures that leave
    the machine"). Only the modes the theme has.
-3. Once the catalog is live (#426): the theme's `index.json` entry, with
-   `version` bumped on every change to its CSS, then `bun run build:themes` for
-   the hashes.
+3. The theme's `index.json` entry: `bun run build:themes` adds it and fills
+   in everything but the `description` and `credit`. Raise `version` on every
+   change to the CSS or screenshots and run it again (themes/README.md).
 4. The pull request says what it copies, what it can't (the mapping table's
    "can't" column), where fonts and pictures come from and their licenses, and
    which systems it was tested on.
