@@ -39,8 +39,10 @@
   }
   var clock;
   function timeOfDay(ms) {
-    clock ?? (clock = timeOfDayFormat(formatLocale(), current().hourCycle));
-    return clock.format(ms);
+    const offset = (/* @__PURE__ */ new Date()).getTimezoneOffset();
+    if (clock?.offset !== offset)
+      clock = { format: timeOfDayFormat(formatLocale(), current().hourCycle), offset };
+    return clock.format.format(ms);
   }
   function fill(text2, vars) {
     if (!vars) return text2;
@@ -10858,9 +10860,8 @@ ${time}`;
       const found = reactions ? reactionBoxes(element2) : null;
       const next = found ? [found.bubbleBox, found.reactionsBox] : [];
       for (const box of boxes.get(element2) ?? []) {
-        if (next.includes(box)) continue;
-        box.removeAttribute(BUBBLE_BOX);
-        box.removeAttribute(REACTIONS_BOX);
+        if (box !== found?.bubbleBox) box.removeAttribute(BUBBLE_BOX);
+        if (box !== found?.reactionsBox) box.removeAttribute(REACTIONS_BOX);
       }
       if (found) {
         put(found.bubbleBox, BUBBLE_BOX, "");

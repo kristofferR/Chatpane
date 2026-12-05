@@ -237,10 +237,10 @@ export function initMessageMarks() {
   const markBoxes = (element: HTMLElement, reactions: boolean) => {
     const found = reactions ? reactionBoxes(element) : null;
     const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+    // Each mark stays only on the box that still has that role.
     for (const box of boxes.get(element) ?? []) {
-      if (next.includes(box)) continue;
-      box.removeAttribute(BUBBLE_BOX);
-      box.removeAttribute(REACTIONS_BOX);
+      if (box !== found?.bubbleBox) box.removeAttribute(BUBBLE_BOX);
+      if (box !== found?.reactionsBox) box.removeAttribute(REACTIONS_BOX);
     }
     if (found) {
       put(found.bubbleBox, BUBBLE_BOX, "");

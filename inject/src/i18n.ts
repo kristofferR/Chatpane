@@ -73,13 +73,17 @@ export function timeOfDayFormat(locale: string, hourCycle?: "h12" | "h23"): Intl
   });
 }
 
-let clock: Intl.DateTimeFormat | undefined;
+let clock: { format: Intl.DateTimeFormat; offset: number } | undefined;
 
 /** A time of day on the user's clock: their language and region, and the
- * OS's 12- or 24-hour choice. Both are fixed for a launch. */
+ * OS's 12- or 24-hour choice, both fixed for a launch, in the system's time
+ * zone, which a formatter keeps from when it was made: it's made again when
+ * the zone's offset changes, as Date's own local time follows the system. */
 export function timeOfDay(ms: number): string {
-  clock ??= timeOfDayFormat(formatLocale(), current().hourCycle);
-  return clock.format(ms);
+  const offset = new Date().getTimezoneOffset();
+  if (clock?.offset !== offset)
+    clock = { format: timeOfDayFormat(formatLocale(), current().hourCycle), offset };
+  return clock.format.format(ms);
 }
 
 /** Replace `{name}` placeholders in one pass; numbers in the user's format. */
