@@ -572,6 +572,36 @@ html[data-chatpane-chats] [role="log"] [data-message-id] [role="presentation"] {
   border-radius: 18px !important;
 }
 
+/* The tail on the last bubble of each run, as Messages draws it: a small
+   hook under the bubble's corner, in the bubble's colour. On the bubble's
+   wrapper, since the bubble clips. Messages with text only: no tail on a
+   picture or a big emoji. */
+html[data-chatpane-chats] [data-chatpane-run-end] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"]) {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  width: 18px;
+  height: 20px;
+  pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 20'%3E%3Cpath d='M0.9 5C1.5 10 2.5 14 3.6 16.5C4.2 18 4.8 19.2 5.6 20C9 19.4 12 17.5 14.5 14.8L18 15L18 5Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 20'%3E%3Cpath d='M0.9 5C1.5 10 2.5 14 3.6 16.5C4.2 18 4.8 19.2 5.6 20C9 19.4 12 17.5 14.5 14.8L18 15L18 5Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end][data-chatpane-sender="them"] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  left: 0;
+  background: var(--chat-incoming-message-bubble-background-color);
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end][data-chatpane-sender="me"] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  right: 0;
+  transform: scaleX(-1);
+  background: var(--chat-outgoing-message-bubble-background-color);
+}
+
 /* macOS: Messages' top row. The window buttons float at the top left of
    the sidebar; Settings and the menu sit level with them at its right, and
    new message, the chat's picture and name and its buttons line up along
