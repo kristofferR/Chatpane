@@ -138,17 +138,34 @@
         border: 0; background: transparent; padding: 0; font: inherit; color: inherit;
         text-align: start; cursor: pointer;
       }
-      .theme-card .preview {
+      .preview {
         position: relative; display: block; aspect-ratio: 16 / 10; border-radius: 9px; overflow: hidden;
         container-type: inline-size;
       }
       /* The ring sits over the picture, which paints edge to edge. */
-      .theme-card .preview::after {
+      .preview::after {
         content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none;
         box-shadow: inset 0 0 0 1px rgba(0,0,0,.12);
       }
       .theme-card[aria-checked="true"] .preview { outline: 2.5px solid #0866ff; outline-offset: 2px; }
       .theme-card.unavailable .preview { opacity: .45; }
+      .theme-card[aria-disabled="true"] { cursor: default; }
+      /* A card and the expand button over its picture's corner, shown on
+         hover and when it has keyboard focus. */
+      .theme-tile { position: relative; min-width: 0; }
+      .theme-tile > .theme-card { width: 100%; }
+      .expand {
+        position: absolute; top: 6px; inset-inline-start: 6px; width: 26px; height: 26px; padding: 0;
+        display: grid; place-items: center; border: 0; border-radius: 50%; cursor: pointer;
+        background: rgba(255,255,255,.94); color: #1c1e21; box-shadow: 0 1px 4px rgba(0,0,0,.35);
+        opacity: 0; transition: opacity .12s;
+      }
+      .expand svg { width: 13px; height: 13px; }
+      .theme-tile:hover .expand, .theme-tile:focus-within .expand { opacity: 1; }
+      .expand:focus-visible { outline: 2px solid #0866ff; outline-offset: 1px; }
+      @media (prefers-reduced-motion: reduce) { .expand { transition: none; } }
+      .translucent-mark { display: inline-flex; vertical-align: -2px; color: #8a8d91; }
+      .translucent-mark svg { width: 14px; height: 14px; }
       .preview .shot { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
       /* A miniature Messenger (miniature.ts). Every size is a multiple of --u,
          1% of the preview's width, so any box draws the same picture. Older
@@ -159,7 +176,7 @@
         background: var(--wash); color: var(--text); text-align: start;
         font-size: calc(2 * var(--u)); line-height: 1.3; font-weight: 400; white-space: nowrap;
       }
-      @supports not (width: 1cqw) { .mini { --u: 2px; } }
+      @supports not (width: 1cqw) { .mini { --u: 2px; } .expanded .mini { --u: 6px; } }
       .mini > *, .m-text { min-width: 0; }
       .m-list {
         flex: 0 0 34%; display: flex; flex-direction: column; gap: calc(.4 * var(--u));
@@ -223,11 +240,76 @@
       }
       .theme-card .name { font-size: 13px; font-weight: 600; margin-top: 4px; }
       .theme-card .by { font-size: 11.5px; color: #65676b; font-weight: 400; }
-      .theme-add .preview::after { content: none; }
-      .theme-add .preview {
+      .theme-add .preview::after, .theme-browse .preview::after { content: none; }
+      .theme-add .preview, .theme-browse .preview {
         display: flex; outline: 1.5px dashed #bcc0c4; outline-offset: -1.5px; flex-direction: column; align-items: center; justify-content: center;
-        gap: 4px; color: #65676b; font-size: 12.5px;
+        gap: 4px; color: #65676b; font-size: 12.5px; text-align: center;
       }
+      .theme-browse .count { font-size: 26px; font-weight: 700; line-height: 1.1; color: #0866ff; }
+      /* The Browse sheet and the expanded preview open over Settings with one
+         short fade. */
+      dialog.sheet, dialog.expanded {
+        border: 0; padding: 0; border-radius: 14px; background: #ffffff; color: #1c1e21;
+        box-shadow: 0 16px 48px rgba(0,0,0,.28); max-height: calc(100vh - 32px);
+      }
+      dialog.sheet::backdrop, dialog.expanded::backdrop { background: rgba(0,0,0,.42); }
+      dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop {
+        animation: dialog-in .16s ease-out;
+      }
+      @keyframes dialog-in { from { opacity: 0; } }
+      /* WebKit without <dialog> (showDialog in settings.js). */
+      dialog.no-modal {
+        display: block; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 10;
+      }
+      .dialog-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; background: rgba(0,0,0,.42); }
+      @media (prefers-reduced-motion: reduce) {
+        dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop { animation: none; }
+      }
+      .dialog-close {
+        flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
+        display: grid; place-items: center; background: transparent; color: #65676b;
+      }
+      .dialog-close:hover { background: #f0f2f5; }
+      .dialog-close svg { width: 18px; height: 18px; }
+      dialog.sheet { width: min(860px, calc(100vw - 32px)); height: calc(100vh - 32px); }
+      .sheet-inner { display: flex; flex-direction: column; height: 100%; padding: 18px 20px 0; }
+      .sheet-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .sheet-head h2 { margin: 0; font-size: 20px; }
+      .sheet-intro { margin: 2px 0 14px; color: #65676b; }
+      .sheet-tools { display: flex; gap: 8px; }
+      .sheet-tools .search {
+        flex: 1; min-width: 0; font: inherit; color: inherit; border: 1px solid transparent; border-radius: 8px;
+        padding-block: 8px; padding-inline: 34px 12px;
+        background: #f0f2f5 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%2365676b' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat left 11px center / 15px;
+      }
+      :root[dir="rtl"] .sheet-tools .search { background-position: right 11px center; }
+      .sheet-tools .search:focus-visible { outline: 2px solid #0866ff; outline-offset: -1px; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0 4px; }
+      .chip {
+        display: inline-flex; align-items: center; gap: 6px; padding: 6px 12px; border: 0; border-radius: 99px;
+        font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; background: #e4e6eb; color: #1c1e21;
+      }
+      .chip .count { font-weight: 400; color: #65676b; }
+      .chip .translucent-mark { color: inherit; }
+      .chip[aria-pressed="true"] { background: #0866ff; color: #ffffff; }
+      .chip[aria-pressed="true"] .count { color: rgba(255,255,255,.85); }
+      .chip:focus-visible { outline: 2px solid #0866ff; outline-offset: 2px; }
+      .sheet-body { flex: 1; overflow-y: auto; margin: 0 -20px; padding: 10px 20px 20px; }
+      .sheet-body .notice { margin: 0 0 12px; }
+      .sheet-empty { color: #65676b; text-align: center; padding: 32px 0; margin: 0; }
+      dialog.expanded { width: min(640px, calc(100vw - 32px)); }
+      .expanded-inner { position: relative; padding: 20px; }
+      .expanded-inner > .dialog-close {
+        position: absolute; top: 26px; inset-inline-end: 26px; z-index: 1;
+        background: rgba(255,255,255,.94); color: #1c1e21; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+      }
+      .expanded-frame .preview { border-radius: 10px; }
+      .expanded-text h2 { margin: 16px 0 2px; font-size: 18px; }
+      .expanded-text p { margin: 0 0 8px; }
+      .expanded-facts, .expanded-translucent { color: #65676b; }
+      .expanded-translucent { display: flex; align-items: center; gap: 8px; }
+      .expanded-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
+      .expanded-foot .action:disabled { opacity: .55; cursor: default; }
       .theme-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 13px; padding: 12px 0 14px; }
       .theme-links .hint { margin: 0; }
       .link-button { border: 0; background: transparent; padding: 0; font: inherit; color: #0866ff; cursor: pointer; text-align: start; }
@@ -305,9 +387,18 @@
         .seg { background: #3a3b3c; }
         .seg button { color: #b0b3b8; }
         .seg button[aria-checked="true"] { background: #5a5c60; color: #ffffff; box-shadow: none; }
-        .theme-card .preview::after { box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
+        .preview::after { box-shadow: inset 0 0 0 1px rgba(255,255,255,.12); }
         .theme-card[aria-checked="true"] .preview { outline-color: #5b9bff; }
-        .theme-add .preview { outline-color: #5a5c60; color: #b0b3b8; }
+        .theme-add .preview, .theme-browse .preview { outline-color: #5a5c60; color: #b0b3b8; }
+        .theme-browse .count { color: #5b9bff; }
+        dialog.sheet, dialog.expanded { background: #242526; color: #e4e6eb; }
+        dialog.sheet::backdrop, dialog.expanded::backdrop { background: rgba(0,0,0,.6); }
+        .dialog-close { color: #b0b3b8; }
+        .dialog-close:hover { background: #3a3b3c; }
+        .sheet-intro, .chip .count, .sheet-empty, .expanded-facts, .expanded-translucent { color: #b0b3b8; }
+        .sheet-tools .search { background-color: #3a3b3c; }
+        .chip { background: #3a3b3c; color: #e4e6eb; }
+        .chip[aria-pressed="true"] { background: #2d88ff; color: #ffffff; }
         .link-button, .foot-links a:not(#reset) { color: #5b9bff; }
         .notice.error { background: #3a2422; border-color: #6b3530; }
         .notice.ok { background: #1e3326; border-color: #2f5a3d; }

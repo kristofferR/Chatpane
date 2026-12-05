@@ -30,12 +30,68 @@
   function text(key, vars) {
     return fill(current().strings[key] ?? key, vars);
   }
+  var pluralRules = /* @__PURE__ */ new Map();
+  function plural(key, count, vars) {
+    const { lang, strings } = current();
+    let rules = pluralRules.get(lang);
+    if (!rules) {
+      rules = new Intl.PluralRules(lang);
+      pluralRules.set(lang, rules);
+    }
+    const form = strings[`${key}#${rules.select(count)}`] ?? strings[`${key}#other`] ?? key;
+    return fill(form, { count, ...vars });
+  }
   var settingsText = text;
+  var settingsPlural = plural;
 
   // inject/src/settings/bridge.ts
   function invoke(command, ...args) {
     const bridge = window.__TAURI_INTERNALS__;
     return bridge.invoke(command, args[0]);
+  }
+
+  // inject/src/settings/gallery.ts
+  var FILTERS = {
+    all: () => true,
+    both: (theme) => !theme.mode,
+    dark: (theme) => theme.mode === "dark",
+    translucent: (theme) => theme.translucent,
+    downloaded: (theme) => theme.downloaded
+  };
+  var FILTER_ORDER = Object.keys(FILTERS);
+  var isCatalog = (theme) => theme.source.kind === "catalog";
+  function catalogThemes(themes2) {
+    return themes2.filter(isCatalog);
+  }
+  function yourThemes(themes2, locale) {
+    const byName = new Intl.Collator(locale).compare;
+    const sorted = (list) => list.sort((a, b) => byName(a.name, b.name));
+    return [
+      ...themes2.filter((theme) => theme.source.kind === "builtIn"),
+      ...sorted(themes2.filter((theme) => isCatalog(theme) && theme.downloaded)),
+      ...sorted(themes2.filter((theme) => theme.source.kind === "imported"))
+    ];
+  }
+  var fold = (text2) => text2.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
+  function matches(theme, query) {
+    const words = fold(query).split(/\s+/).filter(Boolean);
+    if (!words.length) return true;
+    const haystack = fold([theme.name, theme.author ?? "", theme.description ?? ""].join("\n"));
+    return words.every((word) => haystack.includes(word));
+  }
+  function browse(themes2, state, locale) {
+    const all = catalogThemes(themes2);
+    const found = all.filter((theme) => matches(theme, state.query));
+    const counts = Object.fromEntries(
+      FILTER_ORDER.map((filter) => [filter, found.filter(FILTERS[filter]).length])
+    );
+    const shown2 = found.filter(FILTERS[state.filter]);
+    if (state.sort === "newest") shown2.reverse();
+    else if (state.sort === "name") {
+      const byName = new Intl.Collator(locale).compare;
+      shown2.sort((a, b) => byName(a.name, b.name));
+    }
+    return { total: all.length, counts, shown: shown2 };
   }
 
   // inject/src/settings/miniature.ts
@@ -917,7 +973,7 @@
     img.alt = "";
     return img;
   }
-  function themePreview(theme, dark) {
+  function themePreview(theme, dark, now = false) {
     const box = el("span", "preview");
     const key = `${previewMode(theme, dark)}:${theme.id}`;
     const shot = shots.get(key);
@@ -927,44 +983,472 @@
       box.append(miniature(miniColors(theme, dark, settings.accent_color)));
       if (theme.source.kind === "catalog" && shot === void 0) {
         box.dataset.shot = key;
-        if (shotObserver) shotObserver.observe(box);
+        if (shotObserver && !now) shotObserver.observe(box);
         else wantShot(key);
       }
     }
     return box;
   }
-  function themeCard(theme, dark) {
+  var ICON_SVG = {
+    // A small checkerboard: the theme has a translucent design (#533).
+    translucent: '<svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1.75" y="1.75" width="12.5" height="12.5" rx="3" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M4.5 4.5h3.5V8H4.5zM8 8h3.5v3.5H8z" fill="currentColor"/></svg>',
+    expand: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>',
+    close: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    grid: '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>',
+    add: '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>'
+  };
+  function translucentMark() {
+    const mark = el("span", "translucent-mark");
+    mark.setAttribute("role", "img");
+    mark.setAttribute("aria-label", settingsText("settings.appearance.theme.translucent"));
+    mark.title = settingsText("settings.appearance.theme.translucent");
+    mark.innerHTML = ICON_SVG.translucent;
+    return mark;
+  }
+  function showDialog(dialog, onClose, focus) {
+    let closed = false;
+    let backdrop = null;
+    const close = () => {
+      if (closed) return;
+      closed = true;
+      if (dialog.open) dialog.close();
+      dialog.remove();
+      backdrop?.remove();
+      onClose();
+      setTimeout(() => focus()?.focus());
+    };
+    dialog.addEventListener("cancel", (event) => {
+      event.preventDefault();
+      close();
+    });
+    dialog.addEventListener("close", close);
+    dialog.addEventListener("click", (event) => {
+      if (event.target === dialog) close();
+    });
+    document.body.append(dialog);
+    if (typeof dialog.showModal === "function") dialog.showModal();
+    else {
+      dialog.setAttribute("open", "");
+      dialog.classList.add("no-modal");
+      backdrop = el("div", "dialog-backdrop");
+      backdrop.onclick = close;
+      dialog.before(backdrop);
+      dialog.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") close();
+        else if (event.key === "Tab") keepTabInside(dialog, event);
+      });
+    }
+    return close;
+  }
+  function keepTabInside(dialog, event) {
+    const stops = [
+      ...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")
+    ].filter(
+      (stop) => stop.tabIndex >= 0 && !stop.hasAttribute("disabled") && stop.getClientRects().length > 0
+    );
+    const first = stops[0];
+    const last = stops[stops.length - 1];
+    if (!first || !last) return;
+    const edge = event.shiftKey ? first : last;
+    if (document.activeElement === edge || !dialog.contains(document.activeElement)) {
+      event.preventDefault();
+      (event.shiftKey ? last : first).focus();
+    }
+  }
+  function closeButton(onClick) {
+    const close = el("button", "dialog-close");
+    close.type = "button";
+    close.title = settingsText("settings.window.close");
+    close.setAttribute("aria-label", close.title);
+    close.innerHTML = ICON_SVG.close;
+    close.onclick = onClick;
+    return close;
+  }
+  function keepFocus(root, rebuild) {
+    const active = document.activeElement;
+    const key = active && root.contains(active) ? active.dataset.focus : void 0;
+    rebuild();
+    if (key && !root.contains(document.activeElement)) {
+      root.querySelector(`[data-focus="${CSS.escape(key)}"]`)?.focus();
+    }
+  }
+  var downloading = /* @__PURE__ */ new Map();
+  function chooseTheme(theme) {
+    if (theme.source.kind !== "catalog") return persist({ key: "color_theme", value: theme.id });
+    const queued = downloading.get(theme.id);
+    if (queued) {
+      pendingSave = pendingSave.then(async () => {
+        if (queued.succeeded) await saveSetting({ key: "color_theme", value: theme.id });
+      });
+      return pendingSave;
+    }
+    const download = { succeeded: false };
+    downloading.set(theme.id, download);
+    render();
+    pendingSave = pendingSave.then(async () => {
+      try {
+        const chosen = await invoke("choose_catalog_theme", { id: theme.id });
+        download.succeeded = true;
+        settings = chosen.settings;
+        themeNotice = chosen.notice ? { kind: "error", text: chosen.notice } : null;
+        setStatus(settingsText("settings.status.saved"), 1200);
+      } catch (error) {
+        themeNotice = { kind: "error", text: errorMessage(error) };
+      }
+      downloading.delete(theme.id);
+      await loadThemes();
+      render();
+    });
+    return pendingSave;
+  }
+  function themeName(theme) {
+    const name = el("span", "name", theme.name);
+    if (theme.translucent) name.append(" ", translucentMark());
+    if (theme.source.kind !== "builtIn") {
+      name.append(
+        " ",
+        el(
+          "span",
+          "by",
+          theme.author ? settingsText("settings.appearance.theme.author", { author: theme.author }) : settingsText("settings.appearance.theme.added_by_you")
+        )
+      );
+    }
+    return name;
+  }
+  function themeTile(theme, dark) {
+    const tile = el("div", "theme-tile");
     const card = el("button", "theme-card");
     card.type = "button";
-    card.disabled = !theme.downloaded || !theme.available;
     card.setAttribute("role", "radio");
+    card.dataset.focus = `card:${theme.id}`;
     const selected = (settings.color_theme || "default") === theme.id;
     card.setAttribute("aria-checked", String(selected));
-    const unavailable = theme.mode && theme.mode !== (dark ? "dark" : "light");
-    if (unavailable) card.classList.add("unavailable");
+    const otherMode = !!theme.mode && theme.mode !== (dark ? "dark" : "light");
+    if (otherMode || !theme.available) card.classList.add("unavailable");
+    if (!theme.available) card.setAttribute("aria-disabled", "true");
     const preview = themePreview(theme, dark);
-    if (theme.mode) {
-      const only = theme.mode === "dark" ? settingsText("settings.appearance.theme.dark_only") : settingsText("settings.appearance.theme.light_only");
-      preview.append(el("span", "pill", only));
-    }
+    let state = "";
+    if (!theme.available) state = settingsText("settings.appearance.theme.needs_newer");
+    else if (downloading.has(theme.id)) state = settingsText("settings.appearance.theme.downloading");
+    else if (theme.mode === "dark") state = settingsText("settings.appearance.theme.dark_only");
+    else if (theme.mode === "light") state = settingsText("settings.appearance.theme.light_only");
+    if (state) preview.append(el("span", "pill", state));
     if (selected) preview.append(checkMark());
-    const name = el("span", "name", theme.name);
-    if (theme.source.kind !== "builtIn") {
-      name.append(" ");
-      const by = el(
-        "span",
-        "by",
-        theme.author ? settingsText("settings.appearance.theme.author", { author: theme.author }) : settingsText("settings.appearance.theme.added_by_you")
-      );
-      name.append(by);
-    }
-    card.append(preview, name);
-    if (!unavailable) card.title = theme.name;
+    card.append(preview, themeName(theme));
+    if (!otherMode) card.title = theme.name;
     else if (theme.mode === "dark")
       card.title = settingsText("settings.appearance.theme.dark_only_title", { name: theme.name });
     else card.title = settingsText("settings.appearance.theme.light_only_title", { name: theme.name });
-    card.onclick = () => persist({ key: "color_theme", value: theme.id });
-    return card;
+    card.onclick = () => {
+      if (theme.available) void chooseTheme(theme);
+    };
+    const expand = el("button", "expand");
+    expand.type = "button";
+    expand.tabIndex = -1;
+    expand.dataset.focus = `expand:${theme.id}`;
+    expand.title = settingsText("settings.appearance.theme.expand", { name: theme.name });
+    expand.setAttribute("aria-label", expand.title);
+    expand.innerHTML = ICON_SVG.expand;
+    expand.onclick = () => openExpanded(theme, expand);
+    tile.append(card, expand);
+    return tile;
+  }
+  function rovingCards(grid) {
+    const cards = [...grid.querySelectorAll(".theme-card[role=radio]")];
+    if (!cards.length) return;
+    const activate = (card) => {
+      for (const other of cards) {
+        other.tabIndex = other === card ? 0 : -1;
+        other.parentElement.querySelector(".expand").tabIndex = other === card ? 0 : -1;
+      }
+    };
+    activate(cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]);
+    grid.addEventListener("focusin", (event) => {
+      const card = event.target.closest(".theme-tile")?.querySelector(".theme-card");
+      if (card && cards.includes(card)) activate(card);
+    });
+    grid.onkeydown = (event) => {
+      const at = cards.indexOf(event.target);
+      if (at < 0) return;
+      const [next, previous] = I18N.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+      let target;
+      if (event.key === next) target = cards[at + 1];
+      else if (event.key === previous) target = cards[at - 1];
+      else if (event.key === "Home") target = cards[0];
+      else if (event.key === "End") target = cards.at(-1);
+      else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const tile = (card) => card.parentElement;
+        const here = tile(cards[at]);
+        const rows = [...new Set(cards.map((card) => tile(card).offsetTop))].sort((a, b) => a - b);
+        const row = rows[rows.indexOf(here.offsetTop) + (event.key === "ArrowDown" ? 1 : -1)];
+        if (row === void 0) return;
+        const distance = (card) => Math.abs(tile(card).offsetLeft - here.offsetLeft);
+        target = cards.filter((card) => tile(card).offsetTop === row).sort((a, b) => distance(a) - distance(b))[0];
+      } else return;
+      event.preventDefault();
+      target?.focus();
+    };
+  }
+  function themeGrid(list, dark, label) {
+    const grid = el("div", "theme-grid");
+    grid.setAttribute("role", "radiogroup");
+    grid.setAttribute("aria-label", label);
+    for (const theme of list) grid.append(themeTile(theme, dark));
+    return grid;
+  }
+  function themeNoticeBox() {
+    if (!themeNotice) return null;
+    const notice = el("div", `notice ${themeNotice.kind}`);
+    notice.setAttribute("role", themeNotice.kind === "error" ? "alert" : "status");
+    notice.append(el("span", "", themeNotice.text));
+    const dismiss = el("button", "link-button", settingsText("settings.appearance.theme.dismiss"));
+    dismiss.type = "button";
+    dismiss.onclick = () => {
+      themeNotice = null;
+      render();
+    };
+    notice.append(dismiss);
+    return notice;
+  }
+  var browseState = { query: "", sort: "catalog", filter: "all" };
+  var catalogRefresh = null;
+  var galleryShown = false;
+  var catalogsLoading = false;
+  var catalogError = "";
+  function refreshCatalogs() {
+    catalogRefresh ?? (catalogRefresh = (async () => {
+      catalogsLoading = true;
+      try {
+        await invoke("refresh_theme_catalogs");
+        catalogError = "";
+      } catch (error) {
+        catalogError = errorMessage(error);
+      }
+      await loadThemes();
+      catalogsLoading = false;
+      catalogRefresh = null;
+      render();
+    })());
+    return catalogRefresh;
+  }
+  var sheet = null;
+  var FILTER_LABELS = {
+    all: settingsText("settings.appearance.theme.browse.all"),
+    both: settingsText("settings.appearance.theme.browse.both"),
+    dark: settingsText("settings.appearance.theme.dark_only"),
+    translucent: settingsText("settings.appearance.theme.translucent"),
+    downloaded: settingsText("settings.appearance.theme.browse.downloaded")
+  };
+  function filterChip(filter, count) {
+    const chip = el("button", "chip");
+    chip.type = "button";
+    chip.dataset.focus = `chip:${filter}`;
+    chip.setAttribute("aria-pressed", String(browseState.filter === filter));
+    chip.append(el("span", "", FILTER_LABELS[filter]));
+    if (filter === "translucent") {
+      const mark = el("span", "translucent-mark");
+      mark.innerHTML = ICON_SVG.translucent;
+      chip.append(mark);
+    }
+    chip.append(el("span", "count", count.toLocaleString(LOCALE)));
+    chip.onclick = () => {
+      browseState.filter = filter;
+      renderSheet();
+    };
+    return chip;
+  }
+  function openSheet() {
+    if (sheet) return;
+    const dialog = el("dialog", "sheet");
+    dialog.setAttribute("aria-labelledby", "sheet-title");
+    const inner = el("div", "sheet-inner");
+    const head = el("div", "sheet-head");
+    const title = el("h2", "", settingsText("settings.appearance.theme.browse.title"));
+    title.id = "sheet-title";
+    head.append(
+      title,
+      closeButton(() => close())
+    );
+    const tools = el("div", "sheet-tools");
+    const search = el("input", "search");
+    search.type = "search";
+    search.autocomplete = "off";
+    search.spellcheck = false;
+    search.value = browseState.query;
+    search.oninput = () => {
+      browseState.query = search.value;
+      renderSheet();
+    };
+    const sort = el("select");
+    sort.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.sort"));
+    for (const [value, text2] of [
+      ["catalog", settingsText("settings.appearance.theme.browse.sort_catalog")],
+      ["newest", settingsText("settings.appearance.theme.browse.sort_newest")],
+      ["name", settingsText("settings.appearance.theme.browse.sort_name")]
+    ]) {
+      const option = el("option", "", text2);
+      option.value = value;
+      option.selected = browseState.sort === value;
+      sort.append(option);
+    }
+    sort.onchange = () => {
+      browseState.sort = sort.value;
+      renderSheet();
+    };
+    tools.append(search, sort);
+    const chips = el("div", "chips");
+    chips.setAttribute("role", "group");
+    chips.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.filter"));
+    const body = el("div", "sheet-body");
+    const notices = el("div");
+    const empty = el("p", "sheet-empty");
+    empty.setAttribute("role", "status");
+    const grid = el("div");
+    body.append(notices, grid, empty);
+    inner.append(
+      head,
+      el("p", "sheet-intro", settingsText("settings.appearance.theme.browse.intro")),
+      tools,
+      chips,
+      body
+    );
+    dialog.append(inner);
+    sheet = { dialog, search, chips, notices, grid, empty };
+    renderSheet();
+    const close = showDialog(
+      dialog,
+      () => {
+        forgetPreviews(dialog);
+        sheet = null;
+      },
+      () => document.querySelector('[data-focus="browse"]')
+    );
+    search.focus();
+    void refreshCatalogs();
+  }
+  function renderSheet() {
+    if (!sheet) return;
+    const current2 = sheet;
+    const { total, counts, shown: shown2 } = browse(themes ?? [], browseState, LOCALE);
+    current2.search.placeholder = settingsPlural("settings.appearance.theme.browse.search", total);
+    current2.search.setAttribute("aria-label", current2.search.placeholder);
+    keepFocus(current2.dialog, () => {
+      current2.chips.replaceChildren(
+        ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter]))
+      );
+      const notices = [];
+      if (catalogError) {
+        const notice2 = el("div", "notice error");
+        notice2.setAttribute("role", "alert");
+        notice2.append(el("span", "", catalogError));
+        notices.push(notice2);
+      }
+      const notice = themeNoticeBox();
+      if (notice) notices.push(notice);
+      current2.notices.replaceChildren(...notices);
+      const grid = themeGrid(shown2, pageIsDark(), settingsText("settings.appearance.theme.browse.title"));
+      forgetPreviews(current2.grid);
+      current2.grid.replaceWith(grid);
+      current2.grid = grid;
+      rovingCards(grid);
+    });
+    current2.empty.hidden = shown2.length > 0;
+    current2.empty.textContent = catalogsLoading ? settingsText("settings.appearance.theme.browse.loading") : browseState.query.trim() ? settingsText("settings.appearance.theme.browse.no_match") : settingsText("settings.appearance.theme.browse.empty");
+  }
+  function openExpanded(theme, opener) {
+    const container = opener.closest("dialog") ?? byId("rows");
+    const key = opener.dataset.focus;
+    let dark = theme.mode ? theme.mode === "dark" : pageIsDark();
+    const dialog = el("dialog", "expanded");
+    dialog.setAttribute("aria-labelledby", "expanded-title");
+    const inner = el("div", "expanded-inner");
+    const frame = el("div", "expanded-frame");
+    const draw = () => frame.replaceChildren(themePreview(theme, dark, true));
+    draw();
+    const title = el("h2", "", theme.name);
+    title.id = "expanded-title";
+    if (theme.translucent) title.append(" ", translucentMark());
+    const facts = [];
+    if (theme.source.kind !== "builtIn" && theme.author)
+      facts.push(settingsText("settings.appearance.theme.author", { author: theme.author }));
+    if (theme.bytes) {
+      facts.push(
+        new Intl.NumberFormat(LOCALE, {
+          style: "unit",
+          unit: "kilobyte",
+          unitDisplay: "short",
+          maximumFractionDigits: 0
+        }).format(Math.max(1, Math.round(theme.bytes / 1024)))
+      );
+    }
+    const text2 = el("div", "expanded-text");
+    text2.append(title);
+    if (facts.length) text2.append(el("p", "expanded-facts", facts.join(" · ")));
+    if (theme.description) text2.append(el("p", "", theme.description));
+    if (theme.translucent) {
+      const line = el("p", "expanded-translucent");
+      line.append(
+        translucentMark(),
+        el("span", "", settingsText("settings.appearance.theme.translucent_design"))
+      );
+      line.firstElementChild.removeAttribute("role");
+      line.firstElementChild.setAttribute("aria-hidden", "true");
+      text2.append(line);
+    }
+    const foot = el("div", "expanded-foot");
+    const modes = el("div");
+    const drawModes = () => {
+      if (theme.mode) {
+        modes.replaceChildren(
+          el(
+            "span",
+            "hint",
+            theme.mode === "dark" ? settingsText("settings.appearance.theme.dark_only") : settingsText("settings.appearance.theme.light_only")
+          )
+        );
+        return;
+      }
+      const seg = segmented(
+        settingsText("settings.appearance.theme.preview_mode"),
+        [
+          ["light", settingsText("settings.appearance.theme.mode.light")],
+          ["dark", settingsText("settings.appearance.theme.mode.dark")]
+        ],
+        dark ? "dark" : "light",
+        (value) => {
+          dark = value === "dark";
+          draw();
+          drawModes();
+          modes.querySelector('[aria-checked="true"]')?.focus();
+        }
+      );
+      modes.replaceChildren(seg);
+    };
+    drawModes();
+    const use = el("button", "action", settingsText("settings.appearance.theme.use"));
+    use.type = "button";
+    use.disabled = !theme.available;
+    if (!theme.available) use.textContent = settingsText("settings.appearance.theme.needs_newer");
+    use.onclick = () => {
+      close();
+      void chooseTheme(theme);
+    };
+    foot.append(modes, use);
+    inner.append(
+      closeButton(() => close()),
+      frame,
+      text2,
+      foot
+    );
+    dialog.append(inner);
+    const close = showDialog(
+      dialog,
+      () => {
+      },
+      () => opener.isConnected ? opener : container.querySelector(`[data-focus="${CSS.escape(key)}"]`)
+    );
+    (use.disabled ? inner.querySelector(".dialog-close") : use)?.focus();
   }
   async function addTheme() {
     try {
@@ -998,6 +1482,23 @@
       render();
     }
   }
+  function browseCard(more) {
+    const card = el("button", "theme-card theme-browse");
+    card.type = "button";
+    card.dataset.focus = "browse";
+    const box = el("span", "preview");
+    if (more > 0) {
+      box.append(
+        el("span", "count", more.toLocaleString(LOCALE)),
+        el("span", "", settingsPlural("settings.appearance.theme.more_themes", more))
+      );
+    } else {
+      box.innerHTML = ICON_SVG.grid;
+    }
+    card.append(box, el("span", "name", settingsText("settings.appearance.theme.browse")));
+    card.onclick = openSheet;
+    return card;
+  }
   function themeSection() {
     const wrap = titledCard(
       settingsText("settings.appearance.theme.title"),
@@ -1016,19 +1517,24 @@
       loadThemes().then(render);
       return wrap;
     }
+    if (!galleryShown) {
+      galleryShown = true;
+      void refreshCatalogs();
+    }
     const dark = pageIsDark();
-    const grid = el("div", "theme-grid");
-    grid.setAttribute("role", "radiogroup");
-    grid.setAttribute("aria-label", settingsText("settings.appearance.theme.title"));
-    for (const theme of themes) grid.append(themeCard(theme, dark));
+    const grid = themeGrid(yourThemes(themes, LOCALE), dark, settingsText("settings.appearance.theme.title"));
+    const more = catalogThemes(themes).filter((theme) => !theme.downloaded).length;
+    grid.append(browseCard(more));
     const add = el("button", "theme-card theme-add");
     add.type = "button";
+    add.dataset.focus = "add";
     const addPreview = el("span", "preview");
-    addPreview.innerHTML = '<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    addPreview.innerHTML = ICON_SVG.add;
     addPreview.append(el("span", "", settingsText("settings.appearance.theme.add")));
     add.append(addPreview);
     add.onclick = addTheme;
     grid.append(add);
+    rovingCards(grid);
     const links = el("div", "theme-links");
     const folder = el("button", "link-button", settingsText("settings.appearance.theme.open_folder"));
     folder.type = "button";
@@ -1051,19 +1557,8 @@
     }
     links.append(el("span", "hint", settingsText("settings.appearance.theme.custom_css_note")));
     wrap.append(grid, links);
-    if (themeNotice) {
-      const notice = el("div", `notice ${themeNotice.kind}`);
-      notice.setAttribute("role", themeNotice.kind === "error" ? "alert" : "status");
-      notice.append(el("span", "", themeNotice.text));
-      const dismiss = el("button", "link-button", settingsText("settings.appearance.theme.dismiss"));
-      dismiss.type = "button";
-      dismiss.onclick = () => {
-        themeNotice = null;
-        render();
-      };
-      notice.append(dismiss);
-      wrap.append(notice);
-    }
+    const notice = themeNoticeBox();
+    if (notice) wrap.append(notice);
     return wrap;
   }
   function accentPicker() {
@@ -1854,7 +2349,8 @@
   }
   function render() {
     renderTabs();
-    renderBody();
+    keepFocus(byId("rows"), renderBody);
+    renderSheet();
   }
   byId("share").onclick = async (e) => {
     e.preventDefault();
