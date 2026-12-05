@@ -284,6 +284,18 @@ html[data-chatpane-chats][lang^="en"][data-chatpane-unread]:not([data-chatpane-m
 html[data-chatpane-chats][lang^="vi"][data-chatpane-unread]:not([data-chatpane-media])::after {
   content: "Bạn có thư mới: " attr(data-chatpane-unread);
 }
+/* A narrow window has no room for both beside the window buttons: the mail
+   line shortens to its count, then the title goes, so they never meet. */
+@media (max-width: 759px) {
+  html[data-chatpane-chats]:is([lang^="en"], [lang^="vi"])[data-chatpane-unread]:not([data-chatpane-media])::after {
+    content: "\2709  " attr(data-chatpane-unread);
+  }
+}
+@media (max-width: 519px) {
+  html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::before {
+    color: transparent;
+  }
+}
 html[data-chatpane-chats][data-chatpane-title-bar="windows"] {
   --t-mail-right: calc(12px + var(--chatpane-title-bar-inset, 0px) * 138 / 32);
 }

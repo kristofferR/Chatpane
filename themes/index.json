@@ -12,8 +12,8 @@
       "version": 2,
       "hooks": 1,
       "css": "terminal-classic.css",
-      "sha256": "b0a2ac30ee74e8c7d788bb67558ff4663ca0e64a79ee0f8d5f80511c41793368",
-      "bytes": 121056,
+      "sha256": "8c478d479a67d356cccc980245b1a5ff211290512dd0ae1151a8ca01abbb43fe",
+      "bytes": 121554,
       "colors": [
         "#0b0d10",
         "#0b0d10",
@@ -37,8 +37,8 @@
       "version": 2,
       "hooks": 1,
       "css": "terminal-green.css",
-      "sha256": "6ca322cd5696a093b918d7b967f6c17d07a049156bdd0fbd323c3fe9553d13af",
-      "bytes": 121022,
+      "sha256": "4f748836dfa2833e0fc95f16d004e89501fd3260224eaf1c7c6f089472401e7d",
+      "bytes": 121520,
       "colors": [
         "#030803",
         "#030803",
@@ -62,8 +62,8 @@
       "version": 2,
       "hooks": 1,
       "css": "terminal-amber.css",
-      "sha256": "012a95550507a50141af0b9282fbb3a18f69eb862dd22a1b5afb40ae8a41ee50",
-      "bytes": 121023,
+      "sha256": "7420abc8e1858ed762ab22a3503a7ec8be8085a1814473ab6c1a1b563b5a8e4c",
+      "bytes": 121521,
       "colors": [
         "#080500",
         "#080500",
@@ -87,8 +87,8 @@
       "version": 2,
       "hooks": 1,
       "css": "terminal-crt.css",
-      "sha256": "3243e868b7afca05213e7e2ebdce8e10b102f95be6decafbc50e21befd820912",
-      "bytes": 122004,
+      "sha256": "67b4156ed9001f18b8d1781f4f439307c30d3ee3fc2e51affb9be0170d260736",
+      "bytes": 122502,
       "colors": [
         "#020602",
         "#020602",
