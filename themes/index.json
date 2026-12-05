@@ -1,4 +1,30 @@
 {
   "version": 1,
-  "themes": []
+  "themes": [
+    {
+      "id": "telegram",
+      "name": "Telegram style",
+      "author": "Dva204",
+      "credit": "Ported from aMess, a fork of fMess (MIT)",
+      "description": "Telegram for macOS: its green wallpaper, with the header and message box floating over it",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "telegram.css",
+      "sha256": "581d3caaf5491444271fc6ca692cbf19f90f9dcd8dbb83df3b8681a02d7f49b6",
+      "bytes": 14460,
+      "colors": [
+        "#2481cc",
+        "#ffffff",
+        "#9cc08a",
+        "#eeffde",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/telegram-light.png",
+        "dark": "previews/telegram-dark.png"
+      }
+    }
+  ]
 }
