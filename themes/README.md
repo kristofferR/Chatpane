@@ -34,6 +34,11 @@ Every theme starts with a comment like this:
   windows](#translucent-windows)). The system picks the effect (Mica, Acrylic,
   Liquid Glass or the desktop's blur); a theme never names one. With `mode`,
   the theme is translucent only in that mode. Any other value is ignored.
+- `title-bar` is optional: `tall` gives the window buttons on macOS a 52pt
+  strip instead of the usual 28pt, centred in it and 20pt from the left edge,
+  as in Messages' toolbar. `--chatpane-title-bar-inset` follows, so lay the
+  list's top row out against it. Windows and Linux ignore it, and so does any
+  other value.
 
 ## The rules
 

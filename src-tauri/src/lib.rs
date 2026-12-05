@@ -1322,6 +1322,12 @@ pub fn run() {
 
             // Before the first window, so it can be translucent from the start.
             backdrop::init(app.handle());
+            // And so it starts with the theme's title bar.
+            #[cfg(target_os = "macos")]
+            title_bar::set_tall(
+                app.handle(),
+                themes::selected_theme_tall_title_bar(app.handle(), &settings),
+            );
             let window = build_app_window(app.handle(), "main", &settings)?;
 
             // Close button: hide to tray (if enabled) instead of quitting.

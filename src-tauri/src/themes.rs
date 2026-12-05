@@ -18,7 +18,9 @@
 //! list, chat, your messages, theirs. `mode` limits a theme to light or dark;
 //! in the other mode Messenger's own colors show. `translucent: yes` says the
 //! theme has a translucent design for the Translucent window switch (#533);
-//! it never names a platform effect. Headers written for other Messenger apps
+//! it never names a platform effect. `title-bar: tall` asks for a taller macOS
+//! title strip with the window buttons centred in it, as Messages has
+//! (crate::title_bar); other systems ignore it. Headers written for other Messenger apps
 //! with the same shape are accepted too.
 //!
 //! A theme is CSS and nothing more: at most 2 MB, no `@import`, and no URL
@@ -146,6 +148,8 @@ pub(crate) struct ThemeHeader {
     pub(crate) preview: Option<[String; 5]>,
     /// `translucent: yes`: the theme has a translucent design.
     pub(crate) translucent: bool,
+    /// `title-bar: tall`: a taller macOS title strip (crate::title_bar).
+    pub(crate) tall_title_bar: bool,
 }
 
 impl ThemeHeader {
@@ -349,7 +353,7 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
         return Err(ThemeError::NoHeader);
     }
     let (mut name, mut author, mut mode, mut preview) = (None, None, None, None);
-    let mut translucent = false;
+    let (mut translucent, mut tall_title_bar) = (false, false);
     for line in lines {
         let Some((key, value)) = line.split_once(':') else {
             continue;
@@ -378,6 +382,8 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
             // Only `yes` counts. Other values are ignored rather than
             // rejected, so a value added later doesn't break this version.
             "translucent" if value.eq_ignore_ascii_case("yes") => translucent = true,
+            // Likewise only `tall`.
+            "title-bar" if value.eq_ignore_ascii_case("tall") => tall_title_bar = true,
             _ => {}
         }
     }
@@ -388,6 +394,7 @@ pub(crate) fn parse_header(css: &str) -> Result<ThemeHeader, ThemeError> {
         mode,
         preview,
         translucent,
+        tall_title_bar,
     })
 }
 
@@ -1085,6 +1092,14 @@ pub(crate) fn selected_theme_translucent(app: &tauri::AppHandle, s: &Settings) -
         .is_some_and(|header| header.translucent_in(|| renders_dark(s)))
 }
 
+/// Whether the selected theme asks for a tall macOS title strip.
+#[cfg(target_os = "macos")]
+pub(crate) fn selected_theme_tall_title_bar(app: &tauri::AppHandle, s: &Settings) -> bool {
+    selected_theme_css(app, s)
+        .and_then(|css| parse_header(&css).ok())
+        .is_some_and(|header| header.tall_title_bar)
+}
+
 /// Whether the Messenger windows render dark: the saved choice, or in debug
 /// builds the mode the theme preview shows.
 fn renders_dark(s: &Settings) -> bool {
@@ -1124,6 +1139,8 @@ pub(crate) fn apply_appearance_everywhere(app: &tauri::AppHandle) {
     for (_, window) in app.webview_windows() {
         apply_appearance(&window, &settings);
     }
+    #[cfg(target_os = "macos")]
+    crate::title_bar::set_tall(app, selected_theme_tall_title_bar(app, &settings));
     crate::backdrop::sync(app);
 }
 
@@ -1561,6 +1578,15 @@ mod tests {
         assert!(!header(" translucent: frosted").unwrap().translucent);
         assert!(!header(" translucent:").unwrap().translucent);
         assert!(!header("").unwrap().translucent);
+    }
+
+    #[test]
+    fn only_title_bar_tall_opts_in() {
+        let header = |line: &str| parse_header(&format!("/* Chatpane theme\n name: x\n{line}\n*/"));
+        assert!(header(" title-bar: tall").unwrap().tall_title_bar);
+        assert!(header(" Title-Bar: TALL").unwrap().tall_title_bar);
+        assert!(!header(" title-bar: huge").unwrap().tall_title_bar);
+        assert!(!header("").unwrap().tall_title_bar);
     }
 
     #[test]

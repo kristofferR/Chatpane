@@ -997,6 +997,8 @@ pub(crate) fn sync_autostart(app: &tauri::AppHandle, want: bool) -> Result<(), S
 pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
     crate::menu::sync_setting_checks(app, s);
     crate::title_bar::settings_changed(s);
+    #[cfg(target_os = "macos")]
+    crate::title_bar::set_tall(app, crate::themes::selected_theme_tall_title_bar(app, s));
     // Action titles are fixed per macOS category registration.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let reaction_changed =
