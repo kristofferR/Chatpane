@@ -38,6 +38,7 @@
   --imessage-glass: #ffffff;
   --imessage-glass-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.08);
   --imessage-glyph: #3c3c43;
+  --imessage-search: #6e6e73;
   --imessage-scroll: rgba(0, 0, 0, 0.25);
 }
 @media (prefers-color-scheme: dark) {
@@ -63,6 +64,7 @@
     --imessage-glass: #2c2c2e;
     --imessage-glass-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.3);
     --imessage-glyph: #e5e5ea;
+    --imessage-search: #98989d;
     --imessage-scroll: rgba(255, 255, 255, 0.25);
   }
 }
@@ -239,10 +241,53 @@ html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] >
   scroll-padding-top: var(--imessage-list-top);
 }
 
-/* The search field: a soft pill. */
+/* The search field: Messages' grey capsule with a small magnifier. With
+   Facebook in English it says "Search", as Messages does; other languages
+   keep Messenger's own words. */
 html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
+  position: relative !important;
+  height: 28px !important;
+  min-height: 28px !important;
+  padding-left: 8px !important;
   border-radius: 999px !important;
   background: color-mix(in srgb, var(--chatpane-text) 6%, transparent) !important;
+  color: var(--imessage-search) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) > span {
+  padding-left: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) svg {
+  width: 14px !important;
+  height: 14px !important;
+  color: var(--imessage-search) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label input[type="search"] {
+  height: 28px !important;
+  padding-left: 5px !important;
+  font-size: 13px !important;
+  color: var(--chatpane-text) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label input[type="search"]::placeholder {
+  color: var(--imessage-search) !important;
+}
+
+html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label input[type="search"]::placeholder {
+  color: transparent !important;
+}
+
+html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]:placeholder-shown)::after {
+  content: "Search";
+  position: absolute;
+  left: 27px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  color: var(--imessage-search);
+  pointer-events: none;
 }
 
 /* Rows: bold names, the time at the top right, hairlines between rows that
@@ -328,15 +373,6 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
 
 html[data-chatpane-chats] [data-chatpane-list] [role="tab"] span {
   font-size: 12px !important;
-}
-
-html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
-  height: 30px !important;
-  min-height: 30px !important;
-}
-
-html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) input {
-  font-size: 13px !important;
 }
 
 /* White (light) or dark grey (dark) behind the messages. */
