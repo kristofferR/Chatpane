@@ -98,6 +98,11 @@
   --wa-icon: #0a0a0a;
   --wa-wordmark: #1daa61;
   --wa-green: #1daa61;
+  /* The time and ticks in a bubble (WhatsApp Web, measured: #667781; read #53bdeb). */
+  --wa-meta: #667781;
+  --wa-tick-sent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='%23667781' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
+  --wa-tick-delivered: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='%23667781' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 5.8l2.6 2.6L10 1.8M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
+  --wa-tick-read: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='%2353bdeb' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 5.8l2.6 2.6L10 1.8M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
   --wa-new-chat: var(--chatpane-brand);
   --wa-new-chat-icon: var(--primary-button-text);
   --wa-shadow: rgba(0, 0, 0, 0.12);
@@ -140,6 +145,9 @@
     --wa-icon: #fafafa;
     --wa-wordmark: #fafafa;
     --wa-green: #21c063;
+    --wa-meta: rgba(255, 255, 255, 0.6);
+    --wa-tick-sent: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='rgba(255,255,255,0.6)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
+    --wa-tick-delivered: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='rgba(255,255,255,0.6)' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 5.8l2.6 2.6L10 1.8M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
     --wa-on-brand: #000000;
     --wa-new-chat: #fafafa;
     --wa-new-chat-icon: #0a0a0a;
@@ -395,6 +403,38 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover {
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:hover {
   background: var(--wa-hover) !important;
 }
+/* An unread chat: WhatsApp's green count under the time, in place of
+   Messenger's dot, and the time in green (Chatpane counts each chat's
+   unread messages; where it can't, the dot stays, as WhatsApp's dot for a
+   chat marked unread). */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count] a[role="link"] {
+  --wa-row-unread: 1;
+}
+@container style(--wa-row-unread: 1) {
+  div[style*="height: 8px"] + div > span:has(abbr),
+  div[style*="height: 8px"] + div > span abbr {
+    color: var(--wa-green) !important;
+  }
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count]:not([data-chatpane-unread-count="•"]) [role="button"][aria-hidden="true"] > span[data-visualcompletion="ignore"] {
+  visibility: hidden !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count]:not([data-chatpane-unread-count="•"])::after {
+  content: attr(data-chatpane-unread-count);
+  position: absolute;
+  top: 38px;
+  inset-inline-end: 18px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--wa-green);
+  color: var(--wa-on-brand);
+  font: 500 12px/20px "Chatpane Roboto", system-ui, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] {
   background: var(--wa-selected) !important;
 }
@@ -502,6 +542,59 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
   right: -8px;
   background: var(--chat-outgoing-message-bubble-background-color);
   clip-path: polygon(0 0, 100% 0, 0 100%);
+}
+/* The time inside the bubble, and on yours WhatsApp's ticks: ✓ sent, ✓✓
+   delivered, blue ✓✓ read (Chatpane marks each message's time and how far
+   it has got; read only where Messenger shows read receipts). Floated
+   after the text, so it shares the last line when it fits, as in
+   WhatsApp. A message Chatpane has no time for shows none. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] {
+  --wa-tick-room: 19px;
+}
+/* In the bubble's own text colour, faded, so a chosen accent keeps it
+   readable (WhatsApp's grey where the browser can't mix colours). */
+@supports (color: color-mix(in srgb, red 50%, blue)) {
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] {
+    --wa-meta: color-mix(in srgb, currentColor 60%, transparent);
+  }
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt="sent"] {
+  --wa-tick: var(--wa-tick-sent);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt="delivered"] {
+  --wa-tick: var(--wa-tick-delivered);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt="read"] {
+  --wa-tick: var(--wa-tick-read);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] > [dir="auto"]::after {
+  content: var(--chatpane-time);
+  float: right;
+  float: inline-end;
+  position: relative;
+  top: 7px;
+  margin-block-start: -3px;
+  margin-inline: 10px -3px;
+  padding-inline-end: var(--wa-tick-room, 0px);
+  font: 400 11px/15px "Chatpane Roboto", system-ui, sans-serif;
+  color: var(--wa-meta);
+  background: var(--wa-tick, none) right center / 16px 11px no-repeat;
+  pointer-events: none;
+}
+/* Yours keep their ticks where the time isn't known (an older message). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] > [dir="auto"]::after {
+  content: var(--chatpane-time, "");
+}
+/* Right to left, the ticks follow the time to the left. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] > [dir="auto"]:dir(rtl)::after {
+  background-position: left center;
+}
+/* One-to-one chats have no pictures beside the messages (Chatpane marks
+   the chat's kind); the column keeps room for the tail. */
+html[data-chatpane-chats][data-chatpane-chat-kind="direct"] [role="main"] [data-scope="messages_table"][data-chatpane-sender="them"] > [role="presentation"] > [role="presentation"]:first-child {
+  width: 16px !important;
+  min-width: 16px !important;
+  visibility: hidden !important;
 }
 /* A quote in a message ("> …"): Messenger draws its bar and text white, for
    its own dark bubbles; on WhatsApp's light green they hardly showed. */

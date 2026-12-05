@@ -1311,11 +1311,25 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
   font: 500 12px/16px "Chatpane Google Sans", "Google Sans", "Chatpane Roboto", Roboto, Arial, sans-serif;
   color: var(--gc-fg);
 }
+/* The time after the name, as Google Chat writes it ("Nadia Zarif 3:31
+   PM"), on the user's clock (Chatpane marks each message's time). Without
+   a time, the name stands alone. Not while Hide Names & Avatars blurs a
+   group's name line: the time would only be a blur beside it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] {
+  --gc-name-time: "\00a0\00a0" var(--chatpane-time);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start][data-chatpane-sender="them"][style*="--chatpane-sender-name"] h4 > span:only-child::after,
+html[data-chatpane-chats]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="presentation"] > div[role="presentation"]::after {
+  content: var(--gc-name-time);
+  white-space: pre;
+  font: 400 12px/16px "Chatpane Google Sans", "Google Sans", "Chatpane Roboto", Roboto, Arial, sans-serif;
+  color: var(--gc-fg3);
+}
 /* A run of theirs that starts with a reply: Messenger's line there says
    who replied to whom (a group's own name heading, when Messenger draws
    one, stays alone); the name goes above it, as in Google Chat. */
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start][data-chatpane-sender="them"][style*="--chatpane-sender-name"]:has(> div:not([role]) [role="button"]):not(:has(h4 > div[role="presentation"])) {
-  --gc-reply-name: var(--chatpane-sender-name);
+  --gc-reply-name: var(--chatpane-sender-name) var(--gc-name-time, "");
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4::before {
   content: var(--gc-reply-name, none);

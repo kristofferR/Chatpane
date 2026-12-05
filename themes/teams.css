@@ -808,6 +808,45 @@ html[data-chatpane-chats] [role="main"] [data-message-id] blockquote {
   --secondary-text-on-media: var(--tm-fg2) !important;
   --chat-text-blockquote-color-text-primary-media: var(--tm-quote-bar) !important;
 }
+/* The time after the name over a run, as Teams writes it ("Daisy Phillips
+   8:37 AM"), on the user's clock (Chatpane marks each message's time).
+   Without a time, the name stands alone. Not while Hide Names & Avatars
+   blurs a group's name line: the time would only be a blur beside it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] {
+  --tm-name-time: "\00a0\00a0\00a0" var(--chatpane-time);
+}
+html[data-chatpane-chats]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="presentation"] > div[role="presentation"]::after {
+  content: var(--tm-name-time);
+  white-space: pre;
+  font: 400 12px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  color: var(--tm-fg3);
+}
+/* Your newest message: Teams' read receipt beside it, a ticked circle once
+   it is sent (or delivered) and an eye once everyone has seen it (Chatpane
+   marks how far it has got; seen only where Messenger shows read
+   receipts). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] {
+  --tm-receipt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%23000' stroke-linecap='round' stroke-linejoin='round'%3E%3Ccircle cx='8' cy='8' r='6.5'/%3E%3Cpath d='m5.2 8.2 1.9 1.9 3.8-4'/%3E%3C/svg%3E");
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt="read"] {
+  --tm-receipt: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill='none' stroke='%23000' d='M1.5 8C3 5.2 5.3 3.8 8 3.8s5 1.4 6.5 4.2C13 10.8 10.7 12.2 8 12.2S3 10.8 1.5 8Z'/%3E%3Ccircle cx='8' cy='8' r='2.2'/%3E%3C/svg%3E");
+}
+/* Messenger's column for receipts, beside your messages, makes room for it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] > [role="presentation"] > [role="presentation"]:first-child {
+  position: relative !important;
+  min-width: 26px !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"][data-chatpane-receipt][style*="--chatpane-receipt-label"] > [role="presentation"] > [role="presentation"]:first-child::after {
+  content: "";
+  position: absolute;
+  right: 4px;
+  bottom: 2px;
+  width: 16px;
+  height: 16px;
+  background: var(--tm-fg3);
+  -webkit-mask: var(--tm-receipt) center / 16px 16px no-repeat;
+  pointer-events: none;
+}
 /* The sender's name above a group's messages: Teams' small grey line. */
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4 span {
   font-size: 12px !important;
@@ -836,7 +875,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
   line-height: 16px !important;
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start][data-chatpane-sender="them"][style*="--chatpane-sender-name"] h4 > span:only-child::before {
-  content: var(--chatpane-sender-name);
+  content: var(--chatpane-sender-name) var(--tm-name-time, "");
   font: 400 12px/16px -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
   color: var(--tm-fg3);
 }
@@ -844,7 +883,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
    who replied to whom (a group's own name heading, when Messenger draws
    one, stays alone); the name goes above it, as in Teams. */
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start][data-chatpane-sender="them"][style*="--chatpane-sender-name"]:has(> div:not([role]) [role="button"]):not(:has(h4 > div[role="presentation"])) {
-  --tm-reply-name: var(--chatpane-sender-name);
+  --tm-reply-name: var(--chatpane-sender-name) var(--tm-name-time, "");
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4::before {
   content: var(--tm-reply-name, none);
