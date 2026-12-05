@@ -243,25 +243,79 @@ async function runFixture(initMessageMarks: () => void) {
       0,
     );
 
-    // A chat's kind, from Messenger's database: a one-to-one chat, then a group.
-    const types: Record<string, number> = { "5": 15, "6": 16 };
-    const modules: Record<string, unknown> = {
-      LSDatabaseSingleton: {
-        LSDatabaseSingleton: Promise.resolve({
-          tables: {
-            threads: {
-              get: async (id: string) => (id in types ? { threadType: types[id] } : null),
-              index: () => null,
-            },
-            contacts: { get: async () => null },
-            messages: {},
-          },
-        }),
+    // Messenger's database, faked: thread rows, participants, the account's
+    // privacy settings and messages, and its change notices.
+    const types: Record<string, number> = { "5": 15, "6": 16, "8": 15 };
+    const minute = (n: number) => Date.UTC(2026, 11, 3, 9, n);
+    const messages = [
+      { messageId: "m3", senderId: "1", timestampMs: minute(3), sendStatusV2: 2 },
+      { messageId: "m2", senderId: "1", timestampMs: minute(2), sendStatusV2: 2 },
+      { messageId: "m1", senderId: "2", timestampMs: minute(1), sendStatusV2: 2 },
+    ];
+    const members = [
+      { contactId: "1", readWatermarkTimestampMs: minute(3), deliveredWatermarkTimestampMs: 0 },
+      {
+        contactId: "2",
+        readWatermarkTimestampMs: minute(2),
+        deliveredWatermarkTimestampMs: minute(3),
       },
+    ];
+    let account = 2;
+    let notify: (() => void) | null = null;
+    let privacyChanged: (() => void) | null = null;
+    let messageChanged: (() => void) | null = null;
+    const tables = {
+      threads: {
+        get: async (id: string) =>
+          id in types ? { threadType: types[id], readReceiptsDisabledV2: 0 } : null,
+        index: () => null,
+      },
+      contacts: { get: async () => null },
+      messages: {
+        name: "messages",
+        subscribe: (onChange: () => void) => {
+          messageChanged = onChange;
+          return () => {};
+        },
+      },
+      participants: {
+        name: "participants",
+        subscribe: (onChange: () => void) => {
+          notify = onChange;
+          return () => {
+            notify = null;
+          };
+        },
+      },
+      messaging_privacy_settings: {
+        name: "privacy",
+        subscribe: (onChange: () => void) => {
+          privacyChanged = onChange;
+          return () => {};
+        },
+      },
+    };
+    const query = (table: { name: string }) => ({
+      getKeyRange: (key: string) => ({
+        table: table.name,
+        key,
+        take: () => ({ table: table.name, key }),
+      }),
+    });
+    const modules: Record<string, unknown> = {
+      LSDatabaseSingleton: { LSDatabaseSingleton: Promise.resolve({ tables }) },
       I64: { of_string: (value: string) => value },
       ReQL: {
-        fromTableDescending: () => ({ getKeyRange: () => ({ take: () => ({}) }) }),
-        toArrayAsync: async () => [],
+        fromTableDescending: query,
+        fromTableAscending: query,
+        toArrayAsync: async ({ table, key }: { table: string; key: string }) =>
+          table === "privacy"
+            ? [{ readReceiptsDisabled: account }]
+            : key !== "8"
+              ? []
+              : table === "participants"
+                ? members
+                : messages,
       },
       LSMessagingThreadTypeUtil: {
         isOneToOne: (type: number) => type === 15,
@@ -272,6 +326,8 @@ async function runFixture(initMessageMarks: () => void) {
       if (name in modules) return modules[name];
       throw new Error(`no module ${name}`);
     };
+
+    // A chat's kind: a one-to-one chat, then a group.
     const kind = () => root.getAttribute("data-chatpane-chat-kind");
     history.replaceState(null, "", "/t/5/");
     root.setAttribute("data-chatpane-theme-hooks", "");
@@ -300,8 +356,51 @@ async function runFixture(initMessageMarks: () => void) {
     root.setAttribute("data-chatpane-theme-hooks", "");
     await frames();
     assert("kind back with the theme", kind(), "group");
+
+    // Times and receipts, in a chat whose messages the database holds.
+    Object.defineProperty(document, "cookie", { get: () => "c_user=1" });
+    history.replaceState(null, "", "/t/8/");
+    document.querySelector('[role="log"]')!.innerHTML =
+      message("m1", heading + text) +
+      message("m2", heading + text + ownColumn) +
+      message("m3", text);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const time = (id: string) =>
+      getComputedStyle(document.querySelector(`#${id} [dir="auto"]`)!).getPropertyValue(
+        "--chatpane-time",
+      );
+    assert("a time string", /^"\d{1,2}[:.]\d{2}/.test(style("m1", "--chatpane-time") ?? ""), true);
+    assert("the bubble inherits it", time("m1").trim(), style("m1", "--chatpane-time"));
+    assert("m2: read", attr("m2", "data-chatpane-receipt"), "read");
+    assert("m3: delivered", attr("m3", "data-chatpane-receipt"), "delivered");
+    assert("m1: theirs has none", attr("m1", "data-chatpane-receipt"), null);
+    // Your newest message spells it out (the fixture has no translations).
+    assert("m3: label", style("m3", "--chatpane-receipt-label"), '"page.receipt.delivered"');
+    assert("m2: no label", style("m2", "--chatpane-receipt-label"), null);
+    // A receipt arrives: Messenger's notice reads the chat again.
+    members[1]!.readWatermarkTimestampMs = minute(3);
+    notify!();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert("m3: read", attr("m3", "data-chatpane-receipt"), "read");
+    // Read receipts off for the account: no one's read state shows, at once.
+    account = 1;
+    privacyChanged!();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert("m3: off", attr("m3", "data-chatpane-receipt"), "delivered");
+    // A message unsent in place keeps its id: Messenger's notice reads it again.
+    (messages[0] as { isUnsent?: boolean }).isUnsent = true;
+    messageChanged!();
+    await frames();
+    await frames();
+    assert("m3: unsent, no receipt", attr("m3", "data-chatpane-receipt"), null);
+    // Facebook reuses a row for a message the database doesn't hold.
+    document.getElementById("m1")!.setAttribute("data-message-id", "m9");
+    await frames();
+    assert("recycled row: no time", style("m1", "--chatpane-time"), null);
     root.removeAttribute("data-chatpane-theme-hooks");
     await frames();
+    assert("receipts gone with the theme", attr("m3", "data-chatpane-receipt"), null);
+    assert("notices stopped", notify, null);
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${error instanceof Error ? error.message : String(error)}`;
