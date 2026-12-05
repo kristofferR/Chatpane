@@ -384,7 +384,9 @@ html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
   position: absolute !important;
   top: 8px !important;
   left: min(calc(50vw - var(--tm-rail) / 2 - var(--tm-search-w) / 2), max(16px, calc(50vw - var(--tm-rail) / 2 - var(--tm-search-w) / 2 - var(--tm-strip)))) !important;
-  width: min(var(--tm-search-w), max(calc(100% - 32px), calc(var(--tm-search-w) - var(--tm-strip)))) !important;
+  /* Over the list (with a strip) it takes the list's width: the bar's
+     width, worked out for the window buttons, can be gone in a narrow window. */
+  width: min(max(var(--tm-search-w), var(--tm-strip)), max(calc(100% - 32px), calc(var(--tm-search-w) - var(--tm-strip)))) !important;
   margin: 0 !important;
   box-sizing: border-box !important;
 }
