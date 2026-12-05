@@ -4,10 +4,20 @@
    preview: #4a154b #5d2d5f #ffffff #f8f8f8 #f8f8f8
 */
 /* Ported from fMess (https://github.com/lyng148/fmess/blob/8c63884f199c3c0e22d9b4dd3168bde214ecb919/src-tauri/themes/slack.css),
-   by lyng148. Slack's look on Messenger: the Aubergine sidebar for the chat
-   list, messages without bubbles in runs under the sender's picture and
-   name, day dividers, reaction pills, Slack's composer and menus. Slack's own
-   icons, logo, app rail and top bar are not part of it.
+   by lyng148. Slack's look on Messenger: Slack's window with its top bar,
+   search box and app rail, the Aubergine sidebar for the chat list,
+   messages without bubbles in runs under the sender's picture and name,
+   day dividers, reaction pills, Slack's composer with its formatting bar,
+   and its menus. The top bar, the rail, the search box, the formatting bar
+   and the quick reactions are pictures: they do nothing. Not affiliated with
+   or endorsed by Slack.
+
+   Slack's art: the Slack logo on the rail's workspace tile and Slack's
+   icons (top bar, rail, sidebar, chat header, composer, hover actions), as
+   app.slack.com draws them, carried over from lyng148's theme. Slack, the
+   Slack logo and Slack's icons are trademarks and copyright of Slack
+   Technologies, LLC, a Salesforce company; they are not covered by the MIT
+   or OFL licences below.
 
    Font: Lato 2.015 (http://www.latofonts.com/), unchanged files under a
    family name of their own so an installed Lato doesn't clash.
@@ -173,6 +183,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   --sl-selected: #f9edff;
   --sl-on-selected: #39063a;
   --sl-badge: #eabdfb;
+  --sl-on-badge: #39063a;
+  /* Slack's art (the rail's apps and workspace tile, and its +): Slack's
+     own pictures, as app.slack.com draws them. */
+  --sl-rail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='70' height='430'%3E%3Crect x='17' y='48' width='36' height='36' rx='8' fill='%23ffffff'/%3E%3Csvg x='23' y='54' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23E01E5A' d='M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z'/%3E%3Cpath fill='%2336C5F0' d='M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z'/%3E%3Cpath fill='%232EB67D' d='M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z'/%3E%3Cpath fill='%23ECB22E' d='M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z'/%3E%3C/svg%3E%3Crect x='17' y='177' width='36' height='36' rx='8' fill='%23f9edff' fill-opacity='0.251'/%3E%3Csvg x='25' y='117' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' d='M10.979 1.776a1.75 1.75 0 0 0-1.957 0L1.83 6.629a.75.75 0 0 0 .84 1.243L3 7.649v7.011c0 2.071 1.679 3.84 3.75 3.84h6.5c2.071 0 3.75-1.769 3.75-3.84V7.65l.33.223a.75.75 0 0 0 .84-1.243zM11 11a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1z'/%3E%3C/svg%3E%3Csvg x='25' y='185' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' d='M12.25 3a4.75 4.75 0 0 1 4.35 6.662l-.118.247a.75.75 0 0 0-.067.489l.378 1.896-1.895-.379a.75.75 0 0 0-.372.02l-.117.047a5 5 0 0 1-.648.273.75.75 0 1 0 .478 1.422 6 6 0 0 0 .61-.242l2.754.55a.75.75 0 0 0 .883-.883l-.553-2.755A6.25 6.25 0 1 0 6.23 6.064a.75.75 0 0 0 1.445.404A4.75 4.75 0 0 1 12.25 3M6.5 10a3.5 3.5 0 1 1-1.59 6.618.75.75 0 0 0-.364-.08l-.125.013-1.215.242.243-1.214a.75.75 0 0 0-.067-.488A3.5 3.5 0 0 1 6.5 10m0 8.5a5 5 0 1 0-4.57-2.97l-.415 2.073a.75.75 0 0 0 .882.882l2.073-.415c.62.277 1.308.43 2.03.43'/%3E%3C/svg%3E%3Csvg x='25' y='253' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='nonzero' d='M10 1.5c.688 0 1.31.246 1.767.762.33.374.538.85.65 1.384 1.21.368 2.104 1.136 2.687 2.356.604 1.266.854 2.988.89 5.182l1.868 1.878.013.011.01.013c.637.7.807 1.59.374 2.342-.407.704-1.224 1.072-2.105 1.072h-3.383c-.128.39-.336.775-.638 1.105-.493.537-1.208.895-2.12.895-.917 0-1.638-.356-2.136-.893a3 3 0 0 1-.646-1.107H3.843c-.88 0-1.697-.368-2.104-1.072-.433-.752-.263-1.643.372-2.342l.012-.013.013-.013.531.53.005.005-.536-.535 1.87-1.876c.036-2.194.288-3.916.891-5.182.582-1.22 1.476-1.988 2.685-2.356.112-.534.32-1.01.651-1.384C8.69 1.746 9.312 1.5 10 1.5M10 3c-.311 0-.505.1-.644.256-.156.177-.308.504-.359 1.062l-.05.558-.55.11c-1.023.204-1.69.71-2.145 1.661-.485 1.017-.736 2.567-.752 4.858l-.002.307-.217.217-2.068 2.075c-.147.164-.195.295-.208.377a.3.3 0 0 0 .034.198c.07.12.304.32.804.321h4.665l.07.672c.033.327.17.668.4.916.214.231.536.412 1.036.412.486 0 .802-.178 1.013-.41.227-.247.362-.588.396-.916l.07-.674h4.661c.5 0 .736-.202.805-.321a.3.3 0 0 0 .034-.199c-.013-.082-.063-.215-.214-.381l-2.06-2.07-.217-.217-.002-.307c-.015-2.29-.266-3.841-.751-4.858-.454-.952-1.122-1.457-2.147-1.662l-.548-.109-.051-.558c-.051-.558-.203-.885-.36-1.062C10.506 3.099 10.312 3 10 3'/%3E%3C/svg%3E%3Csvg x='25' y='321' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' d='M12.164 1.5a3.337 3.337 0 0 1 3.32 3.015 3.337 3.337 0 0 1 3.016 3.32v3.97a2.75 2.75 0 0 1-.806 1.944l-3.945 3.945a2.75 2.75 0 0 1-1.944.806h-3.97a3.337 3.337 0 0 1-3.32-3.015 3.337 3.337 0 0 1-3.015-3.32v-7.33A3.336 3.336 0 0 1 4.836 1.5zm0 1.5c.9 0 1.647.647 1.805 1.5H7.836A3.336 3.336 0 0 0 4.5 7.836v6.133A1.84 1.84 0 0 1 3 12.164V4.836C3 3.822 3.822 3 4.836 3zM17 11.5V7.836A1.836 1.836 0 0 0 15.164 6H7.836A1.836 1.836 0 0 0 6 7.836v7.328C6 16.178 6.822 17 7.836 17H11.5v-4a1.5 1.5 0 0 1 1.5-1.5zm-.678 1.5H13v3.322z'/%3E%3C/svg%3E%3Csvg x='25' y='389' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' transform='rotate(90 10 10)' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E%3C/svg%3E");
+  --sl-create: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='18' fill='%23f9edff' fill-opacity='0.251'/%3E%3Csvg x='8' y='8' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23ffffff' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E%3C/svg%3E");
   /* The messages (Slack's base tokens). */
   --sl-base: #ffffff;
   --sl-base-2: #f8f8f8;
@@ -223,6 +238,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     --sl-selected: #7d3986;
     --sl-on-selected: #efe1f5;
     --sl-badge: #cfa1de;
+    --sl-on-badge: #200221;
+    --sl-rail: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='70' height='430'%3E%3Crect x='17' y='48' width='36' height='36' rx='8' fill='%23ffffff'/%3E%3Csvg x='23' y='54' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath fill='%23E01E5A' d='M5.042 15.165a2.528 2.528 0 0 1-2.52 2.523A2.528 2.528 0 0 1 0 15.165a2.527 2.527 0 0 1 2.522-2.52h2.52v2.52zM6.313 15.165a2.527 2.527 0 0 1 2.521-2.52 2.527 2.527 0 0 1 2.521 2.52v6.313A2.528 2.528 0 0 1 8.834 24a2.528 2.528 0 0 1-2.521-2.522v-6.313z'/%3E%3Cpath fill='%2336C5F0' d='M8.834 5.042a2.528 2.528 0 0 1-2.521-2.52A2.528 2.528 0 0 1 8.834 0a2.528 2.528 0 0 1 2.521 2.522v2.52H8.834zM8.834 6.313a2.528 2.528 0 0 1 2.521 2.521 2.528 2.528 0 0 1-2.521 2.521H2.522A2.528 2.528 0 0 1 0 8.834a2.528 2.528 0 0 1 2.522-2.521h6.312z'/%3E%3Cpath fill='%232EB67D' d='M18.956 8.834a2.528 2.528 0 0 1 2.522-2.521A2.528 2.528 0 0 1 24 8.834a2.528 2.528 0 0 1-2.522 2.521h-2.522V8.834zM17.688 8.834a2.528 2.528 0 0 1-2.523 2.521 2.527 2.527 0 0 1-2.52-2.521V2.522A2.527 2.527 0 0 1 15.165 0a2.528 2.528 0 0 1 2.523 2.522v6.312z'/%3E%3Cpath fill='%23ECB22E' d='M15.165 18.956a2.528 2.528 0 0 1 2.523 2.522A2.528 2.528 0 0 1 15.165 24a2.527 2.527 0 0 1-2.52-2.522v-2.522h2.52zM15.165 17.688a2.527 2.527 0 0 1-2.52-2.523 2.526 2.526 0 0 1 2.52-2.52h6.313A2.527 2.527 0 0 1 24 15.165a2.528 2.528 0 0 1-2.522 2.523h-6.313z'/%3E%3C/svg%3E%3Crect x='17' y='177' width='36' height='36' rx='8' fill='%23efe1f5' fill-opacity='0.251'/%3E%3Csvg x='25' y='117' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='evenodd' d='M10.979 1.776a1.75 1.75 0 0 0-1.957 0L1.83 6.629a.75.75 0 0 0 .84 1.243L3 7.649v7.011c0 2.071 1.679 3.84 3.75 3.84h6.5c2.071 0 3.75-1.769 3.75-3.84V7.65l.33.223a.75.75 0 0 0 .84-1.243zM11 11a1 1 0 0 1 1-1h1a1 1 0 0 1 1 1v1a1 1 0 0 1-1 1h-1a1 1 0 0 1-1-1z'/%3E%3C/svg%3E%3Csvg x='25' y='185' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='evenodd' d='M12.25 3a4.75 4.75 0 0 1 4.35 6.662l-.118.247a.75.75 0 0 0-.067.489l.378 1.896-1.895-.379a.75.75 0 0 0-.372.02l-.117.047a5 5 0 0 1-.648.273.75.75 0 1 0 .478 1.422 6 6 0 0 0 .61-.242l2.754.55a.75.75 0 0 0 .883-.883l-.553-2.755A6.25 6.25 0 1 0 6.23 6.064a.75.75 0 0 0 1.445.404A4.75 4.75 0 0 1 12.25 3M6.5 10a3.5 3.5 0 1 1-1.59 6.618.75.75 0 0 0-.364-.08l-.125.013-1.215.242.243-1.214a.75.75 0 0 0-.067-.488A3.5 3.5 0 0 1 6.5 10m0 8.5a5 5 0 1 0-4.57-2.97l-.415 2.073a.75.75 0 0 0 .882.882l2.073-.415c.62.277 1.308.43 2.03.43'/%3E%3C/svg%3E%3Csvg x='25' y='253' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='nonzero' d='M10 1.5c.688 0 1.31.246 1.767.762.33.374.538.85.65 1.384 1.21.368 2.104 1.136 2.687 2.356.604 1.266.854 2.988.89 5.182l1.868 1.878.013.011.01.013c.637.7.807 1.59.374 2.342-.407.704-1.224 1.072-2.105 1.072h-3.383c-.128.39-.336.775-.638 1.105-.493.537-1.208.895-2.12.895-.917 0-1.638-.356-2.136-.893a3 3 0 0 1-.646-1.107H3.843c-.88 0-1.697-.368-2.104-1.072-.433-.752-.263-1.643.372-2.342l.012-.013.013-.013.531.53.005.005-.536-.535 1.87-1.876c.036-2.194.288-3.916.891-5.182.582-1.22 1.476-1.988 2.685-2.356.112-.534.32-1.01.651-1.384C8.69 1.746 9.312 1.5 10 1.5M10 3c-.311 0-.505.1-.644.256-.156.177-.308.504-.359 1.062l-.05.558-.55.11c-1.023.204-1.69.71-2.145 1.661-.485 1.017-.736 2.567-.752 4.858l-.002.307-.217.217-2.068 2.075c-.147.164-.195.295-.208.377a.3.3 0 0 0 .034.198c.07.12.304.32.804.321h4.665l.07.672c.033.327.17.668.4.916.214.231.536.412 1.036.412.486 0 .802-.178 1.013-.41.227-.247.362-.588.396-.916l.07-.674h4.661c.5 0 .736-.202.805-.321a.3.3 0 0 0 .034-.199c-.013-.082-.063-.215-.214-.381l-2.06-2.07-.217-.217-.002-.307c-.015-2.29-.266-3.841-.751-4.858-.454-.952-1.122-1.457-2.147-1.662l-.548-.109-.051-.558c-.051-.558-.203-.885-.36-1.062C10.506 3.099 10.312 3 10 3'/%3E%3C/svg%3E%3Csvg x='25' y='321' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='evenodd' d='M12.164 1.5a3.337 3.337 0 0 1 3.32 3.015 3.337 3.337 0 0 1 3.016 3.32v3.97a2.75 2.75 0 0 1-.806 1.944l-3.945 3.945a2.75 2.75 0 0 1-1.944.806h-3.97a3.337 3.337 0 0 1-3.32-3.015 3.337 3.337 0 0 1-3.015-3.32v-7.33A3.336 3.336 0 0 1 4.836 1.5zm0 1.5c.9 0 1.647.647 1.805 1.5H7.836A3.336 3.336 0 0 0 4.5 7.836v6.133A1.84 1.84 0 0 1 3 12.164V4.836C3 3.822 3.822 3 4.836 3zM17 11.5V7.836A1.836 1.836 0 0 0 15.164 6H7.836A1.836 1.836 0 0 0 6 7.836v7.328C6 16.178 6.822 17 7.836 17H11.5v-4a1.5 1.5 0 0 1 1.5-1.5zm-.678 1.5H13v3.322z'/%3E%3C/svg%3E%3Csvg x='25' y='389' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='evenodd' transform='rotate(90 10 10)' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E%3C/svg%3E");
+    --sl-create: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='36'%3E%3Ccircle cx='18' cy='18' r='18' fill='%23efe1f5' fill-opacity='0.251'/%3E%3Csvg x='8' y='8' width='20' height='20' viewBox='0 0 20 20'%3E%3Cpath fill='%23f8f8f8' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E%3C/svg%3E");
     --sl-base: #1a1d21;
     --sl-base-2: #1a1d21;
     --sl-base-3: #212428;
@@ -325,18 +343,207 @@ html[data-chatpane-chats] :is(body, body *):not([data-chatpane-system-emoji-glyp
   font-family: var(--sl-font) !important;
 }
 
-/* The chat list: Slack's sidebar on its aubergine. */
-html[data-chatpane-chats] :has(> [data-chatpane-list]) {
-  background:
+/* The window: Slack's aubergine behind everything, fixed to the window so
+   the rail, the top bar and the sidebar read as one. */
+:root {
+  --sl-band: 40px;
+  --sl-rail-w: 70px;
+  --sl-search-w: min(732px, calc(100vw - 400px));
+  --sl-window:
     radial-gradient(circle at 50% 50%, var(--sl-a) 20%, transparent 80%),
-    conic-gradient(from 45deg at 50% 50%, var(--sl-b) 0%, var(--sl-a) 25%, var(--sl-b) 50%, var(--sl-a) 75%, var(--sl-b) 100%),
-    var(--sl-b) !important;
+    conic-gradient(from 45deg at 50% 50%, var(--sl-b) 0%, var(--sl-a) 25%, var(--sl-b) 50%, var(--sl-a) 75%, var(--sl-b) 100%);
 }
+html[data-chatpane-chats],
+html[data-chatpane-chats] body,
+html[data-chatpane-chats] :has(> [data-chatpane-list]) {
+  background: var(--sl-window) !important;
+  background-attachment: fixed !important;
+  background-color: var(--sl-b) !important;
+}
+
+/* Slack's top bar: a 40px band over the whole window, history buttons and
+   the search box in the middle, help at the right. Messenger's page starts
+   under it (its --header-height), on every system: the strip Chatpane
+   keeps for its window buttons lies inside the band, so Chatpane's own
+   offsets for it go. The photo viewer and Facebook's bar shown with it
+   (hidden otherwise) keep Chatpane's 56px. */
+html[data-chatpane-chats] {
+  --sl-top: max(var(--sl-band), var(--chatpane-title-bar-inset, 0px));
+}
+html[data-chatpane-chats],
+html[data-chatpane-chats] * {
+  --header-height: var(--sl-top) !important;
+}
+html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]),
+html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]) * {
+  --header-height: 56px !important;
+}
+html[data-chatpane-chats][data-chatpane-title-bar] body :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]), [data-chatpane-list-column][data-chatpane-list-column]) {
+  padding-top: 0 !important;
+  margin-top: 0 !important;
+}
+html[data-chatpane-chats][data-chatpane-title-bar] body [role="main"][role="main"] {
+  margin-top: 0 !important;
+}
+/* Back, forward and history just left of the search box, help at the
+   right, in the top bar's white: pictures only, under Chatpane's window
+   buttons and clear of them (on Windows and Linux they are at the right,
+   so help moves left of them). */
+html[data-chatpane-chats]::before {
+  content: "";
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--sl-band);
+  background: var(--sl-on-chrome);
+  pointer-events: none;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M9.793 4.232a.75.75 0 0 0-1.06-.025l-5.5 5.25a.75.75 0 0 0 0 1.086l5.5 5.25a.75.75 0 0 0 1.035-1.086L5.622 10.75H16.25a.75.75 0 0 0 0-1.5H5.622l4.146-3.957a.75.75 0 0 0 .025-1.06'/%3E%3C/svg%3E") calc(50vw - var(--sl-search-w) / 2 - 95px) 11px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M11.268 15.793a.75.75 0 0 1-1.036-1.086l4.146-3.957H3.75a.75.75 0 0 1 0-1.5h10.628l-4.146-3.957a.75.75 0 0 1 1.036-1.086l5.5 5.25a.75.75 0 0 1 .052 1.03l-.052.055z'/%3E%3C/svg%3E") calc(50vw - var(--sl-search-w) / 2 - 62px) 11px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 19a9 9 0 1 0 0-18 9 9 0 0 0 0 18m0-14a.75.75 0 0 0-.75.75v4.75c0 .414.336.75.75.75h3.75a.75.75 0 0 0 0-1.5h-3v-4A.75.75 0 0 0 10 5'/%3E%3C/svg%3E") calc(50vw - var(--sl-search-w) / 2 - 29px) 11px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17.5 10a7.5 7.5 0 1 0-15 0 7.5 7.5 0 0 0 15 0m1.5 0a9 9 0 1 1-18 0 9 9 0 0 1 18 0M7 8.25c0-.836.333-1.547.91-2.04.563-.48 1.31-.71 2.09-.71.776 0 1.576.227 2.2.729.641.517 1.05 1.294 1.05 2.271 0 .827-.264 1.515-.807 2.001-.472.423-1.08.62-1.693.701V12h-1.5v-1c0-.709.566-1.21 1.179-1.269l.182-.022c.404-.06.669-.18.831-.325s.308-.39.308-.884c0-.523-.203-.87-.491-1.104C10.95 7.148 10.5 7 10 7c-.497 0-.876.145-1.117.352-.23.195-.383.484-.383.898a.75.75 0 0 1-1.5 0M10 15a1 1 0 1 0 0-2 1 1 0 0 0 0 2'/%3E%3C/svg%3E") right var(--sl-help-right, 12px) top 11px / 18px 18px no-repeat;
+}
+/* Chatpane's window buttons (Windows, Linux) sit in the aubergine bar: they
+   take its white. */
+html[data-chatpane-chats]:not([data-chatpane-media]) #chatpane-window-controls {
+  --primary-text: var(--sl-on-chrome) !important;
+}
+html[data-chatpane-chats][data-chatpane-title-bar="windows"] {
+  --sl-help-right: calc(12px + var(--chatpane-title-bar-inset, 0px) * 138 / 32);
+}
+html[data-chatpane-chats][data-chatpane-title-bar="linux"] {
+  --sl-help-right: calc(12px + var(--chatpane-title-bar-inset, 0px) * 108 / 32);
+}
+
+/* Search: Slack's box in the top bar, a picture of it: Messenger's own
+   field (the one that searches) stays in the list. The words are
+   Messenger's English placeholder, over an English Facebook only. */
+html[data-chatpane-chats]:not([data-chatpane-media]) body::after {
+  content: "";
+  position: fixed;
+  z-index: 2147483000;
+  top: 6px;
+  left: calc(50vw - var(--sl-search-w) / 2);
+  width: var(--sl-search-w);
+  height: 28px;
+  box-sizing: border-box;
+  padding: 0 12px 0 32px;
+  overflow: hidden;
+  border-radius: 6px;
+  background:
+    linear-gradient(var(--sl-on-chrome), var(--sl-on-chrome)) 10px 7px / 14px 14px no-repeat,
+    var(--sl-tile);
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M15 9A6 6 0 1 0 3 9a6 6 0 0 0 12 0m1.5 0c0 1.8-.636 3.452-1.694 4.745l3.474 3.475a.75.75 0 1 1-1.06 1.06l-3.475-3.474A7.5 7.5 0 1 1 16.5 9'/%3E%3C/svg%3E") 10px 7px / 14px 14px no-repeat,
+    linear-gradient(#000, #000) 34px 0 / 100% 100% no-repeat,
+    linear-gradient(#000, #000) 0 0 / 10px 100% no-repeat,
+    linear-gradient(#000, #000) 24px 0 / 10px 100% no-repeat,
+    linear-gradient(#000, #000) 0 0 / 100% 7px no-repeat,
+    linear-gradient(#000, #000) 0 21px / 100% 7px no-repeat;
+  box-shadow: 0 0 0 1px rgba(29, 28, 29, 0.3), 0 1px 3px 0 rgba(0, 0, 0, 0.08);
+  color: var(--sl-on-chrome);
+  font: 400 13px/28px var(--sl-font);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+html[data-chatpane-chats][lang^="en"]:not([data-chatpane-media]) body::after {
+  content: "Search Messenger";
+}
+
+/* The rail down the left (70px), under the top bar, with Slack's apps as
+   pictures: the workspace at the top, then Home, DMs (the open one:
+   Messenger's chats are Slack's DMs), Activity, Files, More, each with its
+   name under it; Slack's + and your picture at the bottom. Decoration: it
+   does nothing. */
 html[data-chatpane-chats] [data-chatpane-list] {
-  background: var(--sl-sidebar) !important;
+  position: relative !important;
+  box-sizing: border-box !important;
+  padding-left: var(--sl-rail-w) !important;
+  min-width: 330px !important;
+  --messenger-card-background: transparent !important;
+  --surface-background: transparent !important;
+  /* The sidebar: Slack's translucent panel from the rail to the chat, its
+     top left corner rounded (6px). */
+  background:
+    radial-gradient(circle at 100% 100%, var(--sl-sidebar) 5.5px, transparent 6px) var(--sl-rail-w) 0 / 6px 6px no-repeat,
+    linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) calc(var(--sl-rail-w) + 6px) 0 / 100% 6px no-repeat,
+    linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) var(--sl-rail-w) 6px / 100% 100% no-repeat,
+    transparent !important;
   border-right: 0 !important;
   box-shadow: none !important;
 }
+/* The rail's pictures (drawn in window pixels, so 40px up here), and the
+   apps' names (Slack's own words), 11px bold, under their tiles. */
+html[data-chatpane-chats] [data-chatpane-list]::before {
+  content: "Home\A DMs\A Activity\A Files\A More";
+  white-space: pre;
+  box-sizing: border-box;
+  padding-top: calc(121px - var(--sl-band));
+  color: var(--sl-on-chrome);
+  font: 700 11px/68px var(--sl-font);
+  text-align: center;
+  position: absolute;
+  z-index: 4;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--sl-rail-w);
+  pointer-events: none;
+  background:
+    var(--sl-rail) 0 calc(0px - var(--sl-band)) / 70px 430px no-repeat,
+    var(--sl-create) 17px calc(100% - 60px) / 36px 36px no-repeat;
+}
+/* Your picture at the bottom, Slack's rounded square (8px), with Slack's
+   green "active" dot over its corner (the mask: the square and the dot).
+   Hide Names & Avatars leaves your picture out, and the tile shows empty. */
+html[data-chatpane-chats] [data-chatpane-list]::after {
+  content: "";
+  position: absolute;
+  z-index: 5;
+  left: 17px;
+  bottom: 8px;
+  width: 36px;
+  height: 40px;
+  pointer-events: none;
+  background:
+    radial-gradient(circle at center, #2bac76 3px, var(--sl-b) 3px) 26px 30px / 10px 10px no-repeat,
+    var(--chatpane-me-picture, linear-gradient(var(--sl-tile), var(--sl-tile))) 0 0 / 36px 36px no-repeat;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='36' height='40'%3E%3Crect width='36' height='36' rx='8'/%3E%3Ccircle cx='31' cy='35' r='5'/%3E%3C/svg%3E") 0 0 / 36px 40px no-repeat;
+}
+/* Unread chats: Slack's badge on DMs, while the list (and its rail) shows. */
+html[data-chatpane-chats][data-chatpane-unread]:has([data-chatpane-list]:not([aria-hidden="true"]))::after {
+  content: attr(data-chatpane-unread);
+  position: fixed;
+  z-index: 2147483000;
+  left: 43px;
+  top: 173px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 9999px;
+  background: var(--sl-badge);
+  color: var(--sl-on-badge);
+  outline: 2px solid rgba(255, 255, 255, 0.1);
+  font: 700 10px/16px var(--sl-font);
+  text-align: center;
+  pointer-events: none;
+}
+/* No top bar, rail or badge over the photo viewer. */
+html[data-chatpane-media]::before,
+html[data-chatpane-media]::after,
+html[data-chatpane-media] body::after {
+  display: none !important;
+}
+html[data-chatpane-chats][data-chatpane-media],
+html[data-chatpane-chats][data-chatpane-media] body {
+  background: #000000 !important;
+}
+
+/* The chat list: Slack's sidebar on its aubergine. */
 html[data-chatpane-chats] [data-chatpane-list] > div:not(.chatpane-pane-edge) {
   background: transparent !important;
   border-right: 0 !important;
@@ -393,6 +600,52 @@ html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"
 html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) svg {
   width: 18px !important;
   height: 18px !important;
+  background: var(--sl-on-chrome);
+}
+html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) svg * {
+  visibility: hidden;
+}
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-menu"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M11.486 1.286a4 4 0 0 0-2.972 0 .75.75 0 0 0-.45.519l-.372 1.522-.004.019a.5.5 0 0 1-.758.313l-.016-.01-1.34-.813a.75.75 0 0 0-.685-.048 4 4 0 0 0-2.1 2.1.75.75 0 0 0 .047.685l.814 1.341.01.016a.5.5 0 0 1-.314.758l-.007.001-.011.002-1.523.373a.75.75 0 0 0-.518.45 4 4 0 0 0 0 2.971.75.75 0 0 0 .518.45l1.523.373.018.004a.5.5 0 0 1 .345.702l-.031.056-.01.016-.814 1.34a.75.75 0 0 0-.078.6l.03.084.08.175a4 4 0 0 0 2.021 1.927.75.75 0 0 0 .685-.049l1.34-.813.016-.01a.5.5 0 0 1 .758.314l.004.018.373 1.523.026.086a.75.75 0 0 0 .423.432 4 4 0 0 0 2.972 0 .75.75 0 0 0 .423-.432l.027-.086.372-1.523.004-.018a.5.5 0 0 1 .702-.345l.057.03.015.01 1.34.814a.75.75 0 0 0 .6.08l.085-.031a4 4 0 0 0 2.021-1.927l.08-.175a.75.75 0 0 0-.049-.684l-.813-1.34-.01-.016-.031-.056a.5.5 0 0 1 .346-.702l.017-.004 1.524-.373a.75.75 0 0 0 .517-.45 4 4 0 0 0 0-2.971.75.75 0 0 0-.431-.423l-.086-.027-1.524-.373-.017-.003a.5.5 0 0 1-.315-.758l.01-.016.813-1.34a.75.75 0 0 0 .05-.685 4 4 0 0 0-1.928-2.02l-.174-.08-.085-.032a.75.75 0 0 0-.6.079l-1.34.813-.015.01a.5.5 0 0 1-.76-.32l-.003-.012-.372-1.522a.75.75 0 0 0-.45-.519m.822 2.041-.729.179-.02.004zm4.347 4.36-.15.685-.01.043zm0 4.625-.162-.733h.002zm-4.347 4.36-.729-.179.019.004zm-4.62-.018.727-.16-.014.004zm-4.36-4.346.182-.748-.004.02zM9.42 2.57c.381-.09.777-.09 1.159 0l.272 1.114a1.998 1.998 0 0 0 3.013 1.247l.98-.594c.333.205.612.485.818.818l-.585.965a2 2 0 0 0 1.256 3.032l1.095.268c.091.381.09.777 0 1.158l-1.112.273a2 2 0 0 0-1.248 3.012l.595.98a2.5 2.5 0 0 1-.82.818l-.978-.594h-.001a2 2 0 0 0-3.013 1.248l-.273 1.113c-.38.09-.777.09-1.158 0l-.267-1.095a2 2 0 0 0-3.017-1.266l-.98.594a2.5 2.5 0 0 1-.819-.818l.595-.979h-.001a1.998 1.998 0 0 0-1.248-3.013h.001l-1.113-.273a2.5 2.5 0 0 1 0-1.158l1.094-.268.001.001A2 2 0 0 0 4.99 6.23l-.067-.11-.585-.964a2.5 2.5 0 0 1 .82-.82l.98.596V4.93c1.17.736 2.72.089 3.016-1.266zM10 8a2 2 0 1 1 0 4 2 2 0 0 1 0-4m0 5.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-list] a[href="/messages/new/"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.232 2.207a2.5 2.5 0 0 1 3.536 0l.025.026a2.5 2.5 0 0 1 0 3.535L11.03 12.53a.75.75 0 0 1-.361.2l-3.25.75a.75.75 0 0 1-.9-.9l.75-3.25.03-.1a.75.75 0 0 1 .17-.261zm2.475 1.06a1 1 0 0 0-1.414 0l-.482.483 1.439 1.44.482-.483a1 1 0 0 0 0-1.414zM15.189 6.25l-1.44-1.44-5.067 5.068-.432 1.871 1.871-.431zM1.5 14.75v-8.5A3.75 3.75 0 0 1 5.25 2.5h4.5a.75.75 0 0 1 0 1.5h-4.5A2.25 2.25 0 0 0 3 6.25v8.5A2.25 2.25 0 0 0 5.25 17h8.5A2.25 2.25 0 0 0 16 14.75v-4.5a.75.75 0 0 1 1.5 0v4.5a3.75 3.75 0 0 1-3.75 3.75h-8.5a3.75 3.75 0 0 1-3.75-3.75'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+}
+/* The head is 49px, as Slack's: the title at the left, its buttons at the
+   right. (The box around the title and the buttons is two wrappers in.) */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] > div > div {
+  display: flex !important;
+  align-items: center !important;
+  box-sizing: content-box !important;
+  height: 49px !important;
+  margin: 0 !important;
+  padding: 0 8px 0 16px !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] > div > div > div,
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] > div > div > div > div {
+  flex: 1 1 auto !important;
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] div:has(> div > span > [data-chatpane-ui="list-menu"]) {
+  gap: 2px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] div:has(> span > :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"])) {
+  width: 32px !important;
+  height: 32px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+/* Slack says "Direct messages"; written only over an English Facebook,
+   Messenger's own (translated) title otherwise. */
+html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1 {
+  font-size: 0 !important;
+}
+html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1::after {
+  content: "Direct messages";
+  font: 900 18px/24px var(--sl-font);
+  color: var(--sl-on-chrome);
 }
 
 /* Messenger's search field under the head, as Slack's "Find a DM…": 28px,
@@ -409,6 +662,11 @@ html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]):f
 html[data-chatpane-chats] [data-chatpane-list] label > span > svg {
   width: 14px !important;
   height: 14px !important;
+  background: var(--sl-on-chrome);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.75 3.5a.75.75 0 0 1 0 1.5H2.25a.75.75 0 0 1 0-1.5zM13.5 9.25a2.75 2.75 0 1 1 0 5.5 2.75 2.75 0 0 1 0-5.5m3.513 5.142a4.25 4.25 0 1 0-1.05 1.072l1.689 1.688a.75.75 0 0 0 1.06-1.061zM8.5 15.5a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0 0 1.5h5.5a.75.75 0 0 0 .75-.75M6.25 11a.75.75 0 0 1 0 1.5h-4a.75.75 0 0 1 0-1.5zM8.5 8a.75.75 0 0 0-.75-.75h-5.5a.75.75 0 0 0 0 1.5h5.5A.75.75 0 0 0 8.5 8'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-list] label > span > svg * {
+  visibility: hidden;
 }
 html[data-chatpane-chats] [data-chatpane-list] input[type="search"] {
   height: 28px !important;
@@ -421,6 +679,10 @@ html[data-chatpane-chats] [data-chatpane-list] input[type="search"]::placeholder
 
 /* Filters: Slack's pills, the chosen one in the sidebar's selected colour.
    Messenger lays them out and offers the ones that don't fit in its menu. */
+html[data-chatpane-chats] [data-chatpane-list] div:has(> div > div > [role="tablist"]) {
+  margin: 0 0 8px !important;
+  padding: 0 0 0 16px !important;
+}
 html[data-chatpane-chats] [data-chatpane-list] [role="tab"] {
   height: 28px !important;
   margin: 0 !important;
@@ -566,12 +828,24 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] [role="button"][aria
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] [role="button"][aria-haspopup="menu"]:hover {
   background: var(--sl-tile) !important;
 }
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] [role="button"][aria-haspopup="menu"] svg {
+  width: 18px !important;
+  height: 18px !important;
+  background: currentColor;
+  color: var(--sl-on-chrome);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] [role="button"][aria-haspopup="menu"] svg {
+  color: var(--sl-on-selected);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] [role="button"][aria-haspopup="menu"] svg * {
+  visibility: hidden;
+}
 
-/* The chat: Slack's white (or dark) view, 4px in from the window's edges as
-   in Slack, its corners rounded. */
+/* The chat: Slack's white (or dark) view, under the top bar, 4px from the
+   window's right and bottom edges as in Slack. */
 html[data-chatpane-chats] [role="main"] {
-  margin: 4px 4px 4px 0 !important;
-  border-radius: 6px !important;
+  margin: 0 4px 4px 0 !important;
   overflow: hidden !important;
   box-shadow: none !important;
   background: var(--sl-base) !important;
@@ -627,6 +901,22 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="audio-call"] {
 html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) svg {
   width: 18px !important;
   height: 18px !important;
+  background: var(--sl-text-2);
+}
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) svg * {
+  visibility: hidden;
+}
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]):is(:hover, [aria-expanded="true"]) svg {
+  background: var(--sl-text-strong);
+}
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="audio-call"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17 8.966c0-1.522-.785-3.14-2.094-4.395C13.603 3.322 11.844 2.5 10 2.5s-3.603.822-4.906 2.071C3.784 5.825 3 7.444 3 8.966v1.371A3.45 3.45 0 0 1 5.25 9.5h.5c1.064 0 1.75.957 1.75 1.904v5.192c0 .947-.686 1.904-1.75 1.904h-.5c-2.168 0-3.75-1.99-3.75-4.212v-.576q0-.107.005-.212H1.5V8.966c0-2.02 1.024-4.01 2.557-5.478C5.595 2.015 7.71 1 10 1s4.405 1.015 5.943 2.488C17.476 4.957 18.5 6.945 18.5 8.966V13.5h-.005q.005.105.005.212v.576c0 2.222-1.582 4.212-3.75 4.212h-.5c-1.064 0-1.75-.957-1.75-1.904v-5.192c0-.947.686-1.904 1.75-1.904h.5c.864 0 1.635.316 2.25.837zm-3 7.63c0 .144.05.257.11.325.057.066.109.079.14.079h.5c1.146 0 2.25-1.11 2.25-2.712v-.576C17 12.11 15.896 11 14.75 11h-.5c-.031 0-.083.013-.14.08a.5.5 0 0 0-.11.324zm-8.11-5.517c.06.068.11.181.11.325v5.192c0 .144-.05.257-.11.325-.057.066-.109.079-.14.079h-.5C4.105 17 3 15.89 3 14.288v-.576C3 12.11 4.105 11 5.25 11h.5c.031 0 .083.013.14.08'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+}
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="video-call"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M13 5.25a.75.75 0 0 0-.75-.75h-8.5a.75.75 0 0 0-.75.75v9.5c0 .414.336.75.75.75h8.5a.75.75 0 0 0 .75-.75v-2.59a.75.75 0 0 1 1.124-.651l3.376 1.943V6.547L14.124 8.49l-.089.044A.75.75 0 0 1 13 7.841zm1.5 1.293 2.626-1.512A1.25 1.25 0 0 1 19 6.115v7.77a1.25 1.25 0 0 1-1.874 1.084L14.5 13.456v1.294A2.25 2.25 0 0 1 12.25 17h-8.5a2.25 2.25 0 0 1-2.25-2.25v-9.5A2.25 2.25 0 0 1 3.75 3h8.5a2.25 2.25 0 0 1 2.25 2.25z'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+}
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="info"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
 }
 
 /* Messages: Slack's: no bubbles, 15px text on 22px lines, the row grey
@@ -793,10 +1083,35 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not(
   display: flex !important;
   align-items: flex-start !important;
   max-width: 100% !important;
-  padding-left: 12px !important;
   background: transparent !important;
   border-radius: 0 !important;
-  box-shadow: inset 4px 0 0 var(--sl-line-strong) !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]::before {
+  flex: none;
+  margin-right: 4px;
+  color: var(--sl-text-3);
+  font: 400 15px/22px var(--sl-font);
+}
+html[data-chatpane-chats][lang^="en"] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]::before {
+  content: "replied to a message:";
+}
+/* Its run's line names the sender, as Slack's does, in place of
+   Messenger's "… replied to …": over an English Facebook (with the words
+   above), when Chatpane knows the name and Hide Names & Avatars is off. */
+html[data-chatpane-chats][lang^="en"]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start][style*="--chatpane-sender-name"]:has(> div:not([role]) [role="button"]) {
+  --sl-reply: 1;
+}
+@container style(--sl-reply: 1) {
+  h4 > div {
+    display: none !important;
+  }
+  h4::before {
+    content: var(--chatpane-sender-name);
+    display: block;
+    padding-top: 4px;
+    font: 900 15px/22px var(--sl-font);
+    color: var(--sl-text-strong);
+  }
 }
 @container style(--sl-quote-msg: 1) {
   [role="button"] > div {
@@ -813,9 +1128,10 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not(
   span[dir="auto"],
   span:not(:has(*)),
   div:not(:has(*)) {
-    color: var(--sl-text-2) !important;
+    color: var(--sl-link) !important;
     font-size: 15px !important;
     line-height: 22px !important;
+    font-weight: 700 !important;
   }
   img,
   video {
@@ -864,8 +1180,8 @@ html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"])
   background: var(--sl-base) !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
-  margin: 0 20px 20px !important;
-  padding: 6px !important;
+  margin: 0 20px 24px !important;
+  padding: 0 6px 6px !important;
   gap: 4px !important;
   box-sizing: border-box !important;
   flex-wrap: wrap !important;
@@ -877,6 +1193,26 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]:focus-within {
   border-color: var(--sl-line-strong) !important;
+}
+/* Slack's formatting bar on top: a picture (Messenger has no formatting). */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
+  content: "";
+  order: -1;
+  flex: 0 0 100%;
+  height: 38px;
+  margin: 0 -6px;
+  background: var(--sl-text-3);
+  opacity: 0.5;
+  pointer-events: none;
+  -webkit-mask:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M11.093 2a3.907 3.907 0 0 1 3.878 3.438q.028.17.029.352l-.002.046.002.071a3.9 3.9 0 0 1-1.553 3.117A4.627 4.627 0 0 1 11.875 18H4.75a.75.75 0 0 1-.75-.75V9.5c0-.076.015-.149.036-.218A.8.8 0 0 1 4 9.064V2.75A.75.75 0 0 1 4.75 2zM6.5 15.75h4.25a2.75 2.75 0 1 0 0-5.5H6.5zm0-7.436h3.593a2.157 2.157 0 0 0 0-4.314H6.5z'/%3E%3C/svg%3E") 8px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M15.25 2a.75.75 0 0 1 0 1.5H12.3l-2.6 13h2.55a.75.75 0 0 1 0 1.5h-7.5a.75.75 0 0 1 0-1.5H7.7l2.6-13H7.75a.75.75 0 0 1 0-1.5z'/%3E%3C/svg%3E") 36px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.69 12.954a.75.75 0 0 0-1.38.59c.274.64.188 1.205-.13 1.674-.332.492-.957.924-1.82 1.137-.988.242-1.99.165-3.028-.125-.93-.26-1.613-.934-1.858-1.844a.75.75 0 1 0-1.448.39c.387 1.44 1.483 2.503 2.903 2.9 1.213.338 2.487.456 3.79.136 1.14-.28 2.12-.89 2.704-1.754.6-.888.743-1.993.267-3.104M12.236 2.431C11 1.98 9.572 1.964 8.32 2.27l-.006.002-.007.001c-2.232.597-3.612 2.767-3.265 4.85.152.909.608 1.728 1.368 2.377H2.75a.75.75 0 0 0 0 1.5h14.5a.75.75 0 0 0 0-1.5H11.5c-3.561 0-4.783-1.45-4.978-2.624-.215-1.29.656-2.748 2.17-3.152 1.005-.245 2.12-.217 3.029.115.895.327 1.556.93 1.805 1.855a.75.75 0 0 0 1.448-.39c-.402-1.491-1.486-2.416-2.738-2.873'/%3E%3C/svg%3E") 64px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17.255 2.695a4.25 4.25 0 0 0-6.01 0L9.47 4.47a.75.75 0 1 0 1.06 1.06l1.776-1.775a2.75 2.75 0 0 1 3.888 0l.051.051a2.75 2.75 0 0 1 0 3.889l-3.18 3.18a2.75 2.75 0 0 1-3.979-.095l-.031-.034a.75.75 0 0 0-1.11 1.01l.03.033a4.25 4.25 0 0 0 6.151.146l3.18-3.18a4.25 4.25 0 0 0 0-6.01zM2.745 17.306a4.25 4.25 0 0 0 6.01 0l1.775-1.775a.75.75 0 1 0-1.06-1.06l-1.776 1.775a2.75 2.75 0 0 1-3.888 0l-.051-.051a2.75 2.75 0 0 1 0-3.889l3.18-3.18a2.75 2.75 0 0 1 3.98.095l.03.034a.75.75 0 0 0 1.11-1.01l-.03-.033a4.25 4.25 0 0 0-6.15-.146l-3.18 3.18a4.25 4.25 0 0 0 0 6.01z'/%3E%3C/svg%3E") 104px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M3.342 2.025A.5.5 0 0 1 4 2.5V6h1a.5.5 0 1 1 0 1H2a.5.5 0 1 1 0-1h1V3.193l-.842.282a.5.5 0 0 1-.316-.95zM18.5 4.25a.75.75 0 0 0-.75-.75h-10a.75.75 0 0 0 0 1.5h10a.75.75 0 0 0 .75-.75M17.75 10a.75.75 0 0 1 0 1.5h-10a.75.75 0 0 1 0-1.5zm0 6.5a.75.75 0 0 1 0 1.5h-10a.75.75 0 0 1 0-1.5zm-14.25-3c.49 0 .75.38.75.75 0 .064-.033.194-.173.408a5 5 0 0 1-.594.712 26 26 0 0 1-.97.943c-.284.268-.582.549-.866.834A.5.5 0 0 0 2 18h3a.5.5 0 0 0 0-1H3.242l.058-.055c.315-.297.629-.595.904-.881a6 6 0 0 0 .711-.86c.18-.277.335-.604.335-.954 0-.787-.582-1.75-1.75-1.75a2 2 0 0 0-1.81 1.146.5.5 0 0 0 .905.427A1 1 0 0 1 3.5 13.5'/%3E%3C/svg%3E") 132px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M4 3a1 1 0 1 1-2 0 1 1 0 0 1 2 0m13.75-.75a.75.75 0 0 1 0 1.5h-10a.75.75 0 0 1 0-1.5zM18.5 10a.75.75 0 0 0-.75-.75h-10a.75.75 0 0 0 0 1.5h10a.75.75 0 0 0 .75-.75m0 7a.75.75 0 0 0-.75-.75h-10a.75.75 0 0 0 0 1.5h10a.75.75 0 0 0 .75-.75M3 11a1 1 0 1 0 0-2 1 1 0 0 0 0 2m0 7a1 1 0 1 0 0-2 1 1 0 0 0 0 2'/%3E%3C/svg%3E") 160px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M11.122 3.712a.75.75 0 0 1 1.436.436L8.871 16.29a.75.75 0 1 1-1.435-.435zm-6.71 2.53A.75.75 0 0 1 5.477 7.3L2.806 9.992l2.67 2.691a.75.75 0 0 1-1.064 1.057l-3.194-3.219a.75.75 0 0 1 0-1.056zM14.52 6.24a.75.75 0 0 1 1.06.004l3.195 3.222a.75.75 0 0 1 0 1.056l-3.194 3.219a.75.75 0 0 1-1.065-1.057l2.671-2.691-2.67-2.692a.75.75 0 0 1 .003-1.061'/%3E%3C/svg%3E") 200px 10px / 18px 18px no-repeat,
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M8.737 1.788a.75.75 0 0 0-.949.475l-2.5 7.5a.75.75 0 0 0 1.424.475l2.5-7.5a.75.75 0 0 0-.475-.95M2.5 12.752v3.5c0 .966.784 1.75 1.75 1.75h13a1.75 1.75 0 0 0 1.75-1.75v-11.5a1.75 1.75 0 0 0-1.75-1.75h-2a.75.75 0 0 0 0 1.5h2a.25.25 0 0 1 .25.25v11.5a.25.25 0 0 1-.25.25h-13a.25.25 0 0 1-.25-.25v-3.5a.75.75 0 0 0-1.5 0m9.06-9.25a.75.75 0 1 0-1.12.996l1.556 1.753-1.556 1.751a.75.75 0 0 0 1.12.996l2-2.248a.75.75 0 0 0 0-.996zM3.998 9.061a.75.75 0 0 1-1.059-.063l-2-2.248-.083-.112a.75.75 0 0 1 .083-.884l2-2.252a.75.75 0 1 1 1.122.996L2.504 6.252l1.557 1.75a.75.75 0 0 1-.063 1.059'/%3E%3C/svg%3E") 228px 10px / 18px 18px no-repeat;
 }
 [data-chatpane-ui="composer-field"] {
   order: 0;
@@ -911,11 +1247,38 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]:focus-with
   width: 18px !important;
   height: 18px !important;
 }
+/* The tools in Slack's grey and Slack's icons. The GIF button and the like
+   (👍, or the chat's emoji, from an empty box) stay Messenger's, greyed:
+   Chatpane's shortcuts use them. */
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"], [data-chatpane-ui="like"]) {
+  --chat-composer-button-color: var(--sl-text-2) !important;
+  --primary-icon: var(--sl-text-2) !important;
+  color: var(--sl-text-2) !important;
+}
+/* Slack's order: +, the canvas note (stickers), then the microphone. */
+[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], :has(:is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]))) { order: 1; }
+[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="sticker"], :has([data-chatpane-ui="sticker"])) { order: 2; }
+[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="voice-clip"], :has([data-chatpane-ui="voice-clip"])) { order: 3; }
+[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="gif"], :has([data-chatpane-ui="gif"])) { order: 4; }
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg {
+  background: var(--sl-text-2);
+}
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg * {
+  visibility: hidden;
+}
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]):hover svg {
+  background: var(--sl-text-strong);
+}
 /* Slack's + is a round grey button. */
 [data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]) {
   border-radius: 50% !important;
   background: var(--sl-reaction) !important;
 }
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]) svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+[data-chatpane-ui="composer"] [data-chatpane-ui="emoji"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 19a9 9 0 1 0 0-18 9 9 0 0 0 0 18M7.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M14 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m-.614 3.287a.75.75 0 0 0-.947.479c-.38 1.155-1.38 1.734-2.412 1.734s-2.032-.58-2.412-1.734a.75.75 0 0 0-1.426.468C6.796 14.08 8.43 15 10.027 15c1.599 0 3.231-.92 3.838-2.766a.75.75 0 0 0-.479-.947'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+[data-chatpane-ui="composer"] [data-chatpane-ui="emoji"]:hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 19a9 9 0 1 0 0-18 9 9 0 0 0 0 18M7.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M14 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m-.523 4.597c-.616 1.576-2.046 2.364-3.477 2.364-1.43 0-2.86-.788-3.477-2.364-.22-.56.258-1.097.86-1.097h5.234c.602 0 1.08.537.86 1.097'/%3E%3C/svg%3E"); }
+[data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 3.5a2 2 0 0 1 2 2v3a2 2 0 1 1-4 0v-3a2 2 0 0 1 2-2m0 8.5a3.5 3.5 0 0 0 3.5-3.5v-3a3.5 3.5 0 1 0-7 0v3A3.5 3.5 0 0 0 10 12M3.5 8.25v.25a6.5 6.5 0 0 0 5.75 6.457V16.5h-1.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-1.5v-1.543A6.5 6.5 0 0 0 16.5 8.5v-.25a.75.75 0 0 0-1.5 0v.25a5 5 0 0 1-10 0v-.25a.75.75 0 0 0-1.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+[data-chatpane-ui="composer"] [data-chatpane-ui="sticker"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M3.25 3.25v-1.5a.75.75 0 0 1 1.5 0v1.5h1.5a.75.75 0 0 1 0 1.5h-1.5v1.5a.75.75 0 0 1-1.5 0v-1.5h-1.5a.75.75 0 0 1 0-1.5zm13.003 9H12.25v4.003zM10.75 17h-5.5A2.25 2.25 0 0 1 3 14.75v-5.5a.75.75 0 0 0-1.5 0v5.5a3.75 3.75 0 0 0 3.75 3.75h5.735c.73 0 1.429-.29 1.945-.806l4.764-4.764a2.75 2.75 0 0 0 .806-1.945V5.25a3.75 3.75 0 0 0-3.75-3.75h-5.5a.75.75 0 0 0 0 1.5h5.5A2.25 2.25 0 0 1 17 5.25v5.5h-4.75a1.5 1.5 0 0 0-1.5 1.5z'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
 /* Send, once there is text: a button in the brand colour (Slack green, or
    the accent chosen in Settings). */
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"] {
@@ -929,13 +1292,28 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]:focus-with
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg {
   width: 16px !important;
   height: 16px !important;
+  background: var(--sl-on-brand);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M1.5 2.106c0-.462.498-.754.901-.528l15.7 7.714a.73.73 0 0 1 .006 1.307L2.501 18.46l-.07.017a.754.754 0 0 1-.931-.733v-4.572c0-1.22.971-2.246 2.213-2.268l6.547-.17c.27-.01.75-.243.75-.797 0-.553-.5-.795-.75-.795l-6.547-.171C2.47 8.95 1.5 7.924 1.5 6.704z'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
 }
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg * {
-  fill: var(--sl-on-brand) !important;
+  visibility: hidden;
 }
 @container style(--sl-field: 1) {
   div[style*="margin-left: 4px"] {
     margin-left: 0 !important;
+  }
+  /* Slack's "Message" over an English Facebook, in Messenger's placeholder
+     (shown only while the box is empty); Messenger's own word in other
+     languages. */
+  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div {
+    font-size: 0 !important;
+    line-height: 22px !important;
+  }
+  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div::after {
+    content: "Message";
+    font-size: 15px;
+    line-height: 22px;
+    white-space: nowrap;
   }
 }
 [data-chatpane-ui="composer"] [role="textbox"] {
@@ -995,6 +1373,11 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div 
     width: 14px !important;
     height: 14px !important;
     margin: 5px !important;
+    background: var(--sl-text-2);
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M15.47 3.47a.75.75 0 1 1 1.06 1.06L11.06 10l5.47 5.47a.75.75 0 0 1-1.06 1.06L10 11.06l-5.47 5.47a.75.75 0 1 1-1.06-1.06L8.94 10 3.47 4.53a.75.75 0 1 1 1.06-1.06L10 8.94z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+  }
+  [role="button"] svg * {
+    visibility: hidden;
   }
 }
 
@@ -1057,6 +1440,45 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
     width: 18px !important;
     height: 18px !important;
   }
+  /* React, reply and more, found by their icons' paths (they break when
+     Facebook redraws one: that button keeps Messenger's icon), in Slack's
+     order and Slack's icons. */
+  div:has(> span :is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { order: 1; }
+  div:has(> span :is(path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"])) { order: 2; }
+  div:has(> span :is(path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { order: 3; }
+  [role="button"] svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"], path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"], path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
+    background: var(--sl-text-3);
+    --sl-icon: 1;
+  }
+  /* Messenger's own drawing in those three goes (the icon is the mask). */
+  @container style(--sl-icon: 1) {
+    :is(path, g, circle, rect, ellipse, polygon) {
+      visibility: hidden;
+    }
+  }
+  [role="button"]:hover svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"], path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"], path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
+    background: var(--sl-text-strong);
+  }
+  [role="button"] svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.75 1.75a.75.75 0 0 1 1.5 0v2h2a.75.75 0 0 1 0 1.5h-2v2a.75.75 0 0 1-1.5 0v-2h-2a.75.75 0 0 1 0-1.5h2zM9 3a8 8 0 1 0 7.958 7.18.75.75 0 1 0-1.492.152A7 7 0 0 1 15.5 11a6.5 6.5 0 1 1-5.834-6.467.75.75 0 1 0 .152-1.492A8 8 0 0 0 9 3m-2.25 7.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5m4.5 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5M9 15c1.277 0 2.553-.724 3.06-2.173.148-.426-.209-.827-.66-.827H6.6c-.452 0-.808.4-.66.827C6.448 14.276 7.724 15 9 15'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+  [role="button"] svg:has(:is(path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17 10a7 7 0 1 0-3.605 6.124l.128-.057a.8.8 0 0 1 .274-.037l.138.02 2.795.68-.68-2.795-.02-.138a.75.75 0 0 1 .094-.402A7 7 0 0 0 17 10m1.5 0a8.5 8.5 0 0 1-.925 3.857l.904 3.715a.75.75 0 0 1-.907.907l-3.715-.904A8.5 8.5 0 1 1 18.5 10m-5.25-2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5zM12 11.75a.75.75 0 0 0-.75-.75h-4.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 .75-.75'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+  [role="button"] svg:has(:is(path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+}
+/* Slack's quick reactions (✅ 👀 🙌) first in the card: a picture of them.
+   Chatpane can't react from a theme; Messenger's react button is beside. */
+html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])::after {
+  content: "\2705\FE0F\1F440\1F64C";
+  order: 0;
+  flex: none;
+  width: 96px;
+  height: 32px;
+  box-sizing: border-box;
+  padding-left: 8px;
+  font-size: 16px;
+  line-height: 32px;
+  letter-spacing: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  pointer-events: none;
 }
 
 /* Reactions under a message: Slack's grey pill, 24px, the count 12px. */
