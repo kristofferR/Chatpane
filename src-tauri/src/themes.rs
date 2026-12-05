@@ -829,6 +829,78 @@ fn palette_mapping(tokens: &[&str], chat_background: bool) -> String {
     css
 }
 
+/// The marks layout themes style (#424). Finding them costs the page a little
+/// on every pass, so it only looks for them while the theme names one.
+const HOOK_MARKS: &[&str] = &[
+    "data-chatpane-ui",
+    "data-chatpane-list",
+    "data-chatpane-media",
+    "data-chatpane-theme-hooks",
+];
+
+/// Whether a theme selects Chatpane's marks, ignoring comments, strings and
+/// longer attribute names such as `data-chatpane-list-column`.
+fn uses_hooks(css: &str) -> bool {
+    fn scan(parser: &mut Parser<'_>, depth: usize) -> Result<bool, ParseError<()>> {
+        if depth > MAX_CSS_DEPTH {
+            return Ok(false);
+        }
+        let mut found = false;
+        while let Ok(token) = parser.next().cloned() {
+            match token {
+                Token::SquareBracketBlock => {
+                    found |= parser.parse_nested_block(|parser| {
+                        // Unnamespaced attributes also match `|name` and `*|name`.
+                        let _ = parser.try_parse(|parser| {
+                            let _ = parser.try_parse(|parser| parser.expect_delim('*'));
+                            parser.expect_delim('|')
+                        });
+                        let mark = parser
+                            .expect_ident()
+                            .is_ok_and(|name| HOOK_MARKS.contains(&name.as_ref()));
+                        while parser.next().is_ok() {}
+                        Ok(mark)
+                    })?;
+                }
+                Token::Function(_) | Token::ParenthesisBlock | Token::CurlyBracketBlock => {
+                    found |= parser.parse_nested_block(|parser| scan(parser, depth + 1))?;
+                }
+                _ => {}
+            }
+        }
+        Ok(found)
+    }
+    scan(&mut Parser::new(css), 0).unwrap_or(false)
+}
+
+/// What a theme that uses the marks gets with its own CSS, so a `mode:` theme
+/// only has it in that mode. Layout themes draw their panes edge to edge, so
+/// the chats lose Facebook's gaps, rounded corners and shadows around them,
+/// and on Windows and Linux the chat starts right below the window controls'
+/// strip, which took the place of that gap. The bar above the message box (a
+/// reply, a link's preview) has fixed heights made for Facebook's type; a
+/// theme's larger type overflowed them.
+const HOOKED_LAYOUT: &str = r#"
+html[data-chatpane-chats],
+html[data-chatpane-chats] :is(.__fb-light-mode, .__fb-dark-mode, [style*="--messenger-card-"]) {
+  --messenger-card-spacing: 0px !important;
+  --messenger-card-corner-radius: 0px !important;
+  --messenger-card-box-shadow: none !important;
+}
+html[data-chatpane-chats]:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+  padding-bottom: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"],
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div,
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div > div {
+  height: auto !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
+  padding-bottom: 8px !important;
+}
+"#;
+
 /// A theme's CSS as the page gets it: the file, Chatpane's mapping for the
 /// tokens it sets, and a light- or dark-only wrapper when its header asks.
 fn page_theme_css(css: &str) -> String {
@@ -836,6 +908,9 @@ fn page_theme_css(css: &str) -> String {
     let mut full = String::with_capacity(css.len() + 2048);
     full.push_str(css);
     full.push_str(&palette_mapping(&defined_tokens(css), true));
+    if uses_hooks(css) {
+        full.push_str(HOOKED_LAYOUT);
+    }
     match mode {
         Some(ThemeMode::Light) => format!("@media (prefers-color-scheme: light) {{\n{full}\n}}"),
         Some(ThemeMode::Dark) => format!("@media (prefers-color-scheme: dark) {{\n{full}\n}}"),
@@ -896,6 +971,8 @@ struct AppearancePayload {
     font: String,
     /// The window's backdrop while it is on (backdrop.rs), else null.
     translucent: Option<crate::backdrop::PageBackdrop>,
+    /// The theme styles Chatpane's marks, so the page puts them on.
+    hooks: bool,
 }
 
 fn appearance_payload(
@@ -908,6 +985,7 @@ fn appearance_payload(
         accent: accent_css(&s.accent_color),
         font: font_css(&s.message_font),
         translucent,
+        hooks: theme.is_some_and(uses_hooks),
     }
 }
 
@@ -951,6 +1029,8 @@ fn appearance_script(payload: &AppearancePayload) -> String {
   put('data-chatpane-accent', p.accent);
   put('data-chatpane-font', p.font);
   ({MARK_TRANSLUCENT})(p.translucent);
+  // features/theme-marks.ts marks the page while this is set.
+  document.documentElement.toggleAttribute('data-chatpane-theme-hooks', p.hooks);
 }})();"#
     )
 }
@@ -1688,6 +1768,47 @@ mod tests {
     }
 
     #[test]
+    fn only_themes_that_name_a_mark_turn_the_marks_on() {
+        assert!(uses_hooks(r#"[data-chatpane-ui="send"] { color: red }"#));
+        assert!(uses_hooks("html[data-chatpane-media] .x { display: none }"));
+        assert!(uses_hooks("[data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[|data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[*|data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[data-chatpane-ui|=send] { color: red }"));
+        // Marks that are always there, or merely start the same, don't.
+        assert!(!uses_hooks("html[data-chatpane-chats] body { color: red }"));
+        assert!(!uses_hooks("[data-chatpane-list-column] { padding: 0 }"));
+        assert!(!uses_hooks("[data-chatpane-media-viewer] { opacity: 1 }"));
+        assert!(!uses_hooks(include_str!("../themes/terminal.css")));
+    }
+
+    #[test]
+    fn hook_references_in_comments_and_strings_do_not_change_layout() {
+        let css = format!(
+            "{HEADER}/* This theme does not use [data-chatpane-ui]. */\n\
+             :root {{ --chatpane-out: #5e81ac; }}\n\
+             a::after {{ content: '[data-chatpane-list]'; }}"
+        );
+        assert!(!uses_hooks(&css));
+        assert!(!page_theme_css(&css).contains("--messenger-card-spacing"));
+        assert!(uses_hooks(&format!(
+            "{css}\n@media (prefers-color-scheme: dark) {{\n\
+             :is([data-chatpane-\\75 i=\"send\"]) {{ color: red; }} }}"
+        )));
+    }
+
+    #[test]
+    fn layout_themes_go_edge_to_edge_in_their_own_mode_only() {
+        let dark = page_theme_css(
+            "/* Chatpane theme\n name: x\n mode: dark\n*/\n[data-chatpane-ui=\"send\"] { color: red }",
+        );
+        assert!(dark.starts_with("@media (prefers-color-scheme: dark)"));
+        assert!(dark.contains("--messenger-card-spacing: 0px"));
+        let graphite = page_theme_css(include_str!("../themes/graphite.css"));
+        assert!(!graphite.contains("--messenger-card-spacing"));
+    }
+
+    #[test]
     fn deeply_nested_css_is_refused_not_a_stack_overflow() {
         let error = check_css(&"(".repeat(1_000_000)).unwrap_err();
         assert!(matches!(error, ThemeError::TooDeep(_)), "{error:?}");
@@ -1708,6 +1829,7 @@ mod tests {
             accent: String::new(),
             font: String::new(),
             translucent: None,
+            hooks: false,
         };
         let script = appearance_script(&payload);
         assert!(script.contains("insertBefore(style, custom)"));

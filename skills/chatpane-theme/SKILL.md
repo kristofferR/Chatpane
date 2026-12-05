@@ -92,16 +92,16 @@ One row per region of the target: **target region → Chatpane hook → techniqu
 | Target region | Hook | Notes |
 |---|---|---|
 | Window and pane backgrounds | `--chatpane-wash`, `--chatpane-page`, `--chatpane-chat` | |
-| Chat list | `[data-chatpane-pane="list"]`, rows `[role="row"] a[role="link"]`, `[aria-current="page"]` | own row hover: `--hover-overlay: transparent` on the row link |
+| Chat list | `[data-chatpane-list]`, `[data-chatpane-ui="list-header"]`, rows `[role="row"] a[role="link"]`, `[aria-current="page"]` | own row hover: `--hover-overlay: transparent` on the row link |
 | Search, filters | `label:has(input[type="search"])`, `[role="tablist"]`, `[role="tab"][aria-selected]` | can't add filters Messenger lacks |
 | Sidebar or app rail | none | can't: a rail would do nothing |
-| Chat header | `--mwp-header-*` variables | its buttons get marks with #424 |
+| Chat header | `--mwp-header-*` variables, `[data-chatpane-ui="chat-header"]`, `info`, `audio-call`, `video-call` | |
 | Chat background or pattern | `--chatpane-chat`; a pattern on `[data-mw-file-dropzone]::before` | |
 | Bubbles | `--chatpane-out`, `--chatpane-in` and their `-text`, `--chat-bubble-border-radius` | no first/last-in-group mark: no tails |
 | Group sender names, date dividers | `[data-scope="messages_table"] h4 span`, `[data-scope="date_break"] > span > span` | |
 | Message lines without bubbles (IRC, Slack) | per-message marks with #425 | can't until then |
 | Reactions | `--reaction-pill-*` variables | |
-| Composer | `--chat-composer-*` variables, `[role="main"] [contenteditable="true"][role="textbox"]` | buttons get marks with #424 |
+| Composer | `--chat-composer-*` variables, `[data-chatpane-ui="composer"]` and its parts (hooks.md, "Marks for layout themes") | |
 | Details pane | `[data-chatpane-chat-row] > :nth-child(2)` | |
 | Tooltips, menus, popovers | `[role="tooltip"]`, `[role="menu"]`, `--popover-background` | mode-matched islands only |
 | Type | font stack on the message selector (hooks.md) | only openly licensed fonts bundled |
