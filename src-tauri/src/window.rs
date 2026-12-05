@@ -121,8 +121,14 @@ pub(crate) fn paint_background(window: &WebviewWindow, s: &Settings) {
         let target = window.clone();
         let dark = is_dark(s);
         let _ = window.run_on_main_thread(move || {
+            // Read on the main thread, where both change. The photo viewer's
+            // title bar is drawn from the window background, so it stays solid
+            // while the viewer is open.
+            let label = target.label();
+            let clear =
+                crate::backdrop::is_active(label) && !crate::macos::title_bar::viewer_open(label);
             if let Ok(ns_window) = target.ns_window() {
-                crate::macos::theme::set_macos_window_bg(ns_window, dark);
+                crate::macos::theme::set_macos_window_bg(ns_window, dark, clear);
             }
         });
     }
@@ -1485,7 +1491,7 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
                     let dark = is_dark(&s);
                     let _ = window.run_on_main_thread(move || {
                         if let Ok(ptr) = win.ns_window() {
-                            crate::macos::theme::set_macos_window_bg(ptr, dark);
+                            crate::macos::theme::set_macos_window_bg(ptr, dark, false);
                         }
                     });
                 }
