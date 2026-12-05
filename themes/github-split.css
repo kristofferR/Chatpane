@@ -111,10 +111,27 @@
   --chatpane-brand-soft: var(--gh-accent-muted);
   --chatpane-brand-soft-text: var(--gh-accent);
   --chatpane-out: var(--gh-add-line);
-  --chatpane-out-text: var(--gh-fg);
   --chatpane-in: var(--gh-del-line);
   --chatpane-in-text: var(--gh-fg);
   --chatpane-selection: var(--gh-selection);
+}
+
+/* Your lines' text: what --chatpane-out-text would map, written out so
+   that the token is only set by an accent chosen in Settings (which comes
+   later and wins here); the send button below follows the accent by it. */
+:root,
+[style*="--chat-outgoing-message-bubble-background-color"] {
+  --chat-message-text-color: var(--gh-fg) !important;
+}
+@media (prefers-color-scheme: light) {
+  .__fb-light-mode {
+    --chat-message-text-color: var(--gh-fg) !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .__fb-dark-mode {
+    --chat-message-text-color: var(--gh-fg) !important;
+  }
 }
 
 /* Messenger's variables no token covers, where the palette's mapping puts
@@ -170,6 +187,37 @@ html[data-chatpane-chats],
 html[data-chatpane-chats] body,
 html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
   font-family: var(--gh-font) !important;
+}
+
+/* The strip under the window buttons: GitHub's grey header with its line,
+   across the window. It is Chatpane's title bar strip (none where there is
+   none: full screen, tiling window managers), so the list and the chat both
+   start below it. Decoration under Chatpane's window buttons. */
+html[data-chatpane-chats]::before {
+  content: "";
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--chatpane-title-bar-inset, 0px);
+  background: var(--gh-subtle);
+  box-shadow: inset 0 -1px 0 var(--gh-border);
+  pointer-events: none;
+}
+html[data-chatpane-chats][data-chatpane-title-bar="macos"] [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+}
+/* (A narrow window showing only the list already starts it below the
+   strip.) */
+html[data-chatpane-chats]:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) [data-chatpane-list]:not(:has(~ [role="main"][aria-hidden="true"])) {
+  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  box-sizing: border-box !important;
+}
+/* Nothing of the theme's over the photo viewer. */
+html[data-chatpane-media]::before,
+html[data-chatpane-media]::after {
+  display: none !important;
 }
 
 /* Chat list: the file tree. White, a line at its right, 14px names, the
@@ -593,17 +641,22 @@ html[data-chatpane-chats] [data-chatpane-ui="composer"] > span:has(> [data-chatp
     width: 40px !important;
     height: 30px !important;
     border-radius: 6px !important;
-    background: var(--gh-primary) !important;
+    background-color: var(--gh-primary) !important;
+    /* An accent chosen in Settings (it alone sets --chatpane-out-text)
+       covers Primer's green; without one this is invalid, so no picture. */
+    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-brand) 100%, var(--chatpane-out-text)), var(--chatpane-brand)) !important;
     box-shadow: inset 0 0 0 1px #1f232826 !important;
     --hover-overlay: transparent !important;
   }
   [role="button"]:hover {
-    background: var(--gh-primary-hover) !important;
+    background-color: var(--gh-primary-hover) !important;
+    /* Over an accent, a tint of its paired text shows the hover. */
+    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-out-text) 15%, transparent), color-mix(in srgb, var(--chatpane-out-text) 15%, transparent)), linear-gradient(var(--chatpane-brand), var(--chatpane-brand)) !important;
   }
   [role="button"] svg {
     width: 16px !important;
     height: 16px !important;
-    background: var(--gh-on-emphasis);
+    background: var(--chatpane-out-text, var(--gh-on-emphasis));
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
   }
   [role="button"] svg * {
@@ -732,17 +785,167 @@ html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([d
   white-space: nowrap;
   pointer-events: none;
 }
+html[data-chatpane-chats][lang^="en"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
+  content: "1 check in progress\2026";
+}
+html[data-chatpane-chats][lang^="vi"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
+  content: "1 check \0111" "ang ch\1EA1y\2026";
+}
+
+/* The file tree's diffstat: five squares at each chat's top right, a
+   different mix down the list (by position: CSS can't count anything
+   real). Read chats ("viewed" files) have them faded; hovering a row hides
+   them for Messenger's ⋯. */
+:root {
+  --gh-stat-add: #1f883d;
+  --gh-stat-del: #cf222e;
+  --gh-stat-none: #d1d9e0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-stat-add: #238636;
+    --gh-stat-del: #da3633;
+    --gh-stat-none: #3d444d;
+  }
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  position: relative !important;
+  --gh-s1: var(--gh-stat-add);
+  --gh-s2: var(--gh-stat-add);
+  --gh-s3: var(--gh-stat-add);
+  --gh-s4: var(--gh-stat-del);
+  --gh-s5: var(--gh-stat-none);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 2) a[role="link"] {
+  --gh-s4: var(--gh-stat-add);
+  --gh-s5: var(--gh-stat-add);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 3) a[role="link"] {
+  --gh-s2: var(--gh-stat-del);
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-none);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 4) a[role="link"] {
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-del);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n) a[role="link"] {
+  --gh-s1: var(--gh-stat-del);
+  --gh-s2: var(--gh-stat-del);
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-del);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 38px;
+  height: 6px;
+  background:
+    linear-gradient(var(--gh-s1), var(--gh-s1)) 0 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s2), var(--gh-s2)) 8px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s3), var(--gh-s3)) 16px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s4), var(--gh-s4)) 24px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s5), var(--gh-s5)) 32px 0 / 6px 6px no-repeat;
+  border-radius: 1px;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:not(:has([role="button"]))::after {
+  opacity: 0.4;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover a[role="link"]::after {
+  visibility: hidden;
+}
+
+/* Unread chats in the strip under the window buttons, as the "Files
+   changed" tab with its Counter pill. Only where there is a strip: its
+   height follows the strip's, so with none it is 0. */
+html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::after {
+  content: "Files changed  " attr(data-chatpane-unread);
+  position: fixed;
+  z-index: 2147483001;
+  top: calc((var(--chatpane-title-bar-inset, 0px) - 18px) / 2);
+  left: 50%;
+  translate: -50% 0;
+  height: min(18px, var(--chatpane-title-bar-inset, 0px));
+  overflow: hidden;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--gh-neutral-muted);
+  color: var(--gh-fg);
+  font: 500 12px/18px var(--gh-font);
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* Details: a contribution graph heads the pane, 7 days by 20 weeks of
+   squares in GitHub's greens. Decoration: the pattern is stripes of
+   different periods laid over each other, cut into squares. */
+:root {
+  --gh-green-0: #eff2f5;
+  --gh-green-1: #aceebb66;
+  --gh-green-2: #4ac26b66;
+  --gh-green-3: #2da44e66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-green-0: #151b23;
+    --gh-green-1: #0e444166;
+    --gh-green-2: #006d3266;
+    --gh-green-3: #26a64166;
+  }
+}
+html[data-chatpane-chats] [data-chatpane-ui="details"]::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 257px;
+  height: 88px;
+  margin: 16px auto 4px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 39px, var(--gh-green-3) 39px 52px),
+    repeating-linear-gradient(90deg, transparent 0 65px, var(--gh-green-2) 65px 91px),
+    repeating-linear-gradient(0deg, transparent 0 26px, var(--gh-green-1) 26px 39px),
+    repeating-linear-gradient(0deg, transparent 0 52px, var(--gh-green-2) 52px 65px),
+    repeating-linear-gradient(90deg, transparent 0 91px, var(--gh-green-1) 91px 104px),
+    var(--gh-green-0);
+  -webkit-mask:
+    linear-gradient(90deg, #000 10px, transparent 10px) 0 0 / 13px 13px,
+    linear-gradient(#000 10px, transparent 10px) 0 0 / 13px 13px;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+/* Send, with text to send: GitHub's green split button, "Squash and merge"
+   (GitHub's own words; its UI is English everywhere). */
+@container style(--gh-send: 1) {
+  [role="button"] {
+    width: auto !important;
+    padding: 0 12px !important;
+  }
+  [role="button"] svg {
+    display: none !important;
+  }
+  [role="button"]::after {
+    content: "Squash and merge";
+    color: var(--chatpane-out-text, var(--gh-on-emphasis));
+    font: 500 13px/30px var(--gh-font);
+    white-space: nowrap;
+  }
+}
 
 /* ---- Split view: GitHub's side-by-side diff ----
    Theirs are removed lines in the left half, yours added lines in the
    right half; the other half of each line is GitHub's grey "nothing here",
    with a hairline down the middle. Each half has its own number column and
-   sign. A line's text stays in its half. In a chat narrower than 640px
+   sign. A line's text stays in its half. In a chat narrower than 400px
    there is no room for two halves, and the lines are unified again. */
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   container: gh-chat / inline-size;
 }
-@container gh-chat (min-width: 640px) {
+@container gh-chat (min-width: 400px) {
   html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] {
     padding-left: 56px !important;
     padding-right: 50% !important;
