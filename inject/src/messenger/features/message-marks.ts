@@ -64,6 +64,8 @@ const READ_EVERY_MS = 3_000;
 const READ_TRIES = 3;
 /** Receipts that arrive together are read once. */
 const RECEIPTS_WAIT_MS = 250;
+/** How often receipts are read again when Messenger offers no change notices. */
+const RECEIPTS_POLL_MS = 10_000;
 
 /** Messenger's change notice for a table row: its key and the change. */
 type Notice = (key: unknown, change?: { value?: unknown; prevValue?: unknown }) => void;
@@ -172,11 +174,9 @@ export function initMessageMarks() {
       // Another chat, or a read that started before a message changed: it
       // answers nothing (the notice has the chat read again).
       if (thread !== id || notices !== messageNotices) return;
-      // A failed read counts as a try too, so the asking stops.
-      if (!Array.isArray(rows)) {
-        for (const message of asked) tries.set(message, (tries.get(message) ?? 0) + 1);
-        return;
-      }
+      // A failed read (not ready, or too slow) answers nothing: the messages
+      // are asked about again, at most every 3 s, without using up their tries.
+      if (!Array.isArray(rows)) return;
       // Every message the read held, also one it couldn't make sense of.
       const returned = new Set<string>();
       for (const row of rows as {
@@ -432,13 +432,20 @@ export function initMessageMarks() {
   };
 
   /** Read the receipts again shortly: several often arrive together. */
-  const refreshReceipts = (id: string) => {
+  const refreshReceipts = (id: string, wait = RECEIPTS_WAIT_MS) => {
     if (receiptsTimer) return;
     receiptsTimer = window.setTimeout(() => {
       receiptsTimer = 0;
       const load = pageRequire();
-      if (load && thread === id && hooked()) readThread(id, load).catch(() => {});
-    }, RECEIPTS_WAIT_MS);
+      if (!load || thread !== id || !hooked()) return;
+      readThread(id, load)
+        .catch(() => {})
+        // Without Messenger's change notices nothing says a receipt moved, so
+        // look again now and then while the chat is open.
+        .finally(() => {
+          if (!unwatch.length && thread === id && hooked()) refreshReceipts(id, RECEIPTS_POLL_MS);
+        });
+    }, wait);
   };
 
   const unwatchThread = () => {

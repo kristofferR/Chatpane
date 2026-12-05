@@ -10767,6 +10767,7 @@ ${time}`;
   var READ_EVERY_MS = 3e3;
   var READ_TRIES = 3;
   var RECEIPTS_WAIT_MS = 250;
+  var RECEIPTS_POLL_MS = 1e4;
   var cssString = (text2) => JSON.stringify(text2);
   var receiptLabel = (receipt) => receipt === "read" ? t("page.receipt.read") : receipt === "delivered" ? t("page.receipt.delivered") : t("page.receipt.sent");
   var cssUrl = (url) => `url(${JSON.stringify(url)})`;
@@ -10835,10 +10836,7 @@ ${time}`;
           3e3
         );
         if (thread2 !== id || notices !== messageNotices) return;
-        if (!Array.isArray(rows)) {
-          for (const message of asked) tries.set(message, (tries.get(message) ?? 0) + 1);
-          return;
-        }
+        if (!Array.isArray(rows)) return;
         const returned = /* @__PURE__ */ new Set();
         for (const row of rows) {
           const sender = pageId(row.senderId, load);
@@ -11037,14 +11035,17 @@ ${time}`;
       receipts = { ...receipts, off: true };
       schedule();
     };
-    const refreshReceipts = (id) => {
+    const refreshReceipts = (id, wait = RECEIPTS_WAIT_MS) => {
       if (receiptsTimer) return;
       receiptsTimer = setTimeout(() => {
         receiptsTimer = 0;
         const load = pageRequire();
-        if (load && thread2 === id && hooked()) readThread(id, load).catch(() => {
+        if (!load || thread2 !== id || !hooked()) return;
+        readThread(id, load).catch(() => {
+        }).finally(() => {
+          if (!unwatch.length && thread2 === id && hooked()) refreshReceipts(id, RECEIPTS_POLL_MS);
         });
-      }, RECEIPTS_WAIT_MS);
+      }, wait);
     };
     const unwatchThread = () => {
       for (const off of unwatch) {

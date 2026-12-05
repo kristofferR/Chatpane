@@ -43,7 +43,7 @@ test.skipIf(!chromium)(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=10000",
+          "--virtual-time-budget=20000",
           "--dump-dom",
           server.url.href,
         ],
