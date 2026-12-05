@@ -454,6 +454,99 @@ html[data-chatpane-chats] [role="log"] [data-message-id] [role="presentation"] {
   border-radius: 18px !important;
 }
 
+/* macOS: Messages' top row. The window buttons float at the top left of
+   the sidebar; Settings and the menu sit level with them at its right, and
+   new message, the chat's picture and name and its buttons line up along
+   the same row. Chatpane lets clicks on page controls through its title
+   strip there. */
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
+  --imessage-row: calc(var(--chatpane-title-bar-inset, 28px) / 2);
+  --imessage-list-top: 90px;
+  margin-top: 4px !important;
+  height: calc(100% - 12px) !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  position: absolute !important;
+  top: calc(var(--imessage-row) - 18px);
+  right: 8px;
+  height: 28px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]) {
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] > div {
+  height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-slot], div:has(> span > [data-chatpane-ui="list-menu"])) {
+  display: flex !important;
+  align-items: center !important;
+  height: 28px !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-button], [data-chatpane-ui="list-menu"]) {
+  width: 24px !important;
+  height: 24px !important;
+}
+
+@media (min-width: 680px) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    left: calc(100% + 20px);
+    top: 0;
+    width: 28px !important;
+    height: 28px !important;
+  }
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+  width: 28px !important;
+  height: 28px !important;
+  transform: translateY(calc(var(--chatpane-title-bar-inset, 28px) / 2 - 28px));
+}
+
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    top: 2px;
+    transform: translateX(-50%);
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div:has(h3) > div:first-child {
+    zoom: 0.8;
+    margin-bottom: -4px !important;
+  }
+
+  /* The name on a glass pill, overlapping the picture, as in Messages. */
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
+    position: relative;
+    display: inline-flex !important;
+    align-items: center;
+    white-space: nowrap;
+    padding: 2px 8px !important;
+    border-radius: 999px;
+    background: var(--imessage-glass);
+    box-shadow: var(--imessage-glass-shadow);
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3::after {
+    content: "\203A";
+    margin-left: 3px;
+    color: var(--chatpane-text-2);
+  }
+}
+
 /* aMess (https://github.com/Dva204/fmess), a fork of fMess
    (https://github.com/toanbku/fmess), which this theme is ported from:
 
