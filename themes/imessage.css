@@ -398,6 +398,17 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] abbr 
   font-size: 13px !important;
 }
 
+/* Each chat's last activity as Messages puts it ("9:41", "Yesterday", a
+   weekday, a date), from Chatpane's row marks, instead of "1h". */
+html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"] abbr > span {
+  font-size: 0 !important;
+}
+
+html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"] abbr > span::after {
+  content: var(--chatpane-row-time, "");
+  font-size: 13px;
+}
+
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div {
   position: relative !important;
   padding-left: 12px !important;
@@ -604,6 +615,51 @@ html[data-chatpane-chats] [data-chatpane-run-end][data-chatpane-sender="me"] div
   right: 0;
   transform: scaleX(-1);
   background: var(--chat-outgoing-message-bubble-background-color);
+}
+
+/* One-to-one chats: no pictures beside the messages, as in Messages. */
+html[data-chatpane-chat-kind="direct"] [role="log"] [data-chatpane-sender="them"] > [role="presentation"] > [role="presentation"]:first-child {
+  display: none !important;
+}
+
+html[data-chatpane-chat-kind="direct"] [role="log"] [data-chatpane-sender="them"] {
+  padding-left: 18px !important;
+  box-sizing: border-box !important;
+}
+
+/* Reactions as tapbacks on the bubble's top corner toward the middle. */
+html[data-chatpane-chats] [role="log"] [data-chatpane-reactions] {
+  padding-top: 10px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-bubble-box] {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-reactions-box] {
+  position: absolute !important;
+  top: -3px;
+  z-index: 1;
+  transform: scale(1.35);
+}
+
+html[data-chatpane-chats] [data-chatpane-sender="me"] [data-chatpane-reactions-box] {
+  left: -14px;
+}
+
+html[data-chatpane-chats] [data-chatpane-sender="them"] [data-chatpane-reactions-box] {
+  right: -14px;
+}
+
+/* "Delivered" or "Read" under your newest message, as Messages has it. */
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
+  content: var(--chatpane-receipt-label, none);
+  display: block;
+  padding: 2px 16px 0 0;
+  text-align: right;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--chatpane-text-2);
 }
 
 /* macOS: Messages' top row. The window buttons float at the top left of
