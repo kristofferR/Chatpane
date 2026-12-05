@@ -465,12 +465,15 @@ html[data-chatpane-chats] [data-chatpane-list] {
   min-width: 330px !important;
   --messenger-card-background: transparent !important;
   --surface-background: transparent !important;
-  /* The sidebar: Slack's translucent panel from the rail to the chat, its
-     top left corner rounded (6px). */
+  /* The sidebar: Slack's translucent panel from the rail to the chat, 4px
+     short of the window's bottom as the chat is, its left corners rounded
+     (6px): with the chat, one card on the aubergine. */
   background:
     radial-gradient(circle at 100% 100%, var(--sl-sidebar) 5.5px, transparent 6px) var(--sl-rail-w) 0 / 6px 6px no-repeat,
     linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) calc(var(--sl-rail-w) + 6px) 0 / 100% 6px no-repeat,
-    linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) var(--sl-rail-w) 6px / 100% 100% no-repeat,
+    linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) var(--sl-rail-w) 6px / 100% calc(100% - 16px) no-repeat,
+    radial-gradient(circle at 100% 0, var(--sl-sidebar) 5.5px, transparent 6px) var(--sl-rail-w) calc(100% - 4px) / 6px 6px no-repeat,
+    linear-gradient(var(--sl-sidebar), var(--sl-sidebar)) calc(var(--sl-rail-w) + 6px) calc(100% - 4px) / 100% 6px no-repeat,
     transparent !important;
   border-right: 0 !important;
   box-shadow: none !important;
@@ -746,6 +749,12 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child > div {
   zoom: 0.642857;
 }
+/* As Slack's rounded squares (8px on 36px; Messenger draws them at 56px
+   before the zoom), not Messenger's circles: its picture's clip, the ring
+   over the picture, and a group's front picture's border. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child :is(div:has(> div > div[style*="--x-paddingTop: 100%"]), div:has(> div > div > div[style*="--x-paddingTop: 100%"]), [style*="--x-paddingTop: 100%"] > div > img + div) {
+  border-radius: 12px !important;
+}
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(2) > div {
   padding: 0 !important;
 }
@@ -843,7 +852,8 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] [role="button"][aria
 }
 
 /* The chat: Slack's white (or dark) view, under the top bar, 4px from the
-   window's right and bottom edges as in Slack. */
+   window's right and bottom edges as in Slack. (Slack rounds its right
+   corners; rounding this clip cut Hide Names & Avatars' blur short.) */
 html[data-chatpane-chats] [role="main"] {
   margin: 0 4px 4px 0 !important;
   overflow: hidden !important;
@@ -1055,6 +1065,25 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] {
   --sl-sender-picture: var(--chatpane-me-picture);
 }
+/* The time of a message under the pointer, in the pictures' column, as
+   Slack shows it beside the messages after a run's first. While Hide Names
+   & Avatars hides pictures, a run's last message keeps Messenger's
+   (blurred) picture in that column: no time over it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-time]:not([data-chatpane-run-start]):hover {
+  position: relative !important;
+}
+html[data-chatpane-chats]:not([data-chatpane-hide-avatars]) [role="main"] [data-scope="messages_table"][data-chatpane-time]:not([data-chatpane-run-start]):hover::after,
+html[data-chatpane-chats][data-chatpane-hide-avatars] [role="main"] [data-scope="messages_table"][data-chatpane-time]:not([data-chatpane-run-start], :has([role="button"] > img[style*="border-radius: 50%"])):hover::after {
+  content: attr(data-chatpane-time);
+  position: absolute;
+  left: 0;
+  top: 2px;
+  width: 52px;
+  color: var(--sl-text-3);
+  font: 400 12px/22px var(--sl-font);
+  text-align: right;
+  pointer-events: none;
+}
 /* People's pictures beside their messages: rounded squares, not circles
    (Messenger rounds them inline; photos in messages aren't). */
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > img[style*="border-radius: 50%"] {
@@ -1188,7 +1217,9 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
   align-items: center !important;
   border: 1px solid var(--sl-composer-line) !important;
   border-radius: 8px !important;
-  background: var(--sl-base) !important;
+  /* The formatting bar's band along the top (the bar is below): Slack's
+     secondary background, grey in light, the box's own colour in dark. */
+  background: linear-gradient(var(--sl-base-2), var(--sl-base-2)) 0 0 / 100% 38px no-repeat, var(--sl-base) !important;
   box-shadow: 0 1px 3px 0 rgba(0, 0, 0, 0.08) !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]:focus-within {
@@ -1260,21 +1291,56 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
 [data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="sticker"], :has([data-chatpane-ui="sticker"])) { order: 2; }
 [data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="voice-clip"], :has([data-chatpane-ui="voice-clip"])) { order: 3; }
 [data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="gif"], :has([data-chatpane-ui="gif"])) { order: 4; }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg {
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg {
   background: var(--sl-text-2);
 }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg * {
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg * {
   visibility: hidden;
 }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]):hover svg {
+[data-chatpane-ui="composer"] :is([data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]):hover svg {
   background: var(--sl-text-strong);
 }
-/* Slack's + is a round grey button. */
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]) {
+/* Slack's + is a round grey button: Messenger's more actions, and attach
+   (Slack attaches from its +) unless more actions is there too: then
+   attach keeps Messenger's own icon in Slack's grey, or two +s would sit
+   side by side. The composer hands the choice down in custom properties
+   (style queries need a newer WebKit than Chatpane supports); attach's own
+   icon is the default, so a WebKit without :has() never shows two +s. */
+[data-chatpane-ui="composer"] {
+  --sl-attach-fill: transparent;
+  --sl-attach-radius: 4px;
+  --sl-attach-icon: transparent;
+  --sl-attach-icon-hover: transparent;
+  --sl-attach-mask: none;
+  --sl-attach-native: visible;
+}
+[data-chatpane-ui="composer"]:not(:has([data-chatpane-ui="more-actions"])) {
+  --sl-attach-fill: var(--sl-reaction);
+  --sl-attach-radius: 50%;
+  --sl-attach-icon: var(--sl-text-2);
+  --sl-attach-icon-hover: var(--sl-text-strong);
+  --sl-attach-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E") center / 18px 18px no-repeat;
+  --sl-attach-native: hidden;
+}
+[data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"] {
   border-radius: 50% !important;
   background: var(--sl-reaction) !important;
 }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]) svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+[data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M9.25 10.75v6a.75.75 0 0 0 1.5 0v-6h6a.75.75 0 0 0 0-1.5h-6v-6a.75.75 0 0 0-1.5 0v6h-6a.75.75 0 0 0 0 1.5z'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"] {
+  border-radius: var(--sl-attach-radius) !important;
+  background: var(--sl-attach-fill) !important;
+}
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"] svg {
+  background: var(--sl-attach-icon);
+  -webkit-mask: var(--sl-attach-mask);
+}
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"]:hover svg {
+  background: var(--sl-attach-icon-hover);
+}
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"] svg * {
+  visibility: var(--sl-attach-native);
+}
 [data-chatpane-ui="composer"] [data-chatpane-ui="emoji"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 19a9 9 0 1 0 0-18 9 9 0 0 0 0 18M7.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M14 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m-.614 3.287a.75.75 0 0 0-.947.479c-.38 1.155-1.38 1.734-2.412 1.734s-2.032-.58-2.412-1.734a.75.75 0 0 0-1.426.468C6.796 14.08 8.43 15 10.027 15c1.599 0 3.231-.92 3.838-2.766a.75.75 0 0 0-.479-.947'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
 [data-chatpane-ui="composer"] [data-chatpane-ui="emoji"]:hover svg { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 2.5a7.5 7.5 0 1 1 0 15 7.5 7.5 0 0 1 0-15M10 19a9 9 0 1 0 0-18 9 9 0 0 0 0 18M7.5 9.5a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3M14 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0m-.523 4.597c-.616 1.576-2.046 2.364-3.477 2.364-1.43 0-2.86-.788-3.477-2.364-.22-.56.258-1.097.86-1.097h5.234c.602 0 1.08.537.86 1.097'/%3E%3C/svg%3E"); }
 [data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"] svg { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 3.5a2 2 0 0 1 2 2v3a2 2 0 1 1-4 0v-3a2 2 0 0 1 2-2m0 8.5a3.5 3.5 0 0 0 3.5-3.5v-3a3.5 3.5 0 1 0-7 0v3A3.5 3.5 0 0 0 10 12M3.5 8.25v.25a6.5 6.5 0 0 0 5.75 6.457V16.5h-1.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 0-1.5h-1.5v-1.543A6.5 6.5 0 0 0 16.5 8.5v-.25a.75.75 0 0 0-1.5 0v.25a5 5 0 0 1-10 0v-.25a.75.75 0 0 0-1.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
