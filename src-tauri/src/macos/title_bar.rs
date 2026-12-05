@@ -154,6 +154,18 @@ pub(crate) fn set_viewer_open(window: &WebviewWindow, open: bool) {
     if let Err(error) = window.set_title_bar_style(style) {
         log::warn!("could not switch the title bar for the photo viewer: {error}");
     }
+    // That title bar is drawn from the window background, which a translucent
+    // window keeps clear: make it solid while the viewer is open.
+    if crate::backdrop::is_active(window.label()) {
+        use tauri::Manager;
+        let settings = window
+            .state::<crate::settings::AppState>()
+            .settings
+            .lock()
+            .unwrap()
+            .clone();
+        crate::window::paint_background(window, &settings);
+    }
     crate::title_bar::sync(window);
     // Changing the style leaves the window without a first responder, so
     // Escape and the arrow keys wouldn't reach the viewer until clicked.

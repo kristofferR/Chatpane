@@ -733,42 +733,12 @@ fn dark_taskbar_from_reg(system_uses_light_theme: Option<u32>) -> bool {
     !matches!(system_uses_light_theme, Some(1))
 }
 
-#[cfg(target_os = "windows")]
-fn read_system_uses_light_theme() -> Option<u32> {
-    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
-    let subkey: Vec<u16> = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let value: Vec<u16> = "SystemUsesLightTheme"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut data: u32 = 0;
-    let mut size = std::mem::size_of::<u32>() as u32;
-    // SAFETY: a fixed-size DWORD read into a stack u32; RRF_RT_REG_DWORD makes
-    // RegGetValueW reject any other value type, and it writes at most `size`
-    // bytes, updating `size` with what it wrote.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_CURRENT_USER,
-            subkey.as_ptr(),
-            value.as_ptr(),
-            RRF_RT_REG_DWORD,
-            std::ptr::null_mut(),
-            (&mut data as *mut u32).cast(),
-            &mut size,
-        )
-    };
-    (status == 0).then_some(data) // ERROR_SUCCESS
-}
-
 /// Whether the Windows taskbar is currently dark. Errors and missing values
 /// fall back to dark, so the tray never renders a light glyph onto a dark
 /// taskbar by mistake.
 #[cfg(target_os = "windows")]
 fn taskbar_prefers_dark() -> bool {
-    dark_taskbar_from_reg(read_system_uses_light_theme())
+    dark_taskbar_from_reg(crate::windows::personalize_dword("SystemUsesLightTheme"))
 }
 
 /// The pixel size Windows actually renders notification-area icons at. Query

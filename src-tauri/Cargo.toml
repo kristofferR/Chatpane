@@ -94,6 +94,11 @@ libc = "0.2"
 dark-light = "3"
 # Keep Tauri's native tray path on macOS and Windows; Linux uses KSNI below.
 tauri = { version = "2", features = ["tray-icon"] }
+# Translucent windows (backdrop/macos.rs, backdrop/windows.rs): Liquid Glass
+# and the vibrancy material, Mica and Acrylic. The crate behind Tauri's
+# `set_effects`, which doesn't report whether an effect took; the same
+# version, so no extra build cost.
+window-vibrancy = "0.8.1"
 
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
@@ -124,6 +129,15 @@ ksni = { version = "0.3.6", default-features = false, features = ["async-io", "b
 # connection that sent Notify. Keep that connection so Linux inline replies can
 # be received and routed back to Messenger.
 zbus = "5"
+# Translucent windows (backdrop/linux.rs): ask the Wayland compositor for
+# blur over GTK's own connection, with the standard ext-background-effect-v1
+# request or KDE's older one. GDK's Wayland calls reach the display and the
+# window surfaces.
+gdkwayland-sys = "0.18"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 # macOS only: Tauri doesn't disable the WKWebView's opaque white background on
 # macOS (the webview layer is unimplemented there), so the theme-coloured window
@@ -139,7 +153,7 @@ security-framework = "3"
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 # NSSound and NSBeep: Settings → Notification sound → Preview. NSMenu and the
 # drawing types: the quick reactions as a row of emoji in a message's menu.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAttributedString", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStringDrawing", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSAttributedString", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStringDrawing", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
 # Communication notifications: the sender's face and group name (Ref #366).
 objc2-intents = { version = "0.3.2", default-features = false, features = ["std", "INSendMessageIntent", "INIntent", "INPerson", "INPersonHandle", "INImage", "INInteraction", "INSpeakableString", "INOutgoingMessageType", "INIntentResponse", "INSendMessageAttachment", "block2"] }
 objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSString", "NSValue", "NSObject", "NSDictionary", "NSArray", "NSSet", "NSURL", "NSError", "NSUserDefaults"] }
@@ -170,7 +184,10 @@ muda = "0.20"
 # Win32_Media_Audio: PlaySound for a notification sound file chosen in Settings
 # (an unpackaged app's toast can't play one) and for Preview.
 # Win32_Security_Credentials: the unsent messages key in Credential Manager.
-windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Registry", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
+# Win32_Graphics_Dwm, _Gdi, Win32_System_Power and _SystemServices: translucent
+# windows (backdrop/windows.rs) and the energy saver they watch.
+# Win32_System_Threading: the event the Personalize watcher waits on.
+windows-sys = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Networking_WinSock", "Win32_Security", "Win32_Security_Credentials", "Win32_Storage_FileSystem", "Win32_System_Power", "Win32_System_Registry", "Win32_System_SystemServices", "Win32_System_Threading", "Win32_UI_HiDpi", "Win32_UI_WindowsAndMessaging"] }
 # Register the chatpane:// URL scheme in HKCU (per-user, no admin) so protocol
 # launches reach Chatpane as argv and are parsed in one audited place by
 # actions::action_from_argv. Registration only — the plugin's JS API capability

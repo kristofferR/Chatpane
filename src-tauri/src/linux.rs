@@ -283,16 +283,25 @@ fn apply_portal_color_scheme(app: &tauri::AppHandle, scheme: ColorScheme) {
 
     let theme = theme_for_color_scheme(scheme);
     let background = background_for_color_scheme(scheme);
-    for (_, window) in app.webview_windows() {
+    for (label, window) in app.webview_windows() {
         // Re-applying an explicit resolved theme makes WebKitGTK update both
         // native chrome and `prefers-color-scheme` in the page immediately.
         let _ = window.set_theme(theme);
         // `NoPreference` means the desktop has not forced light or dark. Clear
         // any previously forced backdrop and let Tauri/WebKitGTK follow the
-        // system along with `set_theme(None)`.
-        let _ = window.set_background_color(background);
+        // system along with `set_theme(None)`. A translucent window stays clear.
+        if !crate::backdrop::is_active(&label) {
+            let _ = window.set_background_color(background);
+        }
+        // The base under a translucent page follows the mode even when the
+        // effect itself stays the same, which `backdrop::sync` leaves alone.
+        if crate::window::is_messenger_window_label(&label) {
+            crate::backdrop::set_tint(&window, dark_panel);
+        }
     }
     crate::app_icon::apply_app_icon_from_state(app);
+    // A theme limited to light or dark is translucent only in its mode.
+    crate::backdrop::sync(app);
 }
 
 async fn watch_portal_color_scheme(app: tauri::AppHandle) {

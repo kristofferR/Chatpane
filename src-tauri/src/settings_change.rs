@@ -1,7 +1,7 @@
 //! Changes from Settings, applied to the latest snapshot inside the settings worker.
 
 use crate::settings::{
-    BadgeMode, DownloadBehavior, NicknameScope, Settings, ThemeChoice, TrayIconStyle,
+    BadgeMode, DownloadBehavior, NicknameScope, Settings, ThemeChoice, TrayIconStyle, WindowEffect,
 };
 use crate::sound::NotificationSound;
 
@@ -51,6 +51,8 @@ setting_changes! {
     ColorTheme => color_theme: String,
     AccentColor => accent_color: String,
     MessageFont => message_font: String,
+    TranslucentWindow => translucent_window: bool,
+    WindowEffect => window_effect: WindowEffect,
     AppIcon => app_icon: String,
     AppIconDark => app_icon_dark: String,
     MenuBarOnly => menu_bar_only: bool,

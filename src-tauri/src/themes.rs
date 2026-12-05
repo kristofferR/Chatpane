@@ -894,13 +894,20 @@ struct AppearancePayload {
     theme: String,
     accent: String,
     font: String,
+    /// The window's backdrop while it is on (backdrop.rs), else null.
+    translucent: Option<crate::backdrop::PageBackdrop>,
 }
 
-fn appearance_payload(theme: Option<&str>, s: &Settings) -> AppearancePayload {
+fn appearance_payload(
+    theme: Option<&str>,
+    s: &Settings,
+    translucent: Option<crate::backdrop::PageBackdrop>,
+) -> AppearancePayload {
     AppearancePayload {
         theme: theme.map(page_theme_css).unwrap_or_default(),
         accent: accent_css(&s.accent_color),
         font: font_css(&s.message_font),
+        translucent,
     }
 }
 
@@ -960,13 +967,6 @@ fn selected_theme_css(app: &tauri::AppHandle, s: &Settings) -> Option<String> {
 
 /// Whether the selected theme has a translucent design in the current light
 /// or dark mode, so the Translucent window switch applies (#533).
-#[cfg_attr(
-    not(all(feature = "mcp", debug_assertions)),
-    expect(
-        dead_code,
-        reason = "the window backdrop (#527) is the first caller; remove this then"
-    )
-)]
 pub(crate) fn selected_theme_translucent(app: &tauri::AppHandle, s: &Settings) -> bool {
     selected_theme_css(app, s)
         .and_then(|css| parse_header(&css).ok())
@@ -993,7 +993,11 @@ pub(crate) fn apply_appearance(window: &WebviewWindow, s: &Settings) {
         return;
     }
     let theme = selected_theme_css(window.app_handle(), s);
-    let payload = appearance_payload(theme.as_deref(), s);
+    let payload = appearance_payload(
+        theme.as_deref(),
+        s,
+        crate::backdrop::page_backdrop(window.label()),
+    );
     if let Err(error) = window.eval(appearance_script(&payload)) {
         log::warn!("could not apply the theme: {error}");
     }
@@ -1008,6 +1012,7 @@ pub(crate) fn apply_appearance_everywhere(app: &tauri::AppHandle) {
     for (_, window) in app.webview_windows() {
         apply_appearance(&window, &settings);
     }
+    crate::backdrop::sync(app);
 }
 
 /// A built-in theme's name in the UI language; its file holds the English one.
@@ -1702,6 +1707,7 @@ mod tests {
             theme: "a::after { content: \"</style>\u{2028}\" }".into(),
             accent: String::new(),
             font: String::new(),
+            translucent: None,
         };
         let script = appearance_script(&payload);
         assert!(script.contains("insertBefore(style, custom)"));
