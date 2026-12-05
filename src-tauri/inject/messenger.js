@@ -17217,6 +17217,17 @@ ${text2}`)) {
 
   // inject/src/messenger/lib/strip-controls.ts
   var MAX_CONTROLS = 64;
+  function visibleEdge(inside2, outside, hits) {
+    if (hits(outside)) return outside;
+    let shown = inside2;
+    let hidden = outside;
+    while (Math.abs(hidden - shown) > 1) {
+      const middle = Math.trunc((shown + hidden) / 2);
+      if (hits(middle)) shown = middle;
+      else hidden = middle;
+    }
+    return shown;
+  }
   function stripControlRects(elements, inset, width2, topmost) {
     const rects = [];
     for (const element2 of elements) {
@@ -17227,9 +17238,20 @@ ${text2}`)) {
       const top = Math.max(0, Math.floor(r.top));
       const bottom = Math.min(inset, Math.ceil(r.bottom));
       if (right <= left || bottom <= top) continue;
-      const hit = topmost((left + right) / 2, (top + bottom) / 2);
-      if (!hit || !element2.contains(hit)) continue;
-      rects.push([left, top, right - left, bottom - top]);
+      const hits = (x2, y2) => {
+        const hit = topmost(x2, y2);
+        return hit !== null && element2.contains(hit);
+      };
+      const column = Math.trunc((left + right - 1) / 2);
+      const row = Math.trunc((top + bottom - 1) / 2);
+      const x = column + 0.5;
+      const y = row + 0.5;
+      if (!hits(x, y)) continue;
+      const first = visibleEdge(column, left, (c) => hits(c + 0.5, y));
+      const last = visibleEdge(column, right - 1, (c) => hits(c + 0.5, y));
+      const firstRow = visibleEdge(row, top, (r2) => hits(x, r2 + 0.5));
+      const lastRow = visibleEdge(row, bottom - 1, (r2) => hits(x, r2 + 0.5));
+      rects.push([first, firstRow, last + 1 - first, lastRow + 1 - firstRow]);
       if (rects.length >= MAX_CONTROLS) break;
     }
     return rects;
