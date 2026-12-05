@@ -43,6 +43,12 @@ declare const chatpaneWindowControl: (
   action: "minimize" | "toggle-maximize" | "toggle-fullscreen" | "close" | "drag",
 ) => Promise<unknown> | undefined;
 declare const chatpaneMediaViewer: (open: boolean) => Promise<unknown> | undefined;
+/** macOS: the page's controls inside the title bar strip, in CSS pixels
+ * (`[x, y, width, height]`), which the strip then lets presses through to. */
+declare const chatpaneStripControls: (
+  width: number,
+  rects: [number, number, number, number][],
+) => Promise<unknown> | undefined;
 declare const chatpaneScheduledSend: (
   request: import("./messenger/lib/scheduled-send").ScheduleRequest,
 ) => Promise<import("./messenger/lib/scheduled-send").ScheduleResponse>;

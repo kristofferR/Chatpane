@@ -1812,6 +1812,12 @@ fn init_script(
     }}
     return chatpaneAuthorizedEmit('chatpane:media-viewer', {{ open: open }});
   }};
+  var chatpaneStripControls = function (width, rects) {{
+    if (!chatpaneAuthorizedEmit) {{
+      return NativePromise.reject(new Error('native bridge unavailable'));
+    }}
+    return chatpaneAuthorizedEmit('chatpane:strip-controls', {{ width: width, rects: rects }});
+  }};
   var chatpaneClaimContextAction = function (action) {{
     if (!chatpaneAuthorizedEmit) {{
       return NativePromise.reject(new Error('native bridge unavailable'));

@@ -17215,6 +17215,26 @@ ${text2}`)) {
     return node !== navigation && children.length > 1 ? node : null;
   }
 
+  // inject/src/messenger/lib/strip-controls.ts
+  var MAX_CONTROLS = 64;
+  function stripControlRects(elements, inset, width2, topmost) {
+    const rects = [];
+    for (const element2 of elements) {
+      const r = element2.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.top >= inset || r.bottom <= 0) continue;
+      const left = Math.max(0, Math.floor(r.left));
+      const right = Math.min(width2, Math.ceil(r.right));
+      const top = Math.max(0, Math.floor(r.top));
+      const bottom = Math.min(inset, Math.ceil(r.bottom));
+      if (right <= left || bottom <= top) continue;
+      const hit = topmost((left + right) / 2, (top + bottom) / 2);
+      if (!hit || !element2.contains(hit)) continue;
+      rects.push([left, top, right - left, bottom - top]);
+      if (rects.length >= MAX_CONTROLS) break;
+    }
+    return rects;
+  }
+
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
   var KIND_ATTR3 = "data-chatpane-title-bar";
@@ -17223,6 +17243,33 @@ ${text2}`)) {
   var STRIP_ID = "chatpane-title-strip";
   var CONTROLS_ID = "chatpane-window-controls";
   var state2 = null;
+  var CONTROL_SELECTOR = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
+  var reportedControls = "";
+  function reportStripControls() {
+    if (!state2 || state2.controls || state2.inset <= 0 || document.hidden) return;
+    const width2 = window.innerWidth;
+    const rects = stripControlRects(
+      document.querySelectorAll(CONTROL_SELECTOR),
+      state2.inset,
+      width2,
+      (x, y) => document.elementFromPoint(x, y)
+    );
+    const key = `${width2}:${JSON.stringify(rects)}`;
+    if (key === reportedControls) return;
+    reportedControls = key;
+    chatpaneStripControls(width2, rects)?.catch?.(() => {
+      reportedControls = "";
+      diag("title-bar.controls", "chatpane:strip-controls emit failed");
+    });
+  }
+  var controlsFrame = 0;
+  function reportStripControlsSoon() {
+    if (controlsFrame) return;
+    controlsFrame = requestAnimationFrame(() => {
+      controlsFrame = 0;
+      reportStripControls();
+    });
+  }
   function windowControl(action2) {
     chatpaneWindowControl(action2)?.catch?.(
       () => diag("title-bar.control", "chatpane:window-control emit failed")
@@ -17312,6 +17359,7 @@ ${text2}`)) {
     if (kind) root.setAttribute(KIND_ATTR3, kind);
     else root.removeAttribute(KIND_ATTR3);
     markListColumn();
+    reportStripControls();
     const drawn = next.inset > 0 ? next.controls : null;
     let controls = document.getElementById(CONTROLS_ID);
     let strip = document.getElementById(STRIP_ID);
@@ -17359,9 +17407,22 @@ ${text2}`)) {
       document.addEventListener("DOMContentLoaded", start, { once: true });
     } else start();
     window.addEventListener("resize", placeStrip, { passive: true });
+    if (!initial.controls) {
+      window.addEventListener("resize", reportStripControlsSoon, { passive: true });
+      document.addEventListener(
+        "pointermove",
+        (event) => {
+          if (state2 && event.clientY < state2.inset + 48) reportStripControlsSoon();
+        },
+        { passive: true }
+      );
+    }
     setInterval(() => {
       if (document.hidden || !state2 || state2.inset <= 0) return;
-      if (!state2.controls) return markListColumn();
+      if (!state2.controls) {
+        markListColumn();
+        return reportStripControls();
+      }
       if (!document.getElementById(STRIP_ID)?.isConnected) apply(state2);
       else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
     }, 1e3);

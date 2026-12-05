@@ -6,12 +6,17 @@
 //! buttons at the very top: Tauri's Transparent style, which lays the page out
 //! below it and paints it in the window's themed background (Visible keeps the
 //! page under an opaque bar).
+//!
+//! The page reports its controls inside the strip (a theme may put buttons
+//! level with the window buttons); the strip lets presses on them through to
+//! the page and drags the window everywhere else.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Mutex, OnceLock};
 
 use objc2::runtime::{AnyClass, AnyObject, Bool, ClassBuilder, Sel};
 use objc2::{msg_send, sel};
+use objc2_foundation::{NSPoint, NSRect};
 use tauri::{TitleBarStyle, WebviewWindow};
 
 use crate::title_bar::INSET;
@@ -20,6 +25,66 @@ use crate::title_bar::INSET;
 fn viewers() -> &'static Mutex<HashSet<String>> {
     static OPEN: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
     OPEN.get_or_init(Default::default)
+}
+
+/// The page's controls inside the strip, in CSS pixels from the page's top
+/// left, with the page's width to scale them by.
+struct StripControls {
+    window: usize,
+    page_width: f64,
+    rects: Vec<[f64; 4]>,
+}
+
+/// Each window's controls in the strip, by label.
+fn strip_controls() -> &'static Mutex<HashMap<String, StripControls>> {
+    static CONTROLS: OnceLock<Mutex<HashMap<String, StripControls>>> = OnceLock::new();
+    CONTROLS.get_or_init(Default::default)
+}
+
+/// The most control rectangles a page may report.
+pub(crate) const MAX_STRIP_CONTROLS: usize = 64;
+
+/// Record the page's controls inside the strip (untrusted: from the page).
+pub(crate) fn set_strip_controls(window: &WebviewWindow, page_width: f64, rects: &[[f64; 4]]) {
+    let Ok(ns_window) = window.ns_window() else {
+        return;
+    };
+    let mut controls = strip_controls().lock().unwrap();
+    let valid = page_width.is_finite() && page_width > 0.0;
+    let rects: Vec<[f64; 4]> = rects
+        .iter()
+        .take(MAX_STRIP_CONTROLS)
+        .filter(|rect| rect.iter().all(|value| value.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0)
+        .copied()
+        .collect();
+    if !valid || rects.is_empty() {
+        controls.remove(window.label());
+        return;
+    }
+    controls.insert(
+        window.label().to_string(),
+        StripControls {
+            window: ns_window as usize,
+            page_width,
+            rects,
+        },
+    );
+}
+
+/// Whether a point of the strip, in the page's CSS pixels, is on a control.
+fn on_control(window: usize, x: f64, y: f64, strip_width: f64) -> bool {
+    let controls = strip_controls().lock().unwrap();
+    controls
+        .values()
+        .filter(|entry| entry.window == window)
+        .any(|entry| {
+            let scale = strip_width / entry.page_width;
+            let (x, y) = (x / scale, y / scale);
+            entry
+                .rects
+                .iter()
+                .any(|r| x >= r[0] && x < r[0] + r[2] && y >= r[1] && y < r[1] + r[3])
+        })
 }
 
 /// Whether this window's photo viewer is open (it then has a title bar).
@@ -48,6 +113,10 @@ fn drag_view_class() -> &'static AnyClass {
                 sel!(mouseDown:),
                 mouse_down as extern "C-unwind" fn(_, _, _),
             );
+            builder.add_method(
+                sel!(hitTest:),
+                hit_test as extern "C-unwind" fn(_, _, _) -> _,
+            );
         }
         builder.register()
     })
@@ -59,6 +128,39 @@ extern "C-unwind" fn yes(_this: &AnyObject, _cmd: Sel) -> Bool {
 
 extern "C-unwind" fn yes_for_event(_this: &AnyObject, _cmd: Sel, _event: *mut AnyObject) -> Bool {
     Bool::YES
+}
+
+/// The strip takes presses except on the page's controls, which go through to
+/// the page below it. `point` is in the superview's coordinates.
+extern "C-unwind" fn hit_test(this: &AnyObject, _cmd: Sel, point: NSPoint) -> *mut AnyObject {
+    // SAFETY: AppKit calls this on the main thread on the live view.
+    unsafe {
+        let hidden: bool = msg_send![this, isHidden];
+        let frame: NSRect = msg_send![this, frame];
+        let inside = point.x >= frame.origin.x
+            && point.x < frame.origin.x + frame.size.width
+            && point.y >= frame.origin.y
+            && point.y < frame.origin.y + frame.size.height;
+        if hidden || !inside {
+            return std::ptr::null_mut();
+        }
+        let superview: *mut AnyObject = msg_send![this, superview];
+        let window: *mut AnyObject = msg_send![this, window];
+        if superview.is_null() || window.is_null() {
+            return this as *const AnyObject as *mut AnyObject;
+        }
+        let flipped: bool = msg_send![superview, isFlipped];
+        let bounds: NSRect = msg_send![superview, bounds];
+        let from_top = if flipped {
+            point.y
+        } else {
+            bounds.size.height - point.y
+        };
+        if on_control(window as usize, point.x, from_top, bounds.size.width) {
+            return std::ptr::null_mut();
+        }
+        this as *const AnyObject as *mut AnyObject
+    }
 }
 
 /// A double-click does what System Settings › Desktop & Dock says a title bar
@@ -181,9 +283,10 @@ pub(crate) fn set_viewer_open(window: &WebviewWindow, open: bool) {
     });
 }
 
-/// Forget a closed window's viewer state.
+/// Forget a closed window's viewer state and controls.
 pub(crate) fn forget(label: &str) {
     viewers().lock().unwrap().remove(label);
+    strip_controls().lock().unwrap().remove(label);
 }
 
 /// Show or hide the drag strip (it goes with the strip in full screen and while

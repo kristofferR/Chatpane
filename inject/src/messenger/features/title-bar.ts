@@ -7,7 +7,9 @@
 // - macOS: the native window buttons float over the top of the chat list,
 //   which keeps the strip free under them (messenger.css). The list's column
 //   is marked for that, since Facebook changes how deep it sits. The photo
-//   viewer is reported, as it gets a title bar of its own while it's open.
+//   viewer is reported, as it gets a title bar of its own while it's open,
+//   and so are the page's controls inside the strip, which the strip then
+//   lets presses through to (a theme may put buttons there).
 // - Windows, and Linux windows the compositor doesn't tile: Chatpane draws
 //   minimize, maximize and close at the top right, over a strip above the chat that drags the
 //   window: natively on Windows (WebView2 app-region), through the native side
@@ -15,6 +17,7 @@
 import { t } from "../../i18n";
 import { diag } from "../bridge";
 import { listColumn } from "../lib/list-column";
+import { stripControlRects } from "../lib/strip-controls";
 
 type Controls = "windows" | "linux";
 
@@ -36,6 +39,40 @@ const STRIP_ID = "chatpane-title-strip";
 const CONTROLS_ID = "chatpane-window-controls";
 
 let state: TitleBarState | null = null;
+
+// What can take a press inside the strip.
+const CONTROL_SELECTOR =
+  'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
+let reportedControls = "";
+
+function reportStripControls() {
+  if (!state || state.controls || state.inset <= 0 || document.hidden) return;
+  const width = window.innerWidth;
+  const rects = stripControlRects(
+    document.querySelectorAll(CONTROL_SELECTOR),
+    state.inset,
+    width,
+    (x, y) => document.elementFromPoint(x, y),
+  );
+  const key = `${width}:${JSON.stringify(rects)}`;
+  if (key === reportedControls) return;
+  reportedControls = key;
+  chatpaneStripControls(width, rects)?.catch?.(() => {
+    reportedControls = "";
+    diag("title-bar.controls", "chatpane:strip-controls emit failed");
+  });
+}
+
+// The strip takes the pointer while it's over it, so look again as it
+// comes near: the controls are where they are by the time it gets there.
+let controlsFrame = 0;
+function reportStripControlsSoon() {
+  if (controlsFrame) return;
+  controlsFrame = requestAnimationFrame(() => {
+    controlsFrame = 0;
+    reportStripControls();
+  });
+}
 
 /** Ask the native side for a window action on this page's own window. */
 export function windowControl(action: Parameters<typeof chatpaneWindowControl>[0]) {
@@ -148,6 +185,7 @@ function apply(next: TitleBarState) {
   else root.removeAttribute(KIND_ATTR);
 
   markListColumn();
+  reportStripControls();
 
   const drawn = next.inset > 0 ? next.controls : null;
   let controls = document.getElementById(CONTROLS_ID);
@@ -201,12 +239,25 @@ export function initTitleBar() {
     document.addEventListener("DOMContentLoaded", start, { once: true });
   } else start();
   window.addEventListener("resize", placeStrip, { passive: true });
+  if (!initial.controls) {
+    window.addEventListener("resize", reportStripControlsSoon, { passive: true });
+    document.addEventListener(
+      "pointermove",
+      (event) => {
+        if (state && event.clientY < state.inset + 48) reportStripControlsSoon();
+      },
+      { passive: true },
+    );
+  }
   // Messenger replaces its layout as it loads and navigates: keep the strip
   // attached and over the chat, or the list's column marked. A query a
   // second, skipped while hidden.
   setInterval(() => {
     if (document.hidden || !state || state.inset <= 0) return;
-    if (!state.controls) return markListColumn();
+    if (!state.controls) {
+      markListColumn();
+      return reportStripControls();
+    }
     if (!document.getElementById(STRIP_ID)?.isConnected) apply(state);
     else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
   }, 1000);

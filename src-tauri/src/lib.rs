@@ -1673,6 +1673,37 @@ pub fn run() {
                 });
             }
 
+            // macOS: the page's controls inside the title bar strip, which then
+            // lets presses on them through (see macos::title_bar). Signed, so a
+            // page only shapes its own window's strip.
+            #[cfg(target_os = "macos")]
+            {
+                let h = app.handle().clone();
+                app.listen_any("chatpane:strip-controls", move |event| {
+                    #[derive(serde::Deserialize)]
+                    struct ControlsMsg {
+                        width: f64,
+                        rects: Vec<[f64; 4]>,
+                    }
+                    let Ok(signed) = serde_json::from_str::<SignedAction>(event.payload()) else {
+                        return;
+                    };
+                    let Some(label) = signed_action_window(&h, "chatpane:strip-controls", &signed)
+                    else {
+                        return;
+                    };
+                    let Ok(msg) = serde_json::from_str::<ControlsMsg>(&signed.message) else {
+                        return;
+                    };
+                    if msg.rects.len() > crate::macos::title_bar::MAX_STRIP_CONTROLS {
+                        return;
+                    }
+                    if let Some(window) = h.get_webview_window(&label) {
+                        crate::macos::title_bar::set_strip_controls(&window, msg.width, &msg.rects);
+                    }
+                });
+            }
+
             // Keyboard/menu zoom from the page → persist it in settings so the
             // Settings window, other Messenger windows, and the next launch pick
             // it up. The payload comes from the remote-origin page, so treat it
