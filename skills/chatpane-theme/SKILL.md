@@ -61,9 +61,15 @@ Every theme meets these. Check them before testing and again before shipping.
 
 - **Light and dark**, unless the header's `mode` limits it to one. Every color is
   a token with both values.
-- **Nothing on screen that does nothing**: no rails, fake title bars or panels,
-  no buttons a theme draws, no window buttons.
-- **No brand logos or wordmarks.** A copied look keeps colors, shapes and type.
+- **Decoration never gets in the way.** A copied app's frame (rails, title and
+  search bands, app bars, side panels, its icons) may be drawn, but only as
+  decoration: `pointer-events: none`, never over Chatpane's window buttons (a
+  band may run behind them, hooks.md) or one of Messenger's controls, and
+  folded away in a narrow window. Messenger's own controls stay usable where they are, or
+  restyled in place. A theme never draws window buttons.
+- **A port matches its original**, frame and brand art included (porting.md).
+  A copy made from an app or screenshots keeps its colors, shapes and type, and
+  never traces a logo or icon from a picture.
 - **No infinite animations.**
 - **No shadows or filters on bubbles.**
 - **Whole-chat pictures on a `::before` layer** of the message area, never on
@@ -94,7 +100,7 @@ One row per region of the target: **target region → Chatpane hook → techniqu
 | Window and pane backgrounds | `--chatpane-wash`, `--chatpane-page`, `--chatpane-chat` | |
 | Chat list | `[data-chatpane-list]`, `[data-chatpane-ui="list-header"]`, rows `[role="row"] a[role="link"]`, `[aria-current="page"]` | own row hover: `--hover-overlay: transparent` on the row link |
 | Search, filters | `label:has(input[type="search"])`, `[role="tablist"]`, `[role="tab"][aria-selected]` | can't add filters Messenger lacks |
-| Sidebar or app rail | none | can't: a rail would do nothing |
+| Sidebar or app rail | decoration in the list's padding or on a fixed `::before` | `pointer-events: none`; leave it out in a narrow window |
 | Chat header | `--mwp-header-*` variables, `[data-chatpane-ui="chat-header"]`, `info`, `audio-call`, `video-call` | |
 | Chat background or pattern | `--chatpane-chat`; a pattern on `[data-mw-file-dropzone]::before` | |
 | Bubbles | `--chatpane-out`, `--chatpane-in` and their `-text`, `--chat-bubble-border-radius` | no first/last-in-group mark: no tails |
@@ -105,7 +111,8 @@ One row per region of the target: **target region → Chatpane hook → techniqu
 | Details pane | `[data-chatpane-chat-row] > :nth-child(2)` | |
 | Tooltips, menus, popovers | `[role="tooltip"]`, `[role="menu"]`, `--popover-background` | mode-matched islands only |
 | Type | font stack on the message selector (hooks.md) | only openly licensed fonts bundled |
-| Title bar, window buttons, logo | none | can't, by the house rules |
+| Title or search band, logo | a fixed band on `html::before`, with `--header-height` at least `var(--chatpane-title-bar-inset, 0px)` so Messenger's page starts below it | window buttons are Chatpane's: the band may run behind them, never over them (hooks.md) |
+| Unread badge or counter | `attr(data-chatpane-unread)` on `html` (the count, or `•`) | gone at 0 and while the badge is off |
 
 ## 3. Build
 
@@ -168,11 +175,13 @@ a translated name (`theme.name.<id>` in all 30 locales, see AGENTS.md) and
   fMess's MIT notice.
 - **Fonts**: OFL or Apache fonts may be bundled. Never bundle proprietary ones
   (Segoe UI, SF Pro, vendor fonts): name them first in the stack instead.
-- **Icons and emoji sets**: a vendor's own icon paths only with the
-  maintainer's consent, said in the pull request. Otherwise openly licensed
-  sets (Fluent UI System Icons, MIT; Material Symbols, Apache 2.0) or
-  Messenger's own icons recolored. Never trace icons or logos from a picture.
-- **Logos and wordmarks**: none, by the house rules.
+- **Brand art in a port** (logos, wordmarks, icons, wallpapers): ship the
+  original's as it has them, credited to their owners in the file's notices.
+  The display name stays "… style", and the notices say it isn't affiliated.
+- **Icons and emoji sets** in a copy of an app: openly licensed sets (Fluent UI
+  System Icons, MIT; Material Symbols, Apache 2.0) or Messenger's own icons
+  recolored; a vendor's own icon paths only with the maintainer's consent, said
+  in the pull request. Never trace icons or logos from a picture.
 - **Pictures**: no vendor screenshots or marketing pictures in the repo.
 
 ## Done when

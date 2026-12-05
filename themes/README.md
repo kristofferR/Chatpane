@@ -106,8 +106,11 @@ on the page while the theme uses one.
 Keep these in mind:
 
 - Light and dark both, unless the header's `mode` says otherwise.
-- Nothing on screen that does nothing: no fake buttons, title bars or panels.
-- No brand logos or wordmarks, and no animations that run forever.
+- Decoration, such as a copied app's bars, rails and panels, never takes
+  clicks or covers Messenger's controls or the window buttons.
+- No animations that run forever.
+- A port keeps its original's look, brand art included, credited to its
+  owners.
 - No shadows or filters on message bubbles.
 - A picture behind the whole chat goes on a `::before` layer, not on the
   scrolling area.
