@@ -1,0 +1,1081 @@
+/* Chatpane theme
+   name: iMessage style
+   author: Chatpane
+   title-bar: tall
+   preview: #007aff #ededec #ffffff #4fa6f8 #e6e6e8
+*/
+
+/* Messages on macOS. The font is Apple's system font, named first and not
+   bundled. Not affiliated with Apple. */
+
+/* Apple Messages (macOS) colours, light and dark. The soft blues follow the
+   brand blue, so Settings' accent colour reaches them too; icons keep
+   iMessage blue, so the Settings gear stays visible under any accent. */
+:root {
+  --chatpane-wash: #ffffff;
+  --chatpane-page: #ffffff;
+  --chatpane-chat: #ffffff;
+  --chatpane-field: #e6e6e8;
+  --chatpane-hover: rgba(0, 0, 0, 0.045);
+  --chatpane-line: #d4d4d3;
+  --chatpane-text: #000000;
+  --chatpane-text-2: #8e8e93;
+  --chatpane-brand: #007aff;
+  --chatpane-icon: #007aff;
+  --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
+  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 40%, #000000);
+  --chatpane-out: #4fa6f8;
+  --chatpane-out-text: #ffffff;
+  --chatpane-in: #e6e6e8;
+  --chatpane-in-text: #000000;
+  --chatpane-selection: var(--chatpane-brand-soft);
+  --imessage-sidebar: #ededec;
+  --imessage-sidebar-edge: rgba(0, 0, 0, 0.06);
+  --imessage-glass: #f8f8f8;
+  --imessage-glass-shadow: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 1px 4px rgba(0, 0, 0, 0.06);
+  --imessage-search-fill: #efefee;
+  --imessage-sidebar-glass-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.95), 0 1px 3px rgba(0, 0, 0, 0.07);
+  --imessage-field: #fafafa;
+  --imessage-glyph: #1d1d1f;
+  --imessage-search: #737373;
+  --imessage-list-text-2: #76767b;
+  --imessage-scroll: rgba(0, 0, 0, 0.25);
+}
+/* Soft buttons' text: the accent, no lighter than mid-tone, so a very light
+   accent stays readable on its pale fill. */
+@supports (color: oklch(from red l c h)) {
+  :root {
+    --chatpane-brand-soft-text: oklch(from var(--chatpane-brand) min(l, 0.45) c h);
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chatpane-wash: #1e1e1e;
+    --chatpane-page: #1e1e1e;
+    --chatpane-chat: #1e1e1e;
+    --chatpane-field: #3b3b3e;
+    --chatpane-hover: rgba(255, 255, 255, 0.06);
+    --chatpane-line: #3c3b3a;
+    --chatpane-text: #ffffff;
+    --chatpane-text-2: #98989d;
+    --chatpane-icon: #0a84ff;
+    --chatpane-brand: #0a84ff;
+    --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 22%, transparent);
+    --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 60%, #ffffff);
+    --chatpane-out: #349aff;
+    --chatpane-out-text: #ffffff;
+    --chatpane-in: #3b3b3e;
+    --chatpane-in-text: #ffffff;
+    --imessage-sidebar: #2c2928;
+    --imessage-sidebar-edge: rgba(255, 255, 255, 0.08);
+    --imessage-glass: #424242;
+    --imessage-glass-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 4px rgba(0, 0, 0, 0.3);
+    --imessage-search-fill: #504e4c;
+    --imessage-sidebar-glass-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.25);
+    --imessage-field: #424242;
+    --imessage-glyph: #ffffff;
+    --imessage-search: #9a9898;
+    --imessage-list-text-2: #a3a3a8;
+    --imessage-scroll: rgba(255, 255, 255, 0.25);
+  }
+}
+
+/* What no token covers, or where Messages differs from its token: menus
+   and reaction pills take the sidebar grey, the message field is clear inside
+   its pill, bubbles keep full corners. `html` outranks the token mapping that
+   follows the theme; only the islands in the page's own mode get it. */
+@media (prefers-color-scheme: light) {
+  html:root,
+  html .__fb-light-mode,
+  html [style*="--chat-outgoing-message-bubble-background-color"] {
+    --primary-button-text: var(--chatpane-out-text) !important;
+    --popover-background: var(--imessage-sidebar) !important;
+    --reaction-pill-background-color: var(--chatpane-in) !important;
+    --chat-composer-input-background-color: transparent !important;
+    --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+    --chat-bubble-border-radius: 17px !important;
+    --chat-bubble-padding-vertical: 6.5px !important;
+    --chat-bubble-padding-horizontal: 12px !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  html:root,
+  html .__fb-dark-mode,
+  html [style*="--chat-outgoing-message-bubble-background-color"] {
+    --primary-button-text: var(--chatpane-out-text) !important;
+    --popover-background: var(--imessage-glass) !important;
+    --reaction-pill-background-color: var(--chatpane-in) !important;
+    --chat-composer-input-background-color: transparent !important;
+    --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+    --chat-bubble-border-radius: 17px !important;
+    --chat-bubble-padding-vertical: 6.5px !important;
+    --chat-bubble-padding-horizontal: 12px !important;
+  }
+}
+
+/* Apple's SF Pro / system font stack. */
+html[data-chatpane-chats] body,
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif !important;
+}
+
+/* The sidebar: a grey column the window's full height, with the window
+   buttons over its top, as in Messages. It doesn't clip: the new message
+   button sits beside it, over the chat (below). */
+html[data-chatpane-chats] [data-chatpane-list] > div {
+  overflow: visible !important;
+  clip-path: polygon(0 0, calc(100% + 72px) 0, calc(100% + 72px) calc(var(--chatpane-title-bar-inset, 0px) + 56px), 100% calc(var(--chatpane-title-bar-inset, 0px) + 56px), 100% 100%, 0 100%);
+}
+
+html[data-chatpane-chats] [data-chatpane-list] {
+  margin: 0 !important;
+  height: 100% !important;
+  border-radius: 0 !important;
+  overflow: visible !important;
+  background: var(--imessage-sidebar) !important;
+  box-shadow: none !important;
+  --messenger-card-background: var(--imessage-sidebar) !important;
+  --surface-background: var(--imessage-sidebar) !important;
+}
+
+/* The header: no "Chats" title. Settings and Messenger's menu sit at the
+   top right like Messages' filter button, just below macOS's drag strip,
+   where they can be clicked. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] h1 {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  min-height: 0 !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  margin-top: -20px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-button], [data-chatpane-ui="list-menu"]) {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 50% !important;
+  background: var(--imessage-search-fill) !important;
+  box-shadow: var(--imessage-sidebar-glass-shadow) !important;
+  color: var(--imessage-glyph) !important;
+  --primary-icon: var(--imessage-glyph) !important;
+  --secondary-button-background: transparent !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-button], [data-chatpane-ui="list-menu"]):hover {
+  background: color-mix(in srgb, var(--imessage-glass) 90%, var(--chatpane-text)) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settings-button] svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* New message: a round glass button at the chat's top left, level with the
+   chat header's buttons, as in Messages. Placed from the list's column, so
+   the wrappers between are let go. Narrow windows show one pane: there it
+   stays in the header. */
+@media (min-width: 680px) {
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"],
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]):has(a[href="/messages/new/"]) {
+    position: static !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:has(> span > a[href="/messages/new/"]) {
+    width: 0 !important;
+    margin: 0 !important;
+  }
+
+  /* The list header is its containing block; on Windows and Linux it
+     starts at the window's top, the chat below the strip. */
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    position: absolute !important;
+    left: calc(100% + 12px);
+    top: calc(var(--chatpane-title-bar-inset, 0px) + 10px);
+    width: 36px !important;
+    height: 36px !important;
+    border-radius: 50% !important;
+    background: var(--imessage-glass) !important;
+    box-shadow: var(--imessage-glass-shadow) !important;
+    --primary-icon: var(--imessage-glyph) !important;
+    --accent: var(--imessage-glyph) !important;
+    --secondary-button-background: var(--imessage-glass) !important;
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    top: 3px;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+    padding-left: 48px !important;
+  }
+
+  /* macOS without a strip that passes clicks: below it, level with the
+     chat header's buttons (the list header starts under the strip). */
+  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    top: 10px;
+  }
+}
+
+/* Messages' 320px sidebar by default. Zero specificity, so a width you
+   drag (Chatpane's pane widths) still wins, and a narrow window's list shown
+   alone still fills it. */
+:where(html[data-chatpane-chats] [role="navigation"][data-chatpane-list]:has(~ [role="main"]:not([aria-hidden="true"]))) {
+  flex: 0 0 320px !important;
+  width: 320px !important;
+}
+
+/* The chats scroll under the header and search field, which are glass over
+   them as in Messages. Those rows get fixed heights, so the list can start
+   that far up and pad its top by as much. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  --imessage-list-top: 92px;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-list] {
+  --imessage-list-top: 102px;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"],
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+  position: relative !important;
+  z-index: 1;
+  box-sizing: border-box !important;
+  background: color-mix(in srgb, var(--imessage-sidebar) 88%, transparent) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.6);
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  height: 44px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+  height: 48px !important;
+}
+
+/* The search capsule: 35px tall, 8px in from both sides of the sidebar and
+   9.5px under the window buttons' strip, as in Messages. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div div {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+  padding-top: 9.5px !important;
+  box-sizing: border-box !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div label:has(input[type="search"]) {
+  margin: 0 8px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+  height: 48px !important;
+}
+
+/* No filter row while it shows all chats: Messages has none under its
+   search field. With another filter on it stays, so it can be turned off. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"] > :first-child [role="tab"][aria-selected="true"]) {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list]:has([role="tablist"] > :not(:first-child) [role="tab"][aria-selected="true"]) {
+  --imessage-filters: 48px;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
+  margin-top: calc(-1 * (var(--imessage-list-top) + var(--imessage-filters, 0px))) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] > div > div > div {
+  padding-top: calc(var(--imessage-list-top) + var(--imessage-filters, 0px)) !important;
+  scroll-padding-top: calc(var(--imessage-list-top) + var(--imessage-filters, 0px));
+}
+
+/* The search field: Messages' grey capsule with a small magnifier. With
+   Facebook in English it says "Search", as Messages does; other languages
+   keep Messenger's own words. */
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
+  position: relative !important;
+  height: 35px !important;
+  min-height: 35px !important;
+  padding-left: 14px !important;
+  border-radius: 999px !important;
+  background: var(--imessage-search-fill) !important;
+  box-shadow: var(--imessage-sidebar-glass-shadow) !important;
+  color: var(--imessage-search) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label > span:has(> svg) {
+  padding-left: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label > span > svg {
+  width: 12px !important;
+  height: 12px !important;
+  color: var(--imessage-search) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label input[type="search"] {
+  height: 35px !important;
+  padding-left: 9.5px !important;
+  font-size: 13px !important;
+  color: var(--chatpane-text) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label input[type="search"]::placeholder {
+  color: var(--imessage-search) !important;
+}
+
+html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label input[type="search"]::placeholder {
+  color: transparent !important;
+}
+
+html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]:placeholder-shown)::after {
+  content: "Search";
+  position: absolute;
+  left: 35.5px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--imessage-search);
+  pointer-events: none;
+}
+
+/* Rows: bold names, the time at the top right, hairlines between rows that
+   start at the names, and the open chat in blue. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  --secondary-text: var(--imessage-list-text-2) !important;
+  margin-left: 2px !important;
+  margin-right: 2.5px !important;
+  position: relative !important;
+  min-height: 80px !important;
+  border-radius: 12px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::after {
+  content: "";
+  position: absolute;
+  left: 64px;
+  right: 12px;
+  bottom: 0;
+  height: 1px;
+  background: var(--chatpane-line);
+  pointer-events: none;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child {
+  font-weight: 700 !important;
+}
+
+/* The preview right under the name, in 15px lines. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child + div:empty {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span:first-child > span[dir="auto"] > span {
+  font-size: 12px !important;
+  line-height: 15px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child ~ div:not(:empty) {
+  margin-top: 5px !important;
+}
+
+/* Previews run to two lines, as in Messages. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div:has(> span > span[dir="auto"]),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"]),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span > span[dir="auto"]:not(:has(abbr)) {
+  height: auto !important;
+  min-width: 0;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span:first-child > span[dir="auto"] > span {
+  display: -webkit-box !important;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  height: auto !important;
+  white-space: normal !important;
+  overflow: hidden !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"] abbr) {
+  position: absolute !important;
+  top: 4px;
+  right: 10px;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(span[aria-hidden="true"]) {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
+  z-index: 1;
+  background: var(--chatpane-brand) !important;
+  /* Covers the hairlines above and below the open chat. */
+  box-shadow: 0 0 0 3px var(--imessage-sidebar) !important;
+  --primary-text: var(--chatpane-out-text) !important;
+  --secondary-text: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent) !important;
+  --primary-icon: var(--chatpane-out-text) !important;
+  --secondary-icon: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent) !important;
+  --hover-overlay: transparent !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]::after {
+  display: none;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] span {
+  color: var(--chatpane-out-text) !important;
+}
+
+/* Messages' sizes: 13px text, 40px pictures with the unread dot in the
+   gutter before them. The picture column is scaled, so the names still start
+   well clear of the row's edge (Hide Names & Avatars looks for that). */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span {
+  font-size: 13px !important;
+  line-height: 17px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] abbr span {
+  font-size: 12px !important;
+}
+
+/* Each chat's last activity as Messages puts it ("9:41", "Yesterday", a
+   weekday, a date), from Chatpane's row marks, instead of "1h". */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][style*="--chatpane-row-time"] a[role="link"] abbr > span {
+  font-size: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][style*="--chatpane-row-time"] a[role="link"] abbr > span::after {
+  content: var(--chatpane-row-time, "");
+  font-size: 12px;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div {
+  position: relative !important;
+  padding-left: 11.5px !important;
+}
+
+/* The picture centred in the 80px row, the name level with its top. The
+   row's inner box reaches 6px past it on every side (Messenger's hover
+   layer), hence 92px. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div {
+  height: 92px !important;
+  box-sizing: border-box !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div {
+  height: 100% !important;
+  align-items: center !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(2) {
+  align-self: flex-start !important;
+  margin-top: 12px !important;
+  margin-left: -3px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child {
+  zoom: 0.72;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(3):not(:has(img)) {
+  position: absolute !important;
+  left: -4px;
+  top: 50%;
+  transform: translateY(-50%) scale(0.8);
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"] span {
+  font-size: 12px !important;
+}
+
+/* White (light) or dark grey (dark) behind the messages. */
+html[data-chatpane-chats] [role="main"],
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  background: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+  background: transparent !important;
+}
+
+/* No header bar, and the buttons as round glass. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  position: relative !important;
+  background: var(--chatpane-chat) !important;
+  border-bottom: 0 !important;
+  box-shadow: none !important;
+  min-height: 72px !important;
+  container: imessage-header / inline-size;
+  --mwp-header-background-color: var(--chatpane-chat) !important;
+}
+
+/* The picture over the name, small and centred over the chat while the
+   header has room.
+   Messenger's wrappers between them and the header are positioned; letting
+   them go places the name on the header itself. */
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] div:not([data-chatpane-ui]):has(:is(a[role="link"], div[role="button"]) h3) {
+    position: static !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h3, h3 span) {
+    font-size: 11px !important;
+    line-height: 14px !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div:has(h3) {
+    flex-direction: column !important;
+    align-items: center !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) div:has(h3) {
+    padding: 0 !important;
+    margin: 0 !important;
+    min-height: 14px !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div > div:first-child:not(:has(h3)) {
+    zoom: 0.7;
+    margin-bottom: 3px !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    position: absolute !important;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    max-width: calc(100% - 340px);
+  }
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
+  font-weight: 600 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+  border-radius: 50% !important;
+  background: var(--imessage-glass) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+  --mwp-header-button-color: var(--imessage-glyph) !important;
+  --primary-icon: var(--imessage-glyph) !important;
+  --accent: var(--imessage-glyph) !important;
+}
+
+/* The message box: a glass pill. */
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="textbox"] {
+  font-size: 13px !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has([role="textbox"]) {
+  align-self: center !important;
+  border: 0 !important;
+  border-radius: 16px !important;
+  background: var(--imessage-field) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+}
+
+/* A 32px field, as in Messages. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] div:has(> span > [data-chatpane-ui="emoji"]) {
+  padding: 0 !important;
+  align-self: center !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] span:has(> [data-chatpane-ui="emoji"]) {
+  width: 0 !important;
+  height: 28px !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] div:has(> [role="textbox"]) {
+  margin: 6px 10px 6px 6px !important;
+}
+
+/* "iMessage" in the empty message box, as Messages names its service there
+   in every language. */
+html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] + [aria-hidden="true"] > div {
+  font-size: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] + [aria-hidden="true"] > div::after {
+  content: "iMessage";
+  font-size: 13px;
+  color: var(--imessage-search);
+}
+
+/* The message box laid out as Messages': a round + at the left that opens
+   a menu with the picture, sticker and GIF buttons; the dictation button
+   inside the field at its right; the emoji button as the round button at
+   the far right, in place of the like. The menu only makes its buttons
+   transparent, so they keep their size, Chatpane's shortcuts still find
+   and press them, and Tab still reaches them (which opens the menu).
+   While you type, Messenger itself folds its buttons
+   into a + menu, which takes the same place. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"],
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is(div:not([role]), span) {
+  position: static !important;
+  transform: none !important;
+}
+
+/* Without :has(), keep the native attachment actions in their normal layout. */
+@supports selector(:has(*)) {
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] {
+    padding: 0 !important;
+    margin: 0 !important;
+    flex: 0 0 41px !important;
+    width: 41px !important;
+    min-width: 41px !important;
+    height: 30px !important;
+    align-self: center !important;
+  }
+
+  /* The + (its glyph, and the menu's glass behind the buttons). */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+    content: "";
+    position: absolute;
+    left: 11px;
+    top: calc(50% - 15px);
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--imessage-glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 14px 14px;
+    box-shadow: var(--imessage-glass-shadow);
+    cursor: pointer;
+  }
+
+  @media (prefers-color-scheme: dark) {
+    html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    }
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::after {
+    content: "";
+    position: absolute;
+    left: 11px;
+    bottom: calc(50% + 15px);
+    width: 200px;
+    height: 124px;
+    border-radius: 14px;
+    background: var(--imessage-glass);
+    box-shadow: var(--imessage-glass-shadow), 0 8px 24px rgba(0, 0, 0, 0.12);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+    position: absolute !important;
+    left: 17px !important;
+    width: 188px !important;
+    height: 36px !important;
+    padding: 0 10px !important;
+    box-sizing: border-box !important;
+    justify-content: flex-start !important;
+    gap: 10px;
+    border-radius: 8px !important;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="attach"] {
+    bottom: calc(50% + 15px + 84px);
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="sticker"] {
+    bottom: calc(50% + 15px + 46px);
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="gif"] {
+    bottom: calc(50% + 15px + 8px);
+  }
+
+  /* Each button's own name, as Facebook writes it in your language. */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])::after {
+    content: attr(aria-label);
+    font-size: 13px;
+    color: var(--chatpane-text);
+    white-space: nowrap;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within)::after,
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within) :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
+    background: var(--chatpane-hover) !important;
+  }
+
+  /* While typing: Messenger's own + menu, as the same round button. */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="more-actions"] {
+    position: absolute !important;
+    left: 11px !important;
+    top: calc(50% - 15px) !important;
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 50% !important;
+    background: var(--imessage-glass) !important;
+    box-shadow: var(--imessage-glass-shadow) !important;
+  }
+}
+
+/* Dictation inside the field at its right, where Messages has it. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="voice-clip"] {
+  position: absolute !important;
+  right: 60px !important;
+  top: calc(50% - 13px) !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  z-index: 1;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="voice-clip"] svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+
+/* The field between them; room inside for dictation. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > [data-chatpane-ui="composer-field"] {
+  margin-left: 10px !important;
+  margin-right: 54px !important;
+  padding-right: 30px !important;
+  overflow: visible !important;
+}
+
+/* The field lets the emoji button out, so a long message scrolls inside
+   the text itself. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="textbox"] {
+  max-height: 180px !important;
+  overflow-y: auto !important;
+}
+
+/* The emoji button outside the field, as the round button at the right. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] [data-chatpane-ui="emoji"] {
+  position: absolute !important;
+  right: -35px !important;
+  top: calc(50% - 12px) !important;
+  width: 30px !important;
+  height: 30px !important;
+  padding: 5px !important;
+  box-sizing: border-box !important;
+  border-radius: 50% !important;
+  background: var(--imessage-glass) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+}
+
+/* Messages' own glyphs on those two buttons: a waveform for dictation and
+   an outlined face for emoji. Messenger's icons stay, unseen, for size. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="emoji"]) svg {
+  opacity: 0 !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="emoji"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"]::before {
+  width: 17px;
+  height: 17px;
+  background: var(--imessage-search);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M2 7.5v3M5 5v8M8 2.5v13M11 5.5v7M14 4v10M17 7.5v3'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M2 7.5v3M5 5v8M8 2.5v13M11 5.5v7M14 4v10M17 7.5v3'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="emoji"]::before {
+  width: 20px;
+  height: 20px;
+  background: var(--imessage-glyph);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='8.1'/%3E%3Cpath d='M6.4 11.7c.9 1.5 2.1 2.3 3.6 2.3s2.7-.8 3.6-2.3'/%3E%3Ccircle cx='7.3' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3Ccircle cx='12.7' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='8.1'/%3E%3Cpath d='M6.4 11.7c.9 1.5 2.1 2.3 3.6 2.3s2.7-.8 3.6-2.3'/%3E%3Ccircle cx='7.3' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3Ccircle cx='12.7' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+/* No like; while typing, the send button sits where dictation was. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="like"] {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] {
+  position: absolute !important;
+  right: 60px !important;
+  top: calc(50% - 13px) !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 5px !important;
+  box-sizing: border-box !important;
+  border-radius: 50% !important;
+  background: var(--chatpane-brand) !important;
+  --chat-composer-button-color: var(--chatpane-out-text) !important;
+  --accent: var(--chatpane-out-text) !important;
+  z-index: 1;
+}
+
+/* 3.5px between the bubbles of a run, as in Messages (Messenger joins
+   them); runs keep Messenger's wider gap. */
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-sender]:not([data-chatpane-run-start]) {
+  padding-top: 3.5px !important;
+  box-sizing: border-box !important;
+}
+
+/* A reply's quoted message sits whole above it, 3.5px apart, rather
+   than tucked under the reply as Messenger draws it. */
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="presentation"]:has(> div[role="presentation"] > div[role="button"]) {
+  margin-bottom: 3.5px !important;
+}
+
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="button"] > div > div > div[role="presentation"] span[dir="auto"] > div {
+  padding: 3px 0 !important;
+}
+
+/* Room at the right of your messages, as in Messages. */
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-sender="me"] {
+  padding-right: 12px !important;
+  box-sizing: border-box !important;
+}
+
+/* No avatar placeholder over the start of the conversation. */
+html[data-chatpane-chats] [role="log"] [aria-hidden="true"][data-visualcompletion="loading-state"] {
+  display: none !important;
+}
+
+/* Messages' 13.5px text in the chat, small grey sender names and dates. */
+html[data-chatpane-chats] [role="log"] [data-message-id] [dir="auto"] {
+  font-size: 13.5px !important;
+  line-height: 17px !important;
+}
+
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"] h4 span {
+  font-size: 11px !important;
+}
+
+html[data-chatpane-chats] [role="log"] [data-scope="date_break"] > span > span {
+  font-size: 10.5px !important;
+}
+
+html[data-chatpane-chats] [role="log"] [data-scope="date_break"] > span > span {
+  font-weight: 600 !important;
+}
+
+/* The message box's tools in grey, as Messages draws its buttons. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="composer-tools"], [data-chatpane-ui="like"], [data-chatpane-ui="emoji"]) {
+  --chat-composer-button-color: var(--imessage-glyph) !important;
+  --accent: var(--imessage-glyph) !important;
+  --primary-icon: var(--imessage-glyph) !important;
+}
+
+/* Every corner round, as in iMessage, also inside a run. */
+html[data-chatpane-chats] [role="log"] [data-message-id] [role="presentation"] {
+  border-radius: 18px !important;
+}
+
+/* The tail on the last bubble of each run, as Messages draws it: a small
+   hook under the bubble's corner, in the bubble's colour. On the bubble's
+   wrapper, since the bubble clips. Messages with text only: no tail on a
+   picture or a big emoji. */
+html[data-chatpane-chats] [data-chatpane-run-end] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"]) {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  content: "";
+  position: absolute;
+  bottom: -5px;
+  width: 18px;
+  height: 20px;
+  pointer-events: none;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 20'%3E%3Cpath d='M0.9 5C1.5 10 2.5 14 3.6 16.5C4.2 18 4.8 19.2 5.6 20C9 19.4 12 17.5 14.5 14.8L18 15L18 5Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 20'%3E%3Cpath d='M0.9 5C1.5 10 2.5 14 3.6 16.5C4.2 18 4.8 19.2 5.6 20C9 19.4 12 17.5 14.5 14.8L18 15L18 5Z'/%3E%3C/svg%3E") no-repeat center / 100% 100%;
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end][data-chatpane-sender="them"] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  left: 0;
+  background: var(--chat-incoming-message-bubble-background-color);
+}
+
+html[data-chatpane-chats] [data-chatpane-run-end][data-chatpane-sender="me"] div[role="none"]:has(> div > div[role="presentation"] [dir="auto"])::after {
+  right: 0;
+  transform: scaleX(-1);
+  background: var(--chat-outgoing-message-bubble-background-color);
+}
+
+/* One-to-one chats: no pictures beside the messages, as in Messages. */
+html[data-chatpane-chat-kind="direct"] [role="log"] [data-chatpane-sender="them"] > [role="presentation"] > [role="presentation"]:first-child {
+  display: none !important;
+}
+
+html[data-chatpane-chat-kind="direct"] [role="log"] [data-chatpane-sender="them"] {
+  padding-left: 18px !important;
+  box-sizing: border-box !important;
+}
+
+/* Reactions as tapbacks on the bubble's top corner toward the middle. */
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-reactions] {
+  padding-top: 10px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-bubble-box] {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-reactions-box] {
+  position: absolute !important;
+  top: -3px;
+  z-index: 1;
+  transform: scale(1.35);
+}
+
+html[data-chatpane-chats] [data-chatpane-sender="me"] [data-chatpane-reactions-box] {
+  left: -14px;
+}
+
+html[data-chatpane-chats] [data-chatpane-sender="them"] [data-chatpane-reactions-box] {
+  right: -14px;
+}
+
+/* "Delivered" or "Read" under your newest message, as Messages has it. */
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
+  content: var(--chatpane-receipt-label, none);
+  display: block;
+  padding: 2px 16px 0 0;
+  text-align: right;
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--chatpane-text-2);
+}
+
+/* macOS without a strip that passes clicks: the chat header starts under
+   the strip too, so its buttons can be clicked (a chat shown alone is
+   already moved below it). */
+html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="navigation"]:not([aria-hidden="true"]) ~ [role="main"] [data-chatpane-ui="chat-header"] {
+  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  box-sizing: content-box !important;
+}
+
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="navigation"]:not([aria-hidden="true"]) ~ [role="main"] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    top: calc(50% + var(--chatpane-title-bar-inset, 0px) / 2);
+  }
+}
+
+/* macOS: Messages' top row. The window buttons float at the top left of
+   the sidebar; Settings and the menu sit level with them at its right, and
+   new message, the chat's picture and name and its buttons line up along
+   the same row. Only where Chatpane lets clicks on page controls through
+   its title strip (data-chatpane-strip-clicks); elsewhere they stay below
+   it, as on Windows and Linux. */
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-list] {
+  --imessage-row: max(22px, calc(var(--chatpane-title-bar-inset, 28px) / 2));
+  --imessage-list-top: 48px;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  position: absolute !important;
+  top: calc(var(--imessage-row) - 18px);
+  right: 8px;
+  height: 36px !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]) {
+  padding: 0 !important;
+  margin-right: 0 !important;
+  margin-top: 0 !important;
+  margin-bottom: 0 !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] > div {
+  height: 100% !important;
+  display: flex !important;
+  align-items: center !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-slot], div:has(> span > [data-chatpane-ui="list-menu"])) {
+  display: flex !important;
+  align-items: center !important;
+  height: 36px !important;
+}
+
+
+
+@media (min-width: 680px) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    left: calc(100% + 18px);
+    top: 0;
+  }
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  min-height: 80px !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+  width: 36px !important;
+  height: 36px !important;
+  transform: translateY(calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 28px));
+}
+
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    top: calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 24px);
+    transform: translateX(-50%);
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div > div:first-child:not(:has(h3)) {
+    zoom: 1;
+    margin-bottom: -4px !important;
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h3, h3 span) {
+    font-size: 13px !important;
+    line-height: 19px !important;
+  }
+
+  /* The name on a glass pill, overlapping the picture, as in Messages. */
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
+    position: relative;
+    display: inline-flex !important;
+    align-items: center;
+    white-space: nowrap;
+    padding: 4px 11px !important;
+    border-radius: 999px;
+    background: var(--imessage-glass);
+    box-shadow: var(--imessage-glass-shadow);
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3::after {
+    content: "\203A";
+    margin-left: 3px;
+    color: var(--chatpane-text-2);
+  }
+}

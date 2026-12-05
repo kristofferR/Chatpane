@@ -250,6 +250,31 @@
         "light": "previews/google-chat-light.png",
         "dark": "previews/google-chat-dark.png"
       }
+    },
+    {
+      "id": "imessage",
+      "name": "iMessage style",
+      "author": "Chatpane",
+      "credit": null,
+      "description": "Blue and grey bubbles, a floating sidebar and a centred chat title",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "imessage.css",
+      "sha256": "5884ac7c6f13d1af434d035f0942d824bc9471fe65c7a9d072d0b9e3c616c274",
+      "bytes": 44393,
+      "colors": [
+        "#007aff",
+        "#ededec",
+        "#ffffff",
+        "#4fa6f8",
+        "#e6e6e8"
+      ],
+      "preview": {
+        "light": "previews/imessage-light.png",
+        "dark": "previews/imessage-dark.png"
+      }
     }
   ]
 }
