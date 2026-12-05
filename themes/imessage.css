@@ -59,7 +59,7 @@
     --chatpane-out-text: #ffffff;
     --chatpane-in: #3b3b3e;
     --chatpane-in-text: #ffffff;
-    --imessage-sidebar: #2a2928;
+    --imessage-sidebar: #2c2928;
     --imessage-sidebar-edge: rgba(255, 255, 255, 0.08);
     --imessage-glass: #424242;
     --imessage-glass-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 4px rgba(0, 0, 0, 0.3);
@@ -592,8 +592,7 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] span
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] div:has(> [role="textbox"]) {
-  margin-top: 6px !important;
-  margin-bottom: 6px !important;
+  margin: 6px 10px 6px 6px !important;
 }
 
 /* "iMessage" in the empty message box, as Messages names its service there
