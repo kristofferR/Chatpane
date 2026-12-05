@@ -162,8 +162,8 @@
       "version": 4,
       "hooks": 1,
       "css": "slack.css",
-      "sha256": "fd03db55b7240726c6efb01a5edffd73febc36c62d3128c164af1a1fc1e6322a",
-      "bytes": 824458,
+      "sha256": "06fa8ab036e2f9b664652e099e490f9d9cbaa77fb19ab5e8af0a91c034c85148",
+      "bytes": 824588,
       "colors": [
         "#4a154b",
         "#5d2d5f",

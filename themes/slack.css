@@ -1089,14 +1089,15 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
 }
 html[data-chatpane-chats]:not([data-chatpane-hide-avatars]) [role="main"] [data-scope="messages_table"][data-chatpane-time]:not([data-chatpane-run-start]):hover::after,
 html[data-chatpane-chats][data-chatpane-hide-avatars] [role="main"] [data-scope="messages_table"][data-chatpane-time]:not([data-chatpane-run-start], :has([role="button"] > img[style*="border-radius: 50%"])):hover::after {
-  content: attr(data-chatpane-time);
+  /* The user's clock, as over the run; it ends at the column's right edge
+     and grows left when "10:26 AM" needs the room. */
+  content: var(--chatpane-time);
   position: absolute;
-  left: 0;
+  right: calc(100% - 52px);
   top: 2px;
-  width: 52px;
   color: var(--sl-text-3);
   font: 400 12px/22px var(--sl-font);
-  text-align: right;
+  white-space: nowrap;
   pointer-events: none;
 }
 /* People's pictures beside their messages: rounded squares, not circles
