@@ -1,4 +1,30 @@
 {
   "version": 1,
-  "themes": []
+  "themes": [
+    {
+      "id": "imessage",
+      "name": "iMessage style",
+      "author": "Dva204",
+      "credit": "Ported from aMess (MIT)",
+      "description": "Blue and grey bubbles, a grey sidebar and a pill message box",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "imessage.css",
+      "sha256": "fa18b40a336060115b4e3e533adeb1a8e74a502bdc0074fdbf15c7c30c0605cb",
+      "bytes": 7788,
+      "colors": [
+        "#007aff",
+        "#f2f2f7",
+        "#ffffff",
+        "#007aff",
+        "#e9e9eb"
+      ],
+      "preview": {
+        "light": "previews/imessage-light.png",
+        "dark": "previews/imessage-dark.png"
+      }
+    }
+  ]
 }

@@ -1,0 +1,184 @@
+/* Chatpane theme
+   name: iMessage style
+   author: Dva204
+   preview: #007aff #f2f2f7 #ffffff #007aff #e9e9eb
+*/
+
+/* Ported from aMess's iMessage theme
+   (https://github.com/Dva204/fmess/blob/5600eca/src-tauri/themes/imessage.css),
+   MIT, by Dva204. aMess is a fork of fMess (https://github.com/toanbku/fmess);
+   their MIT notice is at the end of this file. The font is Apple's system
+   font, named first and not bundled. Not affiliated with Apple. */
+
+/* Apple Messages (macOS) colours, light and dark. The soft blues follow the
+   brand blue, so Settings' accent colour reaches them too; icons keep
+   iMessage blue, so the Settings gear stays visible under any accent. */
+:root {
+  --chatpane-wash: #f2f2f7;
+  --chatpane-page: #ffffff;
+  --chatpane-chat: #ffffff;
+  --chatpane-field: #e5e5ea;
+  --chatpane-hover: rgba(0, 0, 0, 0.045);
+  --chatpane-line: #d1d1d6;
+  --chatpane-text: #000000;
+  --chatpane-text-2: #8e8e93;
+  --chatpane-brand: #007aff;
+  --chatpane-icon: #007aff;
+  --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
+  --chatpane-brand-soft-text: var(--chatpane-brand);
+  --chatpane-out: #007aff;
+  --chatpane-out-text: #ffffff;
+  --chatpane-in: #e9e9eb;
+  --chatpane-in-text: #000000;
+  --chatpane-selection: var(--chatpane-brand-soft);
+  --imessage-sidebar: #f2f2f7;
+  --imessage-scroll: rgba(0, 0, 0, 0.25);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chatpane-wash: #1c1c1e;
+    --chatpane-page: #000000;
+    --chatpane-chat: #000000;
+    --chatpane-field: #2c2c2e;
+    --chatpane-hover: rgba(255, 255, 255, 0.06);
+    --chatpane-line: #38383a;
+    --chatpane-text: #ffffff;
+    --chatpane-text-2: #98989d;
+    --chatpane-icon: #0a84ff;
+    --chatpane-brand: #0a84ff;
+    --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 22%, transparent);
+    --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 60%, #ffffff);
+    --chatpane-out: #0a84ff;
+    --chatpane-out-text: #ffffff;
+    --chatpane-in: #262629;
+    --chatpane-in-text: #ffffff;
+    --imessage-sidebar: #1c1c1e;
+    --imessage-scroll: rgba(255, 255, 255, 0.25);
+  }
+}
+
+/* What no token covers, or where the original differs from its token: menus,
+   the chat header and reaction pills take the sidebar grey, the message field
+   is clear inside its pill. `html` outranks the token mapping that follows the
+   theme; only the islands in the page's own mode get it. */
+@media (prefers-color-scheme: light) {
+  html:root,
+  html .__fb-light-mode,
+  html [style*="--chat-outgoing-message-bubble-background-color"] {
+    --primary-button-text: var(--chatpane-out-text) !important;
+    --popover-background: var(--imessage-sidebar) !important;
+    --mwp-header-background-color: var(--imessage-sidebar) !important;
+    --reaction-pill-background-color: var(--imessage-sidebar) !important;
+    --chat-composer-input-background-color: transparent !important;
+    --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+    --chat-bubble-border-radius: 18px !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  html:root,
+  html .__fb-dark-mode,
+  html [style*="--chat-outgoing-message-bubble-background-color"] {
+    --primary-button-text: var(--chatpane-out-text) !important;
+    --popover-background: var(--imessage-sidebar) !important;
+    --mwp-header-background-color: var(--imessage-sidebar) !important;
+    --reaction-pill-background-color: var(--imessage-sidebar) !important;
+    --chat-composer-input-background-color: transparent !important;
+    --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+    --chat-bubble-border-radius: 18px !important;
+  }
+}
+
+/* Apple's SF Pro / system font stack. */
+html[data-chatpane-chats],
+html[data-chatpane-chats] body,
+html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif !important;
+}
+
+/* macOS Messages sidebar: a soft grey column with the open chat in blue.
+   Labels on the blue use --chatpane-out-text, which Settings sets to a
+   readable colour for a custom accent. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  background: var(--imessage-sidebar) !important;
+  border-right: 1px solid var(--chatpane-line) !important;
+  --messenger-card-background: var(--imessage-sidebar) !important;
+  --surface-background: var(--imessage-sidebar) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  border-radius: 10px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
+  background: var(--chatpane-brand) !important;
+  --primary-text: var(--chatpane-out-text) !important;
+  --secondary-text: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent) !important;
+  --primary-icon: var(--chatpane-out-text) !important;
+  --secondary-icon: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent) !important;
+  --hover-overlay: transparent !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] span {
+  color: var(--chatpane-out-text) !important;
+}
+
+/* White (light) or black (dark) behind the messages. */
+html[data-chatpane-chats] [role="main"],
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  background: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+  background: transparent !important;
+}
+
+/* The header bar in the sidebar grey, over a hairline. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  background: var(--imessage-sidebar) !important;
+  border-bottom: 1px solid var(--chatpane-line) !important;
+  box-shadow: none !important;
+}
+
+/* The message box: a pill with a hairline border. */
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="textbox"] {
+  font-size: 14px !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has([role="textbox"]) {
+  border: 1px solid var(--chatpane-line) !important;
+  border-radius: 20px !important;
+  background: var(--chatpane-chat) !important;
+}
+
+/* aMess (https://github.com/Dva204/fmess), a fork of fMess
+   (https://github.com/toanbku/fmess), which this theme is ported from:
+
+MIT License
+
+Copyright (c) 2026 fMess contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
