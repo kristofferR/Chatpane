@@ -370,6 +370,9 @@ pub(crate) struct SettingsBoot {
     /// None until startup has found it; the page then asks.
     install_mode: Option<UpdateInstallMode>,
     discovered_update: Option<String>,
+    /// The Translucent window switch's state; `chatpane:backdrop` brings
+    /// changes.
+    backdrop: crate::backdrop::BackdropStatus,
 }
 
 pub(crate) fn settings_boot_script(app: &tauri::AppHandle) -> String {
@@ -381,6 +384,7 @@ pub(crate) fn settings_boot_script(app: &tauri::AppHandle) -> String {
         version: app.package_info().version.to_string(),
         install_mode: UPDATE_INSTALL_MODE.get().cloned(),
         discovered_update,
+        backdrop: crate::backdrop::status(app),
     };
     format!(
         "\n  window.__CHATPANE_SETTINGS_BOOT__ = {};",

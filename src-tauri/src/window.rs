@@ -92,12 +92,42 @@ use crate::linux::system_prefers_dark;
 
 /// A theme-appropriate window background so there's no white flash before the
 /// remote page paints (Facebook glares white in dark mode while loading).
-pub(crate) fn splash_background(s: &Settings) -> Color {
+fn solid_background(s: &Settings) -> Color {
     if is_dark(s) {
         Color(24, 25, 26, 255) // Facebook dark
     } else {
         Color(255, 255, 255, 255)
     }
+}
+
+/// The window's background behind the page: clear while the window's
+/// translucent backdrop is on (crate::backdrop), else [`solid_background`].
+/// macOS paints the NSWindow itself (`macos::theme::set_macos_window_bg`).
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn splash_background(label: &str, s: &Settings) -> Color {
+    if crate::backdrop::is_active(label) {
+        Color(0, 0, 0, 0)
+    } else {
+        solid_background(s)
+    }
+}
+
+/// Paint a window's background behind the page ([`splash_background`]).
+pub(crate) fn paint_background(window: &WebviewWindow, s: &Settings) {
+    // Tauri's set_background_color is unreliable on macOS (it can invert white
+    // to black, tauri#12349), so paint the NSWindow directly there.
+    #[cfg(target_os = "macos")]
+    {
+        let target = window.clone();
+        let dark = is_dark(s);
+        let _ = window.run_on_main_thread(move || {
+            if let Ok(ns_window) = target.ns_window() {
+                crate::macos::theme::set_macos_window_bg(ns_window, dark);
+            }
+        });
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = window.set_background_color(Some(splash_background(window.label(), s)));
 }
 
 /// The Messenger windows, as opposed to Settings and the windows Messenger
@@ -576,7 +606,8 @@ fn build_app_window_with_render_budget(
         .inner_size(1200.0, 780.0)
         .min_inner_size(420.0, 520.0)
         .theme(theme_for(settings))
-        .background_color(splash_background(settings))
+        // Solid until the window's own backdrop is confirmed (crate::backdrop).
+        .background_color(solid_background(settings))
         // Messenger keeps a running AudioContext, so WebKit treats the page as
         // holding an audio session. With the default `.suspend` scheduling
         // policy (macOS 14+), WebKit deactivates that session whenever the
@@ -642,6 +673,8 @@ fn build_app_window_with_render_budget(
                     crate::pane_widths::push(&window, settings.pane_widths);
                 }
                 apply_custom_css(&window, payload.url());
+                // The loading and connectivity pages, after a backdrop change.
+                crate::backdrop::mark_local_page(&window);
                 // A reload starts from the initial state; restate the current one.
                 crate::title_bar::page_loaded(&window);
             }
@@ -826,6 +859,13 @@ fn build_app_window_with_render_budget(
         )),
         None => builder,
     };
+    // The local loading and connectivity pages read the translucent hint once
+    // as they load; Messenger's page gets it with the appearance instead.
+    let builder = builder.initialization_script(format!(
+        "window.__CHATPANE_TRANSLUCENT__ = {};",
+        serde_json::to_string(&crate::backdrop::expected_page_backdrop())
+            .expect("the backdrop hint serialises")
+    ));
     // Read when Facebook defines its modules, after every init script has run.
     #[cfg(target_os = "macos")]
     let builder = if SHARED_MESSENGER_ENGINE.load(std::sync::atomic::Ordering::SeqCst) {
@@ -863,6 +903,7 @@ fn build_app_window_with_render_budget(
             crate::macos::title_bar::install(window);
         }
         crate::title_bar::watch(window);
+        crate::backdrop::window_created(window);
         #[cfg(target_os = "windows")]
         {
             // Lets the page's strip drag the window natively (app-region).
@@ -1368,7 +1409,7 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
     let (aot, theme, background) = {
         let state = app.state::<AppState>();
         let s = state.settings.lock().unwrap();
-        (s.always_on_top, theme_for(&s), splash_background(&s))
+        (s.always_on_top, theme_for(&s), solid_background(&s))
     };
     // Tauri fits and centers on the primary monitor. A larger minimum would
     // undo prevent_overflow when Tao applies the window's size constraints.
@@ -2094,7 +2135,7 @@ mod tests {
     }
 
     // -----------------------------------------------------------------------
-    // theme_for / is_dark / splash_background  (new in this PR)
+    // theme_for / is_dark / solid_background
     // -----------------------------------------------------------------------
 
     fn with_theme(theme: ThemeChoice) -> Settings {
@@ -2138,18 +2179,18 @@ mod tests {
     }
 
     #[test]
-    fn splash_background_dark_is_facebook_dark_color() {
+    fn solid_background_dark_is_facebook_dark_color() {
         // Facebook's dark background colour, as hard-coded in the function.
         assert_eq!(
-            splash_background(&with_theme(ThemeChoice::Dark)),
+            solid_background(&with_theme(ThemeChoice::Dark)),
             Color(24, 25, 26, 255)
         );
     }
 
     #[test]
-    fn splash_background_light_is_white() {
+    fn solid_background_light_is_white() {
         assert_eq!(
-            splash_background(&with_theme(ThemeChoice::Light)),
+            solid_background(&with_theme(ThemeChoice::Light)),
             Color(255, 255, 255, 255)
         );
     }

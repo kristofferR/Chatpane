@@ -16,16 +16,10 @@ use tauri::Manager;
 use crate::actions::AppAction;
 use crate::hotkey::apply_global_hotkey;
 use crate::install_environment::is_snap;
-#[cfg(target_os = "macos")]
-use crate::macos::theme::set_macos_window_bg;
 use crate::menu::{RecentThread, rebuild_recent_menus};
 #[cfg(target_os = "macos")]
 use crate::tray::set_macos_tray_icon_style;
 use crate::tray::{PlatformTrayIcon, build_tray_menu, build_tray_with_menu, show_main, wants_tray};
-#[cfg(target_os = "macos")]
-use crate::window::is_dark;
-#[cfg(not(target_os = "macos"))]
-use crate::window::splash_background;
 use crate::window::theme_for;
 
 /// Force the Messenger theme, or follow the system.
@@ -75,6 +69,21 @@ pub(crate) enum DownloadBehavior {
     Downloads,
     /// Open a native save dialog first.
     Ask,
+}
+
+/// Settings → Translucent window → Effect: the backdrop on Windows 11.
+/// Other systems have one effect each and ignore it (see backdrop.rs).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum WindowEffect {
+    /// The tinted wallpaper.
+    #[default]
+    Mica,
+    /// Mica with a stronger tint.
+    MicaAlt,
+    /// The windows behind, blurred (also Windows 10).
+    Acrylic,
 }
 
 /// settings.json is user-editable: an unknown value falls back to the default
@@ -161,6 +170,13 @@ pub(crate) struct Settings {
     pub(crate) accent_color: String,
     /// Font family for messages and the conversation list; empty = default.
     pub(crate) message_font: String,
+    /// Let the desktop show through Messenger windows while the theme has a
+    /// translucent design (see backdrop.rs). Off by default.
+    pub(crate) translucent_window: bool,
+    /// The backdrop behind a translucent window, where the system offers more
+    /// than one (Windows 11).
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) window_effect: WindowEffect,
     /// The app icon: one of [`crate::app_icon::APP_ICONS`]. "color-light" is
     /// the installed icon.
     pub(crate) app_icon: String,
@@ -397,6 +413,8 @@ impl Default for Settings {
             color_theme: crate::themes::DEFAULT_THEME.into(),
             accent_color: String::new(),
             message_font: String::new(),
+            translucent_window: false,
+            window_effect: WindowEffect::default(),
             app_icon: crate::app_icon::DEFAULT_APP_ICON.into(),
             app_icon_dark: String::new(),
             app_icon_style: None,
@@ -999,22 +1017,9 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
         let _ = window.set_always_on_top(s.always_on_top);
         // Webview color-scheme (and the window chrome on Windows/Linux).
         let _ = window.set_theme(theme);
-        // The (now-transparent) webview lets the window background show through
-        // the title bar, so keep that background in step with the theme. Tauri's
-        // own set_background_color is unreliable on macOS (it can invert white to
-        // black — tauri#12349), so set the NSWindow colour directly there.
-        #[cfg(target_os = "macos")]
-        {
-            let win = window.clone();
-            let dark = is_dark(s);
-            let _ = window.run_on_main_thread(move || {
-                if let Ok(ptr) = win.ns_window() {
-                    set_macos_window_bg(ptr, dark);
-                }
-            });
-        }
-        #[cfg(not(target_os = "macos"))]
-        let _ = window.set_background_color(Some(splash_background(s)));
+        // The (transparent on macOS) webview lets the window background show
+        // through the title bar, so keep that background in step with the theme.
+        crate::window::paint_background(&window, s);
         if label != "settings" {
             #[cfg(not(target_os = "macos"))]
             crate::title_bar::sync_menu(&window);
@@ -1151,6 +1156,9 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
     // importantly, flipping Hide Names & Avatars on must clear them at once.
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || rebuild_recent_menus(&handle));
+
+    // The switch, the theme, its light/dark mode or the effect may have changed.
+    crate::backdrop::sync(app);
 }
 
 #[cfg(test)]
@@ -1216,6 +1224,11 @@ mod tests {
             "downloads should save automatically by default"
         );
         assert_eq!(s.zoom, 100, "zoom should default to 100%");
+        assert!(
+            !s.translucent_window,
+            "windows stay solid until switched on"
+        );
+        assert_eq!(s.window_effect, WindowEffect::Mica);
     }
 
     // -----------------------------------------------------------------------
