@@ -34,10 +34,11 @@
   --chatpane-in-text: #000000;
   --chatpane-selection: rgba(36, 129, 204, 0.25);
 
-  /* The open chat in the list, with white text. */
-  --tg-selected: #4c91c7;
+  /* The open chat's blue is darkened to keep its white text readable. */
+  --tg-selected: #326a9e;
   --tg-on-selected: #ffffff;
   --tg-on-selected-2: rgba(255, 255, 255, 0.85);
+  --tg-button-text: #ffffff;
   /* The quote in a reply, the wallpaper's dots and the scroll bars. */
   --tg-quote: rgba(255, 255, 255, 0.55);
   --tg-dots: rgba(40, 80, 40, 0.12);
@@ -99,6 +100,7 @@
   --tg-selected: var(--chatpane-brand);
   --tg-on-selected: var(--chatpane-out-text);
   --tg-on-selected-2: var(--chatpane-out-text);
+  --tg-button-text: var(--chatpane-out-text);
 }
 @supports (color: color-mix(in srgb, red, blue)) {
   :root:has(style[data-chatpane-accent]:not(:empty)) {
@@ -113,7 +115,7 @@
    field colour, and the header and message bar the page colour. */
 :root:root,
 [style*="--chat-outgoing-message-bubble-background-color"][style*="--chat-outgoing-message-bubble-background-color"] {
-  --primary-button-text: #ffffff !important;
+  --primary-button-text: var(--tg-button-text) !important;
   --mwp-header-button-color: var(--chatpane-icon) !important;
   --chat-bubble-border-radius: 16px !important;
   --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
@@ -127,7 +129,7 @@
 }
 @media (prefers-color-scheme: light) {
   .__fb-light-mode.__fb-light-mode {
-    --primary-button-text: #ffffff !important;
+    --primary-button-text: var(--tg-button-text) !important;
     --mwp-header-button-color: var(--chatpane-icon) !important;
     --chat-bubble-border-radius: 16px !important;
     --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
@@ -142,7 +144,7 @@
 }
 @media (prefers-color-scheme: dark) {
   .__fb-dark-mode.__fb-dark-mode {
-    --primary-button-text: #ffffff !important;
+    --primary-button-text: var(--tg-button-text) !important;
     --mwp-header-button-color: var(--chatpane-icon) !important;
     --chat-bubble-border-radius: 16px !important;
     --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
