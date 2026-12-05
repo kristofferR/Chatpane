@@ -46,6 +46,35 @@ pub(crate) fn build_number() -> Option<u32> {
         .ok()
 }
 
+/// The user's short time format (`HKCU\Control Panel\International`,
+/// `sShortTime`), such as "HH:mm" or "h:mm tt", or None if it can't be read.
+#[cfg(target_os = "windows")]
+pub(crate) fn short_time_format() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_SZ, RegGetValueW};
+    let subkey = wide("Control Panel\\International");
+    let value = wide("sShortTime");
+    let mut buffer = [0u16; 80];
+    let mut size = std::mem::size_of_val(&buffer) as u32;
+    // SAFETY: RRF_RT_REG_SZ restricts the value type; RegGetValueW writes at most
+    // `size` bytes into `buffer` and updates `size` with the byte count written.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            subkey.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if status != 0 {
+        return None;
+    }
+    let chars = (size as usize / 2).saturating_sub(1); // drop the trailing NUL
+    Some(String::from_utf16_lossy(&buffer[..chars.min(buffer.len())]))
+}
+
 /// The personalization key: light or dark, and transparency effects.
 #[cfg(target_os = "windows")]
 const PERSONALIZE: &str = "Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize";

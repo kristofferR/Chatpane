@@ -1,0 +1,8 @@
+/* Chatpane theme
+   name: Terminal Green
+   author: darkpiv
+   mode: dark
+   preview: #030803 #030803 #050c06 #39ff6a #12331a
+*/
+{{include:base.css}}
+{{include:green.css}}

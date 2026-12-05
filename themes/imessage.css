@@ -2,14 +2,13 @@
    name: iMessage style
    author: Chatpane
    title-bar: tall
-   preview: #007aff #ededec #ffffff #0674d9 #e6e6e8
+   preview: #007aff #ededec #ffffff #4fa6f8 #e6e6e8
 */
 
 /* Messages on macOS. The font is Apple's system font, named first and not
    bundled. Not affiliated with Apple. */
 
-/* Apple Messages (macOS) colours, light and dark, with darker outgoing blues
-   for readable white text. The soft blues follow the
+/* Apple Messages (macOS) colours, light and dark. The soft blues follow the
    brand blue, so Settings' accent colour reaches them too; icons keep
    iMessage blue, so the Settings gear stays visible under any accent. */
 :root {
@@ -25,7 +24,7 @@
   --chatpane-icon: #007aff;
   --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
   --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 40%, #000000);
-  --chatpane-out: #0674d9;
+  --chatpane-out: #4fa6f8;
   --chatpane-out-text: #ffffff;
   --chatpane-in: #e6e6e8;
   --chatpane-in-text: #000000;
@@ -63,7 +62,7 @@
     --chatpane-brand: #0a84ff;
     --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 22%, transparent);
     --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 60%, #ffffff);
-    --chatpane-out: #0074e5;
+    --chatpane-out: #349aff;
     --chatpane-out-text: #ffffff;
     --chatpane-in: #3b3b3e;
     --chatpane-in-text: #ffffff;

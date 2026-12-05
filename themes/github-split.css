@@ -1,0 +1,1175 @@
+/* Chatpane theme
+   name: GitHub Split style
+   author: darkpiv
+   preview: #f6f8fa #ffffff #f6f8fa #dafbe1 #ffebe9
+*/
+
+/* Ported from darkpiv's fMess fork
+   (https://github.com/darkpiv/fmess/blob/1774715/src-tauri/themes/github-split.css),
+   MIT, by darkpiv. Icons are Octicons (MIT); colors are Primer's
+   (@primer/primitives 10.4.0, MIT). Their notices are at the end of this
+   file. Not affiliated with GitHub. */
+/* Messenger as a pull request's "Files changed" page: the chat list is the
+   file tree, a chat is one file's diff. Your messages are added lines (+,
+   green), theirs removed lines (−, red), each with its line numbers in the
+   gutter; dates are hunk headers (@@ … @@); the composer is the review
+   comment box with its green button. Colours are Primer's (GitHub's design
+   system, @primer/primitives 10.4.0, functional/themes light.css and
+   dark.css). Fonts: GitHub's own system stacks,
+   nothing bundled. */
+
+/* Primer's colours, light and, while Messenger is dark, dark. Dark diff
+   colours are Primer's translucent ones laid over #0d1117 ahead of time, so
+   a bubble on its line doesn't paint them twice. The added lines' and the
+   hunks' shades are the ones GitHub's "Files changed" page draws today
+   (measured from GitHub's own screenshots of it, 2025), where they differ
+   from Primer 10.4.0's. */
+:root {
+  --gh-canvas: #ffffff;            /* bgColor-default */
+  --gh-subtle: #f6f8fa;            /* bgColor-muted */
+  --gh-border: #d1d9e0;            /* borderColor-default */
+  --gh-border-muted: #d1d9e0b3;    /* borderColor-muted */
+  --gh-fg: #1f2328;                /* fgColor-default */
+  --gh-fg-muted: #59636e;          /* fgColor-muted */
+  --gh-accent: #0969da;            /* fgColor-accent */
+  --gh-accent-emphasis: #0969da;   /* bgColor-accent-emphasis */
+  --gh-accent-muted: #ddf4ff;      /* bgColor-accent-muted */
+  --gh-on-emphasis: #ffffff;       /* fgColor-onEmphasis */
+  --gh-btn: #f6f8fa;               /* button-default-bgColor-rest */
+  --gh-btn-hover: #eff2f5;         /* button-default-bgColor-hover */
+  --gh-primary: #1f883d;           /* button-primary-bgColor-rest */
+  --gh-primary-hover: #1c8139;     /* button-primary-bgColor-hover */
+  --gh-hover: #818b981a;           /* control-transparent-bgColor-hover */
+  --gh-selected: #818b9826;        /* control-transparent-bgColor-selected */
+  --gh-neutral-muted: #818b981f;   /* bgColor-neutral-muted (Counter) */
+  --gh-add-line: #dafbe1;          /* diffBlob-additionLine-bgColor */
+  --gh-add-num: #d1f8d9;           /* diffBlob-additionNum-bgColor, as drawn */
+  --gh-del-line: #ffebe9;          /* diffBlob-deletionLine-bgColor */
+  --gh-del-num: #ffcecb;           /* diffBlob-deletionNum-bgColor */
+  --gh-hunk-line: #ddf4ff;         /* diffBlob-hunkLine-bgColor */
+  --gh-hunk-num: #b6e3ff;          /* diffBlob-hunkNum-bgColor-rest */
+  --gh-nav-active: #fd8c73;        /* underlineNav-borderColor-active */
+  --gh-selection: #0969da33;       /* selection-bgColor */
+  --gh-overlay: #ffffff;           /* overlay-bgColor */
+  --gh-tooltip: #25292e;           /* tooltip-bgColor */
+  --gh-danger: #cf222e;            /* bgColor-danger-emphasis */
+  --gh-attention: #9a6700;         /* fgColor-attention */
+  --gh-attention-muted: #fff8c5;   /* bgColor-attention-muted */
+  --gh-attention-emphasis: #9a6700; /* bgColor-attention-emphasis */
+  --gh-empty-line: #f6f8fa;        /* diffBlob-emptyLine-bgColor */
+  --gh-shadow: 0 0 0 1px #d1d9e080, 0 6px 12px -3px #25292e0a, 0 6px 18px 0 #25292e1f; /* shadow-floating-small */
+  --gh-on-brand: #ffffff;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-canvas: #0d1117;
+    --gh-subtle: #151b23;
+    --gh-border: #3d444d;
+    --gh-border-muted: #3d444db3;
+    --gh-fg: #f0f6fc;
+    --gh-fg-muted: #9198a1;
+    --gh-accent: #4493f8;
+    --gh-accent-emphasis: #1f6feb;
+    --gh-accent-muted: #388bfd1a;
+    --gh-on-emphasis: #ffffff;
+    --gh-btn: #212830;
+    --gh-btn-hover: #262c36;
+    --gh-primary: #238636;
+    --gh-primary-hover: #29903b;
+    --gh-hover: #656c7633;
+    --gh-selected: #656c761a;
+    --gh-neutral-muted: #656c7633;
+    --gh-add-line: #152a1f;          /* as drawn over #0d1117 */
+    --gh-add-num: #1f4b2a;           /* as drawn over #0d1117 */
+    --gh-del-line: #25171c;          /* #f851491a over #0d1117 */
+    --gh-del-num: #542426;           /* #f851494d over #0d1117 */
+    --gh-hunk-line: #122034;         /* as drawn over #0d1117 */
+    --gh-hunk-num: #0d2c6b;
+    --gh-nav-active: #f78166;
+    --gh-selection: #1f6febb3;
+    --gh-overlay: #151b23;
+    --gh-tooltip: #3d444d;
+    --gh-danger: #da3633;
+    --gh-attention: #d29922;
+    --gh-attention-muted: #272215;   /* #bb800926 over #0d1117 */
+    --gh-attention-emphasis: #9e6a03;
+    --gh-empty-line: #151b23;
+    --gh-shadow: 0 0 0 1px #3d444d, 0 6px 12px -3px #01040966, 0 6px 18px 0 #01040966;
+    --gh-on-brand: #000000;
+  }
+}
+
+/* The palette, light and dark, from Primer's colours. */
+:root {
+  --chatpane-wash: var(--gh-canvas);
+  --chatpane-page: var(--gh-canvas);
+  --chatpane-chat: var(--gh-canvas);
+  --chatpane-field: var(--gh-subtle);
+  --chatpane-hover: var(--gh-hover);
+  --chatpane-line: var(--gh-border);
+  --chatpane-text: var(--gh-fg);
+  --chatpane-text-2: var(--gh-fg-muted);
+  --chatpane-icon: var(--gh-fg-muted);
+  --chatpane-brand: var(--gh-accent);
+  --chatpane-brand-soft: var(--gh-accent-muted);
+  --chatpane-brand-soft-text: var(--gh-accent);
+  --chatpane-out: var(--gh-add-line);
+  --chatpane-in: var(--gh-del-line);
+  --chatpane-in-text: var(--gh-fg);
+  --chatpane-selection: var(--gh-selection);
+}
+
+/* Your lines' text: what --chatpane-out-text would map, written out so
+   that the token is only set by an accent chosen in Settings (which comes
+   later and wins here); the send button below follows the accent by it. */
+:root,
+[style*="--chat-outgoing-message-bubble-background-color"] {
+  --chat-message-text-color: var(--gh-fg) !important;
+}
+@media (prefers-color-scheme: light) {
+  .__fb-light-mode {
+    --chat-message-text-color: var(--gh-fg) !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .__fb-dark-mode {
+    --chat-message-text-color: var(--gh-fg) !important;
+  }
+}
+
+/* Messenger's variables no token covers, where the palette's mapping puts
+   its own (html outranks it): the root, each chat's colours, and Facebook's
+   islands in the page's mode. Islands in the other mode (toasts, tooltips)
+   keep Facebook's own colours. */
+html:root,
+html [style*="--chat-outgoing-message-bubble-background-color"],
+html:not([data-chatpane-dark]) .__fb-light-mode,
+html[data-chatpane-dark] .__fb-dark-mode {
+  --input-background: var(--gh-canvas) !important;
+  /* Primary buttons are filled with the brand colour: black or white on
+     it, whichever reads (below, for a custom accent too). */
+  --primary-button-text: var(--gh-on-brand) !important;
+  --secondary-button-background: var(--gh-btn) !important;
+  --notification-badge: var(--gh-danger) !important;
+  --focus-ring-blue: var(--gh-accent-emphasis) !important;
+  --chat-bubble-border-radius: 0 !important;
+  --chat-bubble-padding-vertical: 0 !important;
+  --chat-bubble-padding-horizontal: 4px !important;
+  --chat-outgoing-message-text-color: var(--gh-fg) !important;
+  --chat-composer-background-color: transparent !important;
+  --chat-composer-input-background-color: transparent !important;
+  --chat-composer-button-color: var(--gh-fg-muted) !important;
+  --chat-composer-caret-color: var(--gh-fg) !important;
+  --chat-edit-message-overlay-color: var(--gh-hover) !important;
+  --chat-scrollbar-thumb-color: var(--gh-border) !important;
+  --mwp-header-background-color: var(--gh-subtle) !important;
+  --mwp-header-button-color: var(--gh-fg-muted) !important;
+  --mwp-message-row-background: transparent !important;
+  --reaction-pill-multireact-selected-color: var(--gh-accent-muted) !important;
+}
+
+/* Where the browser can work it out, the label follows the fill, also for a
+   custom accent: black on a fill brighter than WCAG's 0.179 luminance, where
+   black reads better, white below it (as Chatpane picks a custom accent's
+   bubble text). */
+@supports (color: color(from red xyz-d65 calc(sign(0.5 - y)) y z)) {
+  html:root,
+  html [style*="--chat-outgoing-message-bubble-background-color"],
+  html:not([data-chatpane-dark]) .__fb-light-mode,
+  html[data-chatpane-dark] .__fb-dark-mode {
+    --primary-button-text: color(from var(--chatpane-brand) xyz-d65 calc(0.9505 * clamp(0, sign(0.179 - y), 1)) clamp(0, sign(0.179 - y), 1) calc(1.089 * clamp(0, sign(0.179 - y), 1))) !important;
+  }
+}
+
+/* GitHub's type: the system UI stack, and its code stack for the diff. In
+   <body> only: Chatpane's window buttons sit outside it and keep their
+   icon font. */
+:root {
+  --gh-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
+  --gh-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace, "Apple Color Emoji", "Segoe UI Emoji";
+}
+html[data-chatpane-chats],
+html[data-chatpane-chats] body,
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+  font-family: var(--gh-font) !important;
+}
+
+/* The strip under the window buttons: GitHub's grey header with its line,
+   across the window. It is Chatpane's title bar strip (none where there is
+   none: full screen, tiling window managers), so the list and the chat both
+   start below it. Decoration under Chatpane's window buttons. */
+html[data-chatpane-chats]::before {
+  content: "";
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--chatpane-title-bar-inset, 0px);
+  background: var(--gh-subtle);
+  box-shadow: inset 0 -1px 0 var(--gh-border);
+  pointer-events: none;
+}
+html[data-chatpane-chats][data-chatpane-title-bar="macos"] [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+}
+/* (A narrow window showing only the list already starts it below the
+   strip.) */
+html[data-chatpane-chats]:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) [data-chatpane-list]:not(:has(~ [role="main"][aria-hidden="true"])) {
+  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  box-sizing: border-box !important;
+}
+/* Nothing of the theme's over the photo viewer. */
+html[data-chatpane-media]::before,
+html[data-chatpane-media]::after {
+  display: none !important;
+}
+
+/* Chat list: the file tree. White, a line at its right, 14px names, the
+   open file grey with Primer's blue bar at its left. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  background: var(--gh-canvas) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] h1,
+html[data-chatpane-chats] [data-chatpane-list] h1 span {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  line-height: 24px !important;
+}
+/* New message and ⋯ as Primer's invisible icon buttons (32px, 6px corners). */
+html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 6px !important;
+  --secondary-button-background: transparent !important;
+  --hover-overlay: var(--gh-hover) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) svg {
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--gh-fg-muted);
+}
+html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) svg * {
+  visibility: hidden;
+}
+html[data-chatpane-chats] [data-chatpane-ui="list-menu"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3ZM1.5 9a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Zm13 0a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-list] a[href="/messages/new/"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+/* Search: Primer's text input ("Filter files…"): 32px, 1px line, 6px
+   corners, a blue ring while focused. Messenger's placeholder stays (it is
+   translated). */
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
+  height: 32px !important;
+  box-sizing: border-box !important;
+  border: 1px solid var(--gh-border) !important;
+  border-radius: 6px !important;
+  background: var(--gh-canvas) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]):focus-within {
+  border-color: var(--gh-accent-emphasis) !important;
+  box-shadow: inset 0 0 0 1px var(--gh-accent-emphasis) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] label > span > svg {
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--gh-fg-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-list] label > span > svg * {
+  visibility: hidden;
+}
+html[data-chatpane-chats] [data-chatpane-list] input[type="search"] {
+  font-size: 14px !important;
+}
+/* Filters as Primer's UnderlineNav: plain words, the current one bold with
+   GitHub's orange line under it. Messenger lays them out, and folds those
+   that don't fit under its More. */
+html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] {
+  box-shadow: inset 0 -1px 0 var(--gh-border-muted) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"] {
+  height: 36px !important;
+  padding: 0 8px !important;
+  box-sizing: border-box !important;
+  border-radius: 6px 6px 0 0 !important;
+  background: transparent !important;
+  --hover-overlay: var(--gh-hover) !important;
+  --primary-deemphasized-button-text: var(--gh-fg) !important;
+  --primary-text: var(--gh-fg) !important;
+  --secondary-text: var(--gh-fg) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"][aria-selected="true"] {
+  box-shadow: inset 0 -2px 0 var(--gh-nav-active) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"] span {
+  font-size: 14px !important;
+  font-weight: 400 !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="tab"][aria-selected="true"] span {
+  font-weight: 600 !important;
+}
+/* Rows: Primer's TreeView items. 6px corners, a grey hover, the open one
+   grey with the 4px blue bar; 24px pictures where files have their icon. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] {
+  padding-inline: 8px !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  border-radius: 6px !important;
+  --gh-row: 1;
+  --hover-overlay: transparent !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div {
+  min-height: 44px !important;
+  margin: 0 !important;
+  --x-paddingBlock: 6px !important;
+  --x-paddingInline: 16px !important;
+  padding: 6px 8px 6px 16px !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child {
+  flex: none !important;
+  width: 32px !important;
+  height: 32px !important;
+  margin-right: 12px !important;
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child > div {
+  zoom: 0.571429;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(2) > div {
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:hover {
+  background: var(--gh-hover) !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-current="page"] {
+  background:
+    linear-gradient(var(--gh-accent-emphasis), var(--gh-accent-emphasis)) 0 50% / 4px 24px no-repeat,
+    var(--gh-selected) !important;
+}
+@container style(--gh-row: 1) {
+  span[dir="auto"] {
+    font-size: 12px !important;
+    line-height: 18px !important;
+  }
+  div > span[dir="auto"]:first-child,
+  div > span[dir="auto"]:first-child span {
+    font-size: 14px !important;
+    line-height: 20px !important;
+  }
+  div[style*="height: 8px"] {
+    height: 2px !important;
+  }
+}
+
+/* The chat: one file's diff on white. */
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  background: var(--gh-canvas) !important;
+  --messenger-card-background: transparent !important;
+}
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+  background: transparent !important;
+}
+
+/* Header: the file's header bar: grey, a line under it, GitHub's collapse
+   chevron (a picture) before the name, the name in the code font's regular
+   weight as a file's path, Primer's 28px invisible buttons with Octicons. */
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] {
+  background: var(--gh-subtle) !important;
+  border-bottom: 1px solid var(--gh-border) !important;
+  box-shadow: none !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h1, h2, h3) span {
+  font-family: var(--gh-mono) !important;
+  font-size: 14px !important;
+  font-weight: 400 !important;
+  line-height: 20px !important;
+  color: var(--gh-fg) !important;
+}
+/* (The title is a link in a 1:1 chat, a button in a group.) */
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], [role="button"]):has(:is(h1, h2, h3)) {
+  position: relative !important;
+  margin-left: 24px !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], [role="button"]):has(:is(h1, h2, h3))::before {
+  content: "";
+  position: absolute;
+  left: -24px;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  background: var(--gh-fg-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M12.78 5.22a.749.749 0 0 1 0 1.06l-4.25 4.25a.749.749 0 0 1-1.06 0L3.22 6.28a.749.749 0 1 1 1.06-1.06L8 8.939l3.72-3.719a.749.749 0 0 1 1.06 0Z'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 6px !important;
+  background: transparent !important;
+  --hover-overlay: var(--gh-hover) !important;
+}
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) svg {
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--gh-fg-muted);
+}
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) svg * {
+  visibility: hidden;
+}
+/* Octicons have no telephone: the voice call keeps Messenger's, in grey. */
+html[data-chatpane-chats] [data-chatpane-ui="audio-call"] svg {
+  width: 16px !important;
+  height: 16px !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="video-call"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M16 3.75v8.5a.75.75 0 0 1-1.136.643L11 10.575v.675A1.75 1.75 0 0 1 9.25 13h-7.5A1.75 1.75 0 0 1 0 11.25v-6.5C0 3.784.784 3 1.75 3h7.5c.966 0 1.75.784 1.75 1.75v.675l3.864-2.318A.75.75 0 0 1 16 3.75Zm-6.5 1a.25.25 0 0 0-.25-.25h-7.5a.25.25 0 0 0-.25.25v6.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-6.5ZM11 8.825l3.5 2.1v-5.85l-3.5 2.1Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="info"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="info"][aria-expanded="true"] svg {
+  background: var(--gh-accent);
+}
+
+/* Messages: diff lines. Every message is one line across the chat, in the
+   code font: the two line-number columns (old, new) in the gutter, then the
+   sign, then the text. Their messages are removed lines (old numbers, −,
+   red); yours are added lines (new numbers, +, green). The line is
+   Messenger's whole message row (Chatpane marks who sent it), its gutter
+   in its padding. */
+html[data-chatpane-chats] [role="main"] [role="log"] {
+  counter-reset: gh-old gh-new;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] {
+  position: relative !important;
+  padding-left: 96px !important;
+  box-sizing: border-box !important;
+  background: var(--gh-del-line) !important;
+  counter-increment: gh-old;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] {
+  background: var(--gh-add-line) !important;
+  counter-increment: gh-new;
+  /* A reply of yours has its bubble in Messenger's incoming colour, a box
+     on the line: your messages' colour instead (the line's, or the accent
+     chosen in Settings) with their text colour. */
+  --chat-incoming-message-bubble-background-color: var(--chatpane-out) !important;
+  --chat-incoming-message-text-color: var(--chatpane-out-text, var(--gh-fg)) !important;
+}
+/* A line with reactions: room under its text for the pills. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender][data-chatpane-reactions] {
+  padding-bottom: 6px !important;
+  --chat-bubble-padding-vertical: 8px;
+}
+/* The gutter: two 40px number columns, numbers at their right. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender]::before {
+  content: counter(gh-old);
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 80px;
+  padding: 0 48px 0 0;
+  box-sizing: border-box;
+  background: var(--gh-del-num);
+  color: var(--gh-fg);
+  font: 12px/20px var(--gh-mono);
+  text-align: right;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"]::before {
+  content: counter(gh-new);
+  padding-right: 8px;
+  background: var(--gh-add-num);
+}
+/* The sign, in the first column of the code. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender]::after {
+  content: "\2212";
+  position: absolute;
+  left: 80px;
+  top: 0;
+  width: 16px;
+  color: var(--gh-fg);
+  font: 12px/20px var(--gh-mono);
+  text-align: center;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"]::after {
+  content: "+";
+}
+/* The text: 12px code on a 20px line, square, no bubble of its own (it
+   has the line's colour). */
+html[data-chatpane-chats] [role="main"] [data-message-id] [role="presentation"] {
+  border-radius: 0 !important;
+}
+html[data-chatpane-chats] :where([role="main"] [data-message-id]) [dir="auto"] {
+  font-family: var(--gh-mono) !important;
+}
+html[data-chatpane-chats] [role="main"] [data-message-id] [dir="auto"] {
+  font-size: 12px !important;
+  line-height: 20px !important;
+}
+/* Every line's text starts at the code column, yours too, as code does in a
+   diff: Messenger lays yours out from the right (reversed), the theme from
+   the left. The first column, their picture's (on yours, the read
+   receipt's), is 28px on every line, so all text lines up after it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="presentation"]:has(> [role="presentation"]:first-child[style*="--x-paddingInlineStart"]) {
+  flex-direction: row !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > [role="presentation"] > [role="presentation"]:first-child {
+  flex: none !important;
+  width: 28px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+  justify-content: flex-start !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] > [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > :is(div, span),
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] > [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > div > span {
+  align-items: flex-start !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] [dir="auto"] {
+  text-align: start !important;
+}
+/* A reply's line ("You replied to …") and its quote at the text's start
+   too: the quote has a first column of its own. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > [role="presentation"]:first-child > div:not([role]) {
+  flex-direction: row !important;
+  justify-content: flex-start !important;
+  padding-left: 28px !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] h4 [role="presentation"] {
+  padding-left: 0 !important;
+  padding-right: 0 !important;
+  align-items: flex-start !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > div:not([role]) > [role="presentation"] {
+  flex-direction: row !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > div:not([role]) > [role="presentation"] > [role="presentation"]:first-child {
+  flex: none !important;
+  width: 28px !important;
+  padding: 0 !important;
+  box-sizing: border-box !important;
+}
+/* Their picture beside a line: 20px, the line's height, so a one-line
+   message sits level with it (Messenger's 28px stood below a 20px line). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="them"] > [role="presentation"] > [role="presentation"]:first-child > [role="presentation"] {
+  zoom: 0.714286;
+}
+/* The sender's name over a group's lines: grey, like a blame line. */
+html[data-chatpane-chats] :where([role="main"] [data-scope="messages_table"] h4) span {
+  font-family: var(--gh-mono) !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4 span {
+  font-size: 12px !important;
+  line-height: 18px !important;
+  font-weight: 400 !important;
+  color: var(--gh-fg-muted) !important;
+}
+/* Reactions under a line: GitHub's reaction buttons, pills with a line. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
+  border: 1px solid var(--gh-border) !important;
+  border-radius: 100px !important;
+  background: var(--gh-canvas) !important;
+  box-shadow: none !important;
+}
+/* A line's hover actions (react, reply, more): Messenger's 28px buttons sit
+   in the row's flow, taller than a 20px line, so hovering grew the line.
+   They float over the line instead, as one small Primer overlay, away from
+   the text at the line's right. The toolbar and its column are made static
+   so the box is placed from the row (position: relative above). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="toolbar"] {
+  position: static !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="presentation"] > [role="presentation"]:has(> [role="presentation"] > [role="toolbar"]) {
+  position: static !important;
+  /* It floats, so its column takes no room from the text. */
+  flex: none !important;
+  width: 0 !important;
+  min-width: 0 !important;
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+  position: absolute !important;
+  z-index: 2 !important;
+  top: 50% !important;
+  translate: 0 -50%;
+  left: auto !important;
+  right: 8px !important;
+  flex-direction: row !important;
+  width: max-content !important;
+  max-width: none !important;
+  height: auto !important;
+  margin: 0 !important;
+  align-items: center !important;
+  padding: 2px !important;
+  border-radius: 6px !important;
+  background: var(--gh-overlay) !important;
+  box-shadow: var(--gh-shadow) !important;
+}
+
+/* Dates: hunk headers, the row across the diff as GitHub draws it: the
+   hunk's blue, its gutter darker with the expand icon (a picture: it
+   expands nothing), then "@@ -a +b @@" and the date in the code font where
+   the lines' text starts. a and b are the next removed and added line numbers,
+   counted like the gutter's (git leaves out a hunk's length when it is
+   one line, so the header reads right without it). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date] {
+  position: relative !important;
+  padding-left: 128px !important;
+  box-sizing: border-box !important;
+  background: var(--gh-hunk-line) !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date]::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 80px;
+  background: var(--gh-hunk-num);
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date]::after {
+  content: "";
+  position: absolute;
+  left: 32px;
+  top: calc(50% - 8px);
+  width: 16px;
+  height: 16px;
+  background: var(--gh-fg-muted);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M7.823 1.677 4.927 4.573A.25.25 0 0 0 5.104 5H7.25v3.236a.75.75 0 1 0 1.5 0V5h2.146a.25.25 0 0 0 .177-.427L8.177 1.677a.25.25 0 0 0-.354 0ZM13.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Zm-3.75.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM7.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5ZM4 11.75a.75.75 0 0 1 .75-.75h.5a.75.75 0 0 1 0 1.5h-.5a.75.75 0 0 1-.75-.75ZM1.75 11a.75.75 0 0 0 0 1.5h.5a.75.75 0 0 0 0-1.5h-.5Z'/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date] > [role="presentation"] > [role="presentation"] {
+  padding: 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date] > [role="presentation"] > [role="presentation"] > [role="presentation"] {
+  margin: 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"],
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span {
+  margin: 0 !important;
+  padding: 0 !important;
+  background: transparent !important;
+  text-align: start !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] {
+  padding: 5px 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span {
+  display: inline !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 20px !important;
+  white-space: normal !important;
+  color: var(--gh-fg-muted) !important;
+}
+html[data-chatpane-chats] :where([role="main"] [data-scope="date_break"] > span) > span {
+  font-family: var(--gh-mono) !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span::before {
+  counter-increment: gh-old gh-new;
+  content: "@@ -" counter(gh-old) " +" counter(gh-new) " @@ ";
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span::after {
+  counter-increment: gh-old -1 gh-new -1;
+  content: "";
+}
+
+/* Composer: the review comment box. A white field with a 1px line and 6px
+   corners (blue ring while typing), Octicons for attach, emoji and sticker;
+   GIF keeps Messenger's icon. Send is GitHub's green button with
+   the paper plane. Messenger's like button stays as it is: on an empty box
+   its 👍 is marked "send" too, so the green button is only drawn when the
+   button isn't that 👍. */
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: var(--gh-canvas) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] {
+  margin: 8px 16px 16px !important;
+  min-height: 44px !important;
+  padding: 0 6px !important;
+  box-sizing: border-box !important;
+  align-items: center !important;
+  border: 1px solid var(--gh-border) !important;
+  border-radius: 6px !important;
+  background: var(--gh-canvas) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"]:focus-within {
+  border-color: var(--gh-accent-emphasis) !important;
+  box-shadow: inset 0 0 0 1px var(--gh-accent-emphasis) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"], [data-chatpane-ui="emoji"]) {
+  border-radius: 6px !important;
+  --hover-overlay: var(--gh-hover) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="sticker"], [data-chatpane-ui="emoji"]) svg {
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--gh-fg-muted);
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="sticker"], [data-chatpane-ui="emoji"]) svg * {
+  visibility: hidden;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="attach"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M12.212 3.02a1.753 1.753 0 0 0-2.478.003l-5.83 5.83a3.007 3.007 0 0 0-.88 2.127c0 .795.315 1.551.88 2.116.567.567 1.333.89 2.126.89.79 0 1.548-.321 2.116-.89l5.48-5.48a.75.75 0 0 1 1.061 1.06l-5.48 5.48a4.492 4.492 0 0 1-3.177 1.33c-1.2 0-2.345-.487-3.187-1.33a4.483 4.483 0 0 1-1.32-3.177c0-1.195.475-2.341 1.32-3.186l5.83-5.83a3.25 3.25 0 0 1 5.553 2.297c0 .863-.343 1.691-.953 2.301L7.439 12.39c-.375.377-.884.59-1.416.593a1.998 1.998 0 0 1-1.412-.593 1.992 1.992 0 0 1 0-2.828l5.48-5.48a.751.751 0 0 1 1.042.018.751.751 0 0 1 .018 1.042l-5.48 5.48a.492.492 0 0 0 0 .707.499.499 0 0 0 .352.154.51.51 0 0 0 .356-.154l5.833-5.827a1.755 1.755 0 0 0 0-2.481Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm7.25-3.25v2.5h2.5a.75.75 0 0 1 0 1.5h-2.5v2.5a.75.75 0 0 1-1.5 0v-2.5h-2.5a.75.75 0 0 1 0-1.5h2.5v-2.5a.75.75 0 0 1 1.5 0Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="sticker"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M16 13.25A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25V2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75ZM1.75 2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h.94l.03-.03 6.077-6.078a1.75 1.75 0 0 1 2.412-.06L14.5 10.31V2.75a.25.25 0 0 0-.25-.25Zm12.5 11a.25.25 0 0 0 .25-.25v-.917l-4.298-3.889a.25.25 0 0 0-.344.009L4.81 13.5ZM7 6a2 2 0 1 1-3.999.001A2 2 0 0 1 7 6ZM5.5 6a.5.5 0 1 0-1 0 .5.5 0 0 0 1 0Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="emoji"] svg {
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M8 0a8 8 0 1 1 0 16A8 8 0 0 1 8 0ZM1.5 8a6.5 6.5 0 1 0 13 0 6.5 6.5 0 0 0-13 0Zm3.82 1.636a.75.75 0 0 1 1.038.175l.007.009c.103.118.22.222.35.31.264.178.683.37 1.285.37.602 0 1.02-.192 1.285-.371.13-.088.247-.192.35-.31l.007-.008a.75.75 0 0 1 1.222.87l-.022-.015c.02.013.021.015.021.015v.001l-.001.002-.002.003-.005.007-.014.019a2.066 2.066 0 0 1-.184.213c-.16.166-.338.316-.53.445-.63.418-1.37.638-2.127.629-.946 0-1.652-.308-2.126-.63a3.331 3.331 0 0 1-.715-.657l-.014-.02-.005-.006-.002-.003v-.002h-.001l.613-.432-.614.43a.75.75 0 0 1 .183-1.044ZM12 7a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM5 8a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm5.25 2.25.592.416a97.71 97.71 0 0 0-.592-.416Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [role="textbox"] {
+  font-size: 14px !important;
+  line-height: 20px !important;
+}
+/* The send button (there is text to send): the span holding it is flagged,
+   unless its button is Messenger's 👍 (its icon starts M16,9.1c). */
+html[data-chatpane-chats] [data-chatpane-ui="composer"] > span:has(> [data-chatpane-ui="send"]) {
+  --gh-send: 1;
+}
+@container style(--gh-send: 1) {
+  [role="button"] {
+    width: 40px !important;
+    height: 30px !important;
+    border-radius: 6px !important;
+    background-color: var(--gh-primary) !important;
+    /* An accent chosen in Settings (it alone sets --chatpane-out-text)
+       covers Primer's green; without one this is invalid, so no picture. */
+    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-brand) 100%, var(--chatpane-out-text)), var(--chatpane-brand)) !important;
+    box-shadow: inset 0 0 0 1px #1f232826 !important;
+    --hover-overlay: transparent !important;
+  }
+  [role="button"]:hover {
+    background-color: var(--gh-primary-hover) !important;
+    /* Over an accent, a tint of its paired text shows the hover. */
+    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-out-text) 15%, transparent), color-mix(in srgb, var(--chatpane-out-text) 15%, transparent)), linear-gradient(var(--chatpane-brand), var(--chatpane-brand)) !important;
+  }
+  [role="button"] svg {
+    width: 16px !important;
+    height: 16px !important;
+    background: var(--chatpane-out-text, var(--gh-on-emphasis));
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+  }
+  [role="button"] svg * {
+    visibility: hidden;
+  }
+}
+
+/* Replying (or a link's preview): the bar and the box read as one comment
+   box, the bar its grey top part. */
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] {
+  margin: 8px 16px 0 !important;
+  padding: 8px 8px 0 !important;
+  overflow: visible !important;
+  box-sizing: border-box !important;
+  border: 1px solid var(--gh-border) !important;
+  border-bottom: 0 !important;
+  border-radius: 6px 6px 0 0 !important;
+  background: var(--gh-subtle) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] + [data-chatpane-ui="composer"] {
+  margin-top: 0 !important;
+  border-top-color: var(--gh-border-muted) !important;
+  border-radius: 0 0 6px 6px !important;
+}
+
+/* Details: the side panel, white with a line at its left. */
+html[data-chatpane-chats] [data-chatpane-ui="details"] {
+  background: var(--gh-canvas) !important;
+  box-shadow: none !important;
+}
+
+/* Menus: Primer's ActionMenu: 12px corners, the floating shadow, no arrow,
+   items with 6px corners. The reaction picker keeps Messenger's shape. */
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) > div:first-child {
+  border-radius: 12px !important;
+  background: var(--gh-overlay) !important;
+  box-shadow: var(--gh-shadow) !important;
+}
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]),
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) :is(.__fb-light-mode, .__fb-dark-mode) {
+  --primary-text: var(--gh-fg) !important;
+  --secondary-text: var(--gh-fg-muted) !important;
+  --primary-icon: var(--gh-fg-muted) !important;
+  --secondary-icon: var(--gh-fg-muted) !important;
+}
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) > svg {
+  display: none !important;
+}
+html[data-chatpane-chats] [role="menu"] [role="menuitem"] {
+  border-radius: 6px !important;
+  --hover-overlay: var(--gh-hover) !important;
+}
+html[data-chatpane-chats] [role="menu"] [role="menuitem"] > [role="none"] {
+  border-radius: 6px !important;
+}
+html[data-chatpane-chats] [role="menu"] [role="menuitem"] span {
+  font-size: 14px !important;
+}
+html[data-chatpane-chats] [role="menu"] hr {
+  background: var(--gh-border-muted) !important;
+}
+
+/* Primer's tooltip: always dark (#25292e, #3d444d in dark mode), white
+   12px type, 6px corners. Its background no longer follows the mode, so
+   neither does its text: white in both. */
+html[data-chatpane-chats] [role="tooltip"] {
+  background: var(--gh-tooltip) !important;
+  border-radius: 6px !important;
+  padding: 8px 10px !important;
+  box-shadow: none !important;
+}
+html[data-chatpane-chats] [role="tooltip"],
+html[data-chatpane-chats] [role="tooltip"] :is(.__fb-dark-mode, .__fb-light-mode),
+html[data-chatpane-chats] [role="tooltip"]:is(.__fb-dark-mode, .__fb-light-mode) {
+  --primary-text: #ffffff !important;
+  --secondary-text: #ffffff !important;
+  --primary-icon: #ffffff !important;
+  --secondary-icon: #ffffff !important;
+}
+html[data-chatpane-chats] [role="tooltip"] span {
+  font-size: 12px !important;
+  line-height: 16px !important;
+  color: #ffffff !important;
+}
+
+
+/* ---- The jokes: GitHub things in Messenger's places ---- */
+
+/* Replying: the quoted message is the other side of a merge conflict.
+   "<<<<<<< HEAD" above it, "=======" under it, then your message box: the
+   two sides, on the conflict editor's yellow. */
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-ui="reply-text"]) {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: stretch !important;
+  background: var(--gh-attention-muted) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-ui="reply-text"])::before,
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-ui="reply-text"])::after {
+  display: block;
+  flex: none;
+  font: 600 12px/18px var(--gh-mono);
+  color: var(--gh-attention);
+  white-space: pre;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-ui="reply-text"])::before {
+  content: "<<<<<<< HEAD";
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-ui="reply-text"])::after {
+  content: "=======";
+  padding-bottom: 4px;
+}
+
+/* Someone typing: a check running, GitHub's amber dot. */
+html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"]) {
+  align-items: center !important;
+}
+html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
+  content: "\2026";
+  margin-left: 8px;
+  padding-left: 16px;
+  background: radial-gradient(circle 4px at 4px 50%, var(--gh-attention-emphasis) 95%, transparent 100%) no-repeat;
+  font: 12px/20px var(--gh-mono);
+  color: var(--gh-fg-muted);
+  white-space: nowrap;
+  pointer-events: none;
+}
+html[data-chatpane-chats][lang^="en"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
+  content: "1 check in progress\2026";
+}
+html[data-chatpane-chats][lang^="vi"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
+  content: "1 check \0111" "ang ch\1EA1y\2026";
+}
+
+/* The file tree's diffstat: five squares at each chat's top right, a
+   different mix down the list (by position: CSS can't count anything
+   real). Read chats ("viewed" files) have them faded; hovering a row hides
+   them for Messenger's ⋯. */
+:root {
+  --gh-stat-add: #1f883d;
+  --gh-stat-del: #cf222e;
+  --gh-stat-none: #d1d9e0;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-stat-add: #238636;
+    --gh-stat-del: #da3633;
+    --gh-stat-none: #3d444d;
+  }
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  position: relative !important;
+  --gh-s1: var(--gh-stat-add);
+  --gh-s2: var(--gh-stat-add);
+  --gh-s3: var(--gh-stat-add);
+  --gh-s4: var(--gh-stat-del);
+  --gh-s5: var(--gh-stat-none);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 2) a[role="link"] {
+  --gh-s4: var(--gh-stat-add);
+  --gh-s5: var(--gh-stat-add);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 3) a[role="link"] {
+  --gh-s2: var(--gh-stat-del);
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-none);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n + 4) a[role="link"] {
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-del);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:nth-child(5n) a[role="link"] {
+  --gh-s1: var(--gh-stat-del);
+  --gh-s2: var(--gh-stat-del);
+  --gh-s3: var(--gh-stat-del);
+  --gh-s4: var(--gh-stat-del);
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::after {
+  content: "";
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  width: 38px;
+  height: 6px;
+  background:
+    linear-gradient(var(--gh-s1), var(--gh-s1)) 0 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s2), var(--gh-s2)) 8px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s3), var(--gh-s3)) 16px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s4), var(--gh-s4)) 24px 0 / 6px 6px no-repeat,
+    linear-gradient(var(--gh-s5), var(--gh-s5)) 32px 0 / 6px 6px no-repeat;
+  border-radius: 1px;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:not(:has([role="button"]))::after {
+  opacity: 0.4;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover a[role="link"]::after {
+  visibility: hidden;
+}
+
+/* Unread chats in the strip under the window buttons, as the "Files
+   changed" tab with its Counter pill. Only where there is a strip: its
+   height follows the strip's, so with none it is 0. */
+html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::after {
+  content: "Files changed  " attr(data-chatpane-unread);
+  position: fixed;
+  z-index: 2147483001;
+  top: calc((var(--chatpane-title-bar-inset, 0px) - 18px) / 2);
+  left: 50%;
+  translate: -50% 0;
+  height: min(18px, var(--chatpane-title-bar-inset, 0px));
+  overflow: hidden;
+  padding: 0 8px;
+  border-radius: 9px;
+  background: var(--gh-neutral-muted);
+  color: var(--gh-fg);
+  font: 500 12px/18px var(--gh-font);
+  white-space: pre;
+  pointer-events: none;
+}
+
+/* Details: a contribution graph heads the pane, 7 days by 20 weeks of
+   squares in GitHub's greens. Decoration: the pattern is stripes of
+   different periods laid over each other, cut into squares. */
+:root {
+  --gh-green-0: #eff2f5;
+  --gh-green-1: #aceebb66;
+  --gh-green-2: #4ac26b66;
+  --gh-green-3: #2da44e66;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --gh-green-0: #151b23;
+    --gh-green-1: #0e444166;
+    --gh-green-2: #006d3266;
+    --gh-green-3: #26a64166;
+  }
+}
+html[data-chatpane-chats] [data-chatpane-ui="details"]::before {
+  content: "";
+  display: block;
+  flex: none;
+  width: 257px;
+  height: 88px;
+  margin: 16px auto 4px;
+  background:
+    repeating-linear-gradient(90deg, transparent 0 39px, var(--gh-green-3) 39px 52px),
+    repeating-linear-gradient(90deg, transparent 0 65px, var(--gh-green-2) 65px 91px),
+    repeating-linear-gradient(0deg, transparent 0 26px, var(--gh-green-1) 26px 39px),
+    repeating-linear-gradient(0deg, transparent 0 52px, var(--gh-green-2) 52px 65px),
+    repeating-linear-gradient(90deg, transparent 0 91px, var(--gh-green-1) 91px 104px),
+    var(--gh-green-0);
+  -webkit-mask:
+    linear-gradient(90deg, #000 10px, transparent 10px) 0 0 / 13px 13px,
+    linear-gradient(#000 10px, transparent 10px) 0 0 / 13px 13px;
+  -webkit-mask-composite: source-in;
+  mask-composite: intersect;
+  pointer-events: none;
+}
+
+/* Send, with text to send: GitHub's green split button, "Squash and merge"
+   (GitHub's own words; its UI is English everywhere). */
+@container style(--gh-send: 1) {
+  [role="button"] {
+    width: auto !important;
+    padding: 0 12px !important;
+  }
+  [role="button"] svg {
+    display: none !important;
+  }
+  [role="button"]::after {
+    content: "Squash and merge";
+    color: var(--chatpane-out-text, var(--gh-on-emphasis));
+    font: 500 13px/30px var(--gh-font);
+    white-space: nowrap;
+  }
+}
+
+/* ---- Split view: GitHub's side-by-side diff ----
+   Theirs are removed lines in the left half, yours added lines in the
+   right half; the other half of each line is GitHub's grey "nothing here",
+   with a hairline down the middle. Each half has its own number column and
+   sign. A line's text stays in its half. In a chat narrower than 400px
+   there is no room for two halves, and the lines are unified again. */
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  container: gh-chat / inline-size;
+}
+@container gh-chat (min-width: 400px) {
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] {
+    padding-left: 56px !important;
+    padding-right: 50% !important;
+    background: linear-gradient(90deg,
+      var(--gh-del-num) 0 40px,
+      var(--gh-del-line) 40px 50%,
+      var(--gh-border) 50% calc(50% + 1px),
+      var(--gh-empty-line) calc(50% + 1px)) !important;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] {
+    padding-left: calc(50% + 57px) !important;
+    padding-right: 0 !important;
+    background: linear-gradient(90deg,
+      var(--gh-empty-line) 0 50%,
+      var(--gh-border) 50% calc(50% + 1px),
+      var(--gh-add-num) calc(50% + 1px) calc(50% + 41px),
+      var(--gh-add-line) calc(50% + 41px)) !important;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender]::before {
+    width: 40px;
+    padding: 0 8px 0 0;
+    background: transparent;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"]::before {
+    left: calc(50% + 1px);
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender]::after {
+    left: 40px;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"]::after {
+    left: calc(50% + 41px);
+  }
+  /* Hunk headers across both halves, their gutter as wide as a half's. */
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date] {
+    padding-left: 88px !important;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date]::before {
+    width: 40px;
+  }
+  html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date]::after {
+    left: 12px;
+  }
+  /* Hover actions: on the grey half, away from the text. */
+  html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+    left: auto !important;
+    right: 8px !important;
+  }
+  html[data-chatpane-chats] [role="main"] [data-chatpane-sender="me"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
+    left: 8px !important;
+    right: auto !important;
+  }
+}
+
+/* fMess (https://github.com/toanbku/fmess), darkpiv's fork of which this theme
+   is ported from:
+
+MIT License
+
+Copyright (c) 2026 fMess contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+/* Octicons (https://github.com/primer/octicons):
+
+MIT License
+
+Copyright (c) 2026 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
+/* Primer Primitives (https://github.com/primer/primitives):
+
+The MIT License (MIT)
+
+Copyright (c) 2018 GitHub Inc.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/

@@ -1,0 +1,27 @@
+/* Chatpane theme
+   name: Terminal Classic
+   author: darkpiv
+   mode: dark
+   preview: #0b0d10 #0b0d10 #101216 #5fd787 #262b33
+*/
+{{include:base.css}}
+/* A modern terminal: near-black, green prompt, blue paths. */
+:root {
+  --t-bg: #101216;
+  --t-bg-2: #0b0d10;
+  --t-fg: #c9ced6;
+  --t-cmd: #f2f4f8;
+  --t-dim: #7d8590;
+  --t-prompt: #5fd787;
+  --t-accent: #61afef;
+  --t-name: #d19dff;
+  --t-warn: #e5c07b;
+  --t-cursor: #f2f4f8;
+  --t-line: #262b33;
+  --t-hover: #ffffff14;
+  --t-hl: #ffffff1f;
+  --t-selection: #61afef55;
+  --t-sel-bg: #c9ced6;
+  --t-sel-fg: #101216;
+  --t-shadow: #000000;
+}
