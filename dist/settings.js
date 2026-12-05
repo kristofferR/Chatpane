@@ -1026,13 +1026,13 @@
   }
   function showDialog(dialog, onClose, focus) {
     let closed = false;
-    let backdrop = null;
+    let backdrop2 = null;
     const close = () => {
       if (closed) return;
       closed = true;
       if (dialog.open) dialog.close();
       dialog.remove();
-      backdrop?.remove();
+      backdrop2?.remove();
       onClose();
       setTimeout(() => focus()?.focus());
     };
@@ -1049,9 +1049,9 @@
     else {
       dialog.setAttribute("open", "");
       dialog.classList.add("no-modal");
-      backdrop = el("div", "dialog-backdrop");
-      backdrop.onclick = close;
-      dialog.before(backdrop);
+      backdrop2 = el("div", "dialog-backdrop");
+      backdrop2.onclick = close;
+      dialog.before(backdrop2);
       dialog.addEventListener("keydown", (event) => {
         if (event.key === "Escape") close();
         else if (event.key === "Tab") keepTabInside(dialog, event);

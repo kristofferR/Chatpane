@@ -516,7 +516,11 @@ async function exerciseSettings() {
     assert(fixture.current.app_icon_dark === "mono-dark", "derives from latest native icon");
 
     // The Translucent window switch applies to themes with a translucent
-    // design, and says why it can't.
+    // design, and says why it can't. Fjord is selected now, so pick Ember.
+    document.querySelector<HTMLButtonElement>('[data-focus="card:chatpane:ember"]')!.click();
+    await settle();
+    fixture.download();
+    await settle();
     const translucent = () =>
       [...document.querySelectorAll("label.row")].find(
         (row) => row.querySelector(".label")?.textContent === "Translucent window",
