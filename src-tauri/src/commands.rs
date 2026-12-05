@@ -335,6 +335,13 @@ pub(crate) fn get_settings(state: State<AppState>) -> Settings {
     state.settings.lock().unwrap().clone()
 }
 
+/// The Translucent window switch's state. Settings reads it when
+/// `chatpane:backdrop` arrives, since any page can send that event.
+#[tauri::command]
+pub(crate) fn backdrop_status(app: tauri::AppHandle) -> crate::backdrop::BackdropStatus {
+    crate::backdrop::status(&app)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
 #[serde(rename_all = "camelCase")]

@@ -1204,6 +1204,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             title_bar::window_control,
             commands::get_settings,
+            commands::backdrop_status,
             commands::autostart_status,
             commands::open_login_items,
             commands::update_setting,
@@ -2312,6 +2313,8 @@ mod tests {
         assert!(!allowed("update_setting", "main", &messenger));
         assert!(!allowed("update_setting", "main", &local));
         assert!(allowed("update_setting", "settings", &local));
+        assert!(allowed("backdrop_status", "settings", &local));
+        assert!(!allowed("backdrop_status", "main", &messenger));
         assert!(allowed("connect_messenger", "main", &local));
         assert!(!allowed("connect_messenger", "main", &messenger));
         // Only Settings reaches the theme store; the Messenger page can't

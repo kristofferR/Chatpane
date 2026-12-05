@@ -136,6 +136,8 @@ interface Window {
   /** Tauri's always-present internal IPC bridge (no `withGlobalTauri`). */
   __TAURI_INTERNALS__?: {
     invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+    /** Registers a callback native code can call, by the id it returns. */
+    transformCallback?<T>(callback: (response: T) => void, once?: boolean): number;
     metadata?: { currentWindow?: { label?: string } };
   };
   /** The title bar strip Chatpane keeps (src-tauri/src/title_bar.rs). */

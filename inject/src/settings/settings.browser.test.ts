@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
-import type { Settings, SettingsChange, ThemeInfo } from "./native-types";
+import type { BackdropStatus, Settings, SettingsChange, ThemeInfo } from "./native-types";
 
 const chromium =
   (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
@@ -76,6 +76,8 @@ interface Fixture {
   themes: ThemeInfo[];
   /** Finishes a catalog theme's download. */
   download: () => void;
+  /** Changes what the system can show behind a translucent window, and says so. */
+  backdrop: (status: BackdropStatus) => void;
 }
 
 declare global {
@@ -107,6 +109,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     release,
     themes: [],
     download: () => {},
+    backdrop: () => {},
   };
   const theme = (id: string, name: string, fields: Partial<ThemeInfo> = {}): ThemeInfo => ({
     id,
@@ -125,6 +128,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
   });
   fixture.themes = [
     theme("default", "Default", { source: { kind: "builtIn" }, downloaded: true }),
+    theme("frost", "Frost", { source: { kind: "builtIn" }, downloaded: true, translucent: true }),
     theme("chatpane:teams", "Teams", { author: "toanbku" }),
     theme("chatpane:fjord", "Fjord", { translucent: true, mode: "dark" }),
     theme("chatpane:ember", "Ember", { description: "Warm coals" }),
@@ -142,13 +146,35 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     version: "3.1.0",
     install_mode: { kind: "built-in", buttonLabel: null, instructions: null },
     discovered_update: null,
-    backdrop: { unavailable: "unsupported", effects: [], active: false },
+    // Windows 11 offers a choice of effects; this Linux runs X11.
+    backdrop: {
+      unavailable: platform === "Linux x86_64" ? "x11" : null,
+      effects: platform === "Win32" ? ["mica", "mica_alt", "acrylic"] : [],
+      active: false,
+    },
   };
+  let backdrop = window.__CHATPANE_SETTINGS_BOOT__.backdrop;
+  const callbacks: ((message: unknown) => void)[] = [];
   window.__TAURI_INTERNALS__ = {
+    transformCallback<T>(callback: (response: T) => void) {
+      return callbacks.push(callback as (message: unknown) => void) - 1;
+    },
     invoke: async (command, args) => {
       fixture.calls.push(command);
       await replies;
       switch (command) {
+        case "plugin:event|listen": {
+          const handler = callbacks[args?.handler as number]!;
+          if (args?.event === "chatpane:backdrop") {
+            fixture.backdrop = (status) => {
+              backdrop = status;
+              handler({ event: args.event, id: 1, payload: null });
+            };
+          }
+          return 1;
+        }
+        case "backdrop_status":
+          return structuredClone(backdrop);
         case "get_settings":
           return structuredClone(fixture.current);
         case "autostart_status":
@@ -367,7 +393,7 @@ async function exerciseSettings() {
     await settle();
     const browseCard = document.querySelector<HTMLButtonElement>(".theme-browse")!;
     assert(browseCard.textContent!.includes("3"), "the Browse card counts the catalog");
-    assert(document.querySelectorAll("#rows .theme-tile").length === 1, "only your themes");
+    assert(document.querySelectorAll("#rows .theme-tile").length === 2, "only your themes");
     browseCard.click();
     await settle();
     const sheet = document.querySelector<HTMLDialogElement>("dialog.sheet")!;
@@ -431,7 +457,7 @@ async function exerciseSettings() {
       document.activeElement === document.querySelector('[data-focus="browse"]'),
       "focus returns to the Browse card",
     );
-    assert(document.querySelectorAll("#rows .theme-tile").length === 3, "downloaded joins the tab");
+    assert(document.querySelectorAll("#rows .theme-tile").length === 4, "downloaded joins the tab");
 
     // A built-in choice between two clicks on a downloading theme also keeps user order.
     document.querySelector<HTMLButtonElement>('[data-focus="browse"]')!.click();
@@ -450,6 +476,12 @@ async function exerciseSettings() {
     );
     document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
     await settle();
+    // Back to Ember, a theme without a translucent design, for the switch below.
+    document.querySelector<HTMLButtonElement>('#rows [data-focus="card:chatpane:ember"]')!.click();
+    await settle();
+    fixture.download();
+    await settle();
+    assert(fixture.current.color_theme === "chatpane:ember", "Ember is chosen again");
 
     // A link shows what it holds before it is added; a collection then opens
     // in the sheet.
@@ -488,6 +520,69 @@ async function exerciseSettings() {
     await settle();
     assert(fixture.changes.at(-1)?.key === "app_icon_dark_mode", "native icon derivation request");
     assert(fixture.current.app_icon_dark === "mono-dark", "derives from latest native icon");
+
+    // The Translucent window switch applies to themes with a translucent
+    // design, and says why it can't.
+    const translucent = () =>
+      [...document.querySelectorAll("label.row")].find(
+        (row) => row.querySelector(".label")?.textContent === "Translucent window",
+      )!;
+    const translucentSwitch = () => translucent().querySelector("input")!;
+    if (platform === "Linux x86_64") {
+      assert(
+        translucentSwitch().disabled && translucent().textContent!.includes("X11"),
+        "an X11 session can't blur",
+      );
+      fixture.backdrop({ unavailable: null, effects: [], active: false });
+      await settle();
+    }
+    assert(
+      translucentSwitch().disabled &&
+        translucent().textContent!.includes("Ember has no translucent design") &&
+        translucent().querySelector(".hint .translucent-mark[aria-label='Translucent']"),
+      "a theme without a translucent design disables the switch",
+    );
+    document.querySelector<HTMLButtonElement>('[data-focus="card:frost"]')!.click();
+    await settle();
+    assert(
+      !translucentSwitch().disabled && !translucentSwitch().checked,
+      "a translucent theme enables the switch",
+    );
+    translucentSwitch().click();
+    await settle();
+    assert(
+      JSON.stringify(fixture.changes.at(-1)) ===
+        JSON.stringify({ key: "translucent_window", value: true }),
+      "the switch saves a boolean",
+    );
+    const effect = document.querySelector<HTMLSelectElement>('select[data-focus="effect"]');
+    assert(!!effect === (platform === "Win32"), "only Windows 11 offers a choice of effect");
+    if (effect) {
+      assert(!effect.disabled && effect.options.length === 3, "the effects to pick from");
+      effect.value = "acrylic";
+      effect.dispatchEvent(new Event("change"));
+      await settle();
+      assert(fixture.current.window_effect === "acrylic", "the effect saves its wire value");
+    }
+    // The system's state follows changes while Settings is open.
+    fixture.backdrop({
+      unavailable: platform === "Linux x86_64" ? "no_blur" : "transparency_off",
+      effects: [],
+      active: false,
+    });
+    await settle();
+    const reasons: Record<string, string> = {
+      MacIntel: "Reduce transparency",
+      Win32: "Transparency effects",
+    };
+    const reason = reasons[platform];
+    assert(
+      translucentSwitch().disabled &&
+        !translucentSwitch().checked &&
+        fixture.current.translucent_window &&
+        translucent().textContent!.includes(reason ?? "can't blur what is behind"),
+      "an unavailable system disables the switch and keeps the setting",
+    );
 
     // A reset clicked after an edit must execute after that queued edit.
     tab("general");
