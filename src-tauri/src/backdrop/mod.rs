@@ -9,6 +9,7 @@
 //! | System      | Effect                                      | Page hint |
 //! |-------------|---------------------------------------------|-----------|
 //! | Windows 11  | Mica, Mica Alt or Acrylic (Settings' pick)  | `wallpaper` for Mica and Mica Alt, else `blur` |
+//! | Windows 10  | Acrylic                                     | `blur` |
 //! | macOS 26+   | Liquid Glass (vibrancy on macOS 11 to 15)   | `blur` |
 //! | Wayland     | Compositor blur                             | `blur` |
 //!
@@ -36,7 +37,10 @@ mod platform;
 #[cfg(target_os = "macos")]
 #[path = "macos.rs"]
 mod platform;
-#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+#[cfg(target_os = "windows")]
+#[path = "windows.rs"]
+mod platform;
+#[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "windows")))]
 #[path = "unsupported.rs"]
 mod platform;
 
@@ -121,7 +125,7 @@ pub(crate) struct PageBackdrop {
 pub(crate) enum Unavailable {
     /// Chatpane has no backdrop for this system yet.
     Unsupported,
-    /// The system is too old (macOS 10.15).
+    /// The system is too old (macOS 10.15, Windows 10 before version 1809).
     SystemTooOld,
     /// The system's transparency is off: Reduce transparency on macOS,
     /// Transparency effects or energy saver on Windows.

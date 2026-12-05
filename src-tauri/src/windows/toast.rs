@@ -261,48 +261,11 @@ fn forget_keep_alive_group(group: &str) {
 
 /// Whether the OS supports toast `tag`/`group`. They silently break toasts on
 /// pre-1903 (build 18362) Windows when over 16 chars — and a thread group id can
-/// exceed that — so gate the whole tag/group step on the build number.
+/// exceed that — so gate the whole tag/group step on the build number (an
+/// unreadable one counts as modern).
 #[cfg(target_os = "windows")]
 fn supports_tag_group() -> bool {
-    windows_build_number().is_none_or(|build| build >= 18362)
-}
-
-/// Read `HKLM\...\CurrentVersion\CurrentBuildNumber` (a REG_SZ). `None` on any
-/// error, which [`supports_tag_group`] treats as "assume modern".
-#[cfg(target_os = "windows")]
-fn windows_build_number() -> Option<u32> {
-    use windows_sys::Win32::System::Registry::{HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ, RegGetValueW};
-    let subkey: Vec<u16> = "SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let value: Vec<u16> = "CurrentBuildNumber"
-        .encode_utf16()
-        .chain(std::iter::once(0))
-        .collect();
-    let mut buffer = [0u16; 32];
-    let mut size = std::mem::size_of_val(&buffer) as u32;
-    // SAFETY: RRF_RT_REG_SZ restricts the value type; RegGetValueW writes at most
-    // `size` bytes into `buffer` and updates `size` with the byte count written.
-    let status = unsafe {
-        RegGetValueW(
-            HKEY_LOCAL_MACHINE,
-            subkey.as_ptr(),
-            value.as_ptr(),
-            RRF_RT_REG_SZ,
-            std::ptr::null_mut(),
-            buffer.as_mut_ptr().cast(),
-            &mut size,
-        )
-    };
-    if status != 0 {
-        return None;
-    }
-    let chars = (size as usize / 2).saturating_sub(1); // drop the trailing NUL
-    String::from_utf16_lossy(&buffer[..chars.min(buffer.len())])
-        .trim()
-        .parse()
-        .ok()
+    super::build_number().is_none_or(|build| build >= 18362)
 }
 
 /// Show a Windows toast for a message or sync alert. Best-effort: a WinRT failure
