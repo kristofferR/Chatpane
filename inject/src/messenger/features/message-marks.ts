@@ -167,9 +167,9 @@ export function initMessageMarks() {
     if (!id || readingMe) return;
     readingMe = true;
     try {
+      // Null while the database isn't ready (or can't be read): the page's
+      // own name still shows, and the next watch asks again for the rest.
       const contact = await contactOf(load, id);
-      // The database wasn't ready: the next watch asks again.
-      if (contact === null) return;
       let name: string | null = null;
       try {
         const current = (load("CurrentUser") as { getName?(): unknown }).getName?.();
@@ -183,13 +183,15 @@ export function initMessageMarks() {
         const url = contact && typeof pictureOf === "function" ? pictureOf(contact) : null;
         if (typeof url === "string" && url.startsWith("https://")) picture = url;
       } catch {}
-      me = {
+      const next = {
         id,
         name,
         username: typeof contact?.username === "string" ? contact.username : null,
         picture,
       };
-      profileRead = true;
+      profileRead = contact !== null;
+      if (JSON.stringify(next) === JSON.stringify(me)) return;
+      me = next;
       showMe();
       schedule();
     } finally {

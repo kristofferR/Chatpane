@@ -10775,7 +10775,6 @@ ${time}`;
       readingMe = true;
       try {
         const contact = await contactOf(load, id);
-        if (contact === null) return;
         let name = null;
         try {
           const current2 = load("CurrentUser").getName?.();
@@ -10791,13 +10790,15 @@ ${time}`;
           if (typeof url === "string" && url.startsWith("https://")) picture = url;
         } catch {
         }
-        me = {
+        const next = {
           id,
           name,
           username: typeof contact?.username === "string" ? contact.username : null,
           picture
         };
-        profileRead = true;
+        profileRead = contact !== null;
+        if (JSON.stringify(next) === JSON.stringify(me)) return;
+        me = next;
         showMe();
         schedule();
       } finally {
