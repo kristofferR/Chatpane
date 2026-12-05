@@ -264,6 +264,12 @@ div[role="banner"] div[role="navigation"] {
   --focus-ring-shadow-default: none !important;
 }
 
+/* Escape in an empty message box makes Messenger focus a message row, and the
+   browser draws its focus ring around the whole row (Windows). */
+[role="main"] [data-scope="messages_table"]:focus-visible {
+  outline: none;
+}
+
 /* Match the calmer grey active-thread highlight from the old messenger.com. */
 .__fb-dark-mode {
   --hosted-view-selected-state: #3a3a3a !important;
