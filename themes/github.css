@@ -181,14 +181,16 @@ html[data-chatpane-dark] .__fb-dark-mode {
   }
 }
 
-/* GitHub's type: the system UI stack, and its code stack for the diff. */
+/* GitHub's type: the system UI stack, and its code stack for the diff. In
+   <body> only: Chatpane's window buttons sit outside it and keep their
+   icon font. */
 :root {
   --gh-font: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif, "Apple Color Emoji", "Segoe UI Emoji";
   --gh-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace, "Apple Color Emoji", "Segoe UI Emoji";
 }
 html[data-chatpane-chats],
 html[data-chatpane-chats] body,
-html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
   font-family: var(--gh-font) !important;
 }
 

@@ -112,8 +112,8 @@
       "version": 3,
       "hooks": 1,
       "css": "github.css",
-      "sha256": "b0492cbf9cdb2e2ad9b4b76c6d12c18c5bd20bcc9a6cd8176a01dcc7f8f716f9",
-      "bytes": 52820,
+      "sha256": "54f765af69b5c9a5521aeb9fbda1a09ad5f3f072f07aa795a1916b12c9b56357",
+      "bytes": 52914,
       "colors": [
         "#f6f8fa",
         "#ffffff",
@@ -137,8 +137,8 @@
       "version": 3,
       "hooks": 1,
       "css": "github-split.css",
-      "sha256": "d3a6d38299baba8b219c17c36490d124af350b39458190aa1cfe6b86c2b650bf",
-      "bytes": 55687,
+      "sha256": "2f0159327c18dc52a9232bfd1bd66596f67242bcdd351f421bd6c97232d43da4",
+      "bytes": 55781,
       "colors": [
         "#f6f8fa",
         "#ffffff",
