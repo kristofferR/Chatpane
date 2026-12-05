@@ -6861,7 +6861,7 @@ ${button.innerHTML}`)
     const nativeSetAttribute2 = HTMLImageElement.prototype.setAttribute;
     if (!sourceDescriptor?.set) return;
     const pending = /* @__PURE__ */ new Set();
-    let scanTimer;
+    let scanTimer2;
     const promote = (image) => {
       image.loading = "eager";
       const source = image.currentSrc || image.getAttribute("src") || image.src;
@@ -6869,7 +6869,7 @@ ${button.innerHTML}`)
       pending.delete(image);
     };
     const scan = () => {
-      scanTimer = void 0;
+      scanTimer2 = void 0;
       for (const image of pending) {
         if (!image.isConnected) {
           pending.delete(image);
@@ -6882,8 +6882,8 @@ ${button.innerHTML}`)
       }
     };
     const scheduleScan = () => {
-      if (scanTimer !== void 0) return;
-      scanTimer = setTimeout(scan, SCAN_DELAY_MS);
+      if (scanTimer2 !== void 0) return;
+      scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
     const defer = (image) => {
       image.loading = "lazy";
@@ -17304,13 +17304,17 @@ ${text2}`)) {
     if (sent) sent.then(done, failed);
     else failed();
   }
-  var controlsFrame = 0;
+  var SCAN_GAP_MS = 100;
+  var scanTimer;
+  var lastScan = 0;
   function reportStripControlsSoon() {
-    if (controlsFrame) return;
-    controlsFrame = requestAnimationFrame(() => {
-      controlsFrame = 0;
+    if (scanTimer) return;
+    const wait = Math.max(0, lastScan + SCAN_GAP_MS - performance.now());
+    scanTimer = setTimeout(() => {
+      scanTimer = void 0;
+      lastScan = performance.now();
       reportStripControls();
-    });
+    }, wait);
   }
   function windowControl(action2) {
     chatpaneWindowControl(action2)?.catch?.(

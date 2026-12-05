@@ -91,13 +91,19 @@ function reportStripControls() {
 
 // The strip takes the pointer while it's over it, so look again as it
 // comes near: the controls are where they are by the time it gets there.
-let controlsFrame = 0;
+// A look reads every control's box, so it runs at most every SCAN_GAP_MS
+// while the pointer moves, and once more after its last move.
+const SCAN_GAP_MS = 100;
+let scanTimer: ReturnType<typeof setTimeout> | undefined;
+let lastScan = 0;
 function reportStripControlsSoon() {
-  if (controlsFrame) return;
-  controlsFrame = requestAnimationFrame(() => {
-    controlsFrame = 0;
+  if (scanTimer) return;
+  const wait = Math.max(0, lastScan + SCAN_GAP_MS - performance.now());
+  scanTimer = setTimeout(() => {
+    scanTimer = undefined;
+    lastScan = performance.now();
     reportStripControls();
-  });
+  }, wait);
 }
 
 /** Ask the native side for a window action on this page's own window. */
