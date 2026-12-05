@@ -63,6 +63,7 @@ test("Messenger's database gives times, senders and names, and wins over the pag
   // No headings: the change of sender alone splits the runs.
   const marks = messageMarks([row("a"), row("b"), row("c")], context(sent, { 2: "Bo", 3: "Cy" }));
   expect(marks.map((m) => m.time)).toEqual(["09:05", "14:32", "14:33"]);
+  expect(marks.map((m) => m.at)).toEqual([at(9, 5), at(14, 32), at(14, 33)]);
   expect(marks.map((m) => m.name)).toEqual(["Bo", "Cy", "Ada"]);
   expect(marks.map((m) => m.sender)).toEqual(["them", "them", "me"]);
   expect(marks.map((m) => m.runStart)).toEqual([true, true, true]);

@@ -184,7 +184,8 @@ runs with the sender's picture over the first message), under the same gate
 | `data-chatpane-sender-repeat` | the same sender as the message before |
 | `data-chatpane-run-start` | the first message of a run, with `--chatpane-sender-picture` (`url(…)`, someone else's) and `--chatpane-sender-name` (a CSS string) |
 | `data-chatpane-run-end` | the last message of a run: the next row is another sender's, a date or a new run after a pause, or there is none. For a tail on a run's last bubble |
-| `data-chatpane-time` | when it was sent: `"14:32"`, local, 24-hour. Also `--chatpane-time`, the same as a CSS string: it inherits, so the bubble or the name line can show it (`content: var(--chatpane-sender-name) "  " var(--chatpane-time)`), where `attr()` only reads the row itself |
+| `data-chatpane-time` | when it was sent: `"14:32"`, local, always 24-hour (an IRC-style line's fixed width) |
+| `--chatpane-time` | the same time as a CSS string on the user's clock: `"14:32"` or `"2:32 PM"`, in Chatpane's formatting locale (its language, in the OS's region when the OS prefers that language), with the OS's 12- or 24-hour choice (`LC_TIME` on Linux, the 24-hour switch on macOS, the time format on Windows). It inherits, so the bubble or the name line can show it (`content: var(--chatpane-sender-name) "  " var(--chatpane-time)`), where `attr()` only reads the row itself |
 | `data-chatpane-reactions` | it has reaction pills |
 | `data-chatpane-date` | on a date between messages; it ends a run |
 

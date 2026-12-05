@@ -5,7 +5,8 @@
 //
 // On each message row: data-chatpane-sender ("me" or "them"),
 // data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
-// (also as --chatpane-time, a CSS string that inherits into the row's parts),
+// ("14:32"; and --chatpane-time, a CSS string on the user's clock that
+// inherits into the row's parts),
 // data-chatpane-reactions, on a run's first message data-chatpane-run-start
 // with --chatpane-sender-picture and --chatpane-sender-name, and on its last
 // data-chatpane-run-end. data-chatpane-date on a date between messages. On
@@ -14,6 +15,7 @@
 //
 // Hide Names & Avatars still hides: while it is on, the names and pictures
 // are left out, so a theme can't show what it blurs.
+import { timeOfDay } from "../../i18n";
 import { defaultExport, type Load, pageRequire } from "../lib/facebook-loader";
 import {
   handleFor,
@@ -233,7 +235,7 @@ export function initMessageMarks() {
     put(element, "data-chatpane-sender-name", !hideNames ? (marks?.name ?? null) : null);
     put(element, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
     put(element, "data-chatpane-time", marks?.time ?? null);
-    putVar(element, "--chatpane-time", marks?.time ? cssString(marks.time) : null);
+    putVar(element, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
     put(element, "data-chatpane-date", marks?.date ? "" : null);
     put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
     put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);

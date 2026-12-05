@@ -28,6 +28,8 @@ interface Strings {
   strings: Record<string, string>;
   languages?: { code: string; name: string }[];
   system?: string;
+  /** The OS's 12- or 24-hour clock, when it says (src-tauri/src/clock.rs). */
+  hourCycle?: "h12" | "h23";
 }
 
 declare global {
@@ -54,6 +56,30 @@ export function formatLocale(): string {
   const { lang } = current();
   if (lang.includes("-")) return lang;
   return globalThis.navigator?.languages?.find((tag) => tag.split("-")[0] === lang) ?? lang;
+}
+
+/** Formats times of day like "14:32" or "2:32 PM": a leading zero only on a
+ * 24-hour clock. The OS's clock wins over the locale's (LC_TIME, macOS's
+ * 24-hour switch and Windows' time format never reach the webview). */
+export function timeOfDayFormat(locale: string, hourCycle?: "h12" | "h23"): Intl.DateTimeFormat {
+  const twelveHour =
+    hourCycle === undefined
+      ? new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12
+      : hourCycle === "h12";
+  return new Intl.DateTimeFormat(locale, {
+    hour: twelveHour ? "numeric" : "2-digit",
+    minute: "2-digit",
+    hourCycle: twelveHour ? "h12" : "h23",
+  });
+}
+
+let clock: Intl.DateTimeFormat | undefined;
+
+/** A time of day on the user's clock: their language and region, and the
+ * OS's 12- or 24-hour choice. Both are fixed for a launch. */
+export function timeOfDay(ms: number): string {
+  clock ??= timeOfDayFormat(formatLocale(), current().hourCycle);
+  return clock.format(ms);
 }
 
 /** Replace `{name}` placeholders in one pass; numbers in the user's format. */

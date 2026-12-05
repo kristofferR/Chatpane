@@ -59,6 +59,8 @@ export interface RowMarks {
   repeat: boolean;
   /** "14:32", local, 24-hour. */
   time: string | null;
+  /** When it was sent, in milliseconds since 1970, for the user's clock. */
+  at: number | null;
   date: boolean;
   reactions: boolean;
   runStart: boolean;
@@ -87,6 +89,7 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
     name: null,
     repeat: false,
     time: null,
+    at: null,
     date: row.date,
     reactions: false,
     runStart: false,
@@ -122,6 +125,7 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
         sender: own ? "me" : "them",
         name: name || null,
         time: sent ? clock(sent.at) : null,
+        at: sent?.at ?? null,
         reactions: row.reactions,
         runStart: index === 0,
         runEnd: index === run.length - 1,

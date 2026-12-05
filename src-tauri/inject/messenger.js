@@ -29,6 +29,19 @@
     if (lang.includes("-")) return lang;
     return globalThis.navigator?.languages?.find((tag) => tag.split("-")[0] === lang) ?? lang;
   }
+  function timeOfDayFormat(locale, hourCycle) {
+    const twelveHour = hourCycle === void 0 ? new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 : hourCycle === "h12";
+    return new Intl.DateTimeFormat(locale, {
+      hour: twelveHour ? "numeric" : "2-digit",
+      minute: "2-digit",
+      hourCycle: twelveHour ? "h12" : "h23"
+    });
+  }
+  var clock;
+  function timeOfDay(ms) {
+    clock ?? (clock = timeOfDayFormat(formatLocale(), current().hourCycle));
+    return clock.format(ms);
+  }
   function fill(text2, vars) {
     if (!vars) return text2;
     const locale = formatLocale();
@@ -10598,7 +10611,7 @@ ${time}`;
   var OWN_COLUMN = ':scope > [role="presentation"]:first-child > [role="presentation"] > [role="none"]';
   var SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
   var REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
-  function clock(ms) {
+  function clock2(ms) {
     const at = new Date(ms);
     return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   }
@@ -10608,6 +10621,7 @@ ${time}`;
       name: null,
       repeat: false,
       time: null,
+      at: null,
       date: row.date,
       reactions: false,
       runStart: false,
@@ -10638,7 +10652,8 @@ ${time}`;
         Object.assign(marks[at], {
           sender: own ? "me" : "them",
           name: name || null,
-          time: sent ? clock(sent.at) : null,
+          time: sent ? clock2(sent.at) : null,
+          at: sent?.at ?? null,
           reactions: row.reactions,
           runStart: index === 0,
           runEnd: index === run.length - 1,
@@ -10834,7 +10849,7 @@ ${time}`;
       put(element2, "data-chatpane-sender-name", !hideNames ? marks?.name ?? null : null);
       put(element2, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
       put(element2, "data-chatpane-time", marks?.time ?? null);
-      putVar(element2, "--chatpane-time", marks?.time ? cssString(marks.time) : null);
+      putVar(element2, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
