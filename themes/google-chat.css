@@ -436,6 +436,7 @@ html[data-chatpane-chats] [data-chatpane-list] {
   position: relative !important;
   box-sizing: border-box !important;
   min-width: 300px !important;
+  container: gc-home / inline-size;
   margin: 0 16px 16px var(--gc-rail) !important;
   border-radius: 24px !important;
   background: var(--gc-card) !important;
@@ -447,13 +448,13 @@ html[data-chatpane-chats] [data-chatpane-list] {
   --divider: transparent !important;
 }
 /* Half the room each, as Home's split pane (470 + 16 + 470 at 1100, with
-   the rail's 88 and the side panel's 56). :where() keeps it under a width
-   the user dragged. The list is a size container, so the header can
-   follow Chat's own wrap (below). */
-:where(html[data-chatpane-chats]) [data-chatpane-list] {
+   the rail's 88 and the side panel's 56), while the chat shows beside it;
+   alone in a narrow window, the list keeps Messenger's full width. :where()
+   keeps it under a width the user dragged. The list is a size container, so
+   the header can follow Chat's own wrap (below). */
+:where(html[data-chatpane-chats]) [data-chatpane-list]:where(:not(:has(~ [role="main"][aria-hidden="true"]))) {
   flex: 0 0 calc((100% - var(--gc-rail) - 16px - var(--gc-panel)) / 2) !important;
   width: calc((100% - var(--gc-rail) - 16px - var(--gc-panel)) / 2) !important;
-  container: gc-home / inline-size;
 }
 html[data-chatpane-chats] [data-chatpane-list] > div:not(.chatpane-pane-edge) {
   border-right: 0 !important;
