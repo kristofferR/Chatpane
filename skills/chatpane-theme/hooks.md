@@ -218,7 +218,7 @@ same gate (`features/list-row-marks.ts`), from Messenger's database:
 
 | Hook | What |
 |---|---|
-| `data-chatpane-unread-count` | the chat is unread: how many messages from others came after you last read it (`"3"`, at most `"99+"`), or `"•"` when Messenger holds none of them to count. Absent once read. For WhatsApp's green count: `content: attr(data-chatpane-unread-count)` |
+| `data-chatpane-unread-count` | the chat is unread: how many messages from others came after you last read it (`"3"`, at most `"99+"`), or `"•"` when they can't be counted (Messenger holds none of them, or not all). Absent once read. For WhatsApp's green count: `content: attr(data-chatpane-unread-count)` |
 | `--chatpane-row-time` | when the chat was last active, as Messages and WhatsApp put it: the time today on the user's clock (`"9:41"`), `"Yesterday"`, the weekday within the past week, else a short date, in Chatpane's language. A CSS string; it changes at midnight |
 
 A row is read again when it changes (a new message, read on another device, a

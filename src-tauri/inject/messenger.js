@@ -9837,13 +9837,13 @@ ${time}`;
 
   // inject/src/messenger/lib/list-row-marks.ts
   var COUNT_LIMIT = 99;
-  function countUnread(newestFirst, readUpTo, me) {
+  function countUnread(newestFirst, readUpTo, me, complete = true) {
     let count = 0;
     for (const message of newestFirst) {
-      if (message.at <= readUpTo || count > COUNT_LIMIT) break;
+      if (message.at <= readUpTo || count > COUNT_LIMIT) return count || null;
       if (!message.admin && message.sender !== me) count++;
     }
-    return count || null;
+    return count > COUNT_LIMIT || complete ? count || null : null;
   }
   function unreadLabel(unread) {
     if (unread === false) return null;
@@ -9926,14 +9926,16 @@ ${time}`;
             const messages = await q.toArrayAsync(
               q.fromTableDescending(db.tables.messages).getKeyRange(key).take(2 * (COUNT_LIMIT + 1))
             );
+            const read = Array.isArray(messages) ? messages : [];
             unread = countUnread(
-              (Array.isArray(messages) ? messages : []).map((message) => ({
+              read.map((message) => ({
                 sender: pageId(message.senderId, load2),
                 at: messengerMillis(message.timestampMs, load2) ?? 0,
                 admin: message.isAdminMessage === true
               })),
               messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0,
-              me
+              me,
+              read.length < 2 * (COUNT_LIMIT + 1)
             );
           }
           states.set(id, { unread, activity });
@@ -9967,6 +9969,7 @@ ${time}`;
     const touched = /* @__PURE__ */ new Set();
     const marked = /* @__PURE__ */ new Set();
     let list = null;
+    let fresh = false;
     let frame = 0;
     let readTimer = 0;
     let midnightTimer = 0;
@@ -10023,9 +10026,10 @@ ${time}`;
         seen.add(row);
         shown.add(id);
         apply2(row, states.get(id) ?? void 0, now);
-        if (!states.has(id) || touched.has(row)) pending.add(id);
+        if (!states.has(id) || touched.has(row) || fresh) pending.add(id);
       }
       touched.clear();
+      fresh = false;
       for (const row of marked) if (!seen.has(row)) apply2(row, void 0, now);
       if (pending.size && !readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
       const load = pageRequire();
@@ -10077,6 +10081,7 @@ ${time}`;
       observer.disconnect();
       list = next;
       if (!list) return;
+      fresh = true;
       observer.observe(list, {
         childList: true,
         subtree: true,

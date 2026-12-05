@@ -35,13 +35,17 @@ export function countUnread(
   newestFirst: readonly CountedMessage[],
   readUpTo: number,
   me: string | null,
+  complete = true,
 ): number | null {
   let count = 0;
   for (const message of newestFirst) {
-    if (message.at <= readUpTo || count > COUNT_LIMIT) break;
+    if (message.at <= readUpTo || count > COUNT_LIMIT) return count || null;
     if (!message.admin && message.sender !== me) count++;
   }
-  return count || null;
+  // Every message read is unread: when the read stopped short of the chat's
+  // older messages, more may be, so the count is unknown (unless it's past
+  // what a row shows anyway).
+  return count > COUNT_LIMIT || complete ? count || null : null;
 }
 
 /** The row's count as a theme shows it: "3", "99+", or "•" when unread but uncounted. */
@@ -195,14 +199,16 @@ export function readRowStates(
               // Room for your own and admin lines among them.
               .take(2 * (COUNT_LIMIT + 1)),
           )) as { senderId?: unknown; timestampMs?: unknown; isAdminMessage?: unknown }[];
+          const read = Array.isArray(messages) ? messages : [];
           unread = countUnread(
-            (Array.isArray(messages) ? messages : []).map((message) => ({
+            read.map((message) => ({
               sender: pageId(message.senderId, load),
               at: messengerMillis(message.timestampMs, load) ?? 0,
               admin: message.isAdminMessage === true,
             })),
             messengerMillis(thread.lastReadWatermarkTimestampMs, load) ?? 0,
             me,
+            read.length < 2 * (COUNT_LIMIT + 1),
           );
         }
         states.set(id, { unread, activity });

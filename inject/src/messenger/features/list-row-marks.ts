@@ -52,6 +52,9 @@ export function initListRowMarks() {
   const touched = new Set<Element>();
   const marked = new Set<HTMLElement>();
   let list: Element | null = null;
+  // A list just watched: notices for chats it didn't show went unheard, so
+  // each of its chats is read again.
+  let fresh = false;
   let frame = 0;
   let readTimer = 0;
   let midnightTimer = 0;
@@ -116,9 +119,10 @@ export function initListRowMarks() {
       seen.add(row);
       shown.add(id);
       apply(row, states.get(id) ?? undefined, now);
-      if (!states.has(id) || touched.has(row)) pending.add(id);
+      if (!states.has(id) || touched.has(row) || fresh) pending.add(id);
     }
     touched.clear();
+    fresh = false;
     // Rows that left the list, or no longer hold a chat.
     for (const row of marked) if (!seen.has(row)) apply(row, undefined, now);
     if (pending.size && !readTimer) readTimer = window.setTimeout(read, READ_WAIT_MS);
@@ -179,6 +183,7 @@ export function initListRowMarks() {
     observer.disconnect();
     list = next;
     if (!list) return;
+    fresh = true;
     observer.observe(list, {
       childList: true,
       subtree: true,

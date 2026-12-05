@@ -49,6 +49,13 @@ test("unread messages are others' after the read watermark", () => {
   // Counting stops past what a row shows ("99+").
   const many = Array.from({ length: 150 }, (_, index) => message(1000 - index, "2"));
   expect(countUnread(many, 0, "1")).toBe(100);
+  // A read that ends before the watermark can't give an exact count…
+  const own = Array.from({ length: 150 }, (_, index) => message(1000 - index, "1"));
+  const theirs = Array.from({ length: 50 }, (_, index) => message(800 - index, "2"));
+  expect(countUnread([...own, ...theirs], 0, "1", false)).toBeNull();
+  // …unless it reached the watermark, or counted past what a row shows.
+  expect(countUnread([...own, ...theirs], 760, "1", false)).toBe(40);
+  expect(countUnread(many, 0, "1", false)).toBe(100);
 });
 
 test("a row's label is the count, capped, or a dot when it can't be counted", () => {
