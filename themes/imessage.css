@@ -814,6 +814,23 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chat
   z-index: 1;
 }
 
+/* 3.5px between the bubbles of a run, as in Messages (Messenger joins
+   them); runs keep Messenger's wider gap. */
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-sender]:not([data-chatpane-run-start]) {
+  padding-top: 3.5px !important;
+  box-sizing: border-box !important;
+}
+
+/* A reply's quoted message sits whole above it, 3.5px apart, rather
+   than tucked under the reply as Messenger draws it. */
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="presentation"]:has(> div[role="presentation"] > div[role="button"]) {
+  margin-bottom: 3.5px !important;
+}
+
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="presentation"]:has(> div[role="presentation"] > div[role="button"]) div[role="button"] span[dir="auto"] > div {
+  padding: 3px 0 !important;
+}
+
 /* Room at the right of your messages, as in Messages. */
 html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-sender="me"] {
   padding-right: 12px !important;
@@ -896,7 +913,7 @@ html[data-chatpane-chat-kind="direct"] [role="log"] [data-chatpane-sender="them"
 }
 
 /* Reactions as tapbacks on the bubble's top corner toward the middle. */
-html[data-chatpane-chats] [role="log"] [data-chatpane-reactions] {
+html[data-chatpane-chats] [role="log"] [data-scope="messages_table"][data-chatpane-reactions] {
   padding-top: 10px !important;
 }
 
