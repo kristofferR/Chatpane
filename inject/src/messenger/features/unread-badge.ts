@@ -198,6 +198,13 @@ export function initUnreadBadge() {
     accountStorageKey || "__chatpane_muted_unreads_anonymous__",
   );
   let ignoreMutedPolicy: boolean | null = null;
+  // Themes can show it too (a title strip's "3 unread", a rail's badge): the
+  // badge's count, or its dot in dot mode; gone at 0 and while the badge is off.
+  const markUnread = (n: number) => {
+    const dot = window.__CHATPANE_SETTINGS__?.badge_mode === "dot";
+    if (n > 0) document.documentElement.setAttribute("data-chatpane-unread", dot ? "•" : String(n));
+    else document.documentElement.removeAttribute("data-chatpane-unread");
+  };
   const setBadge = (n: number, force: boolean) => {
     const dockError = isMac && rateLimitRemainingMs() > 0;
     if (n === last && dockError === lastDockError && !force) return;
@@ -225,6 +232,7 @@ export function initUnreadBadge() {
     invoke("plugin:event|emit", { event: "chatpane:unread", payload: n })?.catch?.(() =>
       diag("badge.emit", "chatpane:unread emit failed"),
     );
+    markUnread(n);
   };
 
   // `force` re-applies even when the count is unchanged — used for the initial
@@ -276,6 +284,8 @@ export function initUnreadBadge() {
     if (n === null || (n === 0 && !ready)) {
       // Errors must be visible even before Messenger manages to render chats.
       if (isMac && rateLimitRemainingMs() > 0) setBadge(last ?? 0, force);
+      // The badge keeps its last count; the page's copy follows a mode change.
+      else if (last !== null) markUnread(last);
       return;
     }
     setBadge(n, force);

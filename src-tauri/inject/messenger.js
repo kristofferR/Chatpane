@@ -17976,6 +17976,11 @@ ${text2}`)) {
       accountStorageKey || "__chatpane_muted_unreads_anonymous__"
     );
     let ignoreMutedPolicy = null;
+    const markUnread = (n) => {
+      const dot = window.__CHATPANE_SETTINGS__?.badge_mode === "dot";
+      if (n > 0) document.documentElement.setAttribute("data-chatpane-unread", dot ? "•" : String(n));
+      else document.documentElement.removeAttribute("data-chatpane-unread");
+    };
     const setBadge = (n, force) => {
       const dockError = isMac4 && rateLimitRemainingMs() > 0;
       if (n === last && dockError === lastDockError && !force) return;
@@ -17988,6 +17993,7 @@ ${text2}`)) {
       invoke("plugin:event|emit", { event: "chatpane:unread", payload: n })?.catch?.(
         () => diag("badge.emit", "chatpane:unread emit failed")
       );
+      markUnread(n);
     };
     const apply2 = (force) => {
       const s = window.__CHATPANE_SETTINGS__ || {};
@@ -18022,6 +18028,7 @@ ${text2}`)) {
       const ready2 = conv ? conversations.ready : document.readyState === "complete" && (document.title || "").trim().length > 0;
       if (n === null || n === 0 && !ready2) {
         if (isMac4 && rateLimitRemainingMs() > 0) setBadge(last ?? 0, force);
+        else if (last !== null) markUnread(last);
         return;
       }
       setBadge(n, force);
