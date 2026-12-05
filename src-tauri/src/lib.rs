@@ -25,6 +25,7 @@ mod backdrop;
 #[cfg(any(target_os = "macos", test))]
 mod bundle_rename;
 mod cli;
+mod clock;
 mod commands;
 mod custom_css;
 mod debug_install;

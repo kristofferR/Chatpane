@@ -4,15 +4,20 @@
 // the open chat's log, batched per frame; nothing while the gate is off.
 //
 // On each message row: data-chatpane-sender ("me" or "them"),
-// data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time,
-// data-chatpane-reactions, and on a run's first message
-// data-chatpane-run-start with --chatpane-sender-picture and
-// --chatpane-sender-name. data-chatpane-date on a date between messages. On
+// data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
+// ("14:32"; and --chatpane-time, a CSS string on the user's clock that
+// inherits into the row's parts),
+// data-chatpane-reactions (with data-chatpane-bubble-box and
+// data-chatpane-reactions-box on the parts that hold the bubble and the
+// pills), on a run's first message data-chatpane-run-start
+// with --chatpane-sender-picture and --chatpane-sender-name, and on its last
+// data-chatpane-run-end. data-chatpane-date on a date between messages. On
 // <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle and
 // --chatpane-me-handle-length.
 //
 // Hide Names & Avatars still hides: while it is on, the names and pictures
 // are left out, so a theme can't show what it blurs.
+import { timeOfDay } from "../../i18n";
 import { defaultExport, type Load, pageRequire } from "../lib/facebook-loader";
 import {
   handleFor,
@@ -22,6 +27,7 @@ import {
   OWN_COLUMN,
   REACTION_PILL,
   type RowMarks,
+  reactionBoxes,
   SENDER_PICTURE,
   type Sent,
 } from "../lib/message-marks";
@@ -32,6 +38,8 @@ import { accountId, threadIdFromHref } from "../lib/threads";
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const HIDE_NAMES = "data-chatpane-hide-names";
 const HIDE_AVATARS = "data-chatpane-hide-avatars";
+const BUBBLE_BOX = "data-chatpane-bubble-box";
+const REACTIONS_BOX = "data-chatpane-reactions-box";
 const ME_VARS = [
   "--chatpane-me-name",
   "--chatpane-me-picture",
@@ -222,6 +230,24 @@ export function initMessageMarks() {
   // logs out and may put them back, and their marks must go with a theme
   // change, and their names and pictures with Hide Names & Avatars.
   const marked = new Set<HTMLElement>();
+  // The boxes each row's reactions were placed with, to take their marks off.
+  const boxes = new WeakMap<HTMLElement, Element[]>();
+
+  /** Mark where a row's reaction pills sit, and unmark where they sat. */
+  const markBoxes = (element: HTMLElement, reactions: boolean) => {
+    const found = reactions ? reactionBoxes(element) : null;
+    const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+    // Each mark stays only on the box that still has that role.
+    for (const box of boxes.get(element) ?? []) {
+      if (box !== found?.bubbleBox) box.removeAttribute(BUBBLE_BOX);
+      if (box !== found?.reactionsBox) box.removeAttribute(REACTIONS_BOX);
+    }
+    if (found) {
+      put(found.bubbleBox, BUBBLE_BOX, "");
+      put(found.reactionsBox, REACTIONS_BOX, "");
+      boxes.set(element, next);
+    } else boxes.delete(element);
+  };
 
   const apply = (element: HTMLElement, marks: RowMarks | null) => {
     if (marks) marked.add(element);
@@ -232,9 +258,12 @@ export function initMessageMarks() {
     put(element, "data-chatpane-sender-name", !hideNames ? (marks?.name ?? null) : null);
     put(element, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
     put(element, "data-chatpane-time", marks?.time ?? null);
+    putVar(element, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
     put(element, "data-chatpane-date", marks?.date ? "" : null);
     put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
+    markBoxes(element, marks?.reactions ?? false);
     put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);
+    put(element, "data-chatpane-run-end", marks?.runEnd ? "" : null);
     putVar(
       element,
       "--chatpane-sender-picture",

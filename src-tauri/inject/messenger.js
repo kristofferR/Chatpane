@@ -29,6 +29,21 @@
     if (lang.includes("-")) return lang;
     return globalThis.navigator?.languages?.find((tag) => tag.split("-")[0] === lang) ?? lang;
   }
+  function timeOfDayFormat(locale, hourCycle) {
+    const twelveHour = hourCycle === void 0 ? new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 : hourCycle === "h12";
+    return new Intl.DateTimeFormat(locale, {
+      hour: twelveHour ? "numeric" : "2-digit",
+      minute: "2-digit",
+      hourCycle: twelveHour ? "h12" : "h23"
+    });
+  }
+  var clock;
+  function timeOfDay(ms) {
+    const offset = (/* @__PURE__ */ new Date()).getTimezoneOffset();
+    if (clock?.offset !== offset)
+      clock = { format: timeOfDayFormat(formatLocale(), current().hourCycle), offset };
+    return clock.format.format(ms);
+  }
   function fill(text2, vars) {
     if (!vars) return text2;
     const locale = formatLocale();
@@ -10598,7 +10613,8 @@ ${time}`;
   var OWN_COLUMN = ':scope > [role="presentation"]:first-child > [role="presentation"] > [role="none"]';
   var SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
   var REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
-  function clock(ms) {
+  var BUBBLE = '[role="none"] > div:not([role]) > [role="presentation"]';
+  function clock2(ms) {
     const at = new Date(ms);
     return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   }
@@ -10608,9 +10624,11 @@ ${time}`;
       name: null,
       repeat: false,
       time: null,
+      at: null,
       date: row.date,
       reactions: false,
       runStart: false,
+      runEnd: false,
       picture: null
     }));
     const who = rows.map(() => null);
@@ -10637,9 +10655,11 @@ ${time}`;
         Object.assign(marks[at], {
           sender: own ? "me" : "them",
           name: name || null,
-          time: sent ? clock(sent.at) : null,
+          time: sent ? clock2(sent.at) : null,
+          at: sent?.at ?? null,
           reactions: row.reactions,
           runStart: index === 0,
+          runEnd: index === run.length - 1,
           picture: index === 0 && !own ? picture?.src ?? null : null
         });
       });
@@ -10662,6 +10682,16 @@ ${time}`;
     });
     return marks;
   }
+  function reactionBoxes(row) {
+    const pill = row.querySelector(REACTION_PILL);
+    const bubble = row.querySelector(BUBBLE);
+    if (!pill || !bubble) return null;
+    let box = pill;
+    while (box.parentElement && box.parentElement !== row && !box.parentElement.contains(bubble))
+      box = box.parentElement;
+    const bubbleBox = box.parentElement;
+    return bubbleBox && bubbleBox !== row ? { bubbleBox, reactionsBox: box } : null;
+  }
   function handleFor(username, name) {
     const plain = username && /^[\w.]+$/.test(username) ? username : null;
     const fromName = name?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, "");
@@ -10672,6 +10702,8 @@ ${time}`;
   var HOOKS_ATTR = "data-chatpane-theme-hooks";
   var HIDE_NAMES = "data-chatpane-hide-names";
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
+  var BUBBLE_BOX = "data-chatpane-bubble-box";
+  var REACTIONS_BOX = "data-chatpane-reactions-box";
   var ME_VARS = [
     "--chatpane-me-name",
     "--chatpane-me-picture",
@@ -10823,6 +10855,20 @@ ${time}`;
       );
     };
     const marked = /* @__PURE__ */ new Set();
+    const boxes = /* @__PURE__ */ new WeakMap();
+    const markBoxes = (element2, reactions) => {
+      const found = reactions ? reactionBoxes(element2) : null;
+      const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+      for (const box of boxes.get(element2) ?? []) {
+        if (box !== found?.bubbleBox) box.removeAttribute(BUBBLE_BOX);
+        if (box !== found?.reactionsBox) box.removeAttribute(REACTIONS_BOX);
+      }
+      if (found) {
+        put(found.bubbleBox, BUBBLE_BOX, "");
+        put(found.reactionsBox, REACTIONS_BOX, "");
+        boxes.set(element2, next);
+      } else boxes.delete(element2);
+    };
     const apply2 = (element2, marks) => {
       if (marks) marked.add(element2);
       else marked.delete(element2);
@@ -10832,9 +10878,12 @@ ${time}`;
       put(element2, "data-chatpane-sender-name", !hideNames ? marks?.name ?? null : null);
       put(element2, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
       put(element2, "data-chatpane-time", marks?.time ?? null);
+      putVar(element2, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
+      markBoxes(element2, marks?.reactions ?? false);
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
+      put(element2, "data-chatpane-run-end", marks?.runEnd ? "" : null);
       putVar(
         element2,
         "--chatpane-sender-picture",
