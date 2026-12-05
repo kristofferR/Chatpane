@@ -1,4 +1,5 @@
 import type {
+  ChosenTheme,
   MessengerAccountChange,
   MessengerAccountState,
   MessengerProfile,
@@ -24,6 +25,9 @@ interface Commands {
   remove_theme: [{ id: string }, null];
   open_themes_folder: [undefined, null];
   open_theme_guide: [undefined, null];
+  refresh_theme_catalogs: [undefined, ThemeInfo[]];
+  choose_catalog_theme: [{ id: string }, ChosenTheme];
+  catalog_theme_preview: [{ id: string; dark: boolean }, string | null];
   list_fonts: [undefined, string[]];
   notification_sounds: [undefined, SoundOption[]];
   choose_notification_sound: [undefined, NotificationSound | null];

@@ -133,7 +133,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
         case "messenger_profile":
           return { name: "Ada Lovelace", picture: "data:image/png;base64,iVBORw0KGgo=" };
         case "list_themes":
-          return [{ id: "default", name: "Default", builtIn: true }];
+          return [{ id: "default", name: "Default", source: { kind: "builtIn" } }];
         case "notification_sounds":
         case "list_fonts":
           return [];

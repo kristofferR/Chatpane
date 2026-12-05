@@ -58,6 +58,10 @@ uuid = { version = "1", features = ["v4"] }
 hmac = "0.13"
 sha2 = "0.11"
 hex = "0.4"
+# The theme store downloads catalog themes (theme_store.rs) with the HTTP
+# client and TLS stack the updater already builds, so it adds no build cost.
+reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "system-proxy"] }
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 # Already in the tree via cookie; formats conversation export dates.
 time = { version = "0.3", default-features = false, features = ["std"] }
 open = "5"

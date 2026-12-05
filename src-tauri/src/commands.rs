@@ -499,6 +499,7 @@ fn store_settings(
             || effective.update_check_hours != prev_update_check_hours)
     {
         state.update_check_wake.notify_one();
+        crate::theme_store::wake_updates();
     }
     if sync_errors.is_empty() {
         Ok(effective)

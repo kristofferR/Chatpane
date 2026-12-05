@@ -162,6 +162,21 @@ impl ThemeHeader {
     }
 }
 
+/// Where a theme comes from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub(crate) enum ThemeSource {
+    BuiltIn,
+    /// Added with "Add theme file…".
+    Imported,
+    /// From a theme catalog (theme_store.rs), by its id and name.
+    Catalog {
+        id: String,
+        name: String,
+    },
+}
+
 /// A theme as the Settings gallery shows it.
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -172,9 +187,16 @@ pub(crate) struct ThemeInfo {
     pub(crate) author: Option<String>,
     pub(crate) mode: Option<ThemeMode>,
     pub(crate) preview: Option<[String; 5]>,
-    pub(crate) built_in: bool,
     /// The theme has a translucent design (in its `mode`, if it has one).
     pub(crate) translucent: bool,
+    pub(crate) source: ThemeSource,
+    /// Its CSS is on this computer. Only a catalog theme can be without.
+    pub(crate) downloaded: bool,
+    /// It can be chosen: false for a catalog theme that needs a newer Chatpane.
+    pub(crate) available: bool,
+    /// A catalog theme's description and size.
+    pub(crate) description: Option<String>,
+    pub(crate) bytes: Option<u64>,
 }
 
 pub(crate) fn is_hex_color(value: &str) -> bool {
@@ -429,14 +451,21 @@ pub(crate) fn themes_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .map_err(|error| tf("error.config_folder", &[("error", &error)]))
 }
 
-fn read_user_theme(path: &Path) -> Option<String> {
+pub(crate) fn read_user_theme(path: &Path) -> Option<String> {
+    read_theme(path).map(|css| crate::custom_css::upgrade_css_file(path, css))
+}
+
+/// Catalog files must keep their verified bytes; migrate names only in memory.
+pub(crate) fn read_catalog_theme(path: &Path) -> Option<String> {
+    read_theme(path).map(|css| crate::custom_css::convert_legacy_css(&css).unwrap_or(css))
+}
+
+fn read_theme(path: &Path) -> Option<String> {
     let metadata = std::fs::metadata(path).ok()?;
     if !metadata.is_file() || metadata.len() > THEME_MAX_BYTES {
         return None;
     }
-    std::fs::read_to_string(path)
-        .ok()
-        .map(|css| crate::custom_css::upgrade_css_file(path, css))
+    std::fs::read_to_string(path).ok()
 }
 
 /// The CSS for a theme id, or None for themes that are gone or no longer pass
@@ -445,11 +474,12 @@ fn theme_css(app: &tauri::AppHandle, id: &str) -> Option<String> {
     if let Some((_, css)) = BUILT_IN.iter().find(|(built_in, _)| *built_in == id) {
         return Some((*css).to_string());
     }
-    if !is_user_theme_id(id) {
-        return None;
-    }
-    let path = themes_dir(app).ok()?.join(format!("{id}.css"));
-    let css = read_user_theme(&path)?;
+    let dir = themes_dir(app).ok()?;
+    let css = match crate::theme_store::theme_path(&dir, id) {
+        Some(path) => read_catalog_theme(&path)?,
+        None if is_user_theme_id(id) => read_user_theme(&dir.join(format!("{id}.css")))?,
+        None => return None,
+    };
     match parse_header(&css).and_then(|_| check_css(&css)) {
         Ok(()) => Some(css),
         Err(error) => {
@@ -703,9 +733,10 @@ fn built_in_name(id: &str) -> Option<&'static str> {
     })
 }
 
-fn info_for(id: &str, css: &str, built_in: bool) -> Option<ThemeInfo> {
+/// A theme whose CSS is on this computer.
+pub(crate) fn info_for(id: &str, css: &str, source: ThemeSource) -> Option<ThemeInfo> {
     let header = parse_header(css).ok()?;
-    let name = built_in
+    let name = (source == ThemeSource::BuiltIn)
         .then(|| built_in_name(id))
         .flatten()
         .map_or(header.name, str::to_string);
@@ -715,17 +746,22 @@ fn info_for(id: &str, css: &str, built_in: bool) -> Option<ThemeInfo> {
         author: header.author,
         mode: header.mode,
         preview: header.preview,
-        built_in,
         translucent: header.translucent,
+        source,
+        downloaded: true,
+        available: true,
+        description: None,
+        bytes: None,
     })
 }
 
-/// Built-in themes, then imported ones by name.
+/// Built-in themes; imported and downloaded catalog themes by name; then the
+/// rest of each catalog, in its order.
 #[tauri::command]
 pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
     let mut themes: Vec<ThemeInfo> = BUILT_IN
         .iter()
-        .filter_map(|(id, css)| info_for(id, css, true))
+        .filter_map(|(id, css)| info_for(id, css, ThemeSource::BuiltIn))
         .collect();
     let mut imported = Vec::new();
     if let Ok(entries) =
@@ -742,13 +778,18 @@ pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
             if !is_user_theme_id(id) {
                 continue;
             }
-            if let Some(info) = read_user_theme(&path).and_then(|css| info_for(id, &css, false)) {
+            if let Some(info) =
+                read_user_theme(&path).and_then(|css| info_for(id, &css, ThemeSource::Imported))
+            {
                 imported.push(info);
             }
         }
     }
+    let (downloaded, rest) = crate::theme_store::catalog_themes(&app);
+    imported.extend(downloaded);
     imported.sort_by_key(|info| info.name.to_lowercase());
     themes.extend(imported);
+    themes.extend(rest);
     themes
 }
 
@@ -815,6 +856,9 @@ pub(crate) async fn add_theme(app: tauri::AppHandle) -> Result<Option<String>, S
 
 #[tauri::command]
 pub(crate) async fn remove_theme(app: tauri::AppHandle, id: String) -> Result<(), String> {
+    if let Some(result) = crate::theme_store::remove_theme(&app, &id).await {
+        return result;
+    }
     if !is_user_theme_id(&id) {
         return Err(t("theme.error.built_in").into());
     }
