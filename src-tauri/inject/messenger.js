@@ -6861,7 +6861,7 @@ ${button.innerHTML}`)
     const nativeSetAttribute2 = HTMLImageElement.prototype.setAttribute;
     if (!sourceDescriptor?.set) return;
     const pending = /* @__PURE__ */ new Set();
-    let scanTimer;
+    let scanTimer2;
     const promote = (image) => {
       image.loading = "eager";
       const source = image.currentSrc || image.getAttribute("src") || image.src;
@@ -6869,7 +6869,7 @@ ${button.innerHTML}`)
       pending.delete(image);
     };
     const scan = () => {
-      scanTimer = void 0;
+      scanTimer2 = void 0;
       for (const image of pending) {
         if (!image.isConnected) {
           pending.delete(image);
@@ -6882,8 +6882,8 @@ ${button.innerHTML}`)
       }
     };
     const scheduleScan = () => {
-      if (scanTimer !== void 0) return;
-      scanTimer = setTimeout(scan, SCAN_DELAY_MS);
+      if (scanTimer2 !== void 0) return;
+      scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
     const defer = (image) => {
       image.loading = "lazy";
@@ -17215,14 +17215,107 @@ ${text2}`)) {
     return node !== navigation && children.length > 1 ? node : null;
   }
 
+  // inject/src/messenger/lib/strip-controls.ts
+  var MAX_CONTROLS = 64;
+  function visibleEdge(inside2, outside, hits) {
+    if (hits(outside)) return outside;
+    let shown = inside2;
+    let hidden = outside;
+    while (Math.abs(hidden - shown) > 1) {
+      const middle = Math.trunc((shown + hidden) / 2);
+      if (hits(middle)) shown = middle;
+      else hidden = middle;
+    }
+    return shown;
+  }
+  function stripControlRects(elements, inset, width2, topmost) {
+    const rects = [];
+    for (const element2 of elements) {
+      const r = element2.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.top >= inset || r.bottom <= 0) continue;
+      const left = Math.max(0, Math.floor(r.left));
+      const right = Math.min(width2, Math.ceil(r.right));
+      const top = Math.max(0, Math.floor(r.top));
+      const bottom = Math.min(inset, Math.ceil(r.bottom));
+      if (right <= left || bottom <= top) continue;
+      const hits = (x2, y2) => {
+        const hit = topmost(x2, y2);
+        return hit !== null && element2.contains(hit);
+      };
+      const column = Math.trunc((left + right - 1) / 2);
+      const row = Math.trunc((top + bottom - 1) / 2);
+      const x = column + 0.5;
+      const y = row + 0.5;
+      if (!hits(x, y)) continue;
+      const first = visibleEdge(column, left, (c) => hits(c + 0.5, y));
+      const last = visibleEdge(column, right - 1, (c) => hits(c + 0.5, y));
+      const firstRow = visibleEdge(row, top, (r2) => hits(x, r2 + 0.5));
+      const lastRow = visibleEdge(row, bottom - 1, (r2) => hits(x, r2 + 0.5));
+      rects.push([first, firstRow, last + 1 - first, lastRow + 1 - firstRow]);
+      if (rects.length >= MAX_CONTROLS) break;
+    }
+    return rects;
+  }
+
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
   var KIND_ATTR3 = "data-chatpane-title-bar";
+  var STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
   var COLUMN_ATTR = "data-chatpane-list-column";
   var LIST_SELECTOR = ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
   var STRIP_ID = "chatpane-title-strip";
   var CONTROLS_ID = "chatpane-window-controls";
   var state2 = null;
+  var CONTROL_SELECTOR = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
+  var reportedControls = "";
+  var REPORT_GAP_MS = 250;
+  var reporting = false;
+  var reportAgain = false;
+  function reportStripControls() {
+    if (!state2 || state2.controls || state2.inset <= 0 || document.hidden) return;
+    if (reporting) {
+      reportAgain = true;
+      return;
+    }
+    const width2 = window.innerWidth;
+    const rects = stripControlRects(
+      document.querySelectorAll(CONTROL_SELECTOR),
+      state2.inset,
+      width2,
+      (x, y) => document.elementFromPoint(x, y)
+    );
+    const key = `${width2}:${JSON.stringify(rects)}`;
+    if (key === reportedControls) return;
+    reportedControls = key;
+    reporting = true;
+    const done = () => setTimeout(() => {
+      reporting = false;
+      if (reportAgain) {
+        reportAgain = false;
+        reportStripControls();
+      }
+    }, REPORT_GAP_MS);
+    const failed = () => {
+      reportedControls = "";
+      diag("title-bar.controls", "chatpane:strip-controls emit failed");
+      done();
+    };
+    const sent = chatpaneStripControls(width2, rects);
+    if (sent) sent.then(done, failed);
+    else failed();
+  }
+  var SCAN_GAP_MS = 100;
+  var scanTimer;
+  var lastScan = 0;
+  function reportStripControlsSoon() {
+    if (scanTimer) return;
+    const wait = Math.max(0, lastScan + SCAN_GAP_MS - performance.now());
+    scanTimer = setTimeout(() => {
+      scanTimer = void 0;
+      lastScan = performance.now();
+      reportStripControls();
+    }, wait);
+  }
   function windowControl(action2) {
     chatpaneWindowControl(action2)?.catch?.(
       () => diag("title-bar.control", "chatpane:window-control emit failed")
@@ -17311,7 +17404,9 @@ ${text2}`)) {
     const kind = next.inset > 0 ? next.controls ?? "macos" : null;
     if (kind) root.setAttribute(KIND_ATTR3, kind);
     else root.removeAttribute(KIND_ATTR3);
+    root.toggleAttribute(STRIP_CLICKS_ATTR, kind === "macos");
     markListColumn();
+    reportStripControls();
     const drawn = next.inset > 0 ? next.controls : null;
     let controls = document.getElementById(CONTROLS_ID);
     let strip = document.getElementById(STRIP_ID);
@@ -17353,15 +17448,29 @@ ${text2}`)) {
     if (root) {
       root.style.setProperty(INSET_VAR, `${initial.inset}px`);
       if (initial.inset > 0) root.setAttribute(KIND_ATTR3, initial.controls ?? "macos");
+      root.toggleAttribute(STRIP_CLICKS_ATTR, initial.inset > 0 && !initial.controls);
     }
     const start = () => apply(state2 ?? initial);
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", start, { once: true });
     } else start();
     window.addEventListener("resize", placeStrip, { passive: true });
+    if (!initial.controls) {
+      window.addEventListener("resize", reportStripControlsSoon, { passive: true });
+      document.addEventListener(
+        "pointermove",
+        (event) => {
+          if (state2 && event.clientY < state2.inset + 48) reportStripControlsSoon();
+        },
+        { passive: true }
+      );
+    }
     setInterval(() => {
       if (document.hidden || !state2 || state2.inset <= 0) return;
-      if (!state2.controls) return markListColumn();
+      if (!state2.controls) {
+        markListColumn();
+        return reportStripControls();
+      }
       if (!document.getElementById(STRIP_ID)?.isConnected) apply(state2);
       else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
     }, 1e3);
