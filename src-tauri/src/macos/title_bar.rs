@@ -41,34 +41,35 @@ fn strip_controls() -> &'static Mutex<HashMap<String, StripControls>> {
     CONTROLS.get_or_init(Default::default)
 }
 
-/// The most control rectangles a page may report.
+/// The most control rectangles a page may report (checked where they arrive).
 pub(crate) const MAX_STRIP_CONTROLS: usize = 64;
 
 /// Record the page's controls inside the strip (untrusted: from the page).
-pub(crate) fn set_strip_controls(window: &WebviewWindow, page_width: f64, rects: &[[f64; 4]]) {
-    let Ok(ns_window) = window.ns_window() else {
-        return;
-    };
-    let mut controls = strip_controls().lock().unwrap();
+/// The window is looked up on the main thread, through the live webview, so a
+/// window closing meanwhile only drops the report.
+pub(crate) fn set_strip_controls(window: &WebviewWindow, page_width: f64, rects: Vec<[f64; 4]>) {
+    let label = window.label().to_string();
     let valid = page_width.is_finite() && page_width > 0.0;
     let rects: Vec<[f64; 4]> = rects
-        .iter()
-        .take(MAX_STRIP_CONTROLS)
+        .into_iter()
         .filter(|rect| rect.iter().all(|value| value.is_finite()) && rect[2] > 0.0 && rect[3] > 0.0)
-        .copied()
         .collect();
-    if !valid || rects.is_empty() {
-        controls.remove(window.label());
-        return;
-    }
-    controls.insert(
-        window.label().to_string(),
-        StripControls {
-            window: ns_window as usize,
-            page_width,
-            rects,
-        },
-    );
+    let _ = window.with_webview(move |webview| {
+        let ns_window = webview.ns_window() as usize;
+        let mut controls = strip_controls().lock().unwrap();
+        if ns_window == 0 || !valid || rects.is_empty() {
+            controls.remove(&label);
+            return;
+        }
+        controls.insert(
+            label,
+            StripControls {
+                window: ns_window,
+                page_width,
+                rects,
+            },
+        );
+    });
 }
 
 /// Whether a point of the strip, in the page's CSS pixels, is on a control.

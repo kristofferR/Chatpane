@@ -1699,7 +1699,7 @@ pub fn run() {
                         return;
                     }
                     if let Some(window) = h.get_webview_window(&label) {
-                        crate::macos::title_bar::set_strip_controls(&window, msg.width, &msg.rects);
+                        crate::macos::title_bar::set_strip_controls(&window, msg.width, msg.rects);
                     }
                 });
             }

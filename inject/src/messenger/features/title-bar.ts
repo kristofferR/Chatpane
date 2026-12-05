@@ -44,9 +44,19 @@ let state: TitleBarState | null = null;
 const CONTROL_SELECTOR =
   'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
 let reportedControls = "";
+// One report in flight at a time, and a pause after each: reports can't
+// arrive out of order, and a burst (a window resize) costs a few signed
+// actions, not one per frame.
+const REPORT_GAP_MS = 250;
+let reporting = false;
+let reportAgain = false;
 
 function reportStripControls() {
   if (!state || state.controls || state.inset <= 0 || document.hidden) return;
+  if (reporting) {
+    reportAgain = true;
+    return;
+  }
   const width = window.innerWidth;
   const rects = stripControlRects(
     document.querySelectorAll(CONTROL_SELECTOR),
@@ -57,10 +67,23 @@ function reportStripControls() {
   const key = `${width}:${JSON.stringify(rects)}`;
   if (key === reportedControls) return;
   reportedControls = key;
-  chatpaneStripControls(width, rects)?.catch?.(() => {
+  reporting = true;
+  const done = () =>
+    setTimeout(() => {
+      reporting = false;
+      if (reportAgain) {
+        reportAgain = false;
+        reportStripControls();
+      }
+    }, REPORT_GAP_MS);
+  const failed = () => {
     reportedControls = "";
     diag("title-bar.controls", "chatpane:strip-controls emit failed");
-  });
+    done();
+  };
+  const sent = chatpaneStripControls(width, rects);
+  if (sent) sent.then(done, failed);
+  else failed();
 }
 
 // The strip takes the pointer while it's over it, so look again as it

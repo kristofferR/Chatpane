@@ -17245,8 +17245,15 @@ ${text2}`)) {
   var state2 = null;
   var CONTROL_SELECTOR = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
   var reportedControls = "";
+  var REPORT_GAP_MS = 250;
+  var reporting = false;
+  var reportAgain = false;
   function reportStripControls() {
     if (!state2 || state2.controls || state2.inset <= 0 || document.hidden) return;
+    if (reporting) {
+      reportAgain = true;
+      return;
+    }
     const width2 = window.innerWidth;
     const rects = stripControlRects(
       document.querySelectorAll(CONTROL_SELECTOR),
@@ -17257,10 +17264,22 @@ ${text2}`)) {
     const key = `${width2}:${JSON.stringify(rects)}`;
     if (key === reportedControls) return;
     reportedControls = key;
-    chatpaneStripControls(width2, rects)?.catch?.(() => {
+    reporting = true;
+    const done = () => setTimeout(() => {
+      reporting = false;
+      if (reportAgain) {
+        reportAgain = false;
+        reportStripControls();
+      }
+    }, REPORT_GAP_MS);
+    const failed = () => {
       reportedControls = "";
       diag("title-bar.controls", "chatpane:strip-controls emit failed");
-    });
+      done();
+    };
+    const sent = chatpaneStripControls(width2, rects);
+    if (sent) sent.then(done, failed);
+    else failed();
   }
   var controlsFrame = 0;
   function reportStripControlsSoon() {
