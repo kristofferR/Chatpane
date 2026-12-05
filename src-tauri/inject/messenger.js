@@ -4797,7 +4797,7 @@ ${button.innerHTML}`)
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  async function exportConversation(threadId, format) {
+  async function exportConversation(threadId, format2) {
     toast(t("page.export.preparing"));
     const conversation = await readConversationExport(
       threadId,
@@ -4818,7 +4818,7 @@ ${button.innerHTML}`)
     }
     const reveal = `chatpane-export:${randomHex()}`;
     try {
-      await chatpaneExportConversation({ format, conversation, reveal });
+      await chatpaneExportConversation({ format: format2, conversation, reveal });
     } catch (error) {
       if (error instanceof Error && error.message === "export cancelled") {
         toast(t("page.export.cancelled"));
@@ -4835,7 +4835,7 @@ ${button.innerHTML}`)
     });
   }
   var busy = false;
-  function startConversationExport(format, threadId = threadIdFromHref(location.pathname)) {
+  function startConversationExport(format2, threadId = threadIdFromHref(location.pathname)) {
     if (!threadId) {
       toast(t("page.export.no_conversation"));
       return;
@@ -4845,7 +4845,7 @@ ${button.innerHTML}`)
       return;
     }
     busy = true;
-    exportConversation(threadId, format).catch(() => {
+    exportConversation(threadId, format2).catch(() => {
       diag("export.run", "export failed");
       toast(t("page.export.failed"), void 0, { warning: true });
     }).finally(() => {
@@ -4853,8 +4853,8 @@ ${button.innerHTML}`)
     });
   }
   function initConversationExport() {
-    window.__chatpaneExportConversation = (format) => {
-      if (format === "html" || format === "json") startConversationExport(format);
+    window.__chatpaneExportConversation = (format2) => {
+      if (format2 === "html" || format2 === "json") startConversationExport(format2);
     };
   }
 
@@ -9835,6 +9835,300 @@ ${time}`;
     window.addEventListener("blur", hide);
   }
 
+  // inject/src/messenger/lib/list-row-marks.ts
+  var COUNT_LIMIT = 99;
+  function countUnread(newestFirst, readUpTo, me, complete = true) {
+    let count = 0;
+    for (const message of newestFirst) {
+      if (message.at <= readUpTo || count > COUNT_LIMIT) return count || null;
+      if (!message.admin && message.sender !== me) count++;
+    }
+    return count > COUNT_LIMIT || complete ? count || null : null;
+  }
+  function unreadLabel(unread) {
+    if (unread === false) return null;
+    if (unread === null) return "•";
+    return unread > COUNT_LIMIT ? `${COUNT_LIMIT}+` : String(unread);
+  }
+  var formats = /* @__PURE__ */ new Map();
+  var format = (key, make) => {
+    let found = formats.get(key);
+    if (!found) {
+      found = make();
+      formats.set(key, found);
+    }
+    return found;
+  };
+  function rowTime(at, now, locale, clock3) {
+    const midnight = (value) => new Date(value).setHours(0, 0, 0, 0);
+    const days = Math.round((midnight(now) - midnight(at)) / 864e5);
+    if (days <= 0) return clock3(at);
+    if (days === 1) {
+      const text2 = format(
+        `rel:${locale}`,
+        () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
+      ).format(-1, "day");
+      return text2.charAt(0).toLocaleUpperCase(locale) + text2.slice(1);
+    }
+    if (days < 7)
+      return format(
+        `day:${locale}`,
+        () => new Intl.DateTimeFormat(locale, { weekday: "long" })
+      ).format(at);
+    return format(
+      `date:${locale}`,
+      () => new Intl.DateTimeFormat(locale, { dateStyle: "short" })
+    ).format(at);
+  }
+  function untilMidnight(now) {
+    const next = new Date(now);
+    next.setHours(24, 0, 0, 0);
+    return next.getTime() - now;
+  }
+  async function watchThreads(load, onChange, active) {
+    if (typeof load !== "function") return null;
+    try {
+      const singleton = load("LSDatabaseSingleton");
+      const db = await singleton.LSDatabaseSingleton;
+      if (!active()) return null;
+      const off = db?.tables?.threads?.subscribe?.(
+        (_key, change) => {
+          const row = change?.value ?? change?.prevValue;
+          const id = pageId(row?.threadKey, load);
+          if (id) onChange(id);
+        },
+        void 0,
+        ["lastReadWatermarkTimestampMs", "lastActivityTimestampMs"]
+      );
+      return typeof off === "function" ? off : null;
+    } catch {
+      return null;
+    }
+  }
+  function readRowStates(ids, load, me, timeoutMs = 1500) {
+    return readMessengerDatabase(
+      load,
+      async ({ db, i64, load: load2 }) => {
+        const { isThreadUnreadForViewer } = load2("MWPIsThreadUnread");
+        if (typeof isThreadUnreadForViewer !== "function") {
+          throw new Error("Messenger thread APIs changed");
+        }
+        const q = load2("ReQL");
+        const states = /* @__PURE__ */ new Map();
+        for (const id of ids) {
+          if (!/^\d+$/.test(id)) continue;
+          const key = i64.of_string(id);
+          const thread2 = await db.tables.threads.get(key);
+          if (!thread2 || typeof thread2 !== "object") continue;
+          const activity = messengerMillis(thread2.lastActivityTimestampMs, load2) || null;
+          let unread = false;
+          if (isThreadUnreadForViewer(thread2) === true) {
+            const messages = await q.toArrayAsync(
+              q.fromTableDescending(db.tables.messages).getKeyRange(key).take(2 * (COUNT_LIMIT + 1))
+            );
+            const read = Array.isArray(messages) ? messages : [];
+            let whole = false;
+            if (read.length < 2 * (COUNT_LIMIT + 1)) {
+              try {
+                const ranges = await q.toArrayAsync(
+                  q.fromTableAscending(
+                    db.tables.messages_ranges_v2__generated
+                  ).getKeyRange(key)
+                );
+                whole = exportHistory(Array.isArray(ranges) ? ranges : [], false) === "complete";
+              } catch {
+              }
+            }
+            unread = countUnread(
+              read.map((message) => ({
+                sender: pageId(message.senderId, load2),
+                at: messengerMillis(message.timestampMs, load2) ?? 0,
+                admin: message.isAdminMessage === true
+              })),
+              messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0,
+              me,
+              whole
+            );
+          }
+          states.set(id, { unread, activity });
+        }
+        return states;
+      },
+      timeoutMs
+    );
+  }
+
+  // inject/src/messenger/features/list-row-marks.ts
+  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var LIST_ATTR = "data-chatpane-list";
+  var COUNT_ATTR = "data-chatpane-unread-count";
+  var TIME_VAR = "--chatpane-row-time";
+  var ROW = '[role="row"]';
+  var READ_WAIT_MS = 150;
+  var RETRY_MS = 3e3;
+  var RETRIES = 3;
+  var KEEP = 500;
+  function initListRowMarks() {
+    const root = document.documentElement;
+    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const states = /* @__PURE__ */ new Map();
+    const shown = /* @__PURE__ */ new Set();
+    let unwatchThreads = null;
+    let watchingThreads = false;
+    let watchFailures = 0;
+    let generation2 = 0;
+    const pending = /* @__PURE__ */ new Set();
+    const touched = /* @__PURE__ */ new Set();
+    const marked = /* @__PURE__ */ new Set();
+    let list = null;
+    let fresh = false;
+    let frame = 0;
+    let readTimer = 0;
+    let midnightTimer = 0;
+    let reading = false;
+    let failures2 = 0;
+    const apply2 = (row, state3, now) => {
+      const count = state3 ? unreadLabel(state3.unread) : null;
+      const time = state3?.activity ? JSON.stringify(rowTime(state3.activity, now, formatLocale(), timeOfDay)) : null;
+      if (count === null) row.removeAttribute(COUNT_ATTR);
+      else if (row.getAttribute(COUNT_ATTR) !== count) row.setAttribute(COUNT_ATTR, count);
+      if (time === null) row.style.removeProperty(TIME_VAR);
+      else if (row.style.getPropertyValue(TIME_VAR) !== time) row.style.setProperty(TIME_VAR, time);
+      if (count !== null || time !== null) marked.add(row);
+      else marked.delete(row);
+    };
+    const read = () => {
+      readTimer = 0;
+      const load = pageRequire();
+      if (reading || !pending.size || !hooked() || !load) return;
+      const ids = [...pending];
+      pending.clear();
+      reading = true;
+      readRowStates(ids, load, accountId(document.cookie)).then((found) => {
+        if (!found) {
+          if (++failures2 < RETRIES) {
+            for (const id of ids) pending.add(id);
+            readTimer = setTimeout(read, RETRY_MS);
+          }
+          return;
+        }
+        failures2 = 0;
+        for (const id of ids) {
+          states.delete(id);
+          states.set(id, found.get(id) ?? null);
+        }
+        while (states.size > KEEP) states.delete(states.keys().next().value);
+        schedule();
+      }).catch(() => {
+      }).finally(() => {
+        reading = false;
+        if (pending.size && !readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+      });
+    };
+    const mark = () => {
+      frame = 0;
+      if (!hooked() || !list?.isConnected) return;
+      const now = Date.now();
+      const seen = /* @__PURE__ */ new Set();
+      shown.clear();
+      for (const link of list.querySelectorAll('a[href*="/t/"]')) {
+        const id = threadIdFromHref(link.getAttribute("href"));
+        const row = link.closest(ROW) ?? link;
+        if (!id || seen.has(row) || !list.contains(row)) continue;
+        seen.add(row);
+        shown.add(id);
+        apply2(row, states.get(id) ?? void 0, now);
+        if (!states.has(id) || touched.has(row) || fresh) pending.add(id);
+      }
+      touched.clear();
+      fresh = false;
+      for (const row of marked) if (!seen.has(row)) apply2(row, void 0, now);
+      if (pending.size && !readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+      const load = pageRequire();
+      if (!watchingThreads && load && watchFailures < RETRIES) {
+        watchingThreads = true;
+        const started = generation2;
+        watchThreads(
+          load,
+          (id) => {
+            if (!shown.has(id) || !hooked()) return;
+            pending.add(id);
+            if (!readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+          },
+          () => started === generation2
+        ).then((off) => {
+          if (started !== generation2) off?.();
+          else if (off) unwatchThreads = off;
+          else {
+            watchFailures++;
+            watchingThreads = false;
+          }
+        });
+      }
+      if (marked.size && !midnightTimer)
+        midnightTimer = setTimeout(() => {
+          midnightTimer = 0;
+          schedule();
+        }, untilMidnight(now) + 1e3);
+    };
+    const schedule = () => {
+      if (!frame && hooked()) frame = requestAnimationFrame(mark);
+    };
+    const observer = new MutationObserver((records) => {
+      for (const record4 of records) {
+        const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
+        const row = target?.closest(ROW);
+        if (row) touched.add(row);
+        for (const node of record4.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(ROW)) touched.add(node);
+          for (const inner of node.querySelectorAll(ROW)) touched.add(inner);
+        }
+      }
+      schedule();
+    });
+    const watch = () => {
+      const next = hooked() ? document.querySelector(`[${LIST_ATTR}]`) : null;
+      if (next === list) return;
+      observer.disconnect();
+      list = next;
+      if (!list) return;
+      fresh = true;
+      observer.observe(list, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["href"]
+      });
+      schedule();
+    };
+    const clear = () => {
+      observer.disconnect();
+      list = null;
+      const now = Date.now();
+      for (const row of marked) apply2(row, void 0, now);
+      states.clear();
+      shown.clear();
+      pending.clear();
+      unwatchThreads?.();
+      unwatchThreads = null;
+      watchingThreads = false;
+      watchFailures = 0;
+      generation2++;
+      touched.clear();
+      clearTimeout(readTimer);
+      clearTimeout(midnightTimer);
+      readTimer = 0;
+      midnightTimer = 0;
+    };
+    new MutationObserver(() => hooked() ? watch() : clear()).observe(root, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: [HOOKS_ATTR, LIST_ATTR]
+    });
+  }
+
   // inject/src/messenger/features/login-tidy.ts
   var HIDE = "data-chatpane-hide";
   var COL = "data-chatpane-login-col";
@@ -10751,7 +11045,7 @@ ${time}`;
   }
 
   // inject/src/messenger/features/message-marks.ts
-  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
   var HIDE_NAMES = "data-chatpane-hide-names";
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
   var BUBBLE_BOX = "data-chatpane-bubble-box";
@@ -10793,7 +11087,7 @@ ${time}`;
   }
   function initMessageMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
     let log = null;
     let frame = 0;
     let thread2 = null;
@@ -11238,7 +11532,7 @@ ${time}`;
       }
       watch();
       schedule();
-    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR, HIDE_NAMES, HIDE_AVATARS] });
+    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR2, HIDE_NAMES, HIDE_AVATARS] });
   }
 
   // inject/src/messenger/lib/message-reply.ts
@@ -17939,17 +18233,17 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/theme-marks.ts
-  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
-  var LIST_ATTR = "data-chatpane-list";
+  var HOOKS_ATTR3 = "data-chatpane-theme-hooks";
+  var LIST_ATTR2 = "data-chatpane-list";
   var PASS_MS = 1e3;
   function initThemeMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR3);
     const clear = () => {
       for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
         element2.removeAttribute(UI_ATTR);
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`))
-        element2.removeAttribute(LIST_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`))
+        element2.removeAttribute(LIST_ATTR2);
     };
     const pass = () => {
       if (document.hidden || !hooked()) return;
@@ -17957,10 +18251,10 @@ ${text2}`)) {
       const main2 = document.querySelector('[role="main"]');
       const log = main2?.querySelector('[role="log"]') ?? null;
       const list = main2?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`)) {
-        if (element2 !== list) element2.removeAttribute(LIST_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`)) {
+        if (element2 !== list) element2.removeAttribute(LIST_ATTR2);
       }
-      if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
+      if (list && !list.hasAttribute(LIST_ATTR2)) list.setAttribute(LIST_ATTR2, "");
       if (list) listHeaderMarks(list, marks);
       const textbox = main2?.querySelector('[role="textbox"][contenteditable="true"]');
       const region = textbox?.closest('[role="region"]');
@@ -18007,7 +18301,7 @@ ${text2}`)) {
     );
     new MutationObserver(() => hooked() ? pass() : clear()).observe(root, {
       attributes: true,
-      attributeFilter: [HOOKS_ATTR2]
+      attributeFilter: [HOOKS_ATTR3]
     });
   }
 
@@ -18708,6 +19002,7 @@ ${text2}`)) {
     initFeature("pane-resize", initPaneResize);
     initFeature("theme-marks", initThemeMarks);
     initFeature("message-marks", initMessageMarks);
+    initFeature("list-row-marks", initListRowMarks);
     initFeature("system-emoji", initSystemEmoji);
     initFeature("media-permissions", initMediaPermissionWarning);
     initFeature("linux-call-notice", initLinuxCallNotice);

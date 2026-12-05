@@ -99,12 +99,18 @@ generated and change often, and its labels are translated, so select by roles
 and structure (`[role="main"]`, `[role="log"]`, `[data-message-id]`), never by
 class names or English labels alone. The skill's
 [hooks reference](../skills/chatpane-theme/hooks.md) lists what is stable,
-including the marks Chatpane puts on the message box, the headers and the
-reaction picker for layout themes (`[data-chatpane-ui="send"]`), and on each
-message: who sent it, where its run starts and ends, its time
-(`var(--chatpane-time)`, on the user's 12- or 24-hour clock) and how far yours
-have got (`[data-chatpane-receipt="read"]`), and whether the
-open chat is one-to-one or a group (`html[data-chatpane-chat-kind="direct"]`).
+including the marks Chatpane puts on the page for layout themes:
+
+- the message box, the headers and the reaction picker
+  (`[data-chatpane-ui="send"]`);
+- each message's sender, run, time on the user's 12- or 24-hour clock
+  (`var(--chatpane-time)`), reaction pills and, on yours, how far it has got
+  (`[data-chatpane-receipt="read"]`);
+- whether the open chat is one-to-one or a group
+  (`html[data-chatpane-chat-kind="direct"]`);
+- each chat-list row's unread count and last activity
+  (`attr(data-chatpane-unread-count)`, `var(--chatpane-row-time)`).
+
 They are only on the page while the theme uses one.
 
 Keep these in mind:

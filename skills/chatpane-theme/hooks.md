@@ -138,7 +138,7 @@ worked examples; themes/README.md has the block they share):
 | `html[data-chatpane-hide-names]`, `html[data-chatpane-hide-avatars]`, `[data-chatpane-private-identity]`, `[data-chatpane-private-avatar]`, `[data-chatpane-private-prefix]` | Hide Names & Avatars is on; those elements are blurred with `filter: blur(6px) !important` | never set `filter`, `content` or `-webkit-text-fill-color` on names or pictures, and never show them anywhere else (`attr()`, `content:`). Test with both settings on |
 | `html[data-chatpane-system-emoji]`, `[data-chatpane-emoji-sprite]`, `[data-chatpane-system-emoji-glyph]` | System emoji is on: Facebook's emoji pictures are hidden and a text glyph shown | an emoji picture swap (`img[alt] { content: … }`) doesn't apply there |
 | `[data-chatpane-settings-button]` | Chatpane's Settings button in the chat list header | may be restyled; keep it visible and clickable |
-| `html[data-chatpane-unread]` | what Chatpane's badge shows: the unread count (`"3"`), or `"•"` when Settings show a dot; absent at 0 and while the badge is off | a count drawn by the theme: `content: attr(data-chatpane-unread)` |
+| `html[data-chatpane-unread]` | what Chatpane's badge shows: the unread count (`"3"`), or `"•"` when Settings show a dot; absent at 0 and while the badge is off | a count drawn by the theme: `content: attr(data-chatpane-unread)`. Each chat's own count is on its row (`data-chatpane-unread-count`, "Marks on chat-list rows") |
 
 ## Marks for layout themes
 
@@ -210,6 +210,20 @@ Messenger's database (a chat's newest 1000 messages), the read-receipt column
 on your rows and the sender pictures. A message the database doesn't hold has
 no time, and its run is named from the picture beside it. While Hide Names &
 Avatars is on, the names and pictures are left out.
+
+### Marks on chat-list rows
+
+On each row of the chat list (`[data-chatpane-list] [role="row"]`), under the
+same gate (`features/list-row-marks.ts`), from Messenger's database:
+
+| Hook | What |
+|---|---|
+| `data-chatpane-unread-count` | the chat is unread: how many messages from others came after you last read it (`"3"`, at most `"99+"`), or `"•"` when they can't be counted (Messenger holds none of them, or not all). Absent once read. For WhatsApp's green count: `content: attr(data-chatpane-unread-count)` |
+| `--chatpane-row-time` | when the chat was last active, as Messages and WhatsApp put it: the time today on the user's clock (`"9:41"`), `"Yesterday"`, the weekday within the past week, else a short date, in Chatpane's language. A CSS string; it changes at midnight |
+
+A row is read again when it changes (a new message, read on another device, a
+row scrolled into view), so the marks follow the row's chat when Facebook
+reuses a row for another one.
 
 ## The selector rule
 
