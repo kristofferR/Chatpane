@@ -286,6 +286,10 @@ async function runFixture(initMessageMarks: () => void) {
     document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("i", text));
     await frames();
     assert("unknown kind", kind(), null);
+    // Stored a moment later: asked again, and the kind follows.
+    types["7"] = 15;
+    await new Promise((resolve) => setTimeout(resolve, 3_300));
+    assert("kind once stored", kind(), "direct");
     history.replaceState(null, "", "/t/6/");
     document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("j", text));
     await frames();
