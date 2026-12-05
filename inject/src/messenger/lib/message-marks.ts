@@ -18,6 +18,8 @@ export const OWN_COLUMN =
 /** The sender's picture, beside the last message of their run. */
 export const SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
 export const REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
+/** A message's bubble: the box around its text. */
+export const BUBBLE = '[role="none"] > div:not([role]) > [role="presentation"]';
 
 /** What one row shows, read from the page. */
 export interface MessageRow {
@@ -152,6 +154,24 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
     marks[at]!.repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
   });
   return marks;
+}
+
+/**
+ * Where a message's reaction pills sit: the nearest box that holds both the
+ * bubble and the pills, and its child that holds the pills. Messenger nests
+ * the pills differently in one-to-one chats and groups, so they are found
+ * from the pill up. Null without a text bubble or pills.
+ */
+export function reactionBoxes(row: Element): { bubbleBox: Element; reactionsBox: Element } | null {
+  const pill = row.querySelector(REACTION_PILL);
+  const bubble = row.querySelector(BUBBLE);
+  if (!pill || !bubble) return null;
+  let box: Element = pill;
+  while (box.parentElement && box.parentElement !== row && !box.parentElement.contains(bubble))
+    box = box.parentElement;
+  const bubbleBox = box.parentElement;
+  // The row itself is no box: its reactions would sit at its top, not the bubble's.
+  return bubbleBox && bubbleBox !== row ? { bubbleBox, reactionsBox: box } : null;
 }
 
 /**

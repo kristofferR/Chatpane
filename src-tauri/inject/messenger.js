@@ -10611,6 +10611,7 @@ ${time}`;
   var OWN_COLUMN = ':scope > [role="presentation"]:first-child > [role="presentation"] > [role="none"]';
   var SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
   var REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
+  var BUBBLE = '[role="none"] > div:not([role]) > [role="presentation"]';
   function clock2(ms) {
     const at = new Date(ms);
     return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
@@ -10679,6 +10680,16 @@ ${time}`;
     });
     return marks;
   }
+  function reactionBoxes(row) {
+    const pill = row.querySelector(REACTION_PILL);
+    const bubble = row.querySelector(BUBBLE);
+    if (!pill || !bubble) return null;
+    let box = pill;
+    while (box.parentElement && box.parentElement !== row && !box.parentElement.contains(bubble))
+      box = box.parentElement;
+    const bubbleBox = box.parentElement;
+    return bubbleBox && bubbleBox !== row ? { bubbleBox, reactionsBox: box } : null;
+  }
   function handleFor(username, name) {
     const plain = username && /^[\w.]+$/.test(username) ? username : null;
     const fromName = name?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, "");
@@ -10689,6 +10700,8 @@ ${time}`;
   var HOOKS_ATTR = "data-chatpane-theme-hooks";
   var HIDE_NAMES = "data-chatpane-hide-names";
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
+  var BUBBLE_BOX = "data-chatpane-bubble-box";
+  var REACTIONS_BOX = "data-chatpane-reactions-box";
   var ME_VARS = [
     "--chatpane-me-name",
     "--chatpane-me-picture",
@@ -10840,6 +10853,21 @@ ${time}`;
       );
     };
     const marked = /* @__PURE__ */ new Set();
+    const boxes = /* @__PURE__ */ new WeakMap();
+    const markBoxes = (element2, reactions) => {
+      const found = reactions ? reactionBoxes(element2) : null;
+      const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+      for (const box of boxes.get(element2) ?? []) {
+        if (next.includes(box)) continue;
+        box.removeAttribute(BUBBLE_BOX);
+        box.removeAttribute(REACTIONS_BOX);
+      }
+      if (found) {
+        put(found.bubbleBox, BUBBLE_BOX, "");
+        put(found.reactionsBox, REACTIONS_BOX, "");
+        boxes.set(element2, next);
+      } else boxes.delete(element2);
+    };
     const apply2 = (element2, marks) => {
       if (marks) marked.add(element2);
       else marked.delete(element2);
@@ -10852,6 +10880,7 @@ ${time}`;
       putVar(element2, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
+      markBoxes(element2, marks?.reactions ?? false);
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
       put(element2, "data-chatpane-run-end", marks?.runEnd ? "" : null);
       putVar(

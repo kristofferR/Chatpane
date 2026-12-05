@@ -80,6 +80,13 @@ async function runFixture(initMessageMarks: () => void) {
     '<div><div role="presentation"><div role="presentation"><div role="none"></div></div></div></div>';
   const pill =
     '<div><div role="button"><span><div role="none"><div><div><span><img alt="r"></span></div></div></div></span></div></div>';
+  // A text bubble with pills, as Messenger nests them (a one-to-one chat).
+  const reacted =
+    '<div role="presentation"><div><div role="presentation"><div role="presentation" id="k-bubble-box">' +
+    '<div role="presentation"><div><span><div role="none"><div><div role="presentation"><div dir="auto">text</div></div></div></div></span></div></div>' +
+    '<div role="presentation" id="k-reactions-box"><div><div role="none"><div role="none">' +
+    pill.slice(5, -6) +
+    "</div></div></div></div></div></div></div></div>";
   document.body.insertAdjacentHTML(
     "afterbegin",
     `<div role="main"><div role="log">
@@ -88,6 +95,7 @@ async function runFixture(initMessageMarks: () => void) {
       <div data-scope="messages_table" id="date"><div data-scope="date_break">Today</div></div>
       ${message("c", heading + text + ownColumn)}
       ${message("d", text + pill)}
+      ${message("k", reacted)}
     </div></div>`,
   );
   const root = document.documentElement;
@@ -133,6 +141,19 @@ async function runFixture(initMessageMarks: () => void) {
     assert("c: no picture of yours", style("c", "--chatpane-sender-picture"), null);
     assert("d: reactions", attr("d", "data-chatpane-reactions"), "");
     assert("d: yours too", attr("d", "data-chatpane-sender"), "me");
+    const box = (id: string, name: string) => document.getElementById(id)!.hasAttribute(name);
+    assert("k: bubble box", box("k-bubble-box", "data-chatpane-bubble-box"), true);
+    assert("k: reactions box", box("k-reactions-box", "data-chatpane-reactions-box"), true);
+    assert(
+      "k: one of each",
+      document.querySelectorAll("[data-chatpane-bubble-box], [data-chatpane-reactions-box]").length,
+      2,
+    );
+    // The reaction goes: so do the boxes.
+    document.querySelector("#k-reactions-box img")!.remove();
+    await frames();
+    assert("k: no reactions", attr("k", "data-chatpane-reactions"), null);
+    assert("k: boxes gone", box("k-bubble-box", "data-chatpane-bubble-box"), false);
 
     // Hide Names & Avatars: a theme can't show what they blur.
     root.setAttribute("data-chatpane-hide-names", "");
@@ -159,7 +180,8 @@ async function runFixture(initMessageMarks: () => void) {
     await frames();
     assert("e: new run", attr("e", "data-chatpane-run-start"), "");
     assert("e: the newest ends its run", attr("e", "data-chatpane-run-end"), "");
-    assert("d: ends its run before e's", attr("d", "data-chatpane-run-end"), "");
+    assert("k: ends its run before e's", attr("k", "data-chatpane-run-end"), "");
+    assert("d: k follows in its run", attr("d", "data-chatpane-run-end"), null);
     // A message that joins the run moves its end.
     document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("g", text));
     await frames();

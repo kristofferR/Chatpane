@@ -7,7 +7,9 @@
 // data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
 // ("14:32"; and --chatpane-time, a CSS string on the user's clock that
 // inherits into the row's parts),
-// data-chatpane-reactions, on a run's first message data-chatpane-run-start
+// data-chatpane-reactions (with data-chatpane-bubble-box and
+// data-chatpane-reactions-box on the parts that hold the bubble and the
+// pills), on a run's first message data-chatpane-run-start
 // with --chatpane-sender-picture and --chatpane-sender-name, and on its last
 // data-chatpane-run-end. data-chatpane-date on a date between messages. On
 // <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle and
@@ -25,6 +27,7 @@ import {
   OWN_COLUMN,
   REACTION_PILL,
   type RowMarks,
+  reactionBoxes,
   SENDER_PICTURE,
   type Sent,
 } from "../lib/message-marks";
@@ -35,6 +38,8 @@ import { accountId, threadIdFromHref } from "../lib/threads";
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const HIDE_NAMES = "data-chatpane-hide-names";
 const HIDE_AVATARS = "data-chatpane-hide-avatars";
+const BUBBLE_BOX = "data-chatpane-bubble-box";
+const REACTIONS_BOX = "data-chatpane-reactions-box";
 const ME_VARS = [
   "--chatpane-me-name",
   "--chatpane-me-picture",
@@ -225,6 +230,24 @@ export function initMessageMarks() {
   // logs out and may put them back, and their marks must go with a theme
   // change, and their names and pictures with Hide Names & Avatars.
   const marked = new Set<HTMLElement>();
+  // The boxes each row's reactions were placed with, to take their marks off.
+  const boxes = new WeakMap<HTMLElement, Element[]>();
+
+  /** Mark where a row's reaction pills sit, and unmark where they sat. */
+  const markBoxes = (element: HTMLElement, reactions: boolean) => {
+    const found = reactions ? reactionBoxes(element) : null;
+    const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+    for (const box of boxes.get(element) ?? []) {
+      if (next.includes(box)) continue;
+      box.removeAttribute(BUBBLE_BOX);
+      box.removeAttribute(REACTIONS_BOX);
+    }
+    if (found) {
+      put(found.bubbleBox, BUBBLE_BOX, "");
+      put(found.reactionsBox, REACTIONS_BOX, "");
+      boxes.set(element, next);
+    } else boxes.delete(element);
+  };
 
   const apply = (element: HTMLElement, marks: RowMarks | null) => {
     if (marks) marked.add(element);
@@ -238,6 +261,7 @@ export function initMessageMarks() {
     putVar(element, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
     put(element, "data-chatpane-date", marks?.date ? "" : null);
     put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
+    markBoxes(element, marks?.reactions ?? false);
     put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);
     put(element, "data-chatpane-run-end", marks?.runEnd ? "" : null);
     putVar(
