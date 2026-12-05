@@ -137,7 +137,6 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] h1 {
 
 html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
   min-height: 0 !important;
-  height: auto !important;
   padding-top: 2px !important;
   padding-bottom: 2px !important;
 }
@@ -195,6 +194,49 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
   html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
     padding-left: 48px !important;
   }
+}
+
+/* The chats scroll under the header, search and filters, which are glass
+   over them as in Messages. Those rows get fixed heights, so the list can
+   start that far up and pad its top by as much. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  --imessage-list-top: 122px;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
+  --imessage-list-top: 102px;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"],
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+  position: relative !important;
+  z-index: 1;
+  box-sizing: border-box !important;
+  background: color-mix(in srgb, var(--imessage-sidebar) 88%, transparent) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(1.6);
+  backdrop-filter: blur(16px) saturate(1.6);
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  height: 32px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+  height: 42px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+  height: 48px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
+  margin-top: calc(-1 * var(--imessage-list-top)) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] > div > div > div {
+  padding-top: var(--imessage-list-top) !important;
+  scroll-padding-top: var(--imessage-list-top);
 }
 
 /* The search field: a soft pill. */
