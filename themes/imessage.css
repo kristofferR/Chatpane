@@ -23,7 +23,7 @@
   --chatpane-brand: #007aff;
   --chatpane-icon: #007aff;
   --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
-  --chatpane-brand-soft-text: var(--chatpane-brand);
+  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 75%, #000000);
   --chatpane-out: #4fa6f8;
   --chatpane-out-text: #ffffff;
   --chatpane-in: #e6e6e8;
@@ -109,9 +109,8 @@
 }
 
 /* Apple's SF Pro / system font stack. */
-html[data-chatpane-chats],
 html[data-chatpane-chats] body,
-html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif !important;
 }
 
@@ -120,7 +119,7 @@ html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, but
    button sits beside it, over the chat (below). */
 html[data-chatpane-chats] [data-chatpane-list] > div {
   overflow: visible !important;
-  clip-path: polygon(0 0, calc(100% + 72px) 0, calc(100% + 72px) 72px, 100% 72px, 100% 100%, 0 100%);
+  clip-path: polygon(0 0, calc(100% + 72px) 0, calc(100% + 72px) calc(var(--chatpane-title-bar-inset, 0px) + 56px), 100% calc(var(--chatpane-title-bar-inset, 0px) + 56px), 100% 100%, 0 100%);
 }
 
 html[data-chatpane-chats] [data-chatpane-list] {
@@ -147,7 +146,7 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
   padding-bottom: 2px !important;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] {
   margin-top: -20px !important;
 }
 
@@ -186,10 +185,12 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
     margin: 0 !important;
   }
 
+  /* The list header is its containing block; on Windows and Linux it
+     starts at the window's top, the chat below the strip. */
   html[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
     position: absolute !important;
     left: calc(100% + 12px);
-    top: calc(var(--chatpane-title-bar-inset, 0px) + 3px);
+    top: calc(var(--chatpane-title-bar-inset, 0px) + 10px);
     width: 36px !important;
     height: 36px !important;
     border-radius: 50% !important;
@@ -200,12 +201,18 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
     --secondary-button-background: var(--imessage-glass) !important;
   }
 
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
     top: 3px;
   }
 
   html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
     padding-left: 48px !important;
+  }
+
+  /* macOS without a strip that passes clicks: level with the chat
+     header's buttons, from the list header under the strip. */
+  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    top: calc(10px - var(--chatpane-title-bar-inset, 0px));
   }
 }
 
@@ -224,7 +231,7 @@ html[data-chatpane-chats] [data-chatpane-list] {
   --imessage-list-top: 92px;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-list] {
   --imessage-list-top: 102px;
 }
 
@@ -268,17 +275,22 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
   height: 48px !important;
 }
 
-/* No filter row: Messages has none under its search field. */
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"]) {
+/* No filter row while it shows all chats: Messages has none under its
+   search field. With another filter on it stays, so it can be turned off. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"] > :first-child [role="tab"][aria-selected="true"]) {
   display: none !important;
 }
 
+html[data-chatpane-chats] [data-chatpane-list]:has([role="tablist"] > :not(:first-child) [role="tab"][aria-selected="true"]) {
+  --imessage-filters: 48px;
+}
+
 html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
-  margin-top: calc(-1 * var(--imessage-list-top)) !important;
+  margin-top: calc(-1 * (var(--imessage-list-top) + var(--imessage-filters, 0px))) !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] > div > div > div {
-  padding-top: var(--imessage-list-top) !important;
+  padding-top: calc(var(--imessage-list-top) + var(--imessage-filters, 0px)) !important;
   scroll-padding-top: var(--imessage-list-top);
 }
 
@@ -296,11 +308,11 @@ html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
   color: var(--imessage-search) !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) > span {
+html[data-chatpane-chats] [data-chatpane-list] label > span:has(> svg) {
   padding-left: 0 !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) svg {
+html[data-chatpane-chats] [data-chatpane-list] label > span > svg {
   width: 12px !important;
   height: 12px !important;
   color: var(--imessage-search) !important;
@@ -364,7 +376,7 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div >
   display: none !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span > span[dir="auto"]:not(:has(abbr)) > span {
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span:first-child > span[dir="auto"] > span {
   font-size: 12px !important;
   line-height: 15px !important;
 }
@@ -374,14 +386,14 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div >
 }
 
 /* Previews run to two lines, as in Messages. */
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div:has(> span > span[dir="auto"]:not(:has(abbr))),
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"]:not(:has(abbr))),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div:has(> span > span[dir="auto"]),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"]),
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span > span[dir="auto"]:not(:has(abbr)) {
   height: auto !important;
   min-width: 0;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span > span[dir="auto"]:not(:has(abbr)) > span {
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span:first-child > span[dir="auto"] > span {
   display: -webkit-box !important;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
@@ -435,11 +447,11 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] abbr 
 
 /* Each chat's last activity as Messages puts it ("9:41", "Yesterday", a
    weekday, a date), from Chatpane's row marks, instead of "1h". */
-html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"] abbr > span {
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][style*="--chatpane-row-time"] a[role="link"] abbr > span {
   font-size: 0 !important;
 }
 
-html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"] abbr > span::after {
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][style*="--chatpane-row-time"] a[role="link"] abbr > span::after {
   content: var(--chatpane-row-time, "");
   font-size: 12px;
 }
@@ -529,7 +541,7 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
     min-height: 14px !important;
   }
 
-  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div:has(h3) > div:first-child {
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div > div:first-child:not(:has(h3)) {
     zoom: 0.7;
     margin-bottom: 3px !important;
   }
@@ -603,9 +615,10 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] +
 /* The message box laid out as Messages': a round + at the left that opens
    a menu with the picture, sticker and GIF buttons; the dictation button
    inside the field at its right; the emoji button as the round button at
-   the far right, in place of the like. The menu only hides its buttons
-   (visibility), so they keep their size and Chatpane's shortcuts still
-   find and press them. While you type, Messenger itself folds its buttons
+   the far right, in place of the like. The menu only makes its buttons
+   transparent, so they keep their size, Chatpane's shortcuts still find
+   and press them, and Tab still reaches them (which opens the menu).
+   While you type, Messenger itself folds its buttons
    into a + menu, which takes the same place. */
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
   position: relative !important;
@@ -657,8 +670,8 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(
   border-radius: 14px;
   background: var(--imessage-glass);
   box-shadow: var(--imessage-glass-shadow), 0 8px 24px rgba(0, 0, 0, 0.12);
-  visibility: hidden;
   opacity: 0;
+  pointer-events: none;
   z-index: 2;
 }
 
@@ -672,8 +685,8 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is(
   justify-content: flex-start !important;
   gap: 10px;
   border-radius: 8px !important;
-  visibility: hidden;
   opacity: 0;
+  pointer-events: none;
   z-index: 3;
 }
 
@@ -699,8 +712,8 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is(
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within)::after,
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within) :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
-  visibility: visible;
   opacity: 1;
+  pointer-events: auto;
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
@@ -827,7 +840,7 @@ html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="presenta
   margin-bottom: 3.5px !important;
 }
 
-html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="presentation"]:has(> div[role="presentation"] > div[role="button"]) div[role="button"] span[dir="auto"] > div {
+html[data-chatpane-chats] [role="log"] [data-chatpane-sender] div[role="button"] > div > div > div[role="presentation"] span[dir="auto"] > div {
   padding: 3px 0 !important;
 }
 
@@ -950,14 +963,15 @@ html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
 /* macOS: Messages' top row. The window buttons float at the top left of
    the sidebar; Settings and the menu sit level with them at its right, and
    new message, the chat's picture and name and its buttons line up along
-   the same row. Chatpane lets clicks on page controls through its title
-   strip there. */
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
+   the same row. Only where Chatpane lets clicks on page controls through
+   its title strip (data-chatpane-strip-clicks); elsewhere they stay below
+   it, as on Windows and Linux. */
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-list] {
   --imessage-row: max(22px, calc(var(--chatpane-title-bar-inset, 28px) / 2));
   --imessage-list-top: 48px;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] {
   position: absolute !important;
   top: calc(var(--imessage-row) - 18px);
   right: 8px;
@@ -969,20 +983,20 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="li
   backdrop-filter: none;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]) {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]) {
   padding: 0 !important;
   margin-right: 0 !important;
   margin-top: 0 !important;
   margin-bottom: 0 !important;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] > div {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] > div {
   height: 100% !important;
   display: flex !important;
   align-items: center !important;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-slot], div:has(> span > [data-chatpane-ui="list-menu"])) {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-slot], div:has(> span > [data-chatpane-ui="list-menu"])) {
   display: flex !important;
   align-items: center !important;
   height: 36px !important;
@@ -991,40 +1005,40 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="li
 
 
 @media (min-width: 680px) {
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
     left: calc(100% + 18px);
     top: 0;
   }
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
   min-height: 80px !important;
 }
 
-html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
   width: 36px !important;
   height: 36px !important;
   transform: translateY(calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 28px));
 }
 
 @container imessage-header (min-width: 520px) {
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
     top: calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 24px);
     transform: translateX(-50%);
   }
 
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div:has(h3) > div:first-child {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]) > div > div > div:first-child:not(:has(h3)) {
     zoom: 1;
     margin-bottom: -4px !important;
   }
 
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h3, h3 span) {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h3, h3 span) {
     font-size: 13px !important;
     line-height: 19px !important;
   }
 
   /* The name on a glass pill, overlapping the picture, as in Messages. */
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
     position: relative;
     display: inline-flex !important;
     align-items: center;
@@ -1035,7 +1049,7 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-c
     box-shadow: var(--imessage-glass-shadow);
   }
 
-  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3::after {
+  html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-chats] [data-chatpane-ui="chat-header"] h3::after {
     content: "\203A";
     margin-left: 3px;
     color: var(--chatpane-text-2);
