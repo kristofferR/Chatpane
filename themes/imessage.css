@@ -7,19 +7,21 @@
 /* Ported from aMess's iMessage theme
    (https://github.com/Dva204/fmess/blob/5600eca/src-tauri/themes/imessage.css),
    MIT, by Dva204. aMess is a fork of fMess (https://github.com/toanbku/fmess);
-   their MIT notice is at the end of this file. The font is Apple's system
-   font, named first and not bundled. Not affiliated with Apple. */
+   their MIT notice is at the end of this file. Since brought closer to
+   Messages in macOS 26 and later: the floating sidebar, the centred title,
+   round buttons and full bubble corners. The font is Apple's system font,
+   named first and not bundled. Not affiliated with Apple. */
 
 /* Apple Messages (macOS) colours, light and dark. The soft blues follow the
    brand blue, so Settings' accent colour reaches them too; icons keep
    iMessage blue, so the Settings gear stays visible under any accent. */
 :root {
-  --chatpane-wash: #f2f2f7;
+  --chatpane-wash: #ffffff;
   --chatpane-page: #ffffff;
   --chatpane-chat: #ffffff;
-  --chatpane-field: #e5e5ea;
+  --chatpane-field: #e9e9eb;
   --chatpane-hover: rgba(0, 0, 0, 0.045);
-  --chatpane-line: #d1d1d6;
+  --chatpane-line: #e1e1e1;
   --chatpane-text: #000000;
   --chatpane-text-2: #8e8e93;
   --chatpane-brand: #007aff;
@@ -31,15 +33,19 @@
   --chatpane-in: #e9e9eb;
   --chatpane-in-text: #000000;
   --chatpane-selection: var(--chatpane-brand-soft);
-  --imessage-sidebar: #f2f2f7;
+  --imessage-sidebar: #f7f7f7;
+  --imessage-sidebar-edge: rgba(0, 0, 0, 0.08);
+  --imessage-glass: #ffffff;
+  --imessage-glass-shadow: 0 0 0 0.5px rgba(0, 0, 0, 0.1), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --imessage-glyph: #3c3c43;
   --imessage-scroll: rgba(0, 0, 0, 0.25);
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --chatpane-wash: #1c1c1e;
-    --chatpane-page: #000000;
-    --chatpane-chat: #000000;
-    --chatpane-field: #2c2c2e;
+    --chatpane-wash: #1e1e1e;
+    --chatpane-page: #1e1e1e;
+    --chatpane-chat: #1e1e1e;
+    --chatpane-field: #3b3b3d;
     --chatpane-hover: rgba(255, 255, 255, 0.06);
     --chatpane-line: #38383a;
     --chatpane-text: #ffffff;
@@ -50,24 +56,27 @@
     --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 60%, #ffffff);
     --chatpane-out: #0a84ff;
     --chatpane-out-text: #ffffff;
-    --chatpane-in: #262629;
+    --chatpane-in: #3b3b3d;
     --chatpane-in-text: #ffffff;
-    --imessage-sidebar: #1c1c1e;
+    --imessage-sidebar: #161616;
+    --imessage-sidebar-edge: rgba(255, 255, 255, 0.1);
+    --imessage-glass: #2c2c2e;
+    --imessage-glass-shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.12), 0 2px 8px rgba(0, 0, 0, 0.3);
+    --imessage-glyph: #e5e5ea;
     --imessage-scroll: rgba(255, 255, 255, 0.25);
   }
 }
 
-/* What no token covers, or where the original differs from its token: menus,
-   the chat header and reaction pills take the sidebar grey, the message field
-   is clear inside its pill. `html` outranks the token mapping that follows the
-   theme; only the islands in the page's own mode get it. */
+/* What no token covers, or where the original differs from its token: menus
+   and reaction pills take the sidebar grey, the message field is clear inside
+   its pill, bubbles keep full corners. `html` outranks the token mapping that
+   follows the theme; only the islands in the page's own mode get it. */
 @media (prefers-color-scheme: light) {
   html:root,
   html .__fb-light-mode,
   html [style*="--chat-outgoing-message-bubble-background-color"] {
     --primary-button-text: var(--chatpane-out-text) !important;
     --popover-background: var(--imessage-sidebar) !important;
-    --mwp-header-background-color: var(--imessage-sidebar) !important;
     --reaction-pill-background-color: var(--imessage-sidebar) !important;
     --chat-composer-input-background-color: transparent !important;
     --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
@@ -80,9 +89,8 @@
   html .__fb-dark-mode,
   html [style*="--chat-outgoing-message-bubble-background-color"] {
     --primary-button-text: var(--chatpane-out-text) !important;
-    --popover-background: var(--imessage-sidebar) !important;
-    --mwp-header-background-color: var(--imessage-sidebar) !important;
-    --reaction-pill-background-color: var(--imessage-sidebar) !important;
+    --popover-background: var(--imessage-glass) !important;
+    --reaction-pill-background-color: var(--imessage-glass) !important;
     --chat-composer-input-background-color: transparent !important;
     --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
     --mwp-message-row-background: transparent !important;
@@ -97,23 +105,63 @@ html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, but
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif !important;
 }
 
-/* macOS Messages sidebar: a soft grey column with the open chat in blue.
-   Labels on the blue use --chatpane-out-text, which Settings sets to a
-   readable colour for a custom accent. */
+/* The sidebar floats as a rounded panel inside the window, as in macOS 26's
+   Messages, with the window buttons inside it. */
 html[data-chatpane-chats] [data-chatpane-list] {
+  margin: 8px 0 8px 8px !important;
+  height: calc(100% - 16px) !important;
+  border-radius: 16px !important;
+  overflow: hidden !important;
   background: var(--imessage-sidebar) !important;
-  border-right: 1px solid var(--chatpane-line) !important;
+  box-shadow: 0 0 0 1px var(--imessage-sidebar-edge), 0 4px 16px rgba(0, 0, 0, 0.08) !important;
   --messenger-card-background: var(--imessage-sidebar) !important;
   --surface-background: var(--imessage-sidebar) !important;
 }
 
+/* The search field: a soft pill. */
+html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
+  border-radius: 999px !important;
+  background: color-mix(in srgb, var(--chatpane-text) 6%, transparent) !important;
+}
+
+/* Rows: bold names, the time at the top right, hairlines between rows that
+   start at the names, and the open chat in blue. */
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  position: relative !important;
   border-radius: 10px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::after {
+  content: "";
+  position: absolute;
+  left: 76px;
+  right: 8px;
+  bottom: 0;
+  height: 1px;
+  background: var(--chatpane-line);
+  pointer-events: none;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child {
+  font-weight: 600 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"] abbr) {
+  position: absolute !important;
+  top: 9px;
+  right: 14px;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(span[aria-hidden="true"]) {
+  display: none !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
+  z-index: 1;
   background: var(--chatpane-brand) !important;
+  /* Covers the hairlines above and below the open chat. */
+  box-shadow: 0 0 0 3px var(--imessage-sidebar) !important;
   --primary-text: var(--chatpane-out-text) !important;
   --secondary-text: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent) !important;
   --primary-icon: var(--chatpane-out-text) !important;
@@ -121,11 +169,15 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page
   --hover-overlay: transparent !important;
 }
 
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]::after {
+  display: none;
+}
+
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] span {
   color: var(--chatpane-out-text) !important;
 }
 
-/* White (light) or black (dark) behind the messages. */
+/* White (light) or dark grey (dark) behind the messages. */
 html[data-chatpane-chats] [role="main"],
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--chatpane-chat) !important;
@@ -135,14 +187,47 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="backgro
   background: transparent !important;
 }
 
-/* The header bar in the sidebar grey, over a hairline. */
+/* No header bar, and the buttons as round glass. */
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
-  background: var(--imessage-sidebar) !important;
-  border-bottom: 1px solid var(--chatpane-line) !important;
+  position: relative !important;
+  background: var(--chatpane-chat) !important;
+  border-bottom: 0 !important;
   box-shadow: none !important;
+  container: imessage-header / inline-size;
+  --mwp-header-background-color: var(--chatpane-chat) !important;
 }
 
-/* The message box: a pill with a hairline border. */
+/* The picture and name, centred over the chat while the header has room.
+   Messenger's wrappers between them and the header are positioned; letting
+   them go places the name on the header itself. */
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] div:not([data-chatpane-ui]):has(:is(a[role="link"], div[role="button"]) h3) {
+    position: static !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    position: absolute !important;
+    left: 50%;
+    top: 50%;
+    transform: translate(-50%, -50%);
+    max-width: calc(100% - 340px);
+  }
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] h3 {
+  font-weight: 600 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+  border-radius: 50% !important;
+  background: var(--imessage-glass) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+  --mwp-header-button-color: var(--imessage-glyph) !important;
+  --primary-icon: var(--imessage-glyph) !important;
+  --accent: var(--imessage-glyph) !important;
+}
+
+/* The message box: a glass pill. */
 html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
   background: var(--chatpane-chat) !important;
 }
@@ -152,9 +237,15 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="tex
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has([role="textbox"]) {
-  border: 1px solid var(--chatpane-line) !important;
+  border: 0 !important;
   border-radius: 20px !important;
-  background: var(--chatpane-chat) !important;
+  background: var(--imessage-glass) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+}
+
+/* Every corner round, as in iMessage, also inside a run. */
+html[data-chatpane-chats] [role="log"] [data-message-id] [role="presentation"] {
+  border-radius: 18px !important;
 }
 
 /* aMess (https://github.com/Dva204/fmess), a fork of fMess
