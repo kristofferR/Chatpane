@@ -9,16 +9,16 @@
       "description": "Blue and grey bubbles, a floating sidebar and a centred chat title",
       "mode": null,
       "translucent": false,
-      "version": 1,
+      "version": 2,
       "hooks": 1,
       "css": "imessage.css",
-      "sha256": "ee31177c004561134bbd10e0a89687a8abe16e8b641eb024d130cb723f908e8a",
-      "bytes": 44063,
+      "sha256": "03f107c0b075d9bb31f2cb8f43c03b8a8683f14f812ff6bde314314b1624c165",
+      "bytes": 44448,
       "colors": [
         "#007aff",
         "#ededec",
         "#ffffff",
-        "#4fa6f8",
+        "#0674d9",
         "#e6e6e8"
       ],
       "preview": {

@@ -2,13 +2,14 @@
    name: iMessage style
    author: Chatpane
    title-bar: tall
-   preview: #007aff #ededec #ffffff #4fa6f8 #e6e6e8
+   preview: #007aff #ededec #ffffff #0674d9 #e6e6e8
 */
 
 /* Messages on macOS. The font is Apple's system font, named first and not
    bundled. Not affiliated with Apple. */
 
-/* Apple Messages (macOS) colours, light and dark. The soft blues follow the
+/* Apple Messages (macOS) colours, light and dark, with darker outgoing blues
+   for readable white text. The soft blues follow the
    brand blue, so Settings' accent colour reaches them too; icons keep
    iMessage blue, so the Settings gear stays visible under any accent. */
 :root {
@@ -24,7 +25,7 @@
   --chatpane-icon: #007aff;
   --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
   --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 40%, #000000);
-  --chatpane-out: #4fa6f8;
+  --chatpane-out: #0674d9;
   --chatpane-out-text: #ffffff;
   --chatpane-in: #e6e6e8;
   --chatpane-in-text: #000000;
@@ -62,7 +63,7 @@
     --chatpane-brand: #0a84ff;
     --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 22%, transparent);
     --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 60%, #ffffff);
-    --chatpane-out: #349aff;
+    --chatpane-out: #0074e5;
     --chatpane-out-text: #ffffff;
     --chatpane-in: #3b3b3e;
     --chatpane-in-text: #ffffff;
@@ -298,7 +299,7 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
 
 html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] > div > div > div {
   padding-top: calc(var(--imessage-list-top) + var(--imessage-filters, 0px)) !important;
-  scroll-padding-top: var(--imessage-list-top);
+  scroll-padding-top: calc(var(--imessage-list-top) + var(--imessage-filters, 0px));
 }
 
 /* The search field: Messages' grey capsule with a small magnifier. With
@@ -637,106 +638,109 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is(
   transform: none !important;
 }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] {
-  padding: 0 !important;
-  margin: 0 !important;
-  flex: 0 0 41px !important;
-  width: 41px !important;
-  min-width: 41px !important;
-  height: 30px !important;
-  align-self: center !important;
-}
-
-/* The + (its glyph, and the menu's glass behind the buttons). */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
-  content: "";
-  position: absolute;
-  left: 11px;
-  top: calc(50% - 15px);
-  width: 30px;
-  height: 30px;
-  border-radius: 50%;
-  background: var(--imessage-glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 14px 14px;
-  box-shadow: var(--imessage-glass-shadow);
-  cursor: pointer;
-}
-
-@media (prefers-color-scheme: dark) {
-  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
-    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+/* Without :has(), keep the native attachment actions in their normal layout. */
+@supports selector(:has(*)) {
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] {
+    padding: 0 !important;
+    margin: 0 !important;
+    flex: 0 0 41px !important;
+    width: 41px !important;
+    min-width: 41px !important;
+    height: 30px !important;
+    align-self: center !important;
   }
-}
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::after {
-  content: "";
-  position: absolute;
-  left: 11px;
-  bottom: calc(50% + 15px);
-  width: 200px;
-  height: 124px;
-  border-radius: 14px;
-  background: var(--imessage-glass);
-  box-shadow: var(--imessage-glass-shadow), 0 8px 24px rgba(0, 0, 0, 0.12);
-  opacity: 0;
-  pointer-events: none;
-  z-index: 2;
-}
+  /* The + (its glyph, and the menu's glass behind the buttons). */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+    content: "";
+    position: absolute;
+    left: 11px;
+    top: calc(50% - 15px);
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--imessage-glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 14px 14px;
+    box-shadow: var(--imessage-glass-shadow);
+    cursor: pointer;
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
-  position: absolute !important;
-  left: 17px !important;
-  width: 188px !important;
-  height: 36px !important;
-  padding: 0 10px !important;
-  box-sizing: border-box !important;
-  justify-content: flex-start !important;
-  gap: 10px;
-  border-radius: 8px !important;
-  opacity: 0;
-  pointer-events: none;
-  z-index: 3;
-}
+  @media (prefers-color-scheme: dark) {
+    html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+      background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+    }
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="attach"] {
-  bottom: calc(50% + 15px + 84px);
-}
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::after {
+    content: "";
+    position: absolute;
+    left: 11px;
+    bottom: calc(50% + 15px);
+    width: 200px;
+    height: 124px;
+    border-radius: 14px;
+    background: var(--imessage-glass);
+    box-shadow: var(--imessage-glass-shadow), 0 8px 24px rgba(0, 0, 0, 0.12);
+    opacity: 0;
+    pointer-events: none;
+    z-index: 2;
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="sticker"] {
-  bottom: calc(50% + 15px + 46px);
-}
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+    position: absolute !important;
+    left: 17px !important;
+    width: 188px !important;
+    height: 36px !important;
+    padding: 0 10px !important;
+    box-sizing: border-box !important;
+    justify-content: flex-start !important;
+    gap: 10px;
+    border-radius: 8px !important;
+    opacity: 0;
+    pointer-events: none;
+    z-index: 3;
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="gif"] {
-  bottom: calc(50% + 15px + 8px);
-}
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="attach"] {
+    bottom: calc(50% + 15px + 84px);
+  }
 
-/* Each button's own name, as Facebook writes it in your language. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])::after {
-  content: attr(aria-label);
-  font-size: 13px;
-  color: var(--chatpane-text);
-  white-space: nowrap;
-}
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="sticker"] {
+    bottom: calc(50% + 15px + 46px);
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within)::after,
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within) :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
-  opacity: 1;
-  pointer-events: auto;
-}
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="gif"] {
+    bottom: calc(50% + 15px + 8px);
+  }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
-  background: var(--chatpane-hover) !important;
-}
+  /* Each button's own name, as Facebook writes it in your language. */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])::after {
+    content: attr(aria-label);
+    font-size: 13px;
+    color: var(--chatpane-text);
+    white-space: nowrap;
+  }
 
-/* While typing: Messenger's own + menu, as the same round button. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="more-actions"] {
-  position: absolute !important;
-  left: 11px !important;
-  top: calc(50% - 15px) !important;
-  width: 30px !important;
-  height: 30px !important;
-  border-radius: 50% !important;
-  background: var(--imessage-glass) !important;
-  box-shadow: var(--imessage-glass-shadow) !important;
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within)::after,
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within) :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
+    background: var(--chatpane-hover) !important;
+  }
+
+  /* While typing: Messenger's own + menu, as the same round button. */
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="more-actions"] {
+    position: absolute !important;
+    left: 11px !important;
+    top: calc(50% - 15px) !important;
+    width: 30px !important;
+    height: 30px !important;
+    border-radius: 50% !important;
+    background: var(--imessage-glass) !important;
+    box-shadow: var(--imessage-glass-shadow) !important;
+  }
 }
 
 /* Dictation inside the field at its right, where Messages has it. */
