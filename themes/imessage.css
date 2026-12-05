@@ -31,12 +31,13 @@
   --chatpane-selection: var(--chatpane-brand-soft);
   --imessage-sidebar: #ededec;
   --imessage-sidebar-edge: rgba(0, 0, 0, 0.06);
-  --imessage-glass: #f9f9f9;
+  --imessage-glass: #f8f8f8;
   --imessage-glass-shadow: 0 0 0 1px rgba(0, 0, 0, 0.07), 0 1px 4px rgba(0, 0, 0, 0.06);
-  --imessage-search-fill: #f5f5f5;
+  --imessage-search-fill: #efefee;
+  --imessage-sidebar-glass-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.95), 0 1px 3px rgba(0, 0, 0, 0.07);
   --imessage-field: #fafafa;
   --imessage-glyph: #1d1d1f;
-  --imessage-search: #6e6e73;
+  --imessage-search: #737373;
   --imessage-list-text-2: #76767b;
   --imessage-scroll: rgba(0, 0, 0, 0.25);
 }
@@ -62,10 +63,11 @@
     --imessage-sidebar-edge: rgba(255, 255, 255, 0.08);
     --imessage-glass: #424242;
     --imessage-glass-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08), 0 1px 4px rgba(0, 0, 0, 0.3);
-    --imessage-search-fill: #4d4b4a;
+    --imessage-search-fill: #504e4c;
+    --imessage-sidebar-glass-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 1px 3px rgba(0, 0, 0, 0.25);
     --imessage-field: #424242;
     --imessage-glyph: #ffffff;
-    --imessage-search: #98989d;
+    --imessage-search: #9a9898;
     --imessage-list-text-2: #a3a3a8;
     --imessage-scroll: rgba(255, 255, 255, 0.25);
   }
@@ -86,7 +88,7 @@
     --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
     --mwp-message-row-background: transparent !important;
     --chat-bubble-border-radius: 17px !important;
-    --chat-bubble-padding-vertical: 5px !important;
+    --chat-bubble-padding-vertical: 6.5px !important;
     --chat-bubble-padding-horizontal: 12px !important;
   }
 }
@@ -101,7 +103,7 @@
     --chat-scrollbar-thumb-color: var(--imessage-scroll) !important;
     --mwp-message-row-background: transparent !important;
     --chat-bubble-border-radius: 17px !important;
-    --chat-bubble-padding-vertical: 5px !important;
+    --chat-bubble-padding-vertical: 6.5px !important;
     --chat-bubble-padding-horizontal: 12px !important;
   }
 }
@@ -113,21 +115,21 @@ html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, but
   font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "Segoe UI", system-ui, sans-serif !important;
 }
 
-/* The sidebar floats as a rounded panel inside the window, as in macOS 26's
-   Messages, with the window buttons inside it. It doesn't clip: the new
-   message button sits beside it, over the chat (below). */
+/* The sidebar: a grey column the window's full height, with the window
+   buttons over its top, as in Messages. It doesn't clip: the new message
+   button sits beside it, over the chat (below). */
 html[data-chatpane-chats] [data-chatpane-list] > div {
   overflow: visible !important;
   clip-path: polygon(0 0, calc(100% + 72px) 0, calc(100% + 72px) 72px, 100% 72px, 100% 100%, 0 100%);
 }
 
 html[data-chatpane-chats] [data-chatpane-list] {
-  margin: 4px 0 4px 4px !important;
-  height: calc(100% - 8px) !important;
-  border-radius: 18px !important;
+  margin: 0 !important;
+  height: 100% !important;
+  border-radius: 0 !important;
   overflow: visible !important;
   background: var(--imessage-sidebar) !important;
-  box-shadow: 0 0 0 1px var(--imessage-sidebar-edge) !important;
+  box-shadow: none !important;
   --messenger-card-background: var(--imessage-sidebar) !important;
   --surface-background: var(--imessage-sidebar) !important;
 }
@@ -153,8 +155,8 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-se
   width: 36px !important;
   height: 36px !important;
   border-radius: 50% !important;
-  background: var(--imessage-glass) !important;
-  box-shadow: var(--imessage-glass-shadow) !important;
+  background: var(--imessage-search-fill) !important;
+  box-shadow: var(--imessage-sidebar-glass-shadow) !important;
   color: var(--imessage-glyph) !important;
   --primary-icon: var(--imessage-glyph) !important;
   --secondary-button-background: transparent !important;
@@ -177,6 +179,11 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
   html[data-chatpane-chats] [data-chatpane-ui="list-header"],
   html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]):has(a[href="/messages/new/"]) {
     position: static !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:has(> span > a[href="/messages/new/"]) {
+    width: 0 !important;
+    margin: 0 !important;
   }
 
   html[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
@@ -240,10 +247,21 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
   height: 48px !important;
 }
 
-/* The search capsule runs nearly the sidebar's width, as in Messages. */
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div div:has(> label input[type="search"]) {
-  padding-left: 7px !important;
-  padding-right: 7px !important;
+/* The search capsule: 35px tall, 8px in from both sides of the sidebar and
+   9.5px under the window buttons' strip, as in Messages. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div div {
+  padding: 0 !important;
+  margin: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+  padding-top: 9.5px !important;
+  box-sizing: border-box !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div label:has(input[type="search"]) {
+  margin: 0 8px !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
@@ -269,12 +287,12 @@ html[data-chatpane-chats] [data-chatpane-list] [role="tabpanel"] [role="grid"] >
    keep Messenger's own words. */
 html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) {
   position: relative !important;
-  height: 34px !important;
-  min-height: 34px !important;
-  padding-left: 11px !important;
+  height: 35px !important;
+  min-height: 35px !important;
+  padding-left: 14px !important;
   border-radius: 999px !important;
   background: var(--imessage-search-fill) !important;
-  box-shadow: var(--imessage-glass-shadow) !important;
+  box-shadow: var(--imessage-sidebar-glass-shadow) !important;
   color: var(--imessage-search) !important;
 }
 
@@ -283,15 +301,15 @@ html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) >
 }
 
 html[data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]) svg {
-  width: 15px !important;
-  height: 15px !important;
+  width: 12px !important;
+  height: 12px !important;
   color: var(--imessage-search) !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] label input[type="search"] {
-  height: 34px !important;
-  padding-left: 6px !important;
-  font-size: 15px !important;
+  height: 35px !important;
+  padding-left: 9.5px !important;
+  font-size: 13px !important;
   color: var(--chatpane-text) !important;
 }
 
@@ -306,10 +324,11 @@ html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label input[type="sea
 html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label:has(input[type="search"]:placeholder-shown)::after {
   content: "Search";
   position: absolute;
-  left: 32px;
+  left: 35.5px;
   top: 50%;
   transform: translateY(-50%);
-  font-size: 15px;
+  font-size: 13px;
+  font-weight: 600;
   color: var(--imessage-search);
   pointer-events: none;
 }
@@ -318,6 +337,8 @@ html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label:has(input[type=
    start at the names, and the open chat in blue. */
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
   --secondary-text: var(--imessage-list-text-2) !important;
+  margin-left: 2px !important;
+  margin-right: 2.5px !important;
   position: relative !important;
   min-height: 80px !important;
   border-radius: 12px !important;
@@ -326,8 +347,8 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::after {
   content: "";
   position: absolute;
-  left: 76px;
-  right: 8px;
+  left: 64px;
+  right: 12px;
   bottom: 0;
   height: 1px;
   background: var(--chatpane-line);
@@ -336,6 +357,20 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]::afte
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child {
   font-weight: 700 !important;
+}
+
+/* The preview right under the name, in 15px lines. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child + div:empty {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span > span[dir="auto"]:not(:has(abbr)) > span {
+  font-size: 12px !important;
+  line-height: 15px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child ~ div:not(:empty) {
+  margin-top: 5px !important;
 }
 
 /* Previews run to two lines, as in Messages. */
@@ -357,8 +392,8 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span 
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:has(> span[dir="auto"] abbr) {
   position: absolute !important;
-  top: 9px;
-  right: 14px;
+  top: 4px;
+  right: 10px;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(span[aria-hidden="true"]) {
@@ -395,7 +430,7 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span 
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] abbr span {
-  font-size: 13px !important;
+  font-size: 12px !important;
 }
 
 /* Each chat's last activity as Messages puts it ("9:41", "Yesterday", a
@@ -406,12 +441,31 @@ html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"]
 
 html[data-chatpane-theme-hooks] [data-chatpane-list] [role="row"] a[role="link"] abbr > span::after {
   content: var(--chatpane-row-time, "");
-  font-size: 13px;
+  font-size: 12px;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div {
   position: relative !important;
-  padding-left: 12px !important;
+  padding-left: 11.5px !important;
+}
+
+/* The picture centred in the 80px row, the name level with its top. The
+   row's inner box reaches 6px past it on every side (Messenger's hover
+   layer), hence 92px. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div {
+  height: 92px !important;
+  box-sizing: border-box !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div {
+  height: 100% !important;
+  align-items: center !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(2) {
+  align-self: flex-start !important;
+  margin-top: 12px !important;
+  margin-left: -3px !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child {
@@ -508,14 +562,38 @@ html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"])
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="textbox"] {
-  font-size: 15px !important;
+  font-size: 13px !important;
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has([role="textbox"]) {
+  align-self: center !important;
   border: 0 !important;
   border-radius: 16px !important;
   background: var(--imessage-field) !important;
   box-shadow: var(--imessage-glass-shadow) !important;
+}
+
+/* A 32px field, as in Messages. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] [data-chatpane-ui="emoji"] {
+  width: 28px !important;
+  height: 28px !important;
+  padding: 4px !important;
+  box-sizing: border-box !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] div:has(> span > [data-chatpane-ui="emoji"]) {
+  padding: 0 4px 0 0 !important;
+  align-self: center !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] span:has(> [data-chatpane-ui="emoji"]) {
+  width: 28px !important;
+  height: 28px !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] div:has(> [role="textbox"]) {
+  margin-top: 6px !important;
+  margin-bottom: 6px !important;
 }
 
 /* "iMessage" in the empty message box, as Messages names its service there
@@ -526,7 +604,7 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] +
 
 html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] + [aria-hidden="true"] > div::after {
   content: "iMessage";
-  font-size: 15px;
+  font-size: 13px;
   color: var(--imessage-search);
 }
 
@@ -535,7 +613,8 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-
   width: 30px !important;
   height: 30px !important;
   margin-left: 6px !important;
-  margin-right: 8px !important;
+  margin-right: 15px !important;
+  margin-bottom: 2px !important;
   border-radius: 50% !important;
   background: var(--imessage-glass) !important;
   box-shadow: var(--imessage-glass-shadow) !important;
@@ -557,10 +636,10 @@ html[data-chatpane-chats] [role="log"] [aria-hidden="true"][data-visualcompletio
   display: none !important;
 }
 
-/* Messages' 16px text in the chat, small grey sender names and dates. */
+/* Messages' 13.5px text in the chat, small grey sender names and dates. */
 html[data-chatpane-chats] [role="log"] [data-message-id] [dir="auto"] {
-  font-size: 16px !important;
-  line-height: 20px !important;
+  font-size: 13.5px !important;
+  line-height: 17px !important;
 }
 
 html[data-chatpane-chats] [role="log"] [data-scope="messages_table"] h4 span {
@@ -568,7 +647,7 @@ html[data-chatpane-chats] [role="log"] [data-scope="messages_table"] h4 span {
 }
 
 html[data-chatpane-chats] [role="log"] [data-scope="date_break"] > span > span {
-  font-size: 12px !important;
+  font-size: 10.5px !important;
 }
 
 html[data-chatpane-chats] [role="log"] [data-scope="date_break"] > span > span {
@@ -657,7 +736,7 @@ html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
   display: block;
   padding: 2px 16px 0 0;
   text-align: right;
-  font-size: 12px;
+  font-size: 10px;
   font-weight: 500;
   color: var(--chatpane-text-2);
 }
@@ -674,7 +753,7 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] 
 
 html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
   position: absolute !important;
-  top: calc(var(--imessage-row) - 22px);
+  top: calc(var(--imessage-row) - 18px);
   right: 8px;
   height: 36px !important;
   margin: 0 !important;
@@ -724,7 +803,7 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-c
 
 @container imessage-header (min-width: 520px) {
   html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
-    top: calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 17px);
+    top: calc(max(22px, var(--chatpane-title-bar-inset, 28px) / 2) - 24px);
     transform: translateX(-50%);
   }
 
@@ -734,7 +813,7 @@ html[data-chatpane-title-bar="macos"][data-chatpane-chats] [role="main"] [data-c
   }
 
   html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(h3, h3 span) {
-    font-size: 15px !important;
+    font-size: 13px !important;
     line-height: 19px !important;
   }
 
