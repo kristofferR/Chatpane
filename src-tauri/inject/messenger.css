@@ -264,10 +264,17 @@ div[role="banner"] div[role="navigation"] {
   --focus-ring-shadow-default: none !important;
 }
 
-/* Escape in an empty message box makes Messenger focus a message row, and the
-   browser draws its focus ring around the whole row (Windows). */
+/* Escape in an empty message box makes Messenger focus a message row. Replace
+   the browser's default ring with an inset indicator for keyboard navigation. */
 [role="main"] [data-scope="messages_table"]:focus-visible {
-  outline: none;
+  outline: 2px solid var(--accent, #0866ff);
+  outline-offset: -2px;
+}
+
+@media (forced-colors: active) {
+  [role="main"] [data-scope="messages_table"]:focus-visible {
+    outline-color: Highlight;
+  }
 }
 
 /* Match the calmer grey active-thread highlight from the old messenger.com. */
