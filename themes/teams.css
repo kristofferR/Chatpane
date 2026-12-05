@@ -211,7 +211,7 @@ html[data-chatpane-dark] .__fb-dark-mode {
 /* Teams' own font stack (Segoe UI on Windows, SF on a Mac); nothing bundled. */
 html[data-chatpane-chats],
 html[data-chatpane-chats] body,
-html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, "Apple Color Emoji", "Segoe UI Emoji", sans-serif !important;
 }
 

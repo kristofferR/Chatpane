@@ -187,8 +187,8 @@
       "version": 4,
       "hooks": 1,
       "css": "whatsapp.css",
-      "sha256": "12065c8bce2b4ad06676346416a1ea18a74c1726119be069e173a5fe8df3cb17",
-      "bytes": 645253,
+      "sha256": "80cd0dc5c81bb0ca47ccc9c5f1beeb16c5552c9badf7a869e0bc15b60cdf96b3",
+      "bytes": 645258,
       "colors": [
         "#ffffff",
         "#ffffff",
@@ -212,8 +212,8 @@
       "version": 4,
       "hooks": 1,
       "css": "teams.css",
-      "sha256": "a409c48cdafa0679dc1f9d96323bdacc4d0d5d5259150412f0ae562b8a3a9e7d",
-      "bytes": 425201,
+      "sha256": "32be0e7e54b23b118e3e1c32a371f8431e96d7f709b123ae8626e0090bfb1d4b",
+      "bytes": 425206,
       "colors": [
         "#ebebeb",
         "#ebebeb",
@@ -237,8 +237,8 @@
       "version": 4,
       "hooks": 1,
       "css": "google-chat.css",
-      "sha256": "d11e7ea82301e0d388575b01dabdbb617f219f4569816a4dca1f79ede7ddf1ab",
-      "bytes": 966967,
+      "sha256": "bd33b0cda26a26f1d904fc8925a9f56aaabb1a00b1d327ef89fcb96fd58f00e9",
+      "bytes": 966972,
       "colors": [
         "#f8fafd",
         "#ffffff",

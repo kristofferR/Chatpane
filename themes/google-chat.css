@@ -265,7 +265,7 @@ html[data-chatpane-dark] .__fb-dark-mode {
    Chat itself falls back. */
 html[data-chatpane-chats],
 html[data-chatpane-chats] body,
-html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
+html[data-chatpane-chats] body :is(div, span, a, h1, h2, h3, h4, input, textarea, button, label, p) {
   font-family: "Chatpane Google Sans", "Google Sans", "Chatpane Roboto", Roboto, Arial, "Apple Color Emoji", "Segoe UI Emoji", sans-serif !important;
 }
 
