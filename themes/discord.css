@@ -277,6 +277,27 @@ html[data-chatpane-chats] [data-chatpane-list]::before {
     radial-gradient(circle 20px at 28px 238px, var(--dc-rail-icon) 98%, transparent 100%),
     radial-gradient(circle 20px at 28px 286px, var(--dc-rail-icon) 98%, transparent 100%);
 }
+/* Unread chats: Discord's red badge on the Home logo, while the list (and
+   its rail) shows. Placed on the window, so left out where right-to-left
+   moves the list (and the logo) to the other side. */
+html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media], [dir="rtl"]):has([data-chatpane-list]:not([aria-hidden="true"]))::after {
+  content: attr(data-chatpane-unread);
+  position: fixed;
+  z-index: 2147483000;
+  left: 30px;
+  top: calc(var(--dc-band-h) + 38px);
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 8px;
+  background: #d12e32;
+  color: #ffffff;
+  box-shadow: 0 0 0 3px var(--dc-rail);
+  font: 700 12px/16px var(--dc-font);
+  text-align: center;
+  pointer-events: none;
+}
 /* The user panel: your picture with Discord's green "online" dot, your
    name, and microphone, headset and settings (pictures). Hide Names &
    Avatars leaves out your name and picture. */
@@ -564,6 +585,21 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > span:only-child::before {
   content: var(--chatpane-sender-name);
   font: 500 16px/22px var(--dc-font);
+}
+/* The time after the name, in Discord's small grey (where Chatpane gives
+   the message's time). In 1:1 chats on the name drawn above, in groups on
+   Messenger's own name line. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > span:only-child::after,
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="presentation"]::after {
+  content: var(--chatpane-time, none);
+  margin-inline-start: 8px;
+  color: var(--dc-muted);
+  font: 400 12px/22px var(--dc-font);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="presentation"] {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: baseline !important;
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4 span {
   font-size: 16px !important;
