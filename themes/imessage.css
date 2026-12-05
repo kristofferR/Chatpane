@@ -574,20 +574,13 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has(
 }
 
 /* A 32px field, as in Messages. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] [data-chatpane-ui="emoji"] {
-  width: 28px !important;
-  height: 28px !important;
-  padding: 4px !important;
-  box-sizing: border-box !important;
-}
-
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] div:has(> span > [data-chatpane-ui="emoji"]) {
-  padding: 0 4px 0 0 !important;
+  padding: 0 !important;
   align-self: center !important;
 }
 
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] span:has(> [data-chatpane-ui="emoji"]) {
-  width: 28px !important;
+  width: 0 !important;
   height: 28px !important;
 }
 
@@ -607,21 +600,218 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-field"] [role="textbox"] +
   color: var(--imessage-search);
 }
 
-/* The like (send while typing) as Messages' round button at the right. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="like"], [data-chatpane-ui="send"]) {
+/* The message box laid out as Messages': a round + at the left that opens
+   a menu with the picture, sticker and GIF buttons; the dictation button
+   inside the field at its right; the emoji button as the round button at
+   the far right, in place of the like. The menu only hides its buttons
+   (visibility), so they keep their size and Chatpane's shortcuts still
+   find and press them. While you type, Messenger itself folds its buttons
+   into a + menu, which takes the same place. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
+  position: relative !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"],
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is(div:not([role]), span) {
+  position: static !important;
+  transform: none !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] {
+  padding: 0 !important;
+  margin: 0 !important;
+  flex: 0 0 41px !important;
+  width: 41px !important;
+  min-width: 41px !important;
+  height: 30px !important;
+  align-self: center !important;
+}
+
+/* The + (its glyph, and the menu's glass behind the buttons). */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+  content: "";
+  position: absolute;
+  left: 11px;
+  top: calc(50% - 15px);
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--imessage-glass) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='black' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E") no-repeat center / 14px 14px;
+  box-shadow: var(--imessage-glass-shadow);
+  cursor: pointer;
+}
+
+@media (prefers-color-scheme: dark) {
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::before {
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1.5v13M1.5 8h13' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E");
+  }
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:not(:has([data-chatpane-ui="more-actions"]))::after {
+  content: "";
+  position: absolute;
+  left: 11px;
+  bottom: calc(50% + 15px);
+  width: 200px;
+  height: 124px;
+  border-radius: 14px;
+  background: var(--imessage-glass);
+  box-shadow: var(--imessage-glass-shadow), 0 8px 24px rgba(0, 0, 0, 0.12);
+  visibility: hidden;
+  opacity: 0;
+  z-index: 2;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+  position: absolute !important;
+  left: 17px !important;
+  width: 188px !important;
+  height: 36px !important;
+  padding: 0 10px !important;
+  box-sizing: border-box !important;
+  justify-content: flex-start !important;
+  gap: 10px;
+  border-radius: 8px !important;
+  visibility: hidden;
+  opacity: 0;
+  z-index: 3;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="attach"] {
+  bottom: calc(50% + 15px + 84px);
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="sticker"] {
+  bottom: calc(50% + 15px + 46px);
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="gif"] {
+  bottom: calc(50% + 15px + 8px);
+}
+
+/* Each button's own name, as Facebook writes it in your language. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])::after {
+  content: attr(aria-label);
+  font-size: 13px;
+  color: var(--chatpane-text);
+  white-space: nowrap;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within)::after,
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"]:is(:hover, :focus-within) :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+  visibility: visible;
+  opacity: 1;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
+  background: var(--chatpane-hover) !important;
+}
+
+/* While typing: Messenger's own + menu, as the same round button. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="more-actions"] {
+  position: absolute !important;
+  left: 11px !important;
+  top: calc(50% - 15px) !important;
   width: 30px !important;
   height: 30px !important;
-  margin-left: 6px !important;
-  margin-right: 15px !important;
-  margin-bottom: 2px !important;
   border-radius: 50% !important;
   background: var(--imessage-glass) !important;
   box-shadow: var(--imessage-glass-shadow) !important;
 }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="like"], [data-chatpane-ui="send"]) svg {
+/* Dictation inside the field at its right, where Messages has it. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="voice-clip"] {
+  position: absolute !important;
+  right: 60px !important;
+  top: calc(50% - 13px) !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 0 !important;
+  z-index: 1;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] [data-chatpane-ui="voice-clip"] svg {
   width: 18px !important;
   height: 18px !important;
+}
+
+/* The field between them; room inside for dictation. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > [data-chatpane-ui="composer-field"] {
+  margin-left: 10px !important;
+  margin-right: 54px !important;
+  padding-right: 30px !important;
+  overflow: visible !important;
+}
+
+/* The field lets the emoji button out, so a long message scrolls inside
+   the text itself. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="textbox"] {
+  max-height: 180px !important;
+  overflow-y: auto !important;
+}
+
+/* The emoji button outside the field, as the round button at the right. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-field"] [data-chatpane-ui="emoji"] {
+  position: absolute !important;
+  right: -35px !important;
+  top: calc(50% - 12px) !important;
+  width: 30px !important;
+  height: 30px !important;
+  padding: 5px !important;
+  box-sizing: border-box !important;
+  border-radius: 50% !important;
+  background: var(--imessage-glass) !important;
+  box-shadow: var(--imessage-glass-shadow) !important;
+}
+
+/* Messages' own glyphs on those two buttons: a waveform for dictation and
+   an outlined face for emoji. Messenger's icons stay, unseen, for size. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="emoji"]) svg {
+  opacity: 0 !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="emoji"])::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  pointer-events: none;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"]::before {
+  width: 17px;
+  height: 17px;
+  background: var(--imessage-search);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M2 7.5v3M5 5v8M8 2.5v13M11 5.5v7M14 4v10M17 7.5v3'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 18 18' stroke='black' stroke-width='1.5' stroke-linecap='round'%3E%3Cpath d='M2 7.5v3M5 5v8M8 2.5v13M11 5.5v7M14 4v10M17 7.5v3'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="emoji"]::before {
+  width: 20px;
+  height: 20px;
+  background: var(--imessage-glyph);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='8.1'/%3E%3Cpath d='M6.4 11.7c.9 1.5 2.1 2.3 3.6 2.3s2.7-.8 3.6-2.3'/%3E%3Ccircle cx='7.3' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3Ccircle cx='12.7' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3C/svg%3E") no-repeat center / contain;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round'%3E%3Ccircle cx='10' cy='10' r='8.1'/%3E%3Cpath d='M6.4 11.7c.9 1.5 2.1 2.3 3.6 2.3s2.7-.8 3.6-2.3'/%3E%3Ccircle cx='7.3' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3Ccircle cx='12.7' cy='7.9' r='.5' stroke-width='1.6' fill='black'/%3E%3C/svg%3E") no-repeat center / contain;
+}
+
+/* No like; while typing, the send button sits where dictation was. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="like"] {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] {
+  position: absolute !important;
+  right: 60px !important;
+  top: calc(50% - 13px) !important;
+  width: 26px !important;
+  height: 26px !important;
+  padding: 5px !important;
+  box-sizing: border-box !important;
+  border-radius: 50% !important;
+  background: var(--chatpane-brand) !important;
+  --chat-composer-button-color: var(--chatpane-out-text) !important;
+  --accent: var(--chatpane-out-text) !important;
+  z-index: 1;
 }
 
 /* Room at the right of your messages, as in Messages. */
