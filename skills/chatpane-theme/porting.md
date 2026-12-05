@@ -26,25 +26,25 @@ the rest.
 | `html[data-fmess-dark]` | `html[data-chatpane-dark]`, or `@media (prefers-color-scheme: dark)` for tokens | rename |
 | `html[data-fmess-chats]` | `html[data-chatpane-chats]` | rename |
 | `html[data-fmess-logged-out]` | `html[data-chatpane-login]` | rename |
-| `html[data-fmess-media]` | `html:has([data-chatpane-media-viewer])`; `html[data-chatpane-media]` with #424 | rename |
-| `[data-fmess-list]` | `[data-chatpane-pane="list"]`; `[data-chatpane-list]` with #424 | rename |
+| `html[data-fmess-media]` | `html[data-chatpane-media]` | rename |
+| `[data-fmess-list]` | `[data-chatpane-list]` | rename |
 | `[data-fmess-chat-row]` | `[data-chatpane-chat-row]` | rename |
 | `.fmess-pane-edge` | `.chatpane-pane-edge` (don't restyle it) | rename |
 | `html[data-fmess-main]`, `[data-fmess-overlay-scrollbars]`, `#fmess-scroll-indicator` | Chatpane owns the scroll bars (hooks.md) | delete the rules |
-| `[data-fmess-ui="…"]` | `[data-chatpane-ui="…"]`, same names | waits for #424; until then structure, or list it as "can't" |
-| `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name`, `--chatpane-me-picture` | waits for #425 |
+| `[data-fmess-ui="…"]` | `[data-chatpane-ui="…"]`, same names | rename |
+| `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name` (a CSS string: `content: var(--chatpane-me-name)`), `--chatpane-me-picture` | rename |
+| `data-fmess-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reacted`, `-sender-start`, `--fmess-sender-picture`, `--fmess-sender-name`, `--fmess-handle` | `data-chatpane-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reactions`, `-run-start`, `--chatpane-sender-picture`, `--chatpane-sender-name`, `--chatpane-me-handle` | rename |
 | `html[data-fmess-hide-avatars]`, `[data-fmess-avatar]` | Hide Names & Avatars blurs instead (hooks.md) | delete; never swap pictures with `content:` |
 | `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset` means something else | delete the title strip and anything placed under it |
 | `--header-height` raised for a title band | | delete; Chatpane keeps it at `0px` |
 | `html[data-fmess-unread]` | | delete (it fed a rail badge) |
 | `--fmess-buttons`, `--fmess-window-buttons`, `#fmess-account`, `data-fmess-hover`, `data-fmess-window-hover`, `data-fmess-sidebar-collapsed` | | delete: fake buttons and the account menu |
 | `--fmess-search-box`, `#fmess-search-box` | | delete; style Messenger's own search field in place |
-| `--fmess-quick-reactions`, `.fmess-quick-reactions`, `data-fmess-reacted` | | delete |
+| `--fmess-quick-reactions`, `.fmess-quick-reactions` | | delete the quick-reaction controls; rename the message's `data-fmess-reacted` mark as above |
 
 fMess's `UNDER_EVERY_THEME` released the reply bar's fixed height, and fMess set
 `--messenger-card-spacing: 0` (edge-to-edge panes) in the chats. Chatpane does
-neither yet (#424 adds both for hooked themes). A port that relies on them sets
-them itself, scoped to `html[data-chatpane-chats]`.
+both for any theme that uses its marks (hooks.md, "Marks for layout themes").
 
 Afterwards `grep -n -i fmess <file>` must find only the credit.
 
