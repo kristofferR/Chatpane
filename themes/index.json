@@ -275,6 +275,31 @@
         "light": "previews/imessage-light.png",
         "dark": "previews/imessage-dark.png"
       }
+    },
+    {
+      "id": "discord",
+      "name": "Discord style",
+      "author": "Dva204",
+      "credit": "Ported from aMess, a fork of fMess (MIT); Discord's logo © Discord Inc.",
+      "description": "Discord's server rail, blurple on dark greys, rounded message box",
+      "mode": "dark",
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "discord.css",
+      "sha256": "d7988047ca0a0dea760a97e1dc2ef5f780493f26a3c0687cc2add3553596fe8e",
+      "bytes": 7818,
+      "colors": [
+        "#5865f2",
+        "#2b2d31",
+        "#313338",
+        "#5865f2",
+        "#383a40"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/discord-dark.png"
+      }
     }
   ]
 }
