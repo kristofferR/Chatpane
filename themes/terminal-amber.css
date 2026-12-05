@@ -194,9 +194,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 /* What no token covers, or differs from it, on the page, its dark islands
    and each chat's colour host (the theme is dark only, so these are the
    islands that match). Chatpane appends its mapping of the tokens after the
-   theme: these selectors are more specific, so they win. Nothing here is one
-   of the accent's variables (brand, your messages), so an accent chosen in
-   Settings still applies. */
+   theme: these selectors are more specific, so they win. Of the accent's
+   variables only the header's and the message box's icons are here: they
+   are the terminal's dim grey, as in the original; an accent chosen in
+   Settings still colours buttons, links and your messages. */
 html:root,
 html .__fb-dark-mode,
 html [style*="--chat-outgoing-message-bubble-background-color"] {
@@ -215,6 +216,8 @@ html [style*="--chat-outgoing-message-bubble-background-color"] {
   --chat-edit-message-overlay-color: var(--t-hover) !important;
   --chat-scrollbar-thumb-color: var(--t-line) !important;
   --mwp-header-background-color: var(--t-bg-2) !important;
+  --mwp-header-button-color: var(--t-dim) !important;
+  --chat-composer-button-color: var(--t-dim) !important;
   --mwp-message-row-background: transparent !important;
   --reaction-pill-background-color: var(--t-bg-2) !important;
 }
@@ -225,6 +228,71 @@ html [style*="--chat-outgoing-message-bubble-background-color"] {
    keep their own font. */
 html[data-chatpane-chats] :is(body, body *):not([data-chatpane-system-emoji-glyph]) {
   font-family: var(--t-mono) !important;
+}
+
+/* The strip under the window buttons: the terminal's tab bar, its title in
+   the middle, across the window. It is Chatpane's title bar strip (none
+   where there is none: full screen, tiling window managers), so the list
+   and the chat both start below it. Decoration under Chatpane's window
+   buttons. */
+html[data-chatpane-chats]::before {
+  content: "chatpane \2014  zsh";
+  position: fixed;
+  z-index: 2147483000;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--chatpane-title-bar-inset, 0px);
+  overflow: hidden;
+  background: var(--t-bg-2);
+  box-shadow: inset 0 -1px 0 var(--t-line);
+  color: var(--t-dim);
+  font: 12px var(--t-mono);
+  line-height: var(--chatpane-title-bar-inset, 0px);
+  text-align: center;
+  white-space: pre;
+  pointer-events: none;
+}
+html[data-chatpane-chats][data-chatpane-title-bar="macos"] [role="main"] {
+  margin-top: var(--chatpane-title-bar-inset, 0px) !important;
+}
+/* (A narrow window showing only the list already starts it below the
+   strip.) */
+html[data-chatpane-chats]:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) [data-chatpane-list]:not(:has(~ [role="main"][aria-hidden="true"])) {
+  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  box-sizing: border-box !important;
+}
+/* Unread chats: the shell's "You have new mail", at the strip's right, left
+   of Chatpane's window buttons on Windows and Linux. */
+html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::after {
+  content: "\2709  " attr(data-chatpane-unread);
+  position: fixed;
+  z-index: 2147483001;
+  top: 0;
+  right: var(--t-mail-right, 12px);
+  height: var(--chatpane-title-bar-inset, 0px);
+  overflow: hidden;
+  color: var(--t-warn);
+  font: 600 12px/1 var(--t-mono);
+  line-height: var(--chatpane-title-bar-inset, 0px);
+  white-space: pre;
+  pointer-events: none;
+}
+html[data-chatpane-chats][lang^="en"][data-chatpane-unread]:not([data-chatpane-media])::after {
+  content: "You have new mail: " attr(data-chatpane-unread);
+}
+html[data-chatpane-chats][lang^="vi"][data-chatpane-unread]:not([data-chatpane-media])::after {
+  content: "Bạn có thư mới: " attr(data-chatpane-unread);
+}
+html[data-chatpane-chats][data-chatpane-title-bar="windows"] {
+  --t-mail-right: calc(12px + var(--chatpane-title-bar-inset, 0px) * 138 / 32);
+}
+html[data-chatpane-chats][data-chatpane-title-bar="linux"] {
+  --t-mail-right: calc(12px + var(--chatpane-title-bar-inset, 0px) * 108 / 32);
+}
+html[data-chatpane-media]::before,
+html[data-chatpane-media]::after {
+  display: none !important;
 }
 
 /* Chat list: a listing. "~/" before the title, "$" for the search's
@@ -278,22 +346,8 @@ html[data-chatpane-chats] [data-chatpane-list] input[type="search"] {
   font-size: 13px !important;
   caret-color: var(--t-cursor) !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] {
-  display: flex !important;
-  flex-wrap: nowrap !important;
-  overflow-x: auto !important;
-  gap: 4px !important;
-  align-items: center !important;
-  /* [brackets] make the filters wider than the list: they scroll, without
-     a bar under them. */
-  scrollbar-width: none !important;
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] > * {
-  flex: none !important;
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] > :not(:has([role="tab"])) {
-  display: none !important;
-}
+/* The filters in [brackets]. Messenger lays them out and folds those that
+   don't fit under its More. */
 html[data-chatpane-chats] [data-chatpane-list] [role="tab"] {
   height: 24px !important;
   padding: 0 2px !important;
@@ -391,6 +445,12 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-
     display: none !important;
   }
 }
+/* Hide Names & Avatars finds a row's name to the right of its picture;
+   without pictures the name starts at the row's edge, so it is blurred here
+   as Chatpane blurs names. */
+html[data-chatpane-chats][data-chatpane-hide-names] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"] {
+  filter: blur(6px) !important;
+}
 
 /* The chat: the terminal's screen. */
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
@@ -422,10 +482,11 @@ html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [da
    at the same place, after a column for the time and one for the names
    (right-aligned). A line by the same sender as the one before shows no
    name, and a new sender leaves a little space. The columns take up to
-   200px, less in a narrow chat (cqw: hundredths of the log's width). */
+   200px, less in a chat narrower than 500px (cqw: hundredths of the log's
+   width). */
 html[data-chatpane-chats] [role="main"] [role="log"] {
   container-type: inline-size;
-  --t-gutter: clamp(96px, 30cqw, 200px);
+  --t-gutter: clamp(96px, 40cqw, 200px);
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > :is([role="presentation"], div:not([role])) {
   /* Moved with a margin, not padding: Messenger places a reply's quote and
@@ -469,7 +530,8 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
   content: var(--chatpane-me-handle) ":";
   color: var(--t-prompt);
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender-repeat]::before {
+/* (As specific as their name's rule above, which it follows.) */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender][data-chatpane-sender-repeat]::before {
   content: none;
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-time]::after {
@@ -706,8 +768,23 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
   color: var(--t-cursor);
   font: 13px/20px var(--t-mono);
 }
-/* The tools before the field (+, attach, sticker, GIF, voice clip) stay
-   Messenger's, flat and in the terminal's colours. */
+/* Messenger's tools after the prompt, by the emoji and the 👍: "+ 😊 👍" in
+   the original; attach and GIF stay too (Chatpane's shortcuts use them).
+   The voice clip and sticker buttons go: they are in the "+" menu too.
+   Flat, in the terminal's dim grey. */
+[data-chatpane-ui="composer-field"] {
+  order: 1;
+}
+[data-chatpane-ui="composer-tools"] {
+  order: 2;
+}
+[data-chatpane-ui="composer"] > span {
+  order: 3;
+}
+[data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]),
+[data-chatpane-ui="composer-tools"] > :has(:is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"])):not(:has(:is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="gif"]))) {
+  display: none !important;
+}
 [data-chatpane-ui="composer-tools"] [role="button"],
 [data-chatpane-ui="composer"] :is([data-chatpane-ui="emoji"], [data-chatpane-ui="like"]) {
   border-radius: 0 !important;
@@ -724,7 +801,7 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
   height: 28px !important;
   padding: 0 10px !important;
   border-radius: 0 !important;
-  background: var(--t-prompt) !important;
+  background: var(--chatpane-brand) !important;
   --hover-overlay: transparent !important;
 }
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg {
@@ -732,7 +809,7 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
 }
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"]::after {
   content: "\23CE";
-  color: var(--t-sel-fg);
+  color: var(--primary-button-text, var(--t-sel-fg));
   font: 700 14px/28px var(--t-mono);
 }
 
