@@ -175,6 +175,81 @@
         "light": "previews/slack-light.png",
         "dark": "previews/slack-dark.png"
       }
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT); WhatsApp's art © WhatsApp LLC",
+      "description": "WhatsApp's rail, wordmark and doodle wallpaper, green bubbles with tails and a floating message box",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "whatsapp.css",
+      "sha256": "80cd0dc5c81bb0ca47ccc9c5f1beeb16c5552c9badf7a869e0bc15b60cdf96b3",
+      "bytes": 645258,
+      "colors": [
+        "#ffffff",
+        "#ffffff",
+        "#f5f1eb",
+        "#d9fdd3",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/whatsapp-light.png",
+        "dark": "previews/whatsapp-dark.png"
+      }
+    },
+    {
+      "id": "teams",
+      "name": "Teams style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT); Teams' art © Microsoft",
+      "description": "Teams' title bar with search, its app bar, and lavender bubbles under the sender's name",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "teams.css",
+      "sha256": "d86daadc7439f76ad792b90aefc441a68a6d3106fc1d03e35d935fd131fe541a",
+      "bytes": 425381,
+      "colors": [
+        "#ebebeb",
+        "#ebebeb",
+        "#ffffff",
+        "#e8ebfa",
+        "#f5f5f5"
+      ],
+      "preview": {
+        "light": "previews/teams-light.png",
+        "dark": "previews/teams-dark.png"
+      }
+    },
+    {
+      "id": "google-chat",
+      "name": "Google Chat style",
+      "author": "toanbku & Hlong-Dev",
+      "credit": "Ported from fMess (MIT); Google Chat's art © Google",
+      "description": "Google's bar, rail and side panel, the Home card, Google Sans and Material 3 pills",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "google-chat.css",
+      "sha256": "cd678a0a45d8f0cae848a2f98e9c4dd086048c978ef53877eb79f6e05a8c01cc",
+      "bytes": 967127,
+      "colors": [
+        "#f8fafd",
+        "#ffffff",
+        "#ffffff",
+        "#d3e3fd",
+        "#f2f2f2"
+      ],
+      "preview": {
+        "light": "previews/google-chat-light.png",
+        "dark": "previews/google-chat-dark.png"
+      }
     }
   ]
 }
