@@ -2,9 +2,10 @@
 
 [fMess](https://github.com/toanbku/fmess) is another Messenger wrapper whose
 themes are CSS files too. Chatpane accepts their header and `data-fmess-dark`,
-so an fMess theme loads, but it leans on hooks Chatpane doesn't have and draws
-things Chatpane doesn't want. A port rewrites it to Chatpane's names and strips
-the rest.
+so an fMess theme loads, but it leans on hooks Chatpane doesn't have. A port
+rewrites it to Chatpane's names and keeps its look: the rails, bands, panels,
+wallpapers and brand art are what make it recognizable (#434). It only drops
+what can't work in Chatpane, and the pull request says what differs and why.
 
 ## 1. Get the source
 
@@ -35,12 +36,12 @@ the rest.
 | `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name` (a CSS string: `content: var(--chatpane-me-name)`), `--chatpane-me-picture` | rename |
 | `data-fmess-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reacted`, `-sender-start`, `--fmess-sender-picture`, `--fmess-sender-name`, `--fmess-handle` | `data-chatpane-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reactions`, `-run-start`, `--chatpane-sender-picture`, `--chatpane-sender-name`, `--chatpane-me-handle` | rename |
 | `html[data-fmess-hide-avatars]`, `[data-fmess-avatar]` | Hide Names & Avatars blurs instead (hooks.md) | delete; never swap pictures with `content:` |
-| `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset` means something else | delete the title strip and anything placed under it |
-| `--header-height` raised for a title band | | delete; Chatpane keeps it at `0px` |
-| `html[data-fmess-unread]` | | delete (it fed a rail badge) |
-| `--fmess-buttons`, `--fmess-window-buttons`, `#fmess-account`, `data-fmess-hover`, `data-fmess-window-hover`, `data-fmess-sidebar-collapsed` | | delete: fake buttons and the account menu |
-| `--fmess-search-box`, `#fmess-search-box` | | delete; style Messenger's own search field in place |
-| `--fmess-quick-reactions`, `.fmess-quick-reactions` | | delete the quick-reaction controls; rename the message's `data-fmess-reacted` mark as above |
+| `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset`: the strip Chatpane keeps for its window buttons on Windows and Linux (`0px` elsewhere) | draw the title strip or band as decoration across the window, behind the window buttons, never over them |
+| `--header-height` raised for a title band | `--header-height` on `html[data-chatpane-chats]` and its descendants, at least `var(--chatpane-title-bar-inset, 0px)` | keep, so Messenger's page starts below the band; the photo viewer keeps `56px` |
+| `html[data-fmess-unread]` | `html[data-chatpane-unread]`: the count, or `•` in dot mode | rename; read it with `attr()` |
+| `--fmess-buttons`, `--fmess-window-buttons`, `#fmess-account`, `data-fmess-hover`, `data-fmess-window-hover`, `data-fmess-sidebar-collapsed` | | draw the original's buttons and account picture as decoration (`--chatpane-me-picture`); no window buttons, no menus |
+| `--fmess-search-box`, `#fmess-search-box` | | move or restyle Messenger's own search field; where it can't go, a picture of the original's box |
+| `--fmess-quick-reactions`, `.fmess-quick-reactions` | | a picture in the hover card at most; rename the message's `data-fmess-reacted` mark as above |
 
 fMess's `UNDER_EVERY_THEME` released the reply bar's fixed height, and fMess set
 `--messenger-card-spacing: 0` (edge-to-edge panes) in the chats. Chatpane does
@@ -48,24 +49,34 @@ both for any theme that uses its marks (hooks.md, "Marks for layout themes").
 
 Afterwards `grep -n -i fmess <file>` must find only the credit.
 
-## 3. Strip what Chatpane doesn't want
+## 3. Keep the look, drop what can't work
 
-- **Rails and fake panels**: an app bar drawn in the list's padding, extra tabs,
-  a fake details card. Give the list its padding back.
-- **Fake title bars**: strips and bands drawn on `html::before`, window titles,
-  your name in the title.
-- **Controls that do nothing**: anything that looks clickable but isn't (icons
-  of features Messenger lacks, a hover highlight on a picture).
-- **Brand logos and wordmarks**: masked onto the "Chats" title, the rail or
-  the background. Keep the target's colors and shapes, not its marks.
+Keep, as decoration (`pointer-events: none`):
+
+- **Rails, bands and panels**: app bars, title and search bands, side panels,
+  the original's buttons and your picture in them. Never over one of
+  Messenger's controls or Chatpane's window buttons: a band may run behind the
+  buttons, with `--primary-text` set on `#chatpane-window-controls` so they
+  stay readable on it. Leave rails and panels out in a narrow window, where
+  Messenger shows one pane.
+- **Brand art**: the original's logos, wordmarks, icons and wallpapers, credited
+  to their owners in the file's notices (SKILL.md, "Licensing and credit").
+- **Words the original shows** ("Type a message", a counter's label) only over a
+  Facebook in that language (`html[lang^="en"]`).
+
+Messenger's own controls stay usable: restyle or move its search field, New
+chat, filters and composer buttons rather than covering them, and keep the
+GIF, attach and like buttons, which Chatpane's shortcuts click.
+
+Drop:
+
 - **Window buttons** of any kind: Chatpane draws its own.
-- **Quick reactions** and anything else that needed fMess's script.
-- **Infinite animations**: `animation-iteration-count: infinite`, spinners,
-  shimmer.
+- **Controls that needed fMess's script**, such as quick reactions; a picture of
+  them at most.
+- **Infinite animations**: `animation-iteration-count: infinite`, blinking
+  cursors, spinners, shimmer.
 - **Proprietary fonts** bundled as data URLs: keep the font's name first in the
   stack and drop the file.
-- **Vendor icon paths and emoji sets**: keep them only with the maintainer's
-  consent (SKILL.md, "Licensing"); otherwise Messenger's icons recolored.
 
 ## 4. Simplify the colors
 
@@ -87,5 +98,14 @@ once nothing paints both islands.
   Below the header, a comment with the credit:
   `/* Ported from fMess (https://github.com/toanbku/fmess/blob/<sha>/<path>), MIT, by <author>. */`
 - The house rules in SKILL.md, then testing.md end to end.
-- The pull request lists what was stripped and what couldn't be reached
-  (mapping table's "can't" column).
+- **Compare with the original.** Render the original fMess CSS and the port on
+  the same fictional demo page (screenshots.md), light and dark, side by side.
+  The original needs a shim that copies Chatpane's marks to fMess's names
+  (`data-chatpane-ui` to `data-fmess-ui` and so on, as in the table above; a
+  fork may put the sender marks on the row's content child instead of the row)
+  and fMess's layout CSS before the theme. Compare at fMess's 28px macOS title
+  strip (`data-chatpane-title-bar="macos"`), or its title bands never show.
+  The comparison pictures stay on your machine.
+- The pull request says what the port restores, what deliberately differs from
+  the original and why, and what couldn't be reached (the mapping table's
+  "can't" column).
