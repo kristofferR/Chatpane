@@ -402,13 +402,35 @@ fn authorize_signed_action(
         return None;
     }
     let now = Instant::now();
-    let window_nonces = used_nonces.entry(label.clone()).or_default();
+    let window_nonces = used_nonces.entry(nonce_bucket(&label, event)).or_default();
     window_nonces.retain(|_, inserted| now.duration_since(*inserted) <= SIGNED_ACTION_MAX_AGE);
     if window_nonces.contains_key(&signed.nonce) || window_nonces.len() >= SIGNED_ACTION_NONCE_CAP {
         return None;
     }
     window_nonces.insert(signed.nonce.clone(), now);
     Some(label)
+}
+
+/// The title strip's control reports (macOS) come often while a page lays
+/// out, so they get a replay budget of their own and can't use up the one
+/// downloads and other actions share.
+const STRIP_CONTROLS_EVENT: &str = "chatpane:strip-controls";
+
+fn nonce_bucket(label: &str, event: &str) -> String {
+    if event == STRIP_CONTROLS_EVENT {
+        format!("{label}\n{event}")
+    } else {
+        label.to_string()
+    }
+}
+
+/// Forget a window's used nonces, in every budget.
+pub(crate) fn forget_signed_nonces(
+    nonces: &mut HashMap<String, HashMap<String, Instant>>,
+    label: &str,
+) {
+    nonces.remove(label);
+    nonces.remove(&nonce_bucket(label, STRIP_CONTROLS_EVENT));
 }
 
 pub(crate) fn signed_action_window(
@@ -1679,7 +1701,7 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             {
                 let h = app.handle().clone();
-                app.listen_any("chatpane:strip-controls", move |event| {
+                app.listen_any(STRIP_CONTROLS_EVENT, move |event| {
                     #[derive(serde::Deserialize)]
                     struct ControlsMsg {
                         width: f64,
@@ -1688,7 +1710,7 @@ pub fn run() {
                     let Ok(signed) = serde_json::from_str::<SignedAction>(event.payload()) else {
                         return;
                     };
-                    let Some(label) = signed_action_window(&h, "chatpane:strip-controls", &signed)
+                    let Some(label) = signed_action_window(&h, STRIP_CONTROLS_EVENT, &signed)
                     else {
                         return;
                     };
@@ -2623,6 +2645,29 @@ mod tests {
             None
         );
         assert_eq!(used["main"].len(), SIGNED_ACTION_NONCE_CAP);
+
+        // Strip reports have their own budget: a full one leaves others alone.
+        let strip_full = (0..SIGNED_ACTION_NONCE_CAP)
+            .map(|index| (format!("{index:032x}"), Instant::now()))
+            .collect();
+        let mut used = HashMap::from([(nonce_bucket("main", STRIP_CONTROLS_EVENT), strip_full)]);
+        assert_eq!(
+            authorize_signed_action(&tokens, &mut used, event, &overflow).as_deref(),
+            Some("main")
+        );
+        let strip = signed_action(
+            "main-secret",
+            STRIP_CONTROLS_EVENT,
+            message,
+            "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+            timestamp,
+        );
+        assert_eq!(
+            authorize_signed_action(&tokens, &mut used, STRIP_CONTROLS_EVENT, &strip),
+            None
+        );
+        forget_signed_nonces(&mut used, "main");
+        assert!(used.is_empty());
     }
 
     #[test]

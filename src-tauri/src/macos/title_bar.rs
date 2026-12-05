@@ -72,6 +72,11 @@ pub(crate) fn set_strip_controls(window: &WebviewWindow, page_width: f64, rects:
     });
 }
 
+/// Forget a window's controls in the strip, as its page goes.
+pub(crate) fn clear_strip_controls(label: &str) {
+    strip_controls().lock().unwrap().remove(label);
+}
+
 /// Whether a point of the strip, in the page's CSS pixels, is on a control.
 fn on_control(window: usize, x: f64, y: f64, strip_width: f64) -> bool {
     let controls = strip_controls().lock().unwrap();
@@ -287,7 +292,7 @@ pub(crate) fn set_viewer_open(window: &WebviewWindow, open: bool) {
 /// Forget a closed window's viewer state and controls.
 pub(crate) fn forget(label: &str) {
     viewers().lock().unwrap().remove(label);
-    strip_controls().lock().unwrap().remove(label);
+    clear_strip_controls(label);
 }
 
 /// Show or hide the drag strip (it goes with the strip in full screen and while
