@@ -101,8 +101,9 @@ class names or English labels alone. The skill's
 [hooks reference](../skills/chatpane-theme/hooks.md) lists what is stable,
 including the marks Chatpane puts on the message box, the headers and the
 reaction picker for layout themes (`[data-chatpane-ui="send"]`), and on each
-message: who sent it, where its run starts and ends, and its time
-(`var(--chatpane-time)`, on the user's 12- or 24-hour clock), and whether the
+message: who sent it, where its run starts and ends, its time
+(`var(--chatpane-time)`, on the user's 12- or 24-hour clock) and how far yours
+have got (`[data-chatpane-receipt="read"]`), and whether the
 open chat is one-to-one or a group (`html[data-chatpane-chat-kind="direct"]`).
 They are only on the page while the theme uses one.
 

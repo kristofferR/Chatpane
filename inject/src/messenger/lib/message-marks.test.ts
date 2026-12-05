@@ -1,5 +1,14 @@
 import { expect, test } from "bun:test";
-import { chatKind, handleFor, type MessageRow, messageMarks, type Sent } from "./message-marks";
+import {
+  chatKind,
+  chatReceipts,
+  handleFor,
+  type MessageRow,
+  messageMarks,
+  receiptsOff,
+  type Sent,
+  sendState,
+} from "./message-marks";
 
 const row = (id: string | null, rest: Partial<MessageRow> = {}): MessageRow => ({
   id,
@@ -130,4 +139,87 @@ test("a chat's kind follows Messenger's own thread-type tests", () => {
       },
     }),
   ).toBeNull();
+});
+
+test("your messages tick as Messenger tells them: sent, delivered, read", () => {
+  const sent: Record<string, Sent> = {
+    a: { sender: "1", at: at(9, 0), state: "sent" },
+    b: { sender: "1", at: at(9, 1), state: "sent" },
+    c: { sender: "1", at: at(9, 2), state: "sent" },
+    d: { sender: "1", at: at(9, 3), state: "sending" },
+    e: { sender: "2", at: at(9, 4), state: "sent" },
+  };
+  const rows = ["a", "b", "c", "d", "e"].map((id) => row(id));
+  const receipts = { read: at(9, 0), delivered: at(9, 1), off: false };
+  const marks = messageMarks(rows, { ...context(sent), receipts });
+  expect(marks.map((m) => m.receipt)).toEqual(["read", "delivered", "sent", null, null]);
+  // Only your newest message spells its receipt out (here: still sending).
+  expect(marks.map((m) => m.newestOwn)).toEqual([false, false, false, true, false]);
+  // Before the database answers for the chat: no ticks rather than wrong ones.
+  expect(messageMarks(rows, context(sent)).map((m) => m.receipt)).toEqual(rows.map(() => null));
+});
+
+test("with read receipts off, read shows as delivered, as in Messenger", () => {
+  const sent = { a: { sender: "1", at: at(9, 0), state: "sent" as const } };
+  const receipts = { read: at(9, 5), delivered: 0, off: true };
+  expect(messageMarks([row("a")], { ...context(sent), receipts })[0]!.receipt).toBe("delivered");
+});
+
+test("messages the database no longer holds get as far as a later one of yours", () => {
+  const sent = {
+    newer: { sender: "1", at: at(9, 5), state: "sent" as const },
+    failed: { sender: "1", at: at(9, 6), state: "failed" as const },
+  };
+  const receipts = { read: at(9, 5), delivered: 0, off: false };
+  const rows = [row("old", { own: true }), row("theirs"), row("newer"), row("failed")];
+  const held = { ...context({ ...sent, theirs: { sender: "2", at: at(9, 1) } }), receipts };
+  const marks = messageMarks(rows, { ...held, missing: new Set(["old"]) });
+  expect(marks.map((m) => m.receipt)).toEqual(["read", null, "read", null]);
+  // Not asked about yet (a row Facebook just reused): no tick until it is.
+  expect(messageMarks(rows, held)[0]!.receipt).toBeNull();
+  // One the database hasn't answered for, among those it holds, gets none.
+  const between = messageMarks([row("theirs"), row("unread-yet", { own: true }), row("newer")], {
+    ...context({ ...sent, theirs: { sender: "2", at: at(9, 1) } }),
+    receipts,
+  });
+  expect(between.map((m) => m.receipt)).toEqual([null, null, "read"]);
+  // Nothing later to go by: no tick.
+  const alone = messageMarks([row("old", { own: true })], { ...context(), receipts });
+  expect(alone[0]!.receipt).toBeNull();
+});
+
+test("a chat's receipts are the least anyone else has got, never guessed", () => {
+  const member = (id: string, read: number, delivered = 0) => ({ id, read, delivered });
+  expect(chatReceipts([member("1", 9), member("2", 5, 7), member("3", 6)], "1", 3, false)).toEqual({
+    read: 5,
+    delivered: 6,
+    off: false,
+  });
+  // No one else, an unknown account, or members Messenger hasn't loaded.
+  expect(chatReceipts([member("1", 9)], "1", null, false)).toBeNull();
+  expect(chatReceipts([member("2", 9)], null, null, false)).toBeNull();
+  expect(chatReceipts([member("1", 9), member("2", 9)], "1", 40, false)).toBeNull();
+});
+
+test("read receipts are off by the chat's setting, else the account's", () => {
+  expect(receiptsOff(1, 2)).toBe(true);
+  expect(receiptsOff(2, 1)).toBe(false);
+  expect(receiptsOff(0, 1)).toBe(true);
+  expect(receiptsOff(0, 0)).toBe(false);
+  expect(receiptsOff(0, 2)).toBe(false);
+  // A setting that can't be read hides "read".
+  expect(receiptsOff(0, null)).toBe(true);
+  expect(receiptsOff(null, 2)).toBe(true);
+});
+
+test("Messenger's send status says where a message is", () => {
+  expect([1, 2, 4, 5, 6, 0, null].map(sendState)).toEqual([
+    "sending",
+    "sent",
+    "failed",
+    "failed",
+    "sent",
+    undefined,
+    undefined,
+  ]);
 });

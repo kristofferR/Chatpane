@@ -10625,6 +10625,8 @@ ${time}`;
       repeat: false,
       time: null,
       at: null,
+      receipt: null,
+      newestOwn: false,
       date: row.date,
       reactions: false,
       runStart: false,
@@ -10680,7 +10682,48 @@ ${time}`;
     rows.forEach((_, at) => {
       marks[at].repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
     });
+    const receipts = context2.receipts;
+    const oldestKnown = rows.findIndex((row) => row.id && context2.sent.has(row.id));
+    let floor = null;
+    let newest = true;
+    for (let at = rows.length - 1; receipts && at >= 0; at--) {
+      const mark = marks[at];
+      if (mark.sender !== "me") continue;
+      mark.newestOwn = newest;
+      newest = false;
+      const id = rows[at].id;
+      const sent = id ? context2.sent.get(id) : void 0;
+      mark.receipt = sent ? receiptFor(sent, receipts) : id && at < oldestKnown && context2.missing?.has(id) ? floor : null;
+      if (RECEIPT_ORDER.indexOf(mark.receipt) > RECEIPT_ORDER.indexOf(floor)) floor = mark.receipt;
+    }
     return marks;
+  }
+  var RECEIPT_ORDER = [null, "sent", "delivered", "read"];
+  function receiptFor(sent, receipts) {
+    if (sent.state === "sending" || sent.state === "failed" || sent.state === "none") return null;
+    if (!receipts.off && sent.at <= receipts.read) return "read";
+    if (sent.at <= Math.max(receipts.read, receipts.delivered)) return "delivered";
+    return sent.state === "sent" ? "sent" : null;
+  }
+  function sendState(status) {
+    if (status === 1) return "sending";
+    if (status === 2 || status === 6) return "sent";
+    if (status === 4 || status === 5) return "failed";
+    return void 0;
+  }
+  function chatReceipts(members, me, memberCount, off) {
+    const others = members.filter((member) => member.id !== me);
+    if (me === null || !others.length) return null;
+    if (memberCount !== null && members.length < memberCount) return null;
+    return {
+      read: Math.min(...others.map((member) => member.read)),
+      delivered: Math.min(...others.map((member) => Math.max(member.read, member.delivered))),
+      off
+    };
+  }
+  function receiptsOff(chat, account4) {
+    if (chat !== 0) return chat !== 2;
+    return account4 !== 0 && account4 !== 2;
   }
   function chatKind(threadType, types) {
     if (threadType == null || !types) return null;
@@ -10723,7 +10766,10 @@ ${time}`;
   var NEWEST = 1e3;
   var READ_EVERY_MS = 3e3;
   var READ_TRIES = 3;
+  var RECEIPTS_WAIT_MS = 250;
+  var RECEIPTS_POLL_MS = 1e4;
   var cssString = (text2) => JSON.stringify(text2);
+  var receiptLabel = (receipt) => receipt === "read" ? t("page.receipt.read") : receipt === "delivered" ? t("page.receipt.delivered") : t("page.receipt.sent");
   var cssUrl = (url) => `url(${JSON.stringify(url)})`;
   var VAULTED2 = /\d{10}##\d{10}/;
   function readRow2(element2) {
@@ -10753,6 +10799,7 @@ ${time}`;
     let thread2 = null;
     const sent = /* @__PURE__ */ new Map();
     const tries = /* @__PURE__ */ new Map();
+    const missing = /* @__PURE__ */ new Set();
     let readAt = 0;
     let reading = false;
     const names = /* @__PURE__ */ new Map();
@@ -10761,7 +10808,13 @@ ${time}`;
     let profileRead = false;
     let readingMe = false;
     let kind = null;
+    let receipts = null;
     let kindAsked = false;
+    let unwatch = [];
+    let receiptsTimer = 0;
+    let threadReads = 0;
+    let messageNotices = 0;
+    let messagesChanged = false;
     const contactOf = (load, id) => readMessengerDatabase(
       load,
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
@@ -10769,6 +10822,7 @@ ${time}`;
     const readChat = async (id, load, asked) => {
       reading = true;
       readAt = Date.now();
+      const notices = messageNotices;
       try {
         const rows = await readMessengerDatabase(
           load,
@@ -10781,16 +10835,22 @@ ${time}`;
           },
           3e3
         );
-        if (thread2 !== id || !Array.isArray(rows)) return;
+        if (thread2 !== id || notices !== messageNotices) return;
+        if (!Array.isArray(rows)) return;
+        const returned = /* @__PURE__ */ new Set();
         for (const row of rows) {
           const sender = pageId(row.senderId, load);
           const at = messengerMillis(row.timestampMs, load);
+          const state3 = row.isAdminMessage === true || row.isUnsent === true ? "none" : sendState(messengerMillis(row.sendStatusV2, load));
+          if (typeof row.messageId === "string") returned.add(row.messageId);
           if (typeof row.messageId === "string" && sender && at)
-            sent.set(row.messageId, { sender, at });
+            sent.set(row.messageId, { sender, at, state: state3 });
         }
         for (const message of asked) {
+          if (!returned.has(message)) missing.add(message);
           if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
         }
+        if (!unwatch.length) refreshReceipts(id);
       } finally {
         reading = false;
         schedule();
@@ -10849,17 +10909,158 @@ ${time}`;
         readingMe = false;
       }
     };
-    const readThread = async (id, load, tries2 = 1) => {
-      const row = await readMessengerDatabase(load, async ({ db, i64, load: load2 }) => {
-        const found = await db.tables.threads.get(i64.of_string(id));
-        return found && chatKind(found.threadType, load2("LSMessagingThreadTypeUtil"));
-      });
-      if (thread2 !== id) return;
-      if (row == null && tries2 < READ_TRIES)
-        setTimeout(() => readThread(id, load, tries2 + 1).catch(() => {
-        }), READ_EVERY_MS);
-      kind = row ?? null;
+    const readThread = async (id, load, attempt = 1) => {
+      const reads = ++threadReads;
+      const read = await readMessengerDatabase(
+        load,
+        async ({ db, i64, load: load2 }) => {
+          const key = i64.of_string(id);
+          const found = await db.tables.threads.get(key);
+          if (!found) return null;
+          const q = load2("ReQL");
+          const tables = db.tables;
+          const members = await q.toArrayAsync(
+            q.fromTableAscending(tables.participants).getKeyRange(key)
+          );
+          const int = (value) => messengerMillis(value, load2);
+          const setting = (value) => {
+            if (value == null) return 0;
+            try {
+              const number = load2("LSIntEnum").toNumber?.(
+                value
+              );
+              if (typeof number === "number" && Number.isInteger(number)) return number;
+            } catch {
+            }
+            return int(value);
+          };
+          const meKey = me.id ? i64.of_string(me.id) : null;
+          let account4 = null;
+          try {
+            const settings = meKey ? await q.toArrayAsync(
+              q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey)
+            ) : [];
+            if (settings[0]) account4 = setting(settings[0].readReceiptsDisabled);
+            else {
+              const page2 = load2("MessengerWebPrivacySettings").read_receipts_disabled;
+              account4 = typeof page2 === "number" ? page2 : null;
+            }
+          } catch {
+          }
+          if (!unwatch.length && thread2 === id && hooked()) {
+            const watch2 = (table, bound, fields, onChange) => {
+              try {
+                const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
+                if (typeof off === "function") unwatch.push(off);
+              } catch {
+              }
+            };
+            const receiptsMoved = () => {
+              threadReads++;
+              refreshReceipts(id);
+            };
+            const settingChanged = () => {
+              withholdRead();
+              receiptsMoved();
+            };
+            watch2(
+              tables.participants,
+              key,
+              ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
+              receiptsMoved
+            );
+            watch2(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            if (meKey)
+              watch2(
+                tables.messaging_privacy_settings,
+                meKey,
+                ["readReceiptsDisabled"],
+                settingChanged
+              );
+            watch2(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+              const row = change?.value ?? change?.prevValue;
+              if (typeof row?.messageId === "string") {
+                sent.delete(row.messageId);
+                tries.delete(row.messageId);
+                missing.delete(row.messageId);
+              }
+              messageNotices++;
+              messagesChanged = true;
+              schedule();
+            });
+          }
+          const participants = [];
+          for (const member of Array.isArray(members) ? members : []) {
+            const contact = pageId(member.contactId, load2);
+            if (contact)
+              participants.push({
+                id: contact,
+                read: int(member.readWatermarkTimestampMs) ?? 0,
+                delivered: int(member.deliveredWatermarkTimestampMs) ?? 0
+              });
+          }
+          return {
+            kind: chatKind(found.threadType, load2("LSMessagingThreadTypeUtil")),
+            receipts: chatReceipts(
+              participants,
+              me.id,
+              int(found.memberCount),
+              receiptsOff(setting(found.readReceiptsDisabledV2), account4)
+            )
+          };
+        },
+        3e3
+      );
+      if (thread2 !== id || reads !== threadReads) return;
+      if (read == null) {
+        if (attempt < READ_TRIES)
+          setTimeout(() => {
+            if (thread2 === id && reads === threadReads)
+              readThread(id, load, attempt + 1).catch(() => {
+              });
+          }, READ_EVERY_MS);
+        withholdRead();
+        return;
+      }
+      kind = read.kind;
       showKind();
+      if (JSON.stringify(read.receipts) !== JSON.stringify(receipts)) {
+        receipts = read.receipts;
+        schedule();
+      }
+    };
+    const withholdRead = () => {
+      if (!receipts || receipts.off) return;
+      receipts = { ...receipts, off: true };
+      schedule();
+    };
+    const refreshReceipts = (id, wait = RECEIPTS_WAIT_MS) => {
+      if (receiptsTimer) return;
+      receiptsTimer = setTimeout(() => {
+        receiptsTimer = 0;
+        const load = pageRequire();
+        if (!load || thread2 !== id || !hooked()) return;
+        readThread(id, load).catch(() => {
+        }).finally(() => {
+          if (unwatch.length || thread2 !== id || !hooked()) return;
+          messagesChanged = true;
+          schedule();
+          refreshReceipts(id, RECEIPTS_POLL_MS);
+        });
+      }, wait);
+    };
+    const unwatchThread = () => {
+      for (const off of unwatch) {
+        try {
+          off();
+        } catch {
+        }
+      }
+      unwatch = [];
+      clearTimeout(receiptsTimer);
+      receiptsTimer = 0;
+      receipts = null;
+      messagesChanged = false;
     };
     const showKind = () => put(root, KIND_ATTR, hooked() && log?.isConnected && kind ? kind : null);
     const showMe = () => {
@@ -10907,6 +11108,12 @@ ${time}`;
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
       markBoxes(element2, marks?.reactions ?? false);
+      put(element2, "data-chatpane-receipt", marks?.receipt ?? null);
+      putVar(
+        element2,
+        "--chatpane-receipt-label",
+        marks?.newestOwn && marks.receipt ? cssString(receiptLabel(marks.receipt)) : null
+      );
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
       put(element2, "data-chatpane-run-end", marks?.runEnd ? "" : null);
       putVar(
@@ -10934,15 +11141,24 @@ ${time}`;
         thread2 = id;
         sent.clear();
         tries.clear();
+        missing.clear();
         readAt = 0;
         kind = null;
         kindAsked = false;
+        unwatchThread();
       }
       showKind();
       me.id ?? (me.id = accountId(document.cookie));
       const elements = [...log.querySelectorAll(MESSAGE_ROW)];
       const rows = elements.map(readRow2);
-      const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
+      const marks = messageMarks(rows, {
+        me: me.id,
+        meName: me.name,
+        sent,
+        names,
+        receipts,
+        missing
+      });
       elements.forEach((element2, at) => apply2(element2, marks[at] ?? null));
       if (!id || !load) return;
       if (!kindAsked) {
@@ -10951,10 +11167,11 @@ ${time}`;
         });
       }
       const unknown = rows.filter(
-        (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES
+        (row) => row.id && (sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
       );
-      if (unknown.length && !reading) {
-        const wait = READ_EVERY_MS - (Date.now() - readAt);
+      if ((unknown.length || messagesChanged) && !reading) {
+        const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+        messagesChanged = false;
         if (wait > 0) setTimeout(schedule, wait);
         else
           readChat(
@@ -10983,6 +11200,7 @@ ${time}`;
       for (const element2 of marked) apply2(element2, null);
       for (const name of ME_VARS) root.style.removeProperty(name);
       root.removeAttribute(KIND_ATTR);
+      unwatchThread();
       thread2 = null;
     };
     const watch = () => {

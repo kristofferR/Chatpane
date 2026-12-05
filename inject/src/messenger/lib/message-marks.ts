@@ -37,11 +37,29 @@ export interface MessageRow {
   reactions: boolean;
 }
 
+/** Where a message is on its way, by Messenger's send status. */
+export type SendState = "sending" | "sent" | "failed" | "none";
+
 /** What Messenger's database says about a message. */
 export interface Sent {
   sender: string;
   /** Milliseconds since 1970. */
   at: number;
+  /** "none" for a message that shows no receipt (an admin line, an unsent message). */
+  state?: SendState;
+}
+
+/** How far your message has got, as chat apps tick it: ✓, ✓✓, blue ✓✓. */
+export type Receipt = "sent" | "delivered" | "read";
+
+/** The open chat's receipts: how far everyone else has got. */
+export interface Receipts {
+  /** Up to when everyone else has read the chat (milliseconds); 0 if someone hasn't. */
+  read: number;
+  /** Up to when everyone else has the messages, read or not. */
+  delivered: number;
+  /** Read receipts are off for this chat: Messenger then shows no one's. */
+  off: boolean;
 }
 
 export interface MessageContext {
@@ -52,6 +70,10 @@ export interface MessageContext {
   sent: ReadonlyMap<string, Sent>;
   /** Contact names by id. */
   names: ReadonlyMap<string, string>;
+  /** Null until Messenger's database has answered for the chat. */
+  receipts?: Receipts | null;
+  /** Message ids a read of the database that worked didn't hold. */
+  missing?: { has(id: string): boolean };
 }
 
 /** The marks a row gets; null and false ones are left off. */
@@ -63,6 +85,10 @@ export interface RowMarks {
   time: string | null;
   /** When it was sent, in milliseconds since 1970, for the user's clock. */
   at: number | null;
+  /** On your messages, once the chat's receipts are known. */
+  receipt: Receipt | null;
+  /** Your newest message in the log, where an app spells its receipt out. */
+  newestOwn: boolean;
   date: boolean;
   reactions: boolean;
   runStart: boolean;
@@ -92,6 +118,8 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
     repeat: false,
     time: null,
     at: null,
+    receipt: null,
+    newestOwn: false,
     date: row.date,
     reactions: false,
     runStart: false,
@@ -153,7 +181,92 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
   rows.forEach((_, at) => {
     marks[at]!.repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
   });
+  // Receipts only move forward: a message older than the database holds (one
+  // it was asked about and doesn't hold, above the oldest it does) has got at
+  // least as far as a later one of yours. Any other unknown one gets none.
+  const receipts = context.receipts;
+  const oldestKnown = rows.findIndex((row) => row.id && context.sent.has(row.id));
+  let floor: Receipt | null = null;
+  let newest = true;
+  for (let at = rows.length - 1; receipts && at >= 0; at--) {
+    const mark = marks[at]!;
+    if (mark.sender !== "me") continue;
+    mark.newestOwn = newest;
+    newest = false;
+    const id = rows[at]!.id;
+    const sent = id ? context.sent.get(id) : undefined;
+    mark.receipt = sent
+      ? receiptFor(sent, receipts)
+      : id && at < oldestKnown && context.missing?.has(id)
+        ? floor
+        : null;
+    if (RECEIPT_ORDER.indexOf(mark.receipt) > RECEIPT_ORDER.indexOf(floor)) floor = mark.receipt;
+  }
   return marks;
+}
+
+const RECEIPT_ORDER = [null, "sent", "delivered", "read"] as const;
+
+/**
+ * One message's receipt, as Messenger works it out (MWPMessageRowCalculateStatus):
+ * read once everyone else has read past it, unless read receipts are off;
+ * delivered once everyone has it (reading counts, as in Messenger); else
+ * sent once the server has it. None while sending, after a failure, and for
+ * lines that show none.
+ */
+export function receiptFor(sent: Sent, receipts: Receipts): Receipt | null {
+  if (sent.state === "sending" || sent.state === "failed" || sent.state === "none") return null;
+  if (!receipts.off && sent.at <= receipts.read) return "read";
+  if (sent.at <= Math.max(receipts.read, receipts.delivered)) return "delivered";
+  return sent.state === "sent" ? "sent" : null;
+}
+
+/** Messenger's send status (LSMessageSendStatus, and 6 for an encrypted message the server took). */
+export function sendState(status: number | null): SendState | undefined {
+  if (status === 1) return "sending";
+  if (status === 2 || status === 6) return "sent";
+  if (status === 4 || status === 5) return "failed";
+  return undefined;
+}
+
+/** A member of the chat and how far they have got, from Messenger's participants. */
+export interface Participant {
+  id: string;
+  read: number;
+  delivered: number;
+}
+
+/**
+ * The chat's receipts from its members: the least anyone else has read or
+ * received. Null when there is no one else, or Messenger holds fewer
+ * members than the group has (a large group it loads lazily), so a
+ * message is never read by "everyone" who isn't known.
+ */
+export function chatReceipts(
+  members: readonly Participant[],
+  me: string | null,
+  memberCount: number | null,
+  off: boolean,
+): Receipts | null {
+  const others = members.filter((member) => member.id !== me);
+  if (me === null || !others.length) return null;
+  if (memberCount !== null && members.length < memberCount) return null;
+  return {
+    read: Math.min(...others.map((member) => member.read)),
+    delivered: Math.min(...others.map((member) => Math.max(member.read, member.delivered))),
+    off,
+  };
+}
+
+/**
+ * Whether read receipts are off for a chat, Messenger's rule
+ * (useMWIsReadReceiptsDisabledForThread): the chat's own setting when it has
+ * one, else the account's (0 default, 1 off, 2 on). A setting that can't be
+ * read (null) counts as off, so "read" only shows when it's allowed.
+ */
+export function receiptsOff(chat: number | null, account: number | null): boolean {
+  if (chat !== 0) return chat !== 2;
+  return account !== 0 && account !== 2;
 }
 
 /** A one-to-one chat or a group, as themes tell them apart. */
