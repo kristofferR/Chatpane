@@ -1037,6 +1037,21 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatp
   content: var(--chatpane-sender-name);
   font: 900 15px/22px var(--sl-font);
 }
+/* The time after the name (or after Messenger's "… replied to …" line, in
+   languages where Slack's wording isn't drawn), Slack's small grey
+   "10:26 AM", on the user's clock (Chatpane marks each message's time). Not while Hide Names &
+   Avatars blurs the name line: the time would only be a blur beside it. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-start] {
+  --sl-name-time: "\00a0\00a0" var(--chatpane-time);
+}
+html[data-chatpane-chats]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > span:only-child::after,
+html[data-chatpane-chats]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="presentation"] > div[role="presentation"]::after,
+html[data-chatpane-chats]:not([data-chatpane-hide-names]) [role="main"] [data-scope="messages_table"][data-chatpane-run-start] h4 > div[role="none"] > div[role="presentation"] > div:first-child::after {
+  content: var(--sl-name-time);
+  white-space: pre;
+  font: 400 12px/22px var(--sl-font);
+  color: var(--sl-text-3);
+}
 /* The sender's picture beside that name, Slack's rounded square, drawn by
    the theme (no click). Messenger's own beside the run's last message goes,
    with its button, so nothing invisible takes clicks. While Hide Names &
@@ -1136,10 +1151,16 @@ html[data-chatpane-chats][lang^="en"]:not([data-chatpane-hide-names]) [role="mai
   }
   h4::before {
     content: var(--chatpane-sender-name);
-    display: block;
+    display: inline-block;
     padding-top: 4px;
     font: 900 15px/22px var(--sl-font);
     color: var(--sl-text-strong);
+  }
+  h4::after {
+    content: var(--sl-name-time);
+    white-space: pre;
+    font: 400 12px/22px var(--sl-font);
+    color: var(--sl-text-3);
   }
 }
 @container style(--sl-quote-msg: 1) {
