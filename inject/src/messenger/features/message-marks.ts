@@ -440,10 +440,14 @@ export function initMessageMarks() {
       if (!load || thread !== id || !hooked()) return;
       readThread(id, load)
         .catch(() => {})
-        // Without Messenger's change notices nothing says a receipt moved, so
-        // look again now and then while the chat is open.
+        // Without Messenger's change notices nothing says a receipt moved or a
+        // message was unsent, so read the chat again now and then while it's
+        // open: its watermarks here, its messages through mark.
         .finally(() => {
-          if (!unwatch.length && thread === id && hooked()) refreshReceipts(id, RECEIPTS_POLL_MS);
+          if (unwatch.length || thread !== id || !hooked()) return;
+          messagesChanged = true;
+          schedule();
+          refreshReceipts(id, RECEIPTS_POLL_MS);
         });
     }, wait);
   };

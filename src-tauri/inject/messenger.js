@@ -11042,7 +11042,10 @@ ${time}`;
         if (!load || thread2 !== id || !hooked()) return;
         readThread(id, load).catch(() => {
         }).finally(() => {
-          if (!unwatch.length && thread2 === id && hooked()) refreshReceipts(id, RECEIPTS_POLL_MS);
+          if (unwatch.length || thread2 !== id || !hooked()) return;
+          messagesChanged = true;
+          schedule();
+          refreshReceipts(id, RECEIPTS_POLL_MS);
         });
       }, wait);
     };
