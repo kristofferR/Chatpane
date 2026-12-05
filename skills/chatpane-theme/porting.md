@@ -36,8 +36,8 @@ what can't work in Chatpane, and the pull request says what differs and why.
 | `html[data-fmess-name]`, `--fmess-avatar` | `--chatpane-me-name` (a CSS string: `content: var(--chatpane-me-name)`), `--chatpane-me-picture` | rename |
 | `data-fmess-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reacted`, `-sender-start`, `--fmess-sender-picture`, `--fmess-sender-name`, `--fmess-handle` | `data-chatpane-sender`, `-sender-name`, `-sender-repeat`, `-time`, `-date`, `-reactions`, `-run-start`, `--chatpane-sender-picture`, `--chatpane-sender-name`, `--chatpane-me-handle` | rename |
 | `html[data-fmess-hide-avatars]`, `[data-fmess-avatar]` | Hide Names & Avatars blurs instead (hooks.md) | delete; never swap pictures with `content:` |
-| `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset`: the strip Chatpane keeps for its window buttons on Windows and Linux (`0px` elsewhere) | draw the title strip or band as decoration across the window, behind the window buttons, never over them |
-| `--header-height` raised for a title band | `--header-height` on `html[data-chatpane-chats]` and its descendants, at least `var(--chatpane-title-bar-inset, 0px)` | keep, so Messenger's page starts below the band; the photo viewer keeps `56px` |
+| `--fmess-title-bar`, `[data-tauri-drag-region]` | `--chatpane-title-bar-inset`: the space Chatpane keeps for its window buttons (28px on macOS, 32px on Windows and Linux at 100% zoom; `0px` when there is no strip) | draw the title strip or band as decoration across the window, behind the window buttons, never over them |
+| `--header-height` raised for a title band | `--header-height` on `html[data-chatpane-chats]` and its descendants, with `!important` (hooks.md), at least `var(--chatpane-title-bar-inset, 0px)` | keep, so Messenger's page starts below the band; the photo viewer keeps `56px` |
 | `html[data-fmess-unread]` | `html[data-chatpane-unread]`: the count, or `•` in dot mode | rename; read it with `attr()` |
 | `--fmess-buttons`, `--fmess-window-buttons`, `#fmess-account`, `data-fmess-hover`, `data-fmess-window-hover`, `data-fmess-sidebar-collapsed` | | draw the original's buttons and account picture as decoration (`--chatpane-me-picture`); no window buttons, no menus |
 | `--fmess-search-box`, `#fmess-search-box` | | move or restyle Messenger's own search field; where it can't go, a picture of the original's box |
@@ -98,8 +98,10 @@ once nothing paints both islands.
   Below the header, a comment with the credit:
   `/* Ported from fMess (https://github.com/toanbku/fmess/blob/<sha>/<path>), MIT, by <author>. */`
 - The house rules in SKILL.md, then testing.md end to end.
-- **Compare with the original.** Render the original fMess CSS and the port on
-  the same fictional demo page (screenshots.md), light and dark, side by side.
+- **Compare with the original.** Render the original fMess CSS and the port
+  side by side in the same chats, light and dark: a demo account, or a page
+  that shows no real people (screenshots.md, "Pictures that leave the
+  machine").
   The original needs a shim that copies Chatpane's marks to fMess's names
   (`data-chatpane-ui` to `data-fmess-ui` and so on, as in the table above; a
   fork may put the sender marks on the row's content child instead of the row)

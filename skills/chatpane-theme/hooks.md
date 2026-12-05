@@ -70,7 +70,11 @@ same selectors the mapping uses):
 | `--messenger-card-spacing`, `--messenger-card-corner-radius`, `--messenger-card-box-shadow` | the gaps, corners and shadows of the panes |
 
 `--header-height` is forced to `0px` by `messenger.css` (Facebook's top bar is
-hidden). Leave it alone.
+hidden). Leave it alone, unless the theme draws a band across the top of the
+window: then set it, with `!important`, on `html[data-chatpane-chats]` and
+its descendants to the band's height, at least
+`var(--chatpane-title-bar-inset, 0px)`, so Messenger's page starts below the
+band. The photo viewer and Facebook's top bar keep `56px`.
 
 ### Translucent windows
 
