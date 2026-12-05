@@ -274,6 +274,10 @@ export type ThemeMode = "light" | "dark";
 
 export type ThemeSource = { "kind": "builtIn" } | { "kind": "imported" } | { "kind": "catalog", id: string, name: string, };
 
+export type PaletteColors = { wash: string | null, page: string | null, chat: string | null, field: string | null, hover: string | null, line: string | null, text: string | null, text2: string | null, brand: string | null, brandSoft: string | null, out: string | null, outText: string | null, in: string | null, inText: string | null, };
+
+export type ThemePalette = { light: PaletteColors, dark: PaletteColors, };
+
 export type ThemeInfo = { id: string, name: string, author: string | null, mode: ThemeMode | null, preview: [string, string, string, string, string] | null, 
 /**
  * The theme has a translucent design (in its `mode`, if it has one).
@@ -290,7 +294,12 @@ available: boolean,
 /**
  * A catalog theme's description and size.
  */
-description: string | null, bytes: number | null, };
+description: string | null, bytes: number | null, 
+/**
+ * The palette tokens the theme's CSS sets, for its preview. None for a
+ * theme that sets none or isn't downloaded.
+ */
+palette: ThemePalette | null, };
 
 export type ChosenTheme = { settings: Settings, notice: string | null, };
 

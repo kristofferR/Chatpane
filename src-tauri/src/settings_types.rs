@@ -21,6 +21,8 @@ fn settings_types_match_native() {
         crate::autostart::Status::decl(&config),
         crate::themes::ThemeMode::decl(&config),
         crate::themes::ThemeSource::decl(&config),
+        crate::themes::PaletteColors::decl(&config),
+        crate::themes::ThemePalette::decl(&config),
         crate::themes::ThemeInfo::decl(&config),
         crate::theme_store::ChosenTheme::decl(&config),
         crate::sound::SoundOption::decl(&config),

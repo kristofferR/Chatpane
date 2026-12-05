@@ -38,6 +38,177 @@
     return bridge.invoke(command, args[0]);
   }
 
+  // inject/src/settings/miniature.ts
+  var MESSENGER = {
+    light: {
+      wash: "#f0f2f5",
+      page: "#ffffff",
+      chat: "#ffffff",
+      field: "#f0f2f5",
+      line: "rgba(0, 0, 0, 0.1)",
+      selected: "#ebf5ff",
+      text: "#080809",
+      text2: "#65686c",
+      out: "#0866ff",
+      outText: "#ffffff",
+      in: "#f0f0f0",
+      inText: "#1c1e21"
+    },
+    dark: {
+      wash: "#1c1c1d",
+      page: "#242526",
+      chat: "#242526",
+      field: "#333334",
+      line: "rgba(255, 255, 255, 0.1)",
+      selected: "#3a3a3a",
+      text: "#e2e5e9",
+      text2: "#b0b3b8",
+      out: "#0866ff",
+      outText: "#ffffff",
+      in: "#303030",
+      inText: "#e4e6eb"
+    }
+  };
+  function parse(color) {
+    const hex = /^#([0-9a-f]{3,8})$/i.exec(color)?.[1];
+    if (hex && hex.length !== 5 && hex.length !== 7) {
+      const full = hex.length <= 4 ? [...hex].map((c) => c + c).join("") : hex;
+      const [r2 = 0, g2 = 0, b2 = 0, a2 = 255] = (full.match(/../g) ?? []).map(
+        (pair) => parseInt(pair, 16)
+      );
+      return [r2, g2, b2, a2 / 255];
+    }
+    const parts = /^rgba?\(([^)]*)\)$/i.exec(color)?.[1]?.split(/[\s,/]+/).filter(Boolean);
+    if (!parts || parts.length < 3) return null;
+    const read = (part, scale) => Math.min(
+      scale,
+      Math.max(0, part.endsWith("%") ? parseFloat(part) / 100 * scale : parseFloat(part))
+    );
+    const [r = 0, g = 0, b = 0] = parts.slice(0, 3).map((part) => read(part, 255));
+    const a = parts[3] === void 0 ? 1 : read(parts[3], 1);
+    return [r, g, b, a].some(Number.isNaN) ? null : [r, g, b, a];
+  }
+  var over = (under, [r, g, b, a]) => [r, g, b].map((value, i) => value * a + under[i] * (1 - a));
+  function shown(color, layers, mode) {
+    const fg = parse(color);
+    if (!fg) return null;
+    const below = layers.map(parse).reduce(
+      (under, layer) => layer ? over(under, layer) : under,
+      [...parse(MESSENGER[mode].page)]
+    );
+    return over(below, fg);
+  }
+  function isDark(color, mode, layers = []) {
+    const rgb = shown(color, layers, mode);
+    if (!rgb) return mode === "dark";
+    const [r = 0, g = 0, b = 0] = rgb.map((value) => {
+      const c = value / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b <= 0.179;
+  }
+  function textOn(background, layers, mode, secondary = false) {
+    const scheme = MESSENGER[isDark(background, mode, layers) ? "dark" : "light"];
+    return secondary ? scheme.text2 : scheme.text;
+  }
+  function previewMode(theme, dark) {
+    return theme.mode ?? (dark ? "dark" : "light");
+  }
+  function miniColors(theme, dark, accent) {
+    const mode = previewMode(theme, dark);
+    const base = MESSENGER[mode];
+    const tokens = theme.palette?.[mode] ?? {};
+    const preview = theme.preview;
+    const page = tokens.page ?? preview?.[1] ?? base.page;
+    const chat = tokens.chat ?? preview?.[2] ?? tokens.page ?? base.chat;
+    const incoming = tokens.in ?? preview?.[4] ?? base.in;
+    const out = accent || (tokens.out ?? tokens.brand ?? preview?.[3] ?? base.out);
+    const wash = tokens.wash ?? preview?.[0] ?? base.wash;
+    const darkPage = isDark(page, mode, [wash]);
+    const field = tokens.field ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.05)");
+    return {
+      wash,
+      page,
+      chat,
+      field,
+      line: tokens.line ?? (darkPage ? "rgba(255, 255, 255, 0.1)" : "rgba(0, 0, 0, 0.1)"),
+      selected: tokens.brandSoft ?? tokens.hover ?? field,
+      text: tokens.text ?? textOn(page, [wash], mode),
+      text2: tokens.text2 ?? textOn(page, [wash], mode, true),
+      out,
+      outText: !accent && tokens.outText || (isDark(out, mode, [wash, chat]) ? "#ffffff" : "#000000"),
+      in: incoming,
+      inText: tokens.inText ?? textOn(incoming, [wash, chat], mode)
+    };
+  }
+  var CSS_NAMES = {
+    wash: "--wash",
+    page: "--page",
+    chat: "--chat",
+    field: "--field",
+    line: "--line",
+    selected: "--selected",
+    text: "--text",
+    text2: "--text-2",
+    out: "--out",
+    outText: "--out-text",
+    in: "--in",
+    inText: "--in-text"
+  };
+  var template = null;
+  function span(className, text2 = "") {
+    const node = document.createElement("span");
+    node.className = className;
+    node.textContent = text2;
+    return node;
+  }
+  function buildTemplate() {
+    const mini = span("mini");
+    mini.setAttribute("aria-hidden", "true");
+    const list = span("m-list");
+    list.append(
+      span("m-title", settingsText("settings.preview.chats")),
+      span("m-search", settingsText("settings.preview.search"))
+    );
+    const rows = [
+      ["mom", settingsText("settings.preview.name.mom"), settingsText("settings.preview.last.mom")],
+      ["alex", settingsText("settings.preview.name.alex"), "🎉🎉🎉"],
+      ["maya", settingsText("settings.preview.name.crew"), settingsText("settings.preview.last.crew")],
+      ["nana", settingsText("settings.preview.name.nana"), settingsText("settings.preview.last.nana")],
+      ["sam", settingsText("settings.preview.name.sam"), settingsText("settings.preview.last.sam")]
+    ];
+    for (const [avatar, name, last] of rows) {
+      const row = span(avatar === "mom" ? "m-row on" : "m-row");
+      const text2 = span("m-text");
+      text2.append(span("m-name", name), span("m-last", last));
+      row.append(span(`m-av av-${avatar}`), text2);
+      list.append(row);
+    }
+    const chat = span("m-chat");
+    const head = span("m-head");
+    head.append(span("m-av av-mom"), span("m-name", settingsText("settings.preview.name.mom")));
+    const log = span("m-log");
+    log.append(
+      span("m-msg in", settingsText("settings.preview.message.dinner")),
+      span("m-msg out", settingsText("settings.preview.message.bring")),
+      span("m-msg in", settingsText("settings.preview.message.yourself")),
+      span("m-msg out", settingsText("settings.preview.message.brownies"))
+    );
+    const composer = span("m-composer");
+    composer.append(span("m-field"));
+    chat.append(head, log, composer);
+    mini.append(list, chat);
+    return mini;
+  }
+  function miniature(colors) {
+    template ?? (template = buildTemplate());
+    const mini = template.cloneNode(true);
+    for (const [key, name] of Object.entries(CSS_NAMES)) {
+      mini.style.setProperty(name, colors[key]);
+    }
+    return mini;
+  }
+
   // inject/src/settings/update-consent.ts
   function parseInstallMode(value) {
     if (typeof value !== "object" || value === null || !("kind" in value)) {
@@ -630,18 +801,6 @@
   var themes = null;
   var fonts = null;
   var themeNotice = null;
-  var DEFAULT_PREVIEW = {
-    light: ["#f0f2f5", "#ffffff", "#ffffff", "#0866ff", "#f0f0f0"],
-    dark: ["#1c1c1d", "#242526", "#242526", "#0866ff", "#303030"]
-  };
-  var DARK_PREVIEWS = {
-    graphite: ["#141517", "#1d1e20", "#212224", "#d9dadd", "#2f3134"],
-    warm: ["#16120f", "#1f1a16", "#241e19", "#d9774c", "#352c25"],
-    pink: ["#1a0f15", "#24151d", "#2a1822", "#c93a7d", "#3a2230"],
-    lavender: ["#15121d", "#1d1928", "#221d2e", "#7356c0", "#312a42"],
-    sage: ["#121712", "#1a201a", "#1e251e", "#4f7a4a", "#2d362c"],
-    slate: ["#161b23", "#1e2430", "#222937", "#4f73a8", "#2f3747"]
-  };
   var ACCENTS = [
     ["#0866ff", settingsText("settings.appearance.accent.blue")],
     ["#8a3ffc", settingsText("settings.appearance.accent.purple")],
@@ -705,46 +864,74 @@
     check.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     return check;
   }
-  function isDarkColor(hex) {
-    const n = parseInt(hex.slice(1), 16);
-    const luma = 0.2126 * (n >> 16 & 255) + 0.7152 * (n >> 8 & 255) + 0.0722 * (n & 255);
-    return luma < 128;
+  var shots = /* @__PURE__ */ new Map();
+  var shotsWanted = [];
+  var shotsLoading = /* @__PURE__ */ new Set();
+  var shotObserver = "IntersectionObserver" in window ? new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        shotObserver?.unobserve(entry.target);
+        wantShot(entry.target.dataset.shot);
+      }
+    },
+    { rootMargin: "200px" }
+  ) : null;
+  function wantShot(key) {
+    if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
+    shotsWanted.push(key);
+    void loadShots();
   }
-  function previewFor(colors) {
-    const [wash, list, chat, out, incoming] = colors;
+  async function loadShots() {
+    while (shotsLoading.size < 3 && shotsWanted.length) {
+      const key = shotsWanted.shift();
+      shotsLoading.add(key);
+      const [mode, ...id] = key.split(":");
+      try {
+        shots.set(
+          key,
+          await invoke("catalog_theme_preview", { id: id.join(":"), dark: mode === "dark" })
+        );
+      } catch (error) {
+        shots.set(key, null);
+        console.error(error);
+      }
+      shotsLoading.delete(key);
+      const shot = shots.get(key);
+      if (shot) {
+        for (const box of document.querySelectorAll(
+          `[data-shot="${CSS.escape(key)}"]`
+        )) {
+          box.querySelector(".mini")?.replaceWith(screenshot(shot));
+        }
+      }
+    }
+  }
+  function forgetPreviews(root) {
+    if (!shotObserver) return;
+    for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
+  }
+  function screenshot(src) {
+    const img = el("img", "shot");
+    img.src = src;
+    img.alt = "";
+    return img;
+  }
+  function themePreview(theme, dark) {
     const box = el("span", "preview");
-    box.style.background = wash;
-    const side = el("span", "list");
-    side.style.background = list;
-    const ink = isDarkColor(list) ? "#ffffff" : "#000000";
-    for (let i = 0; i < 4; i += 1) {
-      const line = el("i");
-      line.style.background = ink;
-      line.style.width = `${[80, 60, 70, 50][i]}%`;
-      side.append(line);
+    const key = `${previewMode(theme, dark)}:${theme.id}`;
+    const shot = shots.get(key);
+    if (shot) {
+      box.append(screenshot(shot));
+    } else {
+      box.append(miniature(miniColors(theme, dark, settings.accent_color)));
+      if (theme.source.kind === "catalog" && shot === void 0) {
+        box.dataset.shot = key;
+        if (shotObserver) shotObserver.observe(box);
+        else wantShot(key);
+      }
     }
-    const pane = el("span", "chat");
-    pane.style.background = chat;
-    for (const [kind, color] of [
-      ["in", incoming],
-      ["out", out],
-      ["in", incoming]
-    ]) {
-      const bubble = el("span", `bubble ${kind}`);
-      bubble.style.background = color;
-      pane.append(bubble);
-    }
-    box.append(side, pane);
     return box;
-  }
-  function cardColors(theme, dark) {
-    let colors;
-    if (theme.id === "default") colors = DEFAULT_PREVIEW[dark ? "dark" : "light"];
-    else if (dark && DARK_PREVIEWS[theme.id]) colors = DARK_PREVIEWS[theme.id];
-    else colors = theme.preview || DEFAULT_PREVIEW[dark ? "dark" : "light"];
-    colors = [...colors];
-    if (settings.accent_color) colors[3] = settings.accent_color;
-    return colors;
   }
   function themeCard(theme, dark) {
     const card = el("button", "theme-card");
@@ -755,7 +942,7 @@
     card.setAttribute("aria-checked", String(selected));
     const unavailable = theme.mode && theme.mode !== (dark ? "dark" : "light");
     if (unavailable) card.classList.add("unavailable");
-    const preview = previewFor(cardColors(theme, dark));
+    const preview = themePreview(theme, dark);
     if (theme.mode) {
       const only = theme.mode === "dark" ? settingsText("settings.appearance.theme.dark_only") : settingsText("settings.appearance.theme.light_only");
       preview.append(el("span", "pill", only));
@@ -1061,7 +1248,7 @@
     }
     select.value = soundValue(current2);
     if (select.value !== soundValue(current2)) select.value = soundValue("default");
-    const shown = select.value;
+    const shown2 = select.value;
     const selectedSound = () => {
       const choice = options.find(
         ([sound]) => sound !== "choose" && soundValue(sound) === select.value
@@ -1083,7 +1270,7 @@
           try {
             await invoke("copy_messenger_sound");
           } catch (e) {
-            select.value = shown;
+            select.value = shown2;
             select.disabled = false;
             setStatus(errorMessage(e));
             return;
@@ -1092,7 +1279,7 @@
         if (sound) await persist({ key: "notification_sound_choice", value: sound });
         return;
       }
-      select.value = shown;
+      select.value = shown2;
       try {
         const picked = await invoke("choose_notification_sound");
         if (!picked) return;
@@ -1104,7 +1291,7 @@
     };
     const preview = el("button", "secondary", settingsText("settings.notifications.notification_sound.preview"));
     preview.type = "button";
-    preview.disabled = shown === soundValue("off");
+    preview.disabled = shown2 === soundValue("off");
     preview.onclick = () => {
       const sound = selectedSound();
       if (sound)
@@ -1648,6 +1835,7 @@
   }
   function renderBody() {
     const root = byId("rows");
+    forgetPreviews(root);
     root.innerHTML = "";
     const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0];
     for (const entry of tab.cards) {

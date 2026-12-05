@@ -1,5 +1,6 @@
 import { formatLocale, settingsText as t } from "../i18n";
 import { invoke } from "./bridge";
+import { miniature, miniColors, previewMode } from "./miniature";
 import type {
   MessengerAccountChange,
   MessengerAccountState,
@@ -487,21 +488,6 @@ let themes: ThemeInfo[] | null = null;
 let fonts: string[] | null = null; // installed font families
 let themeNotice: { kind: "error" | "ok"; text: string } | null = null; // { kind: "error" | "ok", text }
 
-// Messenger's own colors for Default, and the dark previews of the
-// built-in themes (theme headers carry one preview).
-type PreviewColors = [string, string, string, string, string];
-const DEFAULT_PREVIEW: Record<"light" | "dark", PreviewColors> = {
-  light: ["#f0f2f5", "#ffffff", "#ffffff", "#0866ff", "#f0f0f0"],
-  dark: ["#1c1c1d", "#242526", "#242526", "#0866ff", "#303030"],
-};
-const DARK_PREVIEWS: Record<string, PreviewColors> = {
-  graphite: ["#141517", "#1d1e20", "#212224", "#d9dadd", "#2f3134"],
-  warm: ["#16120f", "#1f1a16", "#241e19", "#d9774c", "#352c25"],
-  pink: ["#1a0f15", "#24151d", "#2a1822", "#c93a7d", "#3a2230"],
-  lavender: ["#15121d", "#1d1928", "#221d2e", "#7356c0", "#312a42"],
-  sage: ["#121712", "#1a201a", "#1e251e", "#4f7a4a", "#2d362c"],
-  slate: ["#161b23", "#1e2430", "#222937", "#4f73a8", "#2f3747"],
-};
 const ACCENTS = [
   ["#0866ff", t("settings.appearance.accent.blue")],
   ["#8a3ffc", t("settings.appearance.accent.purple")],
@@ -581,49 +567,90 @@ function checkMark() {
   return check;
 }
 
-function isDarkColor(hex: string) {
-  const n = parseInt(hex.slice(1), 16);
-  const luma = 0.2126 * ((n >> 16) & 255) + 0.7152 * ((n >> 8) & 255) + 0.0722 * (n & 255);
-  return luma < 128;
+// Catalog themes' screenshots as data URLs, by `<mode>:<id>`, fetched as
+// their cards scroll into view; null when a theme has none. A miniature
+// stands in until then.
+const shots = new Map<string, string | null>();
+const shotsWanted: string[] = [];
+const shotsLoading = new Set<string>();
+const shotObserver =
+  "IntersectionObserver" in window
+    ? new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (!entry.isIntersecting) continue;
+            shotObserver?.unobserve(entry.target);
+            wantShot((entry.target as HTMLElement).dataset.shot!);
+          }
+        },
+        { rootMargin: "200px" },
+      )
+    : null;
+
+function wantShot(key: string) {
+  if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
+  shotsWanted.push(key);
+  void loadShots();
 }
 
-// A drawn preview from five colors: window, list, chat, yours, theirs.
-function previewFor(colors: PreviewColors) {
-  const [wash, list, chat, out, incoming] = colors;
+// A few at a time, so a long list doesn't queue every request at once.
+async function loadShots() {
+  while (shotsLoading.size < 3 && shotsWanted.length) {
+    const key = shotsWanted.shift()!;
+    shotsLoading.add(key);
+    const [mode, ...id] = key.split(":");
+    try {
+      shots.set(
+        key,
+        await invoke("catalog_theme_preview", { id: id.join(":"), dark: mode === "dark" }),
+      );
+    } catch (error) {
+      shots.set(key, null);
+      console.error(error);
+    }
+    shotsLoading.delete(key);
+    const shot = shots.get(key);
+    if (shot) {
+      for (const box of document.querySelectorAll<HTMLElement>(
+        `[data-shot="${CSS.escape(key)}"]`,
+      )) {
+        box.querySelector(".mini")?.replaceWith(screenshot(shot));
+      }
+    }
+  }
+}
+
+// Stop watching previews that are about to be thrown away; the observer would
+// otherwise keep each one, and its miniature, until it scrolled into view.
+function forgetPreviews(root: ParentNode) {
+  if (!shotObserver) return;
+  for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
+}
+
+function screenshot(src: string) {
+  const img = el("img", "shot");
+  img.src = src;
+  img.alt = "";
+  return img;
+}
+
+// A theme's preview: its catalog screenshot once there is one, otherwise a
+// miniature Messenger in its colors (miniature.ts).
+function themePreview(theme: ThemeInfo, dark: boolean) {
   const box = el("span", "preview");
-  box.style.background = wash;
-  const side = el("span", "list");
-  side.style.background = list;
-  const ink = isDarkColor(list) ? "#ffffff" : "#000000";
-  for (let i = 0; i < 4; i += 1) {
-    const line = el("i");
-    line.style.background = ink;
-    line.style.width = `${[80, 60, 70, 50][i]}%`;
-    side.append(line);
+  const key = `${previewMode(theme, dark)}:${theme.id}`;
+  const shot = shots.get(key);
+  if (shot) {
+    box.append(screenshot(shot));
+  } else {
+    box.append(miniature(miniColors(theme, dark, settings.accent_color)));
+    if (theme.source.kind === "catalog" && shot === undefined) {
+      box.dataset.shot = key;
+      if (shotObserver) shotObserver.observe(box);
+      else wantShot(key);
+    }
   }
-  const pane = el("span", "chat");
-  pane.style.background = chat;
-  for (const [kind, color] of [
-    ["in", incoming],
-    ["out", out],
-    ["in", incoming],
-  ]) {
-    const bubble = el("span", `bubble ${kind}`);
-    bubble.style.background = color!;
-    pane.append(bubble);
-  }
-  box.append(side, pane);
   return box;
-}
-
-function cardColors(theme: ThemeInfo, dark: boolean) {
-  let colors: PreviewColors;
-  if (theme.id === "default") colors = DEFAULT_PREVIEW[dark ? "dark" : "light"];
-  else if (dark && DARK_PREVIEWS[theme.id]) colors = DARK_PREVIEWS[theme.id]!;
-  else colors = theme.preview || DEFAULT_PREVIEW[dark ? "dark" : "light"];
-  colors = [...colors];
-  if (settings.accent_color) colors[3] = settings.accent_color;
-  return colors;
 }
 
 function themeCard(theme: ThemeInfo, dark: boolean) {
@@ -636,7 +663,7 @@ function themeCard(theme: ThemeInfo, dark: boolean) {
   card.setAttribute("aria-checked", String(selected));
   const unavailable = theme.mode && theme.mode !== (dark ? "dark" : "light");
   if (unavailable) card.classList.add("unavailable");
-  const preview = previewFor(cardColors(theme, dark));
+  const preview = themePreview(theme, dark);
   if (theme.mode) {
     const only =
       theme.mode === "dark"
@@ -1687,6 +1714,7 @@ function isCustomRow(key: RowKey): key is CustomRowKey {
 
 function renderBody() {
   const root = byId("rows");
+  forgetPreviews(root);
   root.innerHTML = "";
   const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0]!;
   for (const entry of tab.cards) {
