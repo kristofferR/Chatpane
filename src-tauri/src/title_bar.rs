@@ -208,7 +208,7 @@ pub(crate) fn initial_script(settings: &Settings, messenger: bool) -> String {
     )
 }
 
-fn page_state(window: &WebviewWindow) -> PageState {
+fn page_state(window: &WebviewWindow, height: f64) -> PageState {
     let controls = window_controls(window.label());
     let fullscreen = window.is_fullscreen().unwrap_or(false);
     #[cfg(target_os = "macos")]
@@ -222,7 +222,7 @@ fn page_state(window: &WebviewWindow) -> PageState {
         100
     };
     let inset = if has_strip(controls) && !fullscreen && !viewer {
-        css_inset(strip_height(messenger), zoom)
+        css_inset(height, zoom)
     } else {
         0.0
     };
@@ -242,13 +242,14 @@ pub(crate) fn sync(window: &WebviewWindow) {
     if !has_title_bar(window.label()) {
         return;
     }
-    let state = page_state(window);
+    let height = strip_height(is_messenger_window_label(window.label()));
+    let state = page_state(window, height);
     // AppKit puts the window buttons back on some changes (resizes, leaving
     // full screen, the photo viewer's title bar): place them every time.
     #[cfg(target_os = "macos")]
     crate::macos::title_bar::place_window_buttons(
         window,
-        state.inset > 0.0 && strip_height(is_messenger_window_label(window.label())) == TALL_INSET,
+        state.inset > 0.0 && height == TALL_INSET,
     );
     let json = serde_json::to_string(&state).expect("title bar state serialises");
     if told()
@@ -268,14 +269,7 @@ pub(crate) fn sync(window: &WebviewWindow) {
         inset = state.inset
     ));
     #[cfg(target_os = "macos")]
-    crate::macos::title_bar::set_strip_height(
-        window,
-        if state.inset > 0.0 {
-            strip_height(is_messenger_window_label(window.label()))
-        } else {
-            0.0
-        },
-    );
+    crate::macos::title_bar::set_strip_height(window, if state.inset > 0.0 { height } else { 0.0 });
 }
 
 /// Keep a Messenger window's page in step with full screen and maximizing,
