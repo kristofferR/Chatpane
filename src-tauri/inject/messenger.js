@@ -10848,8 +10848,7 @@ ${time}`;
         }
         for (const message of asked) {
           if (!returned.has(message)) missing.add(message);
-          if (sent.get(message)?.state === "sending" || !sent.has(message))
-            tries.set(message, (tries.get(message) ?? 0) + 1);
+          if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
         }
         if (!unwatch.length) refreshReceipts(id);
       } finally {
@@ -11165,7 +11164,7 @@ ${time}`;
         });
       }
       const unknown = rows.filter(
-        (row) => row.id && (!sent.has(row.id) || sent.get(row.id)?.state === "sending") && (tries.get(row.id) ?? 0) < READ_TRIES
+        (row) => row.id && (sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
       );
       if ((unknown.length || messagesChanged) && !reading) {
         const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);

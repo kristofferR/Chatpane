@@ -198,11 +198,11 @@ export function initMessageMarks() {
         if (typeof row.messageId === "string" && sender && at)
           sent.set(row.messageId, { sender, at, state });
       }
-      // A message still sending is asked about again, like one not yet held.
+      // One the database doesn't hold is asked about a few times; one still
+      // sending, until it has sent (mark keeps asking, at most every 3 s).
       for (const message of asked) {
         if (!returned.has(message)) missing.add(message);
-        if (sent.get(message)?.state === "sending" || !sent.has(message))
-          tries.set(message, (tries.get(message) ?? 0) + 1);
+        if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
       }
       // Without Messenger's change notices, receipts follow the messages.
       if (!unwatch.length) refreshReceipts(id);
@@ -584,8 +584,8 @@ export function initMessageMarks() {
     const unknown = rows.filter(
       (row) =>
         row.id &&
-        (!sent.has(row.id) || sent.get(row.id)?.state === "sending") &&
-        (tries.get(row.id) ?? 0) < READ_TRIES,
+        (sent.get(row.id)?.state === "sending" ||
+          (!sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)),
     );
     // At once when Messenger said a message changed.
     if ((unknown.length || messagesChanged) && !reading) {
