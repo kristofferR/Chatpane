@@ -124,6 +124,15 @@ ksni = { version = "0.3.6", default-features = false, features = ["async-io", "b
 # connection that sent Notify. Keep that connection so Linux inline replies can
 # be received and routed back to Messenger.
 zbus = "5"
+# Translucent windows (backdrop/linux.rs): ask the Wayland compositor for
+# blur over GTK's own connection, with the standard ext-background-effect-v1
+# request or KDE's older one. GDK's Wayland calls reach the display and the
+# window surfaces.
+gdkwayland-sys = "0.18"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
 
 # macOS only: Tauri doesn't disable the WKWebView's opaque white background on
 # macOS (the webview layer is unimplemented there), so the theme-coloured window

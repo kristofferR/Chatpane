@@ -30,8 +30,19 @@ use tauri::{Emitter, Manager, WebviewWindow};
 
 use crate::settings::{AppState, Settings, WindowEffect};
 
+#[cfg(target_os = "linux")]
+#[path = "linux.rs"]
+mod platform;
+#[cfg(not(target_os = "linux"))]
 #[path = "unsupported.rs"]
 mod platform;
+
+/// Linux: the base a translucent window paints under its page follows the
+/// light or dark choice.
+#[cfg(target_os = "linux")]
+pub(crate) fn set_tint(window: &WebviewWindow, dark: bool) {
+    platform::set_tint(window, dark);
+}
 
 /// A native backdrop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -47,6 +58,13 @@ pub(crate) enum Effect {
     Glass,
     /// Linux: the compositor blurs what is behind the window.
     Blur,
+}
+
+/// Only a confirmed native effect may make a window transparent.
+#[allow(dead_code, reason = "some systems never defer applying an effect")]
+pub(super) enum Apply {
+    Confirmed,
+    Deferred,
 }
 
 impl Effect {
@@ -287,6 +305,25 @@ fn schedule(window: WebviewWindow) {
     }
 }
 
+/// GTK replaced or dropped the native surface; its old confirmation no
+/// longer applies. A hidden window stays solid until mapping can confirm it.
+#[cfg(target_os = "linux")]
+fn surface_changed(window: &WebviewWindow) {
+    // The idle callback may belong to a destroyed window whose label has
+    // already been reused. Check the original dispatcher before touching it.
+    if window.is_visible().is_err() {
+        return;
+    }
+    if is_active(window.label()) {
+        set_applied(&mut STATE.lock().unwrap(), window.label(), None);
+        let settings = window.state::<AppState>().settings.lock().unwrap().clone();
+        show_change(window, &settings);
+    }
+    platform::clear(window);
+    reconcile(window);
+    publish(window.app_handle());
+}
+
 /// Bring one window in line with the decision. Main thread.
 ///
 /// On: the effect goes on behind the still-solid window, and only once it is
@@ -315,11 +352,12 @@ fn reconcile(window: &WebviewWindow) {
     }
     if let Some(effect) = want {
         match platform::apply(window, effect) {
-            Ok(()) => {
+            Ok(Apply::Confirmed) => {
                 set_applied(&mut STATE.lock().unwrap(), label, Some(effect));
                 show_change(window, &settings);
                 log::info!("backdrop: {effect:?} on in {label}");
             }
+            Ok(Apply::Deferred) => {}
             Err(error) => {
                 platform::clear(window);
                 STATE.lock().unwrap().failed = Some(effect);
