@@ -1,4 +1,30 @@
 {
   "version": 1,
-  "themes": []
+  "themes": [
+    {
+      "id": "telegram",
+      "name": "Telegram style",
+      "author": "Dva204",
+      "credit": "Ported from aMess, a fork of fMess (MIT)",
+      "description": "Telegram Desktop's blues, a dotted chat wallpaper and date pills",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "telegram.css",
+      "sha256": "df7f55c45b7025cf6a0745d5c11f263eaa233c17c4aa989190e4ba58328e6452",
+      "bytes": 9114,
+      "colors": [
+        "#2aabee",
+        "#ffffff",
+        "#d9e9f5",
+        "#effdde",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/telegram-light.png",
+        "dark": "previews/telegram-dark.png"
+      }
+    }
+  ]
 }

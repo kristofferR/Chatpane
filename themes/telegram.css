@@ -1,0 +1,230 @@
+/* Chatpane theme
+   name: Telegram style
+   author: Dva204
+   preview: #2aabee #ffffff #d9e9f5 #effdde #ffffff
+*/
+
+/* Ported from aMess's Telegram theme
+   (https://github.com/Dva204/fmess/blob/5600eca3c8606a117fec99fd4bdce9ea13ef78ca/src-tauri/themes/telegram.css),
+   MIT, by Dva204. aMess is Dva204's fork of fMess. It gives Messenger
+   Telegram Desktop's colours in light and dark: the blue brand and selected
+   chat, the tinted chat wallpaper with its dot pattern, green or blue bubbles
+   for your own messages, and the translucent date pills. The notice is at the
+   end of this file. Not affiliated with Telegram. */
+
+/* Telegram Desktop's colours, light and dark. */
+:root {
+  --chatpane-wash: #ffffff;
+  --chatpane-page: #ffffff;
+  --chatpane-chat: #d5e5f2;
+  --chatpane-field: #f1f3f5;
+  --chatpane-hover: rgba(0, 0, 0, 0.045);
+  --chatpane-line: #e4e8ec;
+  --chatpane-text: #000000;
+  --chatpane-text-2: #707579;
+  --chatpane-icon: #707579;
+  --chatpane-brand: #3390ec;
+  --chatpane-brand-soft: #e3f2fd;
+  --chatpane-brand-soft-text: #1c7cd6;
+  --chatpane-out: #effdde;
+  --chatpane-out-text: #000000;
+  --chatpane-in: #ffffff;
+  --chatpane-in-text: #000000;
+  --chatpane-selection: rgba(51, 144, 236, 0.25);
+
+  /* The open chat in the list: the brand colour, so an accent reaches it,
+     with white text. */
+  --tg-selected: var(--chatpane-brand);
+  --tg-on-selected: #ffffff;
+  --tg-on-selected-2: rgba(255, 255, 255, 0.85);
+  /* The quote in a reply, the wallpaper's dots and the scroll bars. */
+  --tg-quote: rgba(51, 144, 236, 0.12);
+  --tg-dots: rgba(51, 144, 236, 0.07);
+  --tg-scroll: rgba(0, 0, 0, 0.28);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --chatpane-wash: #17212b;
+    --chatpane-page: #17212b;
+    --chatpane-chat: #0e1621;
+    --chatpane-field: #242f3d;
+    --chatpane-hover: rgba(255, 255, 255, 0.055);
+    --chatpane-line: #101921;
+    --chatpane-text: #f5f5f5;
+    --chatpane-text-2: #7f91a4;
+    --chatpane-icon: #8a9aa9;
+    --chatpane-brand: #5288c1;
+    --chatpane-brand-soft: #202b36;
+    --chatpane-brand-soft-text: #71b5f5;
+    --chatpane-out: #2b5278;
+    --chatpane-out-text: #ffffff;
+    --chatpane-in: #182533;
+    --chatpane-in-text: #f5f5f5;
+    --chatpane-selection: rgba(82, 136, 193, 0.35);
+
+    /* Dark Telegram selects the open chat in your bubbles' blue. */
+    --tg-selected: var(--chatpane-out);
+    --tg-quote: rgba(82, 136, 193, 0.18);
+    --tg-dots: rgba(82, 136, 193, 0.08);
+    --tg-scroll: rgba(255, 255, 255, 0.22);
+  }
+}
+
+/* Where WebKit can mix colours, the tints follow an accent too. */
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root {
+    --tg-quote: color-mix(in srgb, var(--chatpane-brand) 12%, transparent);
+    --tg-dots: color-mix(in srgb, var(--chatpane-brand) 7%, transparent);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --tg-quote: color-mix(in srgb, var(--chatpane-brand) 18%, transparent);
+      --tg-dots: color-mix(in srgb, var(--chatpane-brand) 8%, transparent);
+    }
+  }
+}
+
+/* With an accent, the open chat is the accent colour in both modes. Its text
+   takes the colour Chatpane picks for text on the accent (black or white). */
+:root:has(style[data-chatpane-accent]:not(:empty)) {
+  --tg-on-selected: var(--chatpane-out-text);
+  --tg-on-selected-2: var(--chatpane-out-text);
+}
+@supports (color: color-mix(in srgb, red, blue)) {
+  :root:has(style[data-chatpane-accent]:not(:empty)) {
+    --tg-on-selected-2: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent);
+  }
+}
+
+/* Messenger's variables the tokens don't set as Telegram does, on the page
+   and the islands that match its mode. The doubled selectors outrank
+   Chatpane's token mapping, which comes after the theme and would give the
+   header buttons the brand colour and the reply quote the field colour. */
+:root:root,
+[style*="--chat-outgoing-message-bubble-background-color"][style*="--chat-outgoing-message-bubble-background-color"] {
+  --primary-button-text: #ffffff !important;
+  --mwp-header-button-color: var(--chatpane-icon) !important;
+  --chat-bubble-border-radius: 14px !important;
+  --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
+  --chat-replied-message-background-color: var(--tg-quote) !important;
+  --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
+  --mwp-message-row-background: transparent !important;
+}
+@media (prefers-color-scheme: light) {
+  .__fb-light-mode.__fb-light-mode {
+    --primary-button-text: #ffffff !important;
+    --mwp-header-button-color: var(--chatpane-icon) !important;
+    --chat-bubble-border-radius: 14px !important;
+    --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
+    --chat-replied-message-background-color: var(--tg-quote) !important;
+    --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  .__fb-dark-mode.__fb-dark-mode {
+    --primary-button-text: #ffffff !important;
+    --mwp-header-button-color: var(--chatpane-icon) !important;
+    --chat-bubble-border-radius: 14px !important;
+    --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
+    --chat-replied-message-background-color: var(--tg-quote) !important;
+    --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
+    --mwp-message-row-background: transparent !important;
+  }
+}
+
+/* The chat list: Telegram's crisp divider and the solid blue open chat. */
+html[data-chatpane-chats] [data-chatpane-list] {
+  background: var(--chatpane-page) !important;
+  border-right: 1px solid var(--chatpane-line) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  border-radius: 10px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
+  background: var(--tg-selected) !important;
+  --primary-text: var(--tg-on-selected) !important;
+  --secondary-text: var(--tg-on-selected-2) !important;
+  --primary-icon: var(--tg-on-selected) !important;
+  --secondary-icon: var(--tg-on-selected-2) !important;
+  --hover-overlay: transparent !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] span {
+  color: var(--tg-on-selected) !important;
+}
+
+/* The chat: Telegram's tinted wallpaper with a dot pattern, drawn on a layer
+   behind the messages rather than on the scrolling area. */
+html[data-chatpane-chats] [role="main"] {
+  background-color: var(--chatpane-chat) !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
+  isolation: isolate;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background-image: radial-gradient(circle at 20px 20px, var(--tg-dots) 1.5px, transparent 1.5px);
+  background-size: 40px 40px;
+  will-change: transform;
+  pointer-events: none;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+  background: transparent !important;
+}
+
+/* The chat's header and the message bar stay on the list's solid colour. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  background: var(--chatpane-page) !important;
+  border-bottom: 1px solid var(--chatpane-line) !important;
+  box-shadow: none !important;
+}
+
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: var(--chatpane-page) !important;
+  border-top: 1px solid var(--chatpane-line) !important;
+}
+
+/* Date pills in Telegram's translucent badge style. */
+html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span {
+  padding: 3px 10px !important;
+  border-radius: 12px !important;
+  background: rgba(0, 0, 0, 0.22) !important;
+  color: #ffffff !important;
+  font-size: 12px !important;
+  font-weight: 500 !important;
+}
+
+/* The theme's licence (fMess, of which aMess is a fork):
+
+MIT License
+
+Copyright (c) 2026 fMess contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+*/
