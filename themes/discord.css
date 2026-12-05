@@ -326,6 +326,19 @@ html[data-chatpane-chats] [data-chatpane-list]::after {
     var(--dc-panel);
   box-shadow: 0 0 0 1px var(--dc-line);
 }
+/* Keep the space for Messenger's controls in narrow windows. */
+@media (max-width: 800px) {
+  html[data-chatpane-chats] [data-chatpane-list] {
+    padding-left: 0 !important;
+    padding-bottom: 0 !important;
+    background: var(--dc-sidebar) !important;
+  }
+  html[data-chatpane-chats] [data-chatpane-list]::before,
+  html[data-chatpane-chats] [data-chatpane-list]::after,
+  html[data-chatpane-chats]::after {
+    display: none !important;
+  }
+}
 /* The list's head: Messenger's title as Discord's "Direct Messages"
    heading (in English; Messenger's own word in other languages). */
 html[data-chatpane-chats] [data-chatpane-list] h1,
@@ -335,7 +348,8 @@ html[data-chatpane-chats] [data-chatpane-list] h1 span {
   line-height: 20px !important;
   color: var(--dc-strong) !important;
 }
-html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1 {
+html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1,
+html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1 span {
   font-size: 0 !important;
 }
 html[data-chatpane-chats][lang^="en"] [data-chatpane-list] h1::after {
