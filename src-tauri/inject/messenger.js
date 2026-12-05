@@ -17238,6 +17238,7 @@ ${text2}`)) {
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
   var KIND_ATTR3 = "data-chatpane-title-bar";
+  var STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
   var COLUMN_ATTR = "data-chatpane-list-column";
   var LIST_SELECTOR = ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
   var STRIP_ID = "chatpane-title-strip";
@@ -17377,6 +17378,7 @@ ${text2}`)) {
     const kind = next.inset > 0 ? next.controls ?? "macos" : null;
     if (kind) root.setAttribute(KIND_ATTR3, kind);
     else root.removeAttribute(KIND_ATTR3);
+    root.toggleAttribute(STRIP_CLICKS_ATTR, kind === "macos");
     markListColumn();
     reportStripControls();
     const drawn = next.inset > 0 ? next.controls : null;
@@ -17420,6 +17422,7 @@ ${text2}`)) {
     if (root) {
       root.style.setProperty(INSET_VAR, `${initial.inset}px`);
       if (initial.inset > 0) root.setAttribute(KIND_ATTR3, initial.controls ?? "macos");
+      root.toggleAttribute(STRIP_CLICKS_ATTR, initial.inset > 0 && !initial.controls);
     }
     const start = () => apply(state2 ?? initial);
     if (document.readyState === "loading") {

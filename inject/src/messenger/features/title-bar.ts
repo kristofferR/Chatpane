@@ -32,6 +32,9 @@ interface TitleBarState {
 
 const INSET_VAR = "--chatpane-title-bar-inset";
 const KIND_ATTR = "data-chatpane-title-bar";
+// macOS: the strip lets clicks through to the page's controls in it, so a
+// theme may put buttons there (older versions don't mark it).
+const STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
 const COLUMN_ATTR = "data-chatpane-list-column";
 const LIST_SELECTOR =
   ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
@@ -206,6 +209,7 @@ function apply(next: TitleBarState) {
   const kind = next.inset > 0 ? (next.controls ?? "macos") : null;
   if (kind) root.setAttribute(KIND_ATTR, kind);
   else root.removeAttribute(KIND_ATTR);
+  root.toggleAttribute(STRIP_CLICKS_ATTR, kind === "macos");
 
   markListColumn();
   reportStripControls();
@@ -256,6 +260,7 @@ export function initTitleBar() {
   if (root) {
     root.style.setProperty(INSET_VAR, `${initial.inset}px`);
     if (initial.inset > 0) root.setAttribute(KIND_ATTR, initial.controls ?? "macos");
+    root.toggleAttribute(STRIP_CLICKS_ATTR, initial.inset > 0 && !initial.controls);
   }
   const start = () => apply(state ?? initial);
   if (document.readyState === "loading") {
