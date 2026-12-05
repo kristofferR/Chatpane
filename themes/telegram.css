@@ -180,6 +180,51 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page
   color: var(--tg-on-selected) !important;
 }
 
+/* The list's header like Telegram's: no title, the buttons as plain icons in
+   the brand colour, an outlined search field, and filters as text tabs with a
+   line under the open one. */
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-header"] h1 {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-header"] {
+  height: 40px !important;
+  min-height: 0 !important;
+  justify-content: center !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-header"] :is([role="button"], a[role="link"]) {
+  background: transparent !important;
+  --primary-icon: var(--chatpane-brand) !important;
+  --secondary-icon: var(--chatpane-brand) !important;
+  color: var(--chatpane-brand) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] label:has(> input[type="search"]) {
+  height: 32px !important;
+  background: var(--chatpane-page) !important;
+  box-shadow: inset 0 0 0 1px var(--chatpane-line) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] [role="tab"] {
+  background: transparent !important;
+  border-radius: 0 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] [role="tab"] span {
+  color: var(--chatpane-text-2) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] [role="tab"][aria-selected="true"] {
+  box-shadow: inset 0 -2px 0 var(--chatpane-brand) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] [role="tab"][aria-selected="true"] span {
+  color: var(--chatpane-text) !important;
+}
+
 /* The chat: Telegram's wallpaper with a dot pattern, behind the header,
    the messages and the message box. It is drawn on a layer of its own rather
    than on the scrolling area. */
