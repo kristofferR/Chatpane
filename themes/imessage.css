@@ -106,16 +106,91 @@ html[data-chatpane-chats] :is(div, span, a, h1, h2, h3, h4, input, textarea, but
 }
 
 /* The sidebar floats as a rounded panel inside the window, as in macOS 26's
-   Messages, with the window buttons inside it. */
+   Messages, with the window buttons inside it. It doesn't clip: the new
+   message button sits beside it, over the chat (below). */
+html[data-chatpane-chats] [data-chatpane-list] > div {
+  overflow: visible !important;
+  clip-path: polygon(0 0, calc(100% + 72px) 0, calc(100% + 72px) 72px, 100% 72px, 100% 100%, 0 100%);
+}
+
 html[data-chatpane-chats] [data-chatpane-list] {
   margin: 8px 0 8px 8px !important;
   height: calc(100% - 16px) !important;
   border-radius: 16px !important;
-  overflow: hidden !important;
+  overflow: visible !important;
   background: var(--imessage-sidebar) !important;
   box-shadow: 0 0 0 1px var(--imessage-sidebar-edge), 0 4px 16px rgba(0, 0, 0, 0.08) !important;
   --messenger-card-background: var(--imessage-sidebar) !important;
   --surface-background: var(--imessage-sidebar) !important;
+}
+
+/* The header: no "Chats" title. Settings and Messenger's menu sit at the
+   top right like Messages' filter button, just below macOS's drag strip,
+   where they can be clicked. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] h1 {
+  display: none !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  min-height: 0 !important;
+  height: auto !important;
+  padding-top: 2px !important;
+  padding-bottom: 2px !important;
+}
+
+html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
+  margin-top: -20px !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-button], [data-chatpane-ui="list-menu"]) {
+  width: 28px !important;
+  height: 28px !important;
+  background: transparent !important;
+  color: var(--imessage-glyph) !important;
+  --primary-icon: var(--imessage-glyph) !important;
+  --secondary-button-background: transparent !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] :is([data-chatpane-settings-button], [data-chatpane-ui="list-menu"]):hover {
+  background: var(--chatpane-hover) !important;
+}
+
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settings-button] svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* New message: a round glass button at the chat's top left, level with the
+   chat header's buttons, as in Messages. Placed from the list's column, so
+   the wrappers between are let go. Narrow windows show one pane: there it
+   stays in the header. */
+@media (min-width: 680px) {
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"],
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:not([role]):has(a[href="/messages/new/"]) {
+    position: static !important;
+  }
+
+  html[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    position: absolute !important;
+    left: calc(100% + 12px);
+    top: calc(var(--chatpane-title-bar-inset, 0px) + 3px);
+    width: 34px !important;
+    height: 34px !important;
+    border-radius: 50% !important;
+    background: var(--imessage-glass) !important;
+    box-shadow: var(--imessage-glass-shadow) !important;
+    --primary-icon: var(--imessage-glyph) !important;
+    --accent: var(--imessage-glyph) !important;
+    --secondary-button-background: var(--imessage-glass) !important;
+  }
+
+  html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
+    top: 3px;
+  }
+
+  html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+    padding-left: 48px !important;
+  }
 }
 
 /* The search field: a soft pill. */
