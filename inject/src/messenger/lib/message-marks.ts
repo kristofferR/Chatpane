@@ -62,6 +62,8 @@ export interface RowMarks {
   date: boolean;
   reactions: boolean;
   runStart: boolean;
+  /** The last message of a run: the next one is someone else's, a date, or none. */
+  runEnd: boolean;
   /** On the first message of someone else's run: their picture's URL. */
   picture: string | null;
 }
@@ -88,6 +90,7 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
     date: row.date,
     reactions: false,
     runStart: false,
+    runEnd: false,
     picture: null,
   }));
   // Who sent each message: "me", someone's id, or their run's when unknown.
@@ -121,6 +124,7 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
         time: sent ? clock(sent.at) : null,
         reactions: row.reactions,
         runStart: index === 0,
+        runEnd: index === run.length - 1,
         picture: index === 0 && !own ? (picture?.src ?? null) : null,
       });
     });

@@ -124,6 +124,8 @@ async function runFixture(initMessageMarks: () => void) {
     assert("a: name string", style("a", "--chatpane-sender-name"), '"Bo Berg"');
     assert("b: repeats", attr("b", "data-chatpane-sender-repeat"), "");
     assert("b: no run mark", attr("b", "data-chatpane-run-start"), null);
+    assert("a: doesn't end the run", attr("a", "data-chatpane-run-end"), null);
+    assert("b: ends the run before the date", attr("b", "data-chatpane-run-end"), "");
     assert("date", attr("date", "data-chatpane-date"), "");
     assert("date: no sender", attr("date", "data-chatpane-sender"), null);
     assert("c: yours", attr("c", "data-chatpane-sender"), "me");
@@ -156,6 +158,13 @@ async function runFixture(initMessageMarks: () => void) {
       .insertAdjacentHTML("beforeend", message("e", heading + text));
     await frames();
     assert("e: new run", attr("e", "data-chatpane-run-start"), "");
+    assert("e: the newest ends its run", attr("e", "data-chatpane-run-end"), "");
+    assert("d: ends its run before e's", attr("d", "data-chatpane-run-end"), "");
+    // A message that joins the run moves its end.
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("g", text));
+    await frames();
+    assert("e: no longer the end", attr("e", "data-chatpane-run-end"), null);
+    assert("g: the new end", attr("g", "data-chatpane-run-end"), "");
 
     // Facebook changes a row in place: a new sender picture renames the run.
     document.querySelector("#b img")!.setAttribute("alt", "Bo Bergen");

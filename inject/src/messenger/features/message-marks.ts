@@ -6,9 +6,9 @@
 // On each message row: data-chatpane-sender ("me" or "them"),
 // data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
 // (also as --chatpane-time, a CSS string that inherits into the row's parts),
-// data-chatpane-reactions, and on a run's first message
-// data-chatpane-run-start with --chatpane-sender-picture and
-// --chatpane-sender-name. data-chatpane-date on a date between messages. On
+// data-chatpane-reactions, on a run's first message data-chatpane-run-start
+// with --chatpane-sender-picture and --chatpane-sender-name, and on its last
+// data-chatpane-run-end. data-chatpane-date on a date between messages. On
 // <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle and
 // --chatpane-me-handle-length.
 //
@@ -237,6 +237,7 @@ export function initMessageMarks() {
     put(element, "data-chatpane-date", marks?.date ? "" : null);
     put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
     put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);
+    put(element, "data-chatpane-run-end", marks?.runEnd ? "" : null);
     putVar(
       element,
       "--chatpane-sender-picture",

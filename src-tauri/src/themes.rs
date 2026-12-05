@@ -844,6 +844,7 @@ const HOOK_MARKS: &[&str] = &[
     "data-chatpane-date",
     "data-chatpane-reactions",
     "data-chatpane-run-start",
+    "data-chatpane-run-end",
     "--chatpane-sender-picture",
     "--chatpane-sender-name",
     "--chatpane-time",

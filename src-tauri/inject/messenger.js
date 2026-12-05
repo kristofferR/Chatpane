@@ -10611,6 +10611,7 @@ ${time}`;
       date: row.date,
       reactions: false,
       runStart: false,
+      runEnd: false,
       picture: null
     }));
     const who = rows.map(() => null);
@@ -10640,6 +10641,7 @@ ${time}`;
           time: sent ? clock(sent.at) : null,
           reactions: row.reactions,
           runStart: index === 0,
+          runEnd: index === run.length - 1,
           picture: index === 0 && !own ? picture?.src ?? null : null
         });
       });
@@ -10836,6 +10838,7 @@ ${time}`;
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
+      put(element2, "data-chatpane-run-end", marks?.runEnd ? "" : null);
       putVar(
         element2,
         "--chatpane-sender-picture",
