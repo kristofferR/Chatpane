@@ -4,22 +4,22 @@
     {
       "id": "imessage",
       "name": "iMessage style",
-      "author": "Dva204",
-      "credit": "Ported from aMess (MIT)",
+      "author": "Chatpane",
+      "credit": null,
       "description": "Blue and grey bubbles, a floating sidebar and a centred chat title",
       "mode": null,
       "translucent": false,
       "version": 1,
       "hooks": 1,
       "css": "imessage.css",
-      "sha256": "e8fb102b51955277ac6a5df44b0b4c0a594b0a1b4bbace1c94d19506c8bf8df6",
-      "bytes": 24688,
+      "sha256": "aa7158dabd8111317a929d5760a4661a256a2fcee8cdeb21ef77a5542b5ca9fd",
+      "bytes": 23107,
       "colors": [
         "#007aff",
-        "#f2f2f7",
+        "#ededec",
         "#ffffff",
-        "#007aff",
-        "#e9e9eb"
+        "#4fa6f8",
+        "#e6e6e8"
       ],
       "preview": {
         "light": "previews/imessage-light.png",
