@@ -23,7 +23,7 @@
   --chatpane-brand: #007aff;
   --chatpane-icon: #007aff;
   --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
-  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 50%, #000000);
+  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 40%, #000000);
   --chatpane-out: #4fa6f8;
   --chatpane-out-text: #ffffff;
   --chatpane-in: #e6e6e8;
@@ -45,7 +45,7 @@
    accent stays readable on its pale fill. */
 @supports (color: oklch(from red l c h)) {
   :root {
-    --chatpane-brand-soft-text: oklch(from var(--chatpane-brand) min(l, 0.5) c h);
+    --chatpane-brand-soft-text: oklch(from var(--chatpane-brand) min(l, 0.45) c h);
   }
 }
 @media (prefers-color-scheme: dark) {
@@ -968,14 +968,15 @@ html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
 }
 
 /* macOS without a strip that passes clicks: the chat header starts under
-   the strip too, so its buttons can be clicked. */
-html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+   the strip too, so its buttons can be clicked (a chat shown alone is
+   already moved below it). */
+html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="navigation"]:not([aria-hidden="true"]) ~ [role="main"] [data-chatpane-ui="chat-header"] {
   padding-top: var(--chatpane-title-bar-inset, 0px) !important;
   box-sizing: content-box !important;
 }
 
 @container imessage-header (min-width: 520px) {
-  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="navigation"]:not([aria-hidden="true"]) ~ [role="main"] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
     top: calc(50% + var(--chatpane-title-bar-inset, 0px) / 2);
   }
 }
