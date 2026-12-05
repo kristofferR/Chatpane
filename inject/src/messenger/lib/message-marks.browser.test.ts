@@ -43,7 +43,7 @@ test.skipIf(!chromium)(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=5000",
+          "--virtual-time-budget=10000",
           "--dump-dom",
           server.url.href,
         ],
@@ -242,6 +242,62 @@ async function runFixture(initMessageMarks: () => void) {
       ).length,
       0,
     );
+
+    // A chat's kind, from Messenger's database: a one-to-one chat, then a group.
+    const types: Record<string, number> = { "5": 15, "6": 16 };
+    const modules: Record<string, unknown> = {
+      LSDatabaseSingleton: {
+        LSDatabaseSingleton: Promise.resolve({
+          tables: {
+            threads: {
+              get: async (id: string) => (id in types ? { threadType: types[id] } : null),
+              index: () => null,
+            },
+            contacts: { get: async () => null },
+            messages: {},
+          },
+        }),
+      },
+      I64: { of_string: (value: string) => value },
+      ReQL: {
+        fromTableDescending: () => ({ getKeyRange: () => ({ take: () => ({}) }) }),
+        toArrayAsync: async () => [],
+      },
+      LSMessagingThreadTypeUtil: {
+        isOneToOne: (type: number) => type === 15,
+        isGroup: (type: number) => type === 16,
+      },
+    };
+    (window as unknown as { require: (name: string) => unknown }).require = (name) => {
+      if (name in modules) return modules[name];
+      throw new Error(`no module ${name}`);
+    };
+    const kind = () => root.getAttribute("data-chatpane-chat-kind");
+    history.replaceState(null, "", "/t/5/");
+    root.setAttribute("data-chatpane-theme-hooks", "");
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    assert("one-to-one", kind(), "direct");
+    history.replaceState(null, "", "/t/6/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("h", text));
+    await frames();
+    assert("a group", kind(), "group");
+    // A chat Messenger hasn't stored: no kind rather than the last one's.
+    history.replaceState(null, "", "/t/7/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("i", text));
+    await frames();
+    assert("unknown kind", kind(), null);
+    history.replaceState(null, "", "/t/6/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("j", text));
+    await frames();
+    assert("group again", kind(), "group");
+    root.removeAttribute("data-chatpane-theme-hooks");
+    await frames();
+    assert("kind gone with the theme", kind(), null);
+    root.setAttribute("data-chatpane-theme-hooks", "");
+    await frames();
+    assert("kind back with the theme", kind(), "group");
+    root.removeAttribute("data-chatpane-theme-hooks");
+    await frames();
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${error instanceof Error ? error.message : String(error)}`;

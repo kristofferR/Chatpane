@@ -12,14 +12,17 @@
 // pills), on a run's first message data-chatpane-run-start
 // with --chatpane-sender-picture and --chatpane-sender-name, and on its last
 // data-chatpane-run-end. data-chatpane-date on a date between messages. On
-// <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle and
-// --chatpane-me-handle-length.
+// <html>: --chatpane-me-name, --chatpane-me-picture, --chatpane-me-handle,
+// --chatpane-me-handle-length, and data-chatpane-chat-kind ("direct" or
+// "group") while a chat is open and Messenger's database knows its kind.
 //
 // Hide Names & Avatars still hides: while it is on, the names and pictures
 // are left out, so a theme can't show what it blurs.
 import { timeOfDay } from "../../i18n";
 import { defaultExport, type Load, pageRequire } from "../lib/facebook-loader";
 import {
+  type ChatKind,
+  chatKind,
   handleFor,
   MESSAGE_ROW,
   type MessageRow,
@@ -30,6 +33,7 @@ import {
   reactionBoxes,
   SENDER_PICTURE,
   type Sent,
+  type ThreadTypes,
 } from "../lib/message-marks";
 import { readMessengerDatabase } from "../lib/messenger-db";
 import { messengerMillis, pageId } from "../lib/page-notifications";
@@ -40,6 +44,7 @@ const HIDE_NAMES = "data-chatpane-hide-names";
 const HIDE_AVATARS = "data-chatpane-hide-avatars";
 const BUBBLE_BOX = "data-chatpane-bubble-box";
 const REACTIONS_BOX = "data-chatpane-reactions-box";
+const KIND_ATTR = "data-chatpane-chat-kind";
 const ME_VARS = [
   "--chatpane-me-name",
   "--chatpane-me-picture",
@@ -103,6 +108,9 @@ export function initMessageMarks() {
   // Your name, username and picture, once Messenger's database answers.
   let profileRead = false;
   let readingMe = false;
+  // The open chat's kind, once its thread is read; asked once per chat.
+  let kind: ChatKind | null = null;
+  let kindAsked = false;
 
   const contactOf = (load: Load, id: string) =>
     readMessengerDatabase(load, ({ db, i64 }) =>
@@ -207,6 +215,25 @@ export function initMessageMarks() {
     }
   };
 
+  /** The open chat's thread row: its kind. Asked again a few times while unknown. */
+  const readThread = async (id: string, load: Load, tries = 1): Promise<void> => {
+    const row = await readMessengerDatabase(load, async ({ db, i64, load }) => {
+      const found = (await db.tables.threads.get(i64.of_string(id))) as {
+        threadType?: unknown;
+      } | null;
+      return found && chatKind(found.threadType, load("LSMessagingThreadTypeUtil") as ThreadTypes);
+    });
+    if (thread !== id) return;
+    // Not ready, or a chat Messenger hasn't stored yet.
+    if (row == null && tries < READ_TRIES)
+      setTimeout(() => readThread(id, load, tries + 1).catch(() => {}), READ_EVERY_MS);
+    kind = row ?? null;
+    showKind();
+  };
+
+  /** One-to-one or group on <html> while the open chat's kind is known. */
+  const showKind = () => put(root, KIND_ATTR, hooked() && log?.isConnected && kind ? kind : null);
+
   /** Your name, picture and handle on <html>, unless Hide Names & Avatars hides them. */
   const showMe = () => {
     const on = hooked();
@@ -294,13 +321,20 @@ export function initMessageMarks() {
       sent.clear();
       tries.clear();
       readAt = 0;
+      kind = null;
+      kindAsked = false;
     }
+    showKind();
     me.id ??= accountId(document.cookie);
     const elements = [...log.querySelectorAll<HTMLElement>(MESSAGE_ROW)];
     const rows = elements.map(readRow);
     const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
     elements.forEach((element, at) => apply(element, marks[at] ?? null));
     if (!id || !load) return;
+    if (!kindAsked) {
+      kindAsked = true;
+      readThread(id, load).catch(() => {});
+    }
     // Messages the database hasn't told about yet: ask again, at most every 3 s.
     const unknown = rows.filter(
       (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES,
@@ -335,6 +369,9 @@ export function initMessageMarks() {
     log = null;
     for (const element of marked) apply(element, null);
     for (const name of ME_VARS) root.style.removeProperty(name);
+    root.removeAttribute(KIND_ATTR);
+    // Read the chat afresh when a theme turns the marks on again.
+    thread = null;
   };
 
   // The open chat's log, which Facebook builds anew per chat; the old one's
@@ -349,6 +386,7 @@ export function initMessageMarks() {
     // Also when Facebook already took it out: it may put it back.
     if (log) clearRows(log);
     log = next;
+    if (!log) showKind();
     if (log) {
       observer.observe(log, {
         childList: true,

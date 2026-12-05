@@ -156,6 +156,29 @@ export function messageMarks(rows: readonly MessageRow[], context: MessageContex
   return marks;
 }
 
+/** A one-to-one chat or a group, as themes tell them apart. */
+export type ChatKind = "direct" | "group";
+
+/** Messenger's own thread-type tests (`LSMessagingThreadTypeUtil`). */
+export interface ThreadTypes {
+  isOneToOne?(threadType: unknown): unknown;
+  isGroup?(threadType: unknown): unknown;
+}
+
+/**
+ * A chat's kind from its thread type, by Messenger's own tests, so new
+ * encrypted or community types count as Messenger counts them. Null for
+ * kinds that are neither (pages, channels) and when the tests are missing.
+ */
+export function chatKind(threadType: unknown, types: ThreadTypes | null): ChatKind | null {
+  if (threadType == null || !types) return null;
+  try {
+    if (types.isOneToOne?.(threadType) === true) return "direct";
+    if (types.isGroup?.(threadType) === true) return "group";
+  } catch {}
+  return null;
+}
+
 /**
  * Where a message's reaction pills sit: the nearest box that holds both the
  * bubble and the pills, and its child that holds the pills. Messenger nests

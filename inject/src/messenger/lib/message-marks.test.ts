@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { handleFor, type MessageRow, messageMarks, type Sent } from "./message-marks";
+import { chatKind, handleFor, type MessageRow, messageMarks, type Sent } from "./message-marks";
 
 const row = (id: string | null, rest: Partial<MessageRow> = {}): MessageRow => ({
   id,
@@ -108,4 +108,26 @@ test("your handle is your username, else your name without accents or spaces", (
   expect(handleFor("", "Toàn Nguyễn")).toBe("toannguyen");
   expect(handleFor(null, "A".repeat(40))).toHaveLength(24);
   expect(handleFor(null, null)).toBeNull();
+});
+
+test("a chat's kind follows Messenger's own thread-type tests", () => {
+  // Messenger's I64 thread types are objects; its tests compare them.
+  const type = (n: number) => ({ n });
+  const types = {
+    isOneToOne: (t: unknown) => [1, 15].includes((t as { n: number }).n),
+    isGroup: (t: unknown) => [2, 16].includes((t as { n: number }).n),
+  };
+  expect(chatKind(type(15), types)).toBe("direct");
+  expect(chatKind(type(16), types)).toBe("group");
+  // A page or channel is neither: no kind rather than a guess.
+  expect(chatKind(type(17), types)).toBeNull();
+  expect(chatKind(undefined, types)).toBeNull();
+  expect(chatKind(type(1), null)).toBeNull();
+  expect(
+    chatKind(type(1), {
+      isOneToOne: () => {
+        throw new Error("changed");
+      },
+    }),
+  ).toBeNull();
 });

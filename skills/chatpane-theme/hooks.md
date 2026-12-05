@@ -197,6 +197,12 @@ number, for `calc(… * 1ch)`) and `--chatpane-me-picture` (`url(…)`). Your ru
 have no `--chatpane-sender-picture`: use
 `var(--chatpane-sender-picture, var(--chatpane-me-picture))`.
 
+Also on `<html>`, `data-chatpane-chat-kind="direct" | "group"`: the open chat
+is one-to-one or a group, by Messenger's own thread types, so apps that differ
+by kind can (no pictures beside messages in one-to-one chats). It is absent
+with no chat open and while the kind is unknown: a page or a channel, or a chat
+Messenger hasn't stored yet.
+
 Nothing is read from Facebook's text: senders, times and names come from
 Messenger's database (a chat's newest 1000 messages), the read-receipt column
 on your rows and the sender pictures. A message the database doesn't hold has
