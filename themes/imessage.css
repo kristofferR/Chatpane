@@ -23,7 +23,7 @@
   --chatpane-brand: #007aff;
   --chatpane-icon: #007aff;
   --chatpane-brand-soft: color-mix(in srgb, var(--chatpane-brand) 14%, transparent);
-  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 75%, #000000);
+  --chatpane-brand-soft-text: color-mix(in srgb, var(--chatpane-brand) 50%, #000000);
   --chatpane-out: #4fa6f8;
   --chatpane-out-text: #ffffff;
   --chatpane-in: #e6e6e8;
@@ -40,6 +40,13 @@
   --imessage-search: #737373;
   --imessage-list-text-2: #76767b;
   --imessage-scroll: rgba(0, 0, 0, 0.25);
+}
+/* Soft buttons' text: the accent, no lighter than mid-tone, so a very light
+   accent stays readable on its pale fill. */
+@supports (color: oklch(from red l c h)) {
+  :root {
+    --chatpane-brand-soft-text: oklch(from var(--chatpane-brand) min(l, 0.5) c h);
+  }
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -209,10 +216,10 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
     padding-left: 48px !important;
   }
 
-  /* macOS without a strip that passes clicks: level with the chat
-     header's buttons, from the list header under the strip. */
+  /* macOS without a strip that passes clicks: below it, level with the
+     chat header's buttons (the list header starts under the strip). */
   html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [data-chatpane-ui="list-header"] a[href="/messages/new/"] {
-    top: calc(10px - var(--chatpane-title-bar-inset, 0px));
+    top: 10px;
   }
 }
 
@@ -958,6 +965,19 @@ html[data-chatpane-chats] [role="log"] [data-chatpane-sender="me"]::after {
   font-size: 10px;
   font-weight: 500;
   color: var(--chatpane-text-2);
+}
+
+/* macOS without a strip that passes clicks: the chat header starts under
+   the strip too, so its buttons can be clicked. */
+html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  box-sizing: content-box !important;
+}
+
+@container imessage-header (min-width: 520px) {
+  html[data-chatpane-title-bar="macos"]:not([data-chatpane-strip-clicks])[data-chatpane-chats] [data-chatpane-ui="chat-header"] :is(a[role="link"], div[role="button"]):has(h3) {
+    top: calc(50% + var(--chatpane-title-bar-inset, 0px) / 2);
+  }
 }
 
 /* macOS: Messages' top row. The window buttons float at the top left of
