@@ -1814,14 +1814,17 @@
     };
     const reason = backdrop.unavailable;
     if (reason && reason !== "failed") return { hint: system[reason], blocks: true };
-    if (selected && !selected.translucent) {
+    if (!selected?.downloaded) {
+      return { hint: settingsText("settings.appearance.translucent.hint", { icon: MARK }), blocks: true };
+    }
+    if (!selected.translucent) {
       const name = selected.name;
       return {
         hint: settingsText("settings.appearance.translucent.no_design", { name, icon: MARK }),
         blocks: true
       };
     }
-    if (selected?.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
+    if (selected.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
       const name = selected.name;
       const only = selected.mode === "dark" ? settingsText("settings.appearance.theme.dark_only_title", { name }) : settingsText("settings.appearance.theme.light_only_title", { name });
       return { hint: only, blocks: true };

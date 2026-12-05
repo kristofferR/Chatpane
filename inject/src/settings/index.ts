@@ -1621,7 +1621,12 @@ function translucentBlocker(selected: ThemeInfo | undefined) {
   };
   const reason = backdrop.unavailable;
   if (reason && reason !== "failed") return { hint: system[reason], blocks: true };
-  if (selected && !selected.translucent) {
+  // The chosen theme's file is gone (removed outside Chatpane, or a catalog
+  // theme no longer downloaded): Messenger's own look shows, solid.
+  if (!selected?.downloaded) {
+    return { hint: t("settings.appearance.translucent.hint", { icon: MARK }), blocks: true };
+  }
+  if (!selected.translucent) {
     const name = selected.name;
     return {
       hint: t("settings.appearance.translucent.no_design", { name, icon: MARK }),
@@ -1629,7 +1634,7 @@ function translucentBlocker(selected: ThemeInfo | undefined) {
     };
   }
   // A theme limited to light or dark doesn't apply in the other mode.
-  if (selected?.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
+  if (selected.mode && selected.mode !== (pageIsDark() ? "dark" : "light")) {
     const name = selected.name;
     const only =
       selected.mode === "dark"
