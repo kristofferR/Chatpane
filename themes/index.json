@@ -225,6 +225,31 @@
         "light": null,
         "dark": "previews/terminal-crt-dark.png"
       }
+    },
+    {
+      "id": "slack",
+      "name": "Slack style",
+      "author": "lyng148",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Aubergine sidebar, no bubbles, sender pictures",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "slack.css",
+      "sha256": "c07774e602a147d32f69b8b5f5991cabc38a34c85a6bdbf7523d7d54ab6868b9",
+      "bytes": 773246,
+      "colors": [
+        "#4a154b",
+        "#5d2d5f",
+        "#ffffff",
+        "#f8f8f8",
+        "#f8f8f8"
+      ],
+      "preview": {
+        "light": "previews/slack-light.png",
+        "dark": "previews/slack-dark.png"
+      }
     }
   ]
 }
