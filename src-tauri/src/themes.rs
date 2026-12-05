@@ -1120,6 +1120,15 @@ pub(crate) fn apply_appearance(window: &WebviewWindow, s: &Settings) {
         return;
     }
     let theme = selected_theme_css(window.app_handle(), s);
+    // A theme file edited and reloaded may have changed its `title-bar:`.
+    #[cfg(target_os = "macos")]
+    crate::title_bar::set_tall(
+        window.app_handle(),
+        theme
+            .as_deref()
+            .and_then(|css| parse_header(css).ok())
+            .is_some_and(|header| header.tall_title_bar),
+    );
     let payload = appearance_payload(
         theme.as_deref(),
         s,

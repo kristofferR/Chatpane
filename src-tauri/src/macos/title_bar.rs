@@ -214,6 +214,8 @@ pub(crate) fn install(window: &WebviewWindow) {
     };
     let ns_window = ns_window as usize;
     let label = window.label().to_string();
+    // The Settings window keeps the usual strip.
+    let height = strip_height(crate::window::is_messenger_window_label(&label));
     let _ = window.run_on_main_thread(move || {
         // SAFETY: Tauri returns the live NSWindow of a window that still
         // exists; the view is added on the main thread.
@@ -225,7 +227,7 @@ pub(crate) fn install(window: &WebviewWindow) {
             }
             let bounds: NSRect = msg_send![content, bounds];
             let flipped: bool = msg_send![content, isFlipped];
-            let frame = strip_frame(bounds, flipped, strip_height(true));
+            let frame = strip_frame(bounds, flipped, height);
             let view: *mut AnyObject = msg_send![drag_view_class(), alloc];
             let view: *mut AnyObject = msg_send![view, initWithFrame: frame];
             // Full width, pinned to the top edge.
@@ -237,7 +239,7 @@ pub(crate) fn install(window: &WebviewWindow) {
             let _: () = msg_send![content, addSubview: view];
             let _: () = msg_send![view, release];
             // Before the page reports in, so a tall strip's buttons start in place.
-            place_buttons(ns_window, &label, strip_height(true) == TALL_INSET);
+            place_buttons(ns_window, &label, height == TALL_INSET);
         }
     });
 }
