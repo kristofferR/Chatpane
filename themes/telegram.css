@@ -1,46 +1,56 @@
 /* Chatpane theme
    name: Telegram style
    author: Dva204
-   preview: #2aabee #ffffff #d9e9f5 #effdde #ffffff
+   preview: #2481cc #ffffff #9cc08a #eeffde #ffffff
 */
 
 /* Ported from aMess's Telegram theme
    (https://github.com/Dva204/fmess/blob/5600eca3c8606a117fec99fd4bdce9ea13ef78ca/src-tauri/themes/telegram.css),
    MIT, by Dva204. aMess is Dva204's fork of fMess. It gives Messenger
-   Telegram Desktop's colours in light and dark: the blue brand and selected
-   chat, the tinted chat wallpaper with its dot pattern, green or blue bubbles
-   for your own messages, and the translucent date pills. The notice is at the
-   end of this file. Not affiliated with Telegram. */
+   Telegram's colours in light and dark: the blue selected chat, a patterned
+   chat wallpaper, green or blue bubbles for your own messages, and date
+   pills. This port moves it closer to Telegram for macOS: its green gradient
+   wallpaper, and the header, message box and date pills floating over it.
+   Telegram's doodle pattern is its own art, so the dots stay. The notice is
+   at the end of this file. Not affiliated with Telegram. */
 
-/* Telegram Desktop's colours, light and dark. */
+/* Telegram's colours, light and dark. */
 :root {
   --chatpane-wash: #ffffff;
   --chatpane-page: #ffffff;
-  --chatpane-chat: #d5e5f2;
+  --chatpane-chat: #9cc08a;
   --chatpane-field: #f1f3f5;
   --chatpane-hover: rgba(0, 0, 0, 0.045);
   --chatpane-line: #e4e8ec;
   --chatpane-text: #000000;
   --chatpane-text-2: #707579;
   --chatpane-icon: #707579;
-  --chatpane-brand: #3390ec;
+  --chatpane-brand: #2481cc;
   --chatpane-brand-soft: #e3f2fd;
   --chatpane-brand-soft-text: #1c7cd6;
-  --chatpane-out: #effdde;
+  --chatpane-out: #eeffde;
   --chatpane-out-text: #000000;
   --chatpane-in: #ffffff;
   --chatpane-in-text: #000000;
-  --chatpane-selection: rgba(51, 144, 236, 0.25);
+  --chatpane-selection: rgba(36, 129, 204, 0.25);
 
-  /* The open chat in the list: the brand colour, so an accent reaches it,
-     with white text. */
-  --tg-selected: var(--chatpane-brand);
+  /* The open chat in the list, with white text. */
+  --tg-selected: #4c91c7;
   --tg-on-selected: #ffffff;
   --tg-on-selected-2: rgba(255, 255, 255, 0.85);
   /* The quote in a reply, the wallpaper's dots and the scroll bars. */
-  --tg-quote: rgba(51, 144, 236, 0.12);
-  --tg-dots: rgba(51, 144, 236, 0.07);
+  --tg-quote: rgba(255, 255, 255, 0.55);
+  --tg-dots: rgba(40, 80, 40, 0.12);
   --tg-scroll: rgba(0, 0, 0, 0.28);
+  /* Telegram's default wallpaper: a green gradient, measured on its macOS
+     screenshots. */
+  --tg-wallpaper: radial-gradient(75% 75% at 0% 0%, #b8cb88, transparent),
+    radial-gradient(70% 70% at 100% 100%, #d6dcbc, transparent),
+    radial-gradient(60% 60% at 0% 100%, #6fa686, transparent),
+    linear-gradient(#92bc88, #92bc88);
+  /* The header, message box and date pills float over the wallpaper. */
+  --tg-glass: rgba(255, 255, 255, 0.72);
+  --tg-glass-text: #000000;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -56,7 +66,7 @@
     --chatpane-brand: #5288c1;
     --chatpane-brand-soft: #202b36;
     --chatpane-brand-soft-text: #71b5f5;
-    --chatpane-out: #2b5278;
+    --chatpane-out: #3d6ba9;
     --chatpane-out-text: #ffffff;
     --chatpane-in: #182533;
     --chatpane-in-text: #f5f5f5;
@@ -67,15 +77,14 @@
     --tg-quote: rgba(82, 136, 193, 0.18);
     --tg-dots: rgba(82, 136, 193, 0.08);
     --tg-scroll: rgba(255, 255, 255, 0.22);
+    --tg-wallpaper: linear-gradient(var(--chatpane-chat), var(--chatpane-chat));
+    --tg-glass: rgba(36, 47, 61, 0.92);
+    --tg-glass-text: #ffffff;
   }
 }
 
 /* Where WebKit can mix colours, the tints follow an accent too. */
 @supports (color: color-mix(in srgb, red, blue)) {
-  :root {
-    --tg-quote: color-mix(in srgb, var(--chatpane-brand) 12%, transparent);
-    --tg-dots: color-mix(in srgb, var(--chatpane-brand) 7%, transparent);
-  }
   @media (prefers-color-scheme: dark) {
     :root {
       --tg-quote: color-mix(in srgb, var(--chatpane-brand) 18%, transparent);
@@ -87,6 +96,7 @@
 /* With an accent, the open chat is the accent colour in both modes. Its text
    takes the colour Chatpane picks for text on the accent (black or white). */
 :root:has(style[data-chatpane-accent]:not(:empty)) {
+  --tg-selected: var(--chatpane-brand);
   --tg-on-selected: var(--chatpane-out-text);
   --tg-on-selected-2: var(--chatpane-out-text);
 }
@@ -99,37 +109,50 @@
 /* Messenger's variables the tokens don't set as Telegram does, on the page
    and the islands that match its mode. The doubled selectors outrank
    Chatpane's token mapping, which comes after the theme and would give the
-   header buttons the brand colour and the reply quote the field colour. */
+   header and message box buttons the brand colour, the reply quote the
+   field colour, and the header and message bar the page colour. */
 :root:root,
 [style*="--chat-outgoing-message-bubble-background-color"][style*="--chat-outgoing-message-bubble-background-color"] {
   --primary-button-text: #ffffff !important;
   --mwp-header-button-color: var(--chatpane-icon) !important;
-  --chat-bubble-border-radius: 14px !important;
+  --chat-bubble-border-radius: 16px !important;
   --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
   --chat-replied-message-background-color: var(--tg-quote) !important;
   --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
   --mwp-message-row-background: transparent !important;
+  --mwp-header-background-color: transparent !important;
+  --chat-composer-background-color: transparent !important;
+  --chat-composer-input-background-color: var(--tg-glass) !important;
+  --chat-composer-button-color: var(--chatpane-icon) !important;
 }
 @media (prefers-color-scheme: light) {
   .__fb-light-mode.__fb-light-mode {
     --primary-button-text: #ffffff !important;
     --mwp-header-button-color: var(--chatpane-icon) !important;
-    --chat-bubble-border-radius: 14px !important;
+    --chat-bubble-border-radius: 16px !important;
     --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
     --chat-replied-message-background-color: var(--tg-quote) !important;
     --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
     --mwp-message-row-background: transparent !important;
+    --mwp-header-background-color: transparent !important;
+    --chat-composer-background-color: transparent !important;
+    --chat-composer-input-background-color: var(--tg-glass) !important;
+    --chat-composer-button-color: var(--chatpane-icon) !important;
   }
 }
 @media (prefers-color-scheme: dark) {
   .__fb-dark-mode.__fb-dark-mode {
     --primary-button-text: #ffffff !important;
     --mwp-header-button-color: var(--chatpane-icon) !important;
-    --chat-bubble-border-radius: 14px !important;
+    --chat-bubble-border-radius: 16px !important;
     --chat-outgoing-message-text-color: var(--chatpane-out-text) !important;
     --chat-replied-message-background-color: var(--tg-quote) !important;
     --chat-scrollbar-thumb-color: var(--tg-scroll) !important;
     --mwp-message-row-background: transparent !important;
+    --mwp-header-background-color: transparent !important;
+    --chat-composer-background-color: transparent !important;
+    --chat-composer-input-background-color: var(--tg-glass) !important;
+    --chat-composer-button-color: var(--chatpane-icon) !important;
   }
 }
 
@@ -157,49 +180,118 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page
   color: var(--tg-on-selected) !important;
 }
 
-/* The chat: Telegram's tinted wallpaper with a dot pattern, drawn on a layer
-   behind the messages rather than on the scrolling area. */
+/* The chat: Telegram's wallpaper with a dot pattern, behind the header,
+   the messages and the message box. It is drawn on a layer of its own rather
+   than on the scrolling area. */
 html[data-chatpane-chats] [role="main"] {
   background-color: var(--chatpane-chat) !important;
-}
-
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   isolation: isolate;
 }
 
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone]::before {
+/* Messenger's chat card would cover the wallpaper. Its colour is declared
+   again on the chat's colour host and the island that matches the mode. */
+html[data-chatpane-chats] [role="main"],
+html[data-chatpane-chats] [role="main"] [style*="--chat-outgoing-message-bubble-background-color"] {
+  --messenger-card-background: transparent !important;
+}
+@media (prefers-color-scheme: light) {
+  html[data-chatpane-chats] [role="main"] .__fb-light-mode {
+    --messenger-card-background: transparent !important;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  html[data-chatpane-chats] [role="main"] .__fb-dark-mode {
+    --messenger-card-background: transparent !important;
+  }
+}
+
+html[data-chatpane-chats] [role="main"]::before,
+html[data-chatpane-chats] [role="main"]::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: -1;
-  background-image: radial-gradient(circle at 20px 20px, var(--tg-dots) 1.5px, transparent 1.5px);
-  background-size: 40px 40px;
   will-change: transform;
   pointer-events: none;
 }
 
+html[data-chatpane-chats] [role="main"]::before {
+  background-image: var(--tg-wallpaper);
+}
+
+html[data-chatpane-chats] [role="main"]::after {
+  background-image: radial-gradient(circle at 20px 20px, var(--tg-dots) 1.5px, transparent 1.5px);
+  background-size: 40px 40px;
+}
+
+html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone][data-mw-file-dropzone],
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
   background: transparent !important;
 }
 
-/* The chat's header and the message bar stay on the list's solid colour. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+/* The details beside the chat keep the solid page colour. */
+html[data-chatpane-chats] [data-chatpane-chat-row] > :nth-child(2) {
+  --messenger-card-background: var(--chatpane-page) !important;
   background: var(--chatpane-page) !important;
-  border-bottom: 1px solid var(--chatpane-line) !important;
+}
+
+/* The header: the chat's name and its buttons in two floating pills. The
+   buttons' pill fits Messenger's three header buttons. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] {
+  position: relative;
+  isolation: isolate;
+  background: transparent !important;
+  border: 0 !important;
   box-shadow: none !important;
 }
 
-html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
-  background: var(--chatpane-page) !important;
-  border-top: 1px solid var(--chatpane-line) !important;
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"]::before,
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"]::after {
+  content: "";
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  z-index: -1;
+  border-radius: 22px;
+  background: var(--tg-glass);
+  pointer-events: none;
 }
 
-/* Date pills in Telegram's translucent badge style. */
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"]::before {
+  left: 8px;
+  right: 158px;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"]::after {
+  right: 8px;
+  width: 142px;
+}
+
+/* The message box: no bar, a pill for the field, and the buttons before it
+   in a pill of their own. */
+html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+  background: transparent !important;
+  border: 0 !important;
+}
+
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-tools"] {
+  margin-inline-start: 8px !important;
+  border-radius: 18px !important;
+  background: var(--tg-glass) !important;
+}
+
+html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="like"], [data-chatpane-ui="send"]) {
+  margin-inline-end: 8px !important;
+  border-radius: 50% !important;
+  background: var(--tg-glass) !important;
+}
+
+/* Date pills like Telegram's, on the same glass. */
 html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span {
   padding: 3px 10px !important;
   border-radius: 12px !important;
-  background: rgba(0, 0, 0, 0.22) !important;
-  color: #ffffff !important;
+  background: var(--tg-glass) !important;
+  color: var(--tg-glass-text) !important;
   font-size: 12px !important;
   font-weight: 500 !important;
 }
