@@ -183,7 +183,7 @@ runs with the sender's picture over the first message), under the same gate
 | `data-chatpane-sender-name` | their full name, or yours (for `attr()`) |
 | `data-chatpane-sender-repeat` | the same sender as the message before |
 | `data-chatpane-run-start` | the first message of a run, with `--chatpane-sender-picture` (`url(…)`, someone else's) and `--chatpane-sender-name` (a CSS string) |
-| `data-chatpane-time` | when it was sent: `"14:32"`, local, 24-hour |
+| `data-chatpane-time` | when it was sent: `"14:32"`, local, 24-hour. Also `--chatpane-time`, the same as a CSS string: it inherits, so the bubble or the name line can show it (`content: var(--chatpane-sender-name) "  " var(--chatpane-time)`), where `attr()` only reads the row itself |
 | `data-chatpane-reactions` | it has reaction pills |
 | `data-chatpane-date` | on a date between messages; it ends a run |
 

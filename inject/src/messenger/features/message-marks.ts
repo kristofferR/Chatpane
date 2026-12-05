@@ -4,7 +4,8 @@
 // the open chat's log, batched per frame; nothing while the gate is off.
 //
 // On each message row: data-chatpane-sender ("me" or "them"),
-// data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time,
+// data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
+// (also as --chatpane-time, a CSS string that inherits into the row's parts),
 // data-chatpane-reactions, and on a run's first message
 // data-chatpane-run-start with --chatpane-sender-picture and
 // --chatpane-sender-name. data-chatpane-date on a date between messages. On
@@ -232,6 +233,7 @@ export function initMessageMarks() {
     put(element, "data-chatpane-sender-name", !hideNames ? (marks?.name ?? null) : null);
     put(element, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
     put(element, "data-chatpane-time", marks?.time ?? null);
+    putVar(element, "--chatpane-time", marks?.time ? cssString(marks.time) : null);
     put(element, "data-chatpane-date", marks?.date ? "" : null);
     put(element, "data-chatpane-reactions", marks?.reactions ? "" : null);
     put(element, "data-chatpane-run-start", marks?.runStart ? "" : null);

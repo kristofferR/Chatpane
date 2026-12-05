@@ -10832,6 +10832,7 @@ ${time}`;
       put(element2, "data-chatpane-sender-name", !hideNames ? marks?.name ?? null : null);
       put(element2, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
       put(element2, "data-chatpane-time", marks?.time ?? null);
+      putVar(element2, "--chatpane-time", marks?.time ? cssString(marks.time) : null);
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
