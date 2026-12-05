@@ -5,6 +5,7 @@
 // "Yesterday", where Messenger says "1h"). Both come from Messenger's
 // database, never from the row's text.
 
+import { exportHistory } from "./conversation-export";
 import { type Load, readMessengerDatabase } from "./messenger-db";
 import { messengerMillis, pageId } from "./page-notifications";
 
@@ -156,6 +157,7 @@ interface Queries {
   fromTableDescending(table: unknown): {
     getKeyRange(key: unknown): { take(limit: number): unknown };
   };
+  fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
   toArrayAsync(query: unknown): Promise<unknown>;
 }
 
@@ -200,6 +202,22 @@ export function readRowStates(
               .take(2 * (COUNT_LIMIT + 1)),
           )) as { senderId?: unknown; timestampMs?: unknown; isAdminMessage?: unknown }[];
           const read = Array.isArray(messages) ? messages : [];
+          // A read that never reaches the read watermark counted every unread
+          // message only if the database holds the chat back to its start
+          // (one loaded range, nothing before it), as the export checks.
+          let whole = false;
+          if (read.length < 2 * (COUNT_LIMIT + 1)) {
+            try {
+              const ranges = await q.toArrayAsync(
+                q
+                  .fromTableAscending(
+                    (db.tables as Record<string, unknown>).messages_ranges_v2__generated,
+                  )
+                  .getKeyRange(key),
+              );
+              whole = exportHistory(Array.isArray(ranges) ? ranges : [], false) === "complete";
+            } catch {}
+          }
           unread = countUnread(
             read.map((message) => ({
               sender: pageId(message.senderId, load),
@@ -208,7 +226,7 @@ export function readRowStates(
             })),
             messengerMillis(thread.lastReadWatermarkTimestampMs, load) ?? 0,
             me,
-            read.length < 2 * (COUNT_LIMIT + 1),
+            whole,
           );
         }
         states.set(id, { unread, activity });

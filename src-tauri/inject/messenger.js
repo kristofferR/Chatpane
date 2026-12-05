@@ -9927,6 +9927,18 @@ ${time}`;
               q.fromTableDescending(db.tables.messages).getKeyRange(key).take(2 * (COUNT_LIMIT + 1))
             );
             const read = Array.isArray(messages) ? messages : [];
+            let whole = false;
+            if (read.length < 2 * (COUNT_LIMIT + 1)) {
+              try {
+                const ranges = await q.toArrayAsync(
+                  q.fromTableAscending(
+                    db.tables.messages_ranges_v2__generated
+                  ).getKeyRange(key)
+                );
+                whole = exportHistory(Array.isArray(ranges) ? ranges : [], false) === "complete";
+              } catch {
+              }
+            }
             unread = countUnread(
               read.map((message) => ({
                 sender: pageId(message.senderId, load2),
@@ -9935,7 +9947,7 @@ ${time}`;
               })),
               messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0,
               me,
-              read.length < 2 * (COUNT_LIMIT + 1)
+              whole
             );
           }
           states.set(id, { unread, activity });

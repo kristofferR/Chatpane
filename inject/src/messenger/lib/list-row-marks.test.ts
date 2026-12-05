@@ -70,6 +70,9 @@ describe("readRowStates", () => {
     "1": { unread: true, lastActivityTimestampMs: 900, lastReadWatermarkTimestampMs: 500 },
     "2": { unread: false, lastActivityTimestampMs: 800, lastReadWatermarkTimestampMs: 800 },
     "3": { unread: true, lastActivityTimestampMs: 700, lastReadWatermarkTimestampMs: 600 },
+    // Never read: no message reaches the watermark.
+    "5": { unread: true, lastActivityTimestampMs: 600, lastReadWatermarkTimestampMs: 0 },
+    "6": { unread: true, lastActivityTimestampMs: 500, lastReadWatermarkTimestampMs: 0 },
   };
   const messages: Record<string, unknown[]> = {
     "1": [
@@ -78,6 +81,16 @@ describe("readRowStates", () => {
       { senderId: "2", timestampMs: 700, isAdminMessage: true },
       { senderId: "2", timestampMs: 400 },
     ],
+    "5": [
+      { senderId: "2", timestampMs: 600 },
+      { senderId: "2", timestampMs: 550 },
+    ],
+    "6": [{ senderId: "2", timestampMs: 500 }],
+  };
+  // The database holds chat 5 from its start; chat 6 only its newest messages.
+  const ranges: Record<string, unknown[]> = {
+    "5": [{ hasMoreBefore: false }],
+    "6": [{ hasMoreBefore: true }],
   };
   const modules: Record<string, unknown> = {
     LSDatabaseSingleton: {
@@ -91,19 +104,25 @@ describe("readRowStates", () => {
       fromTableDescending: () => ({
         getKeyRange: (key: string) => ({ take: () => key }),
       }),
-      toArrayAsync: async (key: string) => messages[key] ?? [],
+      fromTableAscending: () => ({ getKeyRange: (key: string) => ({ ranges: key }) }),
+      toArrayAsync: async (query: string | { ranges: string }) =>
+        typeof query === "string" ? (messages[query] ?? []) : (ranges[query.ranges] ?? []),
     },
   };
   const load = (name: string) => modules[name];
 
   test("counts unread chats and gives every known chat its last activity", async () => {
-    const states = await readRowStates(["1", "2", "3", "4", "x"], load, "9");
+    const states = await readRowStates(["1", "2", "3", "4", "5", "6", "x"], load, "9");
     expect(states).toEqual(
       new Map([
         ["1", { unread: 1, activity: 900 }],
         ["2", { unread: false, activity: 800 }],
         // Unread, but Messenger holds none of its new messages.
         ["3", { unread: null, activity: 700 }],
+        // Held from its start, so every message counts…
+        ["5", { unread: 2, activity: 600 }],
+        // …but not when older messages may be missing.
+        ["6", { unread: null, activity: 500 }],
       ]),
     );
   });
