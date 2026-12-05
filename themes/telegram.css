@@ -52,6 +52,9 @@
   /* The header, message box and date pills float over the wallpaper. */
   --tg-glass: rgba(255, 255, 255, 0.72);
   --tg-glass-text: #000000;
+  /* The time and ticks in a bubble: grey in theirs, green in yours. */
+  --tg-meta-in: #a0acb6;
+  --tg-meta-out: #4fae4e;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -81,6 +84,8 @@
     --tg-wallpaper: linear-gradient(var(--chatpane-chat), var(--chatpane-chat));
     --tg-glass: rgba(36, 47, 61, 0.92);
     --tg-glass-text: #ffffff;
+    --tg-meta-in: #6d7f8f;
+    --tg-meta-out: rgba(255, 255, 255, 0.6);
   }
 }
 
@@ -94,17 +99,20 @@
   }
 }
 
-/* With an accent, the open chat is the accent colour in both modes. Its text
-   takes the colour Chatpane picks for text on the accent (black or white). */
+/* With an accent, the open chat is the accent colour in both modes. Its text,
+   and the time in your bubbles, take the colour Chatpane picks for text on
+   the accent (black or white). */
 :root:has(style[data-chatpane-accent]:not(:empty)) {
   --tg-selected: var(--chatpane-brand);
   --tg-on-selected: var(--chatpane-out-text);
   --tg-on-selected-2: var(--chatpane-out-text);
   --tg-button-text: var(--chatpane-out-text);
+  --tg-meta-out: var(--chatpane-out-text);
 }
 @supports (color: color-mix(in srgb, red, blue)) {
   :root:has(style[data-chatpane-accent]:not(:empty)) {
     --tg-on-selected-2: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent);
+    --tg-meta-out: color-mix(in srgb, var(--chatpane-out-text) 60%, transparent);
   }
 }
 
@@ -180,6 +188,33 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"] span {
   color: var(--tg-on-selected) !important;
+}
+
+/* An unread chat: Telegram's blue count on the preview line, in place of
+   Messenger's dot (Chatpane counts each chat's unread messages; where it
+   can't, the dot stays). In the open chat's colour, and inverted on it. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count]:not([data-chatpane-unread-count="•"]) [role="button"][aria-hidden="true"] > span[data-visualcompletion="ignore"] {
+  visibility: hidden !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count]:not([data-chatpane-unread-count="•"])::after {
+  content: attr(data-chatpane-unread-count);
+  position: absolute;
+  top: 36px;
+  inset-inline-end: 14px;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  box-sizing: border-box;
+  border-radius: 10px;
+  background: var(--tg-selected);
+  color: var(--tg-on-selected);
+  font: 600 12px/20px system-ui, -apple-system, sans-serif;
+  text-align: center;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"][data-chatpane-unread-count]:has(a[aria-current="page"])::after {
+  background: var(--tg-on-selected);
+  color: var(--tg-selected);
 }
 
 /* The list's header like Telegram's: no title, the buttons as plain icons in
@@ -331,6 +366,106 @@ html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="like"], [data-cha
   margin-inline-end: 8px !important;
   border-radius: 50% !important;
   background: var(--tg-glass) !important;
+}
+
+/* One-to-one chats have no pictures beside the messages (Chatpane marks
+   the chat's kind); groups keep them. The column keeps room for the tail. */
+html[data-chatpane-chats][data-chatpane-chat-kind="direct"] [role="main"] [data-scope="messages_table"][data-chatpane-sender="them"] > [role="presentation"] > [role="presentation"]:first-child {
+  width: 14px !important;
+  min-width: 14px !important;
+  visibility: hidden !important;
+}
+
+/* Telegram's tail on the last bubble of a run (Chatpane marks it): the
+   bottom corner on the sender's side goes square and the tail curves out of
+   it, in the bubble's colour. Their bubble comes first in its box, yours
+   after the receipts' column. An emoji-only message has no bubble, so no
+   tail either. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"] > div:not([role]):first-child > [role="presentation"] {
+  border-end-start-radius: 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"] > [role="presentation"] + div:not([role]) > [role="presentation"] {
+  border-end-end-radius: 0 !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> div:not([role]) > [role="presentation"]) {
+  position: relative !important;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> div:not([role]) > [role="presentation"])::before {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  width: 7px;
+  height: 17px;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 17'%3E%3Cpath d='M0 0c.2 2.8.9 5.8 2 8.8.9 2.3 2.5 4.5 4.6 6.5a1 1 0 0 1-.6 1.7H0z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 7 17'%3E%3Cpath d='M0 0c.2 2.8.9 5.8 2 8.8.9 2.3 2.5 4.5 4.6 6.5a1 1 0 0 1-.6 1.7H0z'/%3E%3C/svg%3E") center / 100% 100% no-repeat;
+  pointer-events: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> div:not([role]):first-child > [role="presentation"])::before {
+  inset-inline-start: -6px;
+  background: var(--chat-incoming-message-bubble-background-color);
+  transform: scaleX(-1);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> [role="presentation"] + div:not([role]) > [role="presentation"])::before {
+  inset-inline-end: -6px;
+  background: var(--chat-outgoing-message-bubble-background-color);
+}
+/* Right to left, the tails point the other way. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> div:not([role]):first-child > [role="presentation"]):dir(rtl)::before {
+  transform: none;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-run-end] [role="none"]:has(> [role="presentation"] + div:not([role]) > [role="presentation"]):dir(rtl)::before {
+  transform: scaleX(-1);
+}
+
+/* The time inside the bubble, floated after the text so it shares the last
+   line when it fits, and on yours Telegram's ticks: one once sent, two once
+   read (Chatpane marks how far each message has got; read only where
+   Messenger shows read receipts). A message Chatpane has no time for shows
+   none. */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] {
+  --tg-meta: var(--tg-meta-in);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="none"] > [role="presentation"] + div:not([role]) > [role="presentation"] {
+  --tg-meta: var(--tg-meta-out);
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] {
+  --tg-tick-room: 20px;
+  --tg-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt="read"] {
+  --tg-tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 11' fill='none' stroke='%23000' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M1 5.8l2.6 2.6L10 1.8M5.6 5.8l2.6 2.6 6.4-6.6'/%3E%3C/svg%3E");
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] > [dir="auto"]::after {
+  content: var(--chatpane-time);
+  float: right;
+  float: inline-end;
+  position: relative;
+  top: 6px;
+  margin-block-start: -2px;
+  margin-inline: 10px -4px;
+  padding-inline-end: var(--tg-tick-room, 0px);
+  font: 400 12px/15px system-ui, -apple-system, sans-serif;
+  color: var(--tg-meta);
+  pointer-events: none;
+}
+/* Yours keep their ticks where the time isn't known (an older message). */
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] > [dir="auto"]::after {
+  content: var(--chatpane-time, "");
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"] {
+  position: relative;
+}
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-receipt] [role="none"] > div:not([role]) > [role="presentation"] > [dir="auto"]::after {
+  content: "";
+  position: absolute;
+  bottom: 6px;
+  inset-inline-end: -3px;
+  width: 16px;
+  height: 11px;
+  background: var(--tg-meta);
+  -webkit-mask: var(--tg-tick) center / 100% 100% no-repeat;
+  mask: var(--tg-tick) center / 100% 100% no-repeat;
+  pointer-events: none;
 }
 
 /* Date pills like Telegram's, on the same glass. */
