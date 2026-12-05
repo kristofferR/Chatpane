@@ -36,6 +36,7 @@
   --imessage-field: #fafafa;
   --imessage-glyph: #1d1d1f;
   --imessage-search: #6e6e73;
+  --imessage-list-text-2: #76767b;
   --imessage-scroll: rgba(0, 0, 0, 0.25);
 }
 @media (prefers-color-scheme: dark) {
@@ -64,6 +65,7 @@
     --imessage-field: #424242;
     --imessage-glyph: #ffffff;
     --imessage-search: #98989d;
+    --imessage-list-text-2: #a3a3a8;
     --imessage-scroll: rgba(255, 255, 255, 0.25);
   }
 }
@@ -314,6 +316,7 @@ html[lang^="en"][data-chatpane-chats] [data-chatpane-list] label:has(input[type=
 /* Rows: bold names, the time at the top right, hairlines between rows that
    start at the names, and the open chat in blue. */
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
+  --secondary-text: var(--imessage-list-text-2) !important;
   position: relative !important;
   min-height: 80px !important;
   border-radius: 12px !important;
