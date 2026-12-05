@@ -110,6 +110,10 @@ function runFixtures(initBadge: () => void) {
       "initial count reaches Dock and tray",
       badge()?.args?.value === "1" && tray()?.args?.payload === 1,
     );
+    assert(
+      "themes get the count",
+      document.documentElement.getAttribute("data-chatpane-unread") === "1",
+    );
     for (const span of grid.querySelectorAll<HTMLElement>("span")) span.style.fontWeight = "400";
     document.getElementById("preview")!.remove();
     tick(2_000);
@@ -119,6 +123,10 @@ function runFixtures(initBadge: () => void) {
     assert(
       "settled title-only row clears both badges",
       badge()?.args?.value === null && tray()?.args?.payload === 0,
+    );
+    assert(
+      "themes lose the count at 0",
+      !document.documentElement.hasAttribute("data-chatpane-unread"),
     );
     grid.querySelector("a")!.innerHTML = "";
     tick(23_000);
@@ -154,6 +162,13 @@ function runFixtures(initBadge: () => void) {
     assert(
       "an unread thumbs-up preview updates both badges immediately",
       badge()?.args?.value === "1" && tray()?.args?.payload === 1,
+    );
+    window.__CHATPANE_SETTINGS__!.badge_mode = "dot";
+    document.title = "(1) Messenger";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    assert(
+      "themes get the dot, not the count, in dot mode",
+      document.documentElement.getAttribute("data-chatpane-unread") === "•",
     );
     result.textContent = "PASS";
   } catch (error) {

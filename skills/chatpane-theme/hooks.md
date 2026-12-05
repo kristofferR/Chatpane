@@ -134,6 +134,7 @@ worked examples; themes/README.md has the block they share):
 | `html[data-chatpane-hide-names]`, `html[data-chatpane-hide-avatars]`, `[data-chatpane-private-identity]`, `[data-chatpane-private-avatar]`, `[data-chatpane-private-prefix]` | Hide Names & Avatars is on; those elements are blurred with `filter: blur(6px) !important` | never set `filter`, `content` or `-webkit-text-fill-color` on names or pictures, and never show them anywhere else (`attr()`, `content:`). Test with both settings on |
 | `html[data-chatpane-system-emoji]`, `[data-chatpane-emoji-sprite]`, `[data-chatpane-system-emoji-glyph]` | System emoji is on: Facebook's emoji pictures are hidden and a text glyph shown | an emoji picture swap (`img[alt] { content: … }`) doesn't apply there |
 | `[data-chatpane-settings-button]` | Chatpane's Settings button in the chat list header | may be restyled; keep it visible and clickable |
+| `html[data-chatpane-unread]` | what Chatpane's badge shows: the unread count (`"3"`), or `"•"` when Settings show a dot; absent at 0 and while the badge is off | a count drawn by the theme: `content: attr(data-chatpane-unread)` |
 
 ## Marks for layout themes
 
