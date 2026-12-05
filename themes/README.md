@@ -102,8 +102,9 @@ class names or English labels alone. The skill's
 including the marks Chatpane puts on the message box, the headers and the
 reaction picker for layout themes (`[data-chatpane-ui="send"]`), and on each
 message: who sent it, where its run starts and ends, and its time
-(`var(--chatpane-time)`, on the user's 12- or 24-hour clock). They are only on
-the page while the theme uses one.
+(`var(--chatpane-time)`, on the user's 12- or 24-hour clock), and whether the
+open chat is one-to-one or a group (`html[data-chatpane-chat-kind="direct"]`).
+They are only on the page while the theme uses one.
 
 Keep these in mind:
 

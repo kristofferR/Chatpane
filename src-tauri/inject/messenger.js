@@ -10682,6 +10682,15 @@ ${time}`;
     });
     return marks;
   }
+  function chatKind(threadType, types) {
+    if (threadType == null || !types) return null;
+    try {
+      if (types.isOneToOne?.(threadType) === true) return "direct";
+      if (types.isGroup?.(threadType) === true) return "group";
+    } catch {
+    }
+    return null;
+  }
   function reactionBoxes(row) {
     const pill = row.querySelector(REACTION_PILL);
     const bubble = row.querySelector(BUBBLE);
@@ -10704,6 +10713,7 @@ ${time}`;
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
   var BUBBLE_BOX = "data-chatpane-bubble-box";
   var REACTIONS_BOX = "data-chatpane-reactions-box";
+  var KIND_ATTR = "data-chatpane-chat-kind";
   var ME_VARS = [
     "--chatpane-me-name",
     "--chatpane-me-picture",
@@ -10750,6 +10760,8 @@ ${time}`;
     let me = { id: null, name: null, username: null, picture: null };
     let profileRead = false;
     let readingMe = false;
+    let kind = null;
+    let kindAsked = false;
     const contactOf = (load, id) => readMessengerDatabase(
       load,
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
@@ -10837,6 +10849,19 @@ ${time}`;
         readingMe = false;
       }
     };
+    const readThread = async (id, load, tries2 = 1) => {
+      const row = await readMessengerDatabase(load, async ({ db, i64, load: load2 }) => {
+        const found = await db.tables.threads.get(i64.of_string(id));
+        return found && chatKind(found.threadType, load2("LSMessagingThreadTypeUtil"));
+      });
+      if (thread2 !== id) return;
+      if (row == null && tries2 < READ_TRIES)
+        setTimeout(() => readThread(id, load, tries2 + 1).catch(() => {
+        }), READ_EVERY_MS);
+      kind = row ?? null;
+      showKind();
+    };
+    const showKind = () => put(root, KIND_ATTR, hooked() && log?.isConnected && kind ? kind : null);
     const showMe = () => {
       const on2 = hooked();
       const hideNames = root.hasAttribute(HIDE_NAMES);
@@ -10910,13 +10935,21 @@ ${time}`;
         sent.clear();
         tries.clear();
         readAt = 0;
+        kind = null;
+        kindAsked = false;
       }
+      showKind();
       me.id ?? (me.id = accountId(document.cookie));
       const elements = [...log.querySelectorAll(MESSAGE_ROW)];
       const rows = elements.map(readRow2);
       const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
       elements.forEach((element2, at) => apply2(element2, marks[at] ?? null));
       if (!id || !load) return;
+      if (!kindAsked) {
+        kindAsked = true;
+        readThread(id, load).catch(() => {
+        });
+      }
       const unknown = rows.filter(
         (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES
       );
@@ -10949,6 +10982,8 @@ ${time}`;
       log = null;
       for (const element2 of marked) apply2(element2, null);
       for (const name of ME_VARS) root.style.removeProperty(name);
+      root.removeAttribute(KIND_ATTR);
+      thread2 = null;
     };
     const watch = () => {
       if (!hooked()) return;
@@ -10960,6 +10995,7 @@ ${time}`;
       observer.disconnect();
       if (log) clearRows(log);
       log = next;
+      if (!log) showKind();
       if (log) {
         observer.observe(log, {
           childList: true,
@@ -16112,7 +16148,7 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/scrollbars.ts
-  var KIND_ATTR = "data-chatpane-scrollbars";
+  var KIND_ATTR2 = "data-chatpane-scrollbars";
   var INDICATOR_ID = "chatpane-scroll-indicator";
   var CHATS_ATTR = "data-chatpane-chats";
   var COVER_CHECK_MS = 250;
@@ -16131,7 +16167,7 @@ ${text2}`)) {
   function initScrollbars() {
     const html = document.documentElement;
     const overlay = drawsOverlayScrollbars(html);
-    html.setAttribute(KIND_ATTR, overlay ? "overlay" : "classic");
+    html.setAttribute(KIND_ATTR2, overlay ? "overlay" : "classic");
     if (overlay) return;
     const indicator = document.createElement("div");
     indicator.id = INDICATOR_ID;
@@ -16669,7 +16705,7 @@ ${text2}`)) {
 
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
-  var KIND_ATTR2 = "data-chatpane-title-bar";
+  var KIND_ATTR3 = "data-chatpane-title-bar";
   var COLUMN_ATTR = "data-chatpane-list-column";
   var LIST_SELECTOR = ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
   var STRIP_ID = "chatpane-title-strip";
@@ -16761,8 +16797,8 @@ ${text2}`)) {
     if (!root) return;
     root.style.setProperty(INSET_VAR, `${next.inset}px`);
     const kind = next.inset > 0 ? next.controls ?? "macos" : null;
-    if (kind) root.setAttribute(KIND_ATTR2, kind);
-    else root.removeAttribute(KIND_ATTR2);
+    if (kind) root.setAttribute(KIND_ATTR3, kind);
+    else root.removeAttribute(KIND_ATTR3);
     markListColumn();
     const drawn = next.inset > 0 ? next.controls : null;
     let controls = document.getElementById(CONTROLS_ID);
@@ -16804,7 +16840,7 @@ ${text2}`)) {
     const root = document.documentElement;
     if (root) {
       root.style.setProperty(INSET_VAR, `${initial.inset}px`);
-      if (initial.inset > 0) root.setAttribute(KIND_ATTR2, initial.controls ?? "macos");
+      if (initial.inset > 0) root.setAttribute(KIND_ATTR3, initial.controls ?? "macos");
     }
     const start = () => apply(state2 ?? initial);
     if (document.readyState === "loading") {
