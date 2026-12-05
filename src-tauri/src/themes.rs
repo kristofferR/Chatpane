@@ -168,12 +168,17 @@ impl ThemeHeader {
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum ThemeSource {
     BuiltIn,
-    /// Added with "Add theme file…".
-    Imported,
-    /// From a theme catalog (theme_store.rs), by its id and name.
+    /// Added with "Add theme…": a file, or a theme file from a link, which
+    /// `from` names (theme_links.rs).
+    Imported {
+        from: Option<String>,
+    },
+    /// From a theme catalog (theme_store.rs), by its id and name: Chatpane's
+    /// own, or a collection `added` from a link.
     Catalog {
         id: String,
         name: String,
+        added: bool,
     },
 }
 
@@ -1053,8 +1058,13 @@ pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
         .filter_map(|(id, css)| info_for(id, css, ThemeSource::BuiltIn))
         .collect();
     let mut imported = Vec::new();
+    let dir = themes_dir(&app);
+    let links = dir
+        .as_deref()
+        .map(crate::theme_links::link_names)
+        .unwrap_or_default();
     if let Ok(entries) =
-        themes_dir(&app).and_then(|dir| std::fs::read_dir(dir).map_err(|error| error.to_string()))
+        dir.and_then(|dir| std::fs::read_dir(dir).map_err(|error| error.to_string()))
     {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -1067,9 +1077,10 @@ pub(crate) async fn list_themes(app: tauri::AppHandle) -> Vec<ThemeInfo> {
             if !is_user_theme_id(id) {
                 continue;
             }
-            if let Some(info) =
-                read_user_theme(&path).and_then(|css| info_for(id, &css, ThemeSource::Imported))
-            {
+            let source = ThemeSource::Imported {
+                from: links.get(id).cloned(),
+            };
+            if let Some(info) = read_user_theme(&path).and_then(|css| info_for(id, &css, source)) {
                 imported.push(info);
             }
         }
@@ -1094,17 +1105,30 @@ fn import_theme(dir: &Path, source: &Path) -> Result<String, String> {
         return Err(fail(ThemeError::TooLarge));
     }
     let css = std::fs::read_to_string(source).map_err(|_| fail(ThemeError::NotText))?;
-    // A theme made for Carrier gets Chatpane's names in the kept copy.
-    let css = crate::custom_css::convert_legacy_css(&css).unwrap_or(css);
-    let header = parse_header(&css).map_err(fail)?;
-    check_css(&css).map_err(fail)?;
     let stem = source
         .file_stem()
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or_default();
+    import_css(dir, &file_name, &stem, css)
+}
+
+/// Check a theme and keep it in the themes folder under an id from `stem`,
+/// the file's name without `.css`. Returns its id.
+pub(crate) fn import_css(
+    dir: &Path,
+    file_name: &str,
+    stem: &str,
+    css: String,
+) -> Result<String, String> {
+    let fail = |why: ThemeError| why.message(file_name);
+    let io = |error: std::io::Error| fail(ThemeError::Io(error.to_string()));
+    // A theme made for Carrier gets Chatpane's names in the kept copy.
+    let css = crate::custom_css::convert_legacy_css(&css).unwrap_or(css);
+    let header = parse_header(&css).map_err(fail)?;
+    check_css(&css).map_err(fail)?;
     // Adding the same theme again updates it; a different theme whose file
     // name happens to match gets its own id instead of replacing it.
-    let base = theme_id_for(&stem);
+    let base = theme_id_for(stem);
     let mut id = base.clone();
     for n in 2.. {
         let existing = read_user_theme(&dir.join(format!("{id}.css")));
@@ -1113,8 +1137,7 @@ fn import_theme(dir: &Path, source: &Path) -> Result<String, String> {
             _ => break,
         }
     }
-    std::fs::create_dir_all(dir).map_err(io)?;
-    std::fs::write(dir.join(format!("{id}.css")), css).map_err(io)?;
+    crate::theme_store::write_atomic(&dir.join(format!("{id}.css")), css.as_bytes()).map_err(io)?;
     Ok(id)
 }
 
@@ -1136,7 +1159,14 @@ pub(crate) async fn add_theme(app: tauri::AppHandle) -> Result<Option<String>, S
     };
     let source = picked.into_path().map_err(|error| error.to_string())?;
     let dir = themes_dir(&app)?;
-    let id = import_theme(&dir, &source)?;
+    let id = {
+        // A link can be adding a theme at the same time; both pick a free id.
+        let _store = crate::theme_store::STORE_LOCK.lock().await;
+        let id = import_theme(&dir, &source)?;
+        // A file replaces a theme added from a link under the same id.
+        crate::theme_links::forget_link(&dir, &id);
+        id
+    };
     apply_appearance_everywhere(&app);
     Ok(Some(id))
 }
@@ -1149,10 +1179,17 @@ pub(crate) async fn remove_theme(app: tauri::AppHandle, id: String) -> Result<()
     if !is_user_theme_id(&id) {
         return Err(t("theme.error.built_in").into());
     }
-    let path = themes_dir(&app)?.join(format!("{id}.css"));
-    match std::fs::remove_file(&path) {
-        Ok(()) => Ok(()),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+    let dir = themes_dir(&app)?;
+    let _store = crate::theme_store::STORE_LOCK.lock().await;
+    match std::fs::remove_file(dir.join(format!("{id}.css"))) {
+        Ok(()) => {
+            crate::theme_links::forget_link(&dir, &id);
+            Ok(())
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::theme_links::forget_link(&dir, &id);
+            Ok(())
+        }
         Err(error) => Err(tf("theme.error.remove_failed", &[("error", &error)])),
     }
 }

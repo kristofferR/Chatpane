@@ -60,16 +60,25 @@
   };
   var FILTER_ORDER = Object.keys(FILTERS);
   var isCatalog = (theme) => theme.source.kind === "catalog";
+  function thirdParty({ source }) {
+    if (source.kind === "catalog") return source.added ? source.name : null;
+    return source.kind === "imported" ? source.from : null;
+  }
   function catalogThemes(themes2) {
     return themes2.filter(isCatalog);
   }
   function yourThemes(themes2, locale) {
     const byName = new Intl.Collator(locale).compare;
     const sorted = (list) => list.sort((a, b) => byName(a.name, b.name));
+    const own = ({ source }) => source.kind === "catalog" && !source.added;
     return [
       ...themes2.filter((theme) => theme.source.kind === "builtIn"),
-      ...sorted(themes2.filter((theme) => isCatalog(theme) && theme.downloaded)),
-      ...sorted(themes2.filter((theme) => theme.source.kind === "imported"))
+      ...sorted(themes2.filter((theme) => own(theme) && theme.downloaded)),
+      ...sorted(
+        themes2.filter(
+          (theme) => theme.source.kind === "imported" || theme.source.kind === "catalog" && theme.source.added && theme.downloaded
+        )
+      )
     ];
   }
   var fold = (text2) => text2.normalize("NFD").replace(/\p{Diacritic}/gu, "").toLocaleLowerCase();
@@ -80,7 +89,9 @@
     return words.every((word) => haystack.includes(word));
   }
   function browse(themes2, state, locale) {
-    const all = catalogThemes(themes2);
+    const all = catalogThemes(themes2).filter(
+      ({ source }) => !state.source || source.kind === "catalog" && source.id === state.source
+    );
     const found = all.filter((theme) => matches(theme, state.query));
     const counts = Object.fromEntries(
       FILTER_ORDER.map((filter) => [filter, found.filter(FILTERS[filter]).length])
@@ -1105,14 +1116,12 @@
     const name = el("span", "name", theme.name);
     if (theme.translucent) name.append(" ", translucentMark());
     if (theme.source.kind !== "builtIn") {
-      name.append(
-        " ",
-        el(
-          "span",
-          "by",
-          theme.author ? settingsText("settings.appearance.theme.author", { author: theme.author }) : settingsText("settings.appearance.theme.added_by_you")
-        )
-      );
+      const from = thirdParty(theme);
+      const byline = [
+        theme.author ? settingsText("settings.appearance.theme.author", { author: theme.author }) : from ? "" : settingsText("settings.appearance.theme.added_by_you"),
+        from ? settingsText("settings.appearance.theme.from", { source: from }) : ""
+      ];
+      name.append(" ", el("span", "by", byline.filter(Boolean).join(" · ")));
     }
     return name;
   }
@@ -1211,7 +1220,16 @@
     notice.append(dismiss);
     return notice;
   }
-  var browseState = { query: "", sort: "catalog", filter: "all" };
+  var browseState = { query: "", sort: "catalog", filter: "all", source: "" };
+  var sources = [];
+  async function loadSources() {
+    try {
+      sources = await invoke("list_theme_sources");
+    } catch (error) {
+      console.error(error);
+    }
+    renderSheet();
+  }
   var catalogRefresh = null;
   var galleryShown = false;
   var catalogsLoading = false;
@@ -1296,7 +1314,12 @@
       browseState.sort = sort.value;
       renderSheet();
     };
-    tools.append(search, sort);
+    const sourcesBox = el("div", "sources");
+    const addLink = el("button", "secondary", settingsText("settings.appearance.theme.browse.add_link"));
+    addLink.type = "button";
+    addLink.dataset.focus = "add-link";
+    addLink.onclick = () => openAddDialog("add-link");
+    tools.append(search, sort, sourcesBox, addLink);
     const chips = el("div", "chips");
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.filter"));
@@ -1314,7 +1337,13 @@
       body
     );
     dialog.append(inner);
-    sheet = { dialog, search, chips, notices, grid, empty };
+    sheet = { dialog, search, sources: sourcesBox, chips, notices, grid, empty };
+    dialog.addEventListener("pointerdown", (event) => {
+      if (!sourcesOpen || sourcesBox.contains(event.target)) return;
+      sourcesOpen = false;
+      sourcesBox.querySelector(".sources-menu").hidden = true;
+      sourcesBox.querySelector(".sources-button").setAttribute("aria-expanded", "false");
+    });
     renderSheet();
     const close = showDialog(
       dialog,
@@ -1326,6 +1355,88 @@
     );
     search.focus();
     void refreshCatalogs();
+    void loadSources();
+  }
+  var sourcesOpen = false;
+  async function removeSource(source) {
+    try {
+      settings = await invoke("remove_theme_source", { id: source.id });
+      if (browseState.source === source.id) browseState.source = "";
+      themeNotice = {
+        kind: "ok",
+        text: settingsText("settings.appearance.theme.browse.removed_source", { name: source.name })
+      };
+      await loadThemes();
+      await loadSources();
+    } catch (error) {
+      themeNotice = { kind: "error", text: errorMessage(error) };
+    }
+    render();
+  }
+  function sourcesMenu(box) {
+    const current2 = sources.find((source) => source.id === browseState.source);
+    const button = el(
+      "button",
+      "sources-button",
+      current2?.name ?? settingsText("settings.appearance.theme.browse.all_sources")
+    );
+    button.type = "button";
+    button.dataset.focus = "sources";
+    button.setAttribute("aria-expanded", String(sourcesOpen));
+    button.setAttribute("aria-controls", "sources-menu");
+    button.onclick = () => {
+      sourcesOpen = !sourcesOpen;
+      renderSheet();
+      if (sourcesOpen) box.querySelector('.sources-menu [aria-pressed="true"]')?.focus();
+    };
+    const menu = el("div", "sources-menu");
+    menu.id = "sources-menu";
+    menu.hidden = !sourcesOpen;
+    menu.setAttribute("role", "group");
+    menu.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.sources"));
+    const choice = (id, name) => {
+      const pick = el("button", "source-pick", name);
+      pick.type = "button";
+      pick.dataset.focus = `source:${id}`;
+      pick.setAttribute("aria-pressed", String(browseState.source === id));
+      pick.onclick = () => {
+        browseState.source = id;
+        sourcesOpen = false;
+        renderSheet();
+        box.querySelector(".sources-button")?.focus();
+      };
+      return pick;
+    };
+    menu.append(choice("", settingsText("settings.appearance.theme.browse.all_sources")));
+    for (const source of sources) {
+      const row = el("div", "source-row");
+      row.append(choice(source.id, source.name));
+      if (source.added) {
+        const remove = el(
+          "button",
+          "link-button",
+          settingsText("settings.appearance.theme.browse.remove_source")
+        );
+        remove.type = "button";
+        remove.dataset.focus = `remove:${source.id}`;
+        remove.setAttribute(
+          "aria-label",
+          settingsText("settings.appearance.theme.remove", { name: source.name })
+        );
+        remove.onclick = () => removeSource(source);
+        row.append(remove);
+      }
+      menu.append(row);
+    }
+    box.onkeydown = (event) => {
+      if (event.key !== "Escape" || !sourcesOpen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      sourcesOpen = false;
+      renderSheet();
+      box.querySelector(".sources-button")?.focus();
+    };
+    box.replaceChildren(button, menu);
   }
   function renderSheet() {
     if (!sheet) return;
@@ -1334,6 +1445,7 @@
     current2.search.placeholder = settingsPlural("settings.appearance.theme.browse.search", total);
     current2.search.setAttribute("aria-label", current2.search.placeholder);
     keepFocus(current2.dialog, () => {
+      sourcesMenu(current2.sources);
       current2.chips.replaceChildren(
         ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter]))
       );
@@ -1372,6 +1484,8 @@
     const facts = [];
     if (theme.source.kind !== "builtIn" && theme.author)
       facts.push(settingsText("settings.appearance.theme.author", { author: theme.author }));
+    const from = thirdParty(theme);
+    if (from) facts.push(settingsText("settings.appearance.theme.from", { source: from }));
     if (theme.bytes) {
       facts.push(
         new Intl.NumberFormat(LOCALE, {
@@ -1449,6 +1563,174 @@
       () => opener.isConnected ? opener : container.querySelector(`[data-focus="${CSS.escape(key)}"]`)
     );
     (use.disabled ? inner.querySelector(".dialog-close") : use)?.focus();
+  }
+  function openAddDialog(opener) {
+    const container = sheet?.dialog ?? byId("rows");
+    const dialog = el("dialog", "add-dialog");
+    dialog.setAttribute("aria-labelledby", "add-title");
+    const inner = el("div", "add-inner");
+    const title = el("h2", "", settingsText("settings.appearance.theme.link.title"));
+    title.id = "add-title";
+    const input = el("input", "link-input");
+    input.type = "url";
+    input.dir = "ltr";
+    input.placeholder = "https://github.com/…";
+    input.spellcheck = false;
+    input.autocomplete = "off";
+    input.setAttribute("aria-label", settingsText("settings.appearance.theme.link.label"));
+    const result = el("div", "add-result");
+    result.setAttribute("role", "status");
+    const file = el("button", "link-button", settingsText("settings.appearance.theme.link.file"));
+    file.type = "button";
+    file.onclick = () => {
+      close();
+      void addTheme();
+    };
+    const cancel = el("button", "secondary", settingsText("settings.appearance.theme.link.cancel"));
+    cancel.type = "button";
+    cancel.onclick = () => close();
+    const add = el("button", "action", settingsText("settings.appearance.theme.link.add_theme"));
+    add.type = "button";
+    add.disabled = true;
+    const foot = el("div", "add-foot");
+    const buttons = el("div", "row-controls");
+    buttons.append(cancel, add);
+    foot.append(file, buttons);
+    inner.append(
+      title,
+      el("p", "add-intro", settingsText("settings.appearance.theme.link.intro")),
+      input,
+      result,
+      el("p", "add-note", settingsText("settings.appearance.theme.link.note")),
+      foot
+    );
+    dialog.append(inner);
+    let found = null;
+    let asked = 0;
+    let timer;
+    let closed = false;
+    const showError = (message) => {
+      const notice = el("div", "notice error");
+      notice.append(el("span", "", message));
+      result.replaceChildren(notice);
+    };
+    const look = async () => {
+      clearTimeout(timer);
+      const link = input.value.trim();
+      if (link === found?.link) return;
+      found = null;
+      add.disabled = true;
+      if (!link) {
+        result.replaceChildren();
+        return;
+      }
+      const ask = ++asked;
+      result.replaceChildren(el("p", "hint", settingsText("settings.appearance.theme.link.looking")));
+      try {
+        const what = await invoke("inspect_theme_link", { link });
+        if (ask !== asked) return;
+        found = { link, what };
+        result.replaceChildren(foundBox(what));
+        add.textContent = what.kind === "collection" ? settingsText("settings.appearance.theme.link.add_collection") : settingsText("settings.appearance.theme.link.add_theme");
+        add.disabled = false;
+      } catch (error) {
+        if (ask === asked) showError(errorMessage(error));
+      }
+    };
+    const addLink = async () => {
+      if (!found || found.link !== input.value.trim()) return;
+      const { link } = found;
+      add.disabled = true;
+      input.disabled = true;
+      try {
+        const added = await invoke("add_theme_link", { link });
+        if (closed) {
+          await loadThemes();
+          render();
+          return;
+        }
+        close();
+        if (added.kind === "theme") {
+          await loadThemes();
+          themeNotice = {
+            kind: "ok",
+            text: settingsText("settings.appearance.theme.link.added_theme", { name: added.name })
+          };
+          await persist({ key: "color_theme", value: added.id });
+          return;
+        }
+        themeNotice = {
+          kind: "ok",
+          text: settingsText("settings.appearance.theme.link.added_collection", { name: added.name })
+        };
+        await loadThemes();
+        Object.assign(browseState, { source: added.id, query: "", filter: "all" });
+        if (sheet) {
+          sheet.search.value = "";
+          await loadSources();
+        } else openSheet();
+        render();
+      } catch (error) {
+        if (closed) {
+          themeNotice = { kind: "error", text: errorMessage(error) };
+          render();
+          return;
+        }
+        showError(errorMessage(error));
+        input.disabled = false;
+        add.disabled = false;
+      }
+    };
+    input.oninput = () => {
+      asked += 1;
+      found = null;
+      add.disabled = true;
+      result.replaceChildren();
+      clearTimeout(timer);
+      timer = setTimeout(look, 600);
+    };
+    input.onkeydown = (event) => {
+      if (event.key !== "Enter") return;
+      event.preventDefault();
+      if (found?.link === input.value.trim()) void addLink();
+      else void look();
+    };
+    add.onclick = addLink;
+    const close = showDialog(
+      dialog,
+      () => {
+        closed = true;
+        clearTimeout(timer);
+      },
+      () => container.querySelector(`[data-focus="${CSS.escape(opener)}"]`)
+    );
+    input.focus();
+  }
+  function foundBox(what) {
+    const box = el("div", "found");
+    const head = el("p", "found-head");
+    head.append(
+      el(
+        "b",
+        "",
+        what.kind === "collection" ? settingsText("settings.appearance.theme.link.collection") : settingsText("settings.appearance.theme.link.theme")
+      )
+    );
+    const facts = [what.source];
+    if (what.kind === "collection")
+      facts.push(settingsPlural("settings.appearance.theme.link.count", what.count));
+    for (const fact of facts) head.append(" · ", el("span", "", fact));
+    const previews = el("div", "found-previews");
+    const dark = pageIsDark();
+    for (const theme of what.kind === "collection" ? what.themes : [what.theme]) {
+      const item = el("figure", "found-theme");
+      const preview = el("span", "preview");
+      preview.append(miniature(miniColors(theme, dark, settings.accent_color)));
+      item.append(preview, el("figcaption", "", theme.name));
+      previews.append(item);
+    }
+    box.append(head, previews);
+    return box;
   }
   async function addTheme() {
     try {
@@ -1530,9 +1812,9 @@
     add.dataset.focus = "add";
     const addPreview = el("span", "preview");
     addPreview.innerHTML = ICON_SVG.add;
-    addPreview.append(el("span", "", settingsText("settings.appearance.theme.add")));
+    addPreview.append(el("span", "", settingsText("settings.appearance.theme.add_theme")));
     add.append(addPreview);
-    add.onclick = addTheme;
+    add.onclick = () => openAddDialog(add.dataset.focus);
     grid.append(add);
     rovingCards(grid);
     const links = el("div", "theme-links");

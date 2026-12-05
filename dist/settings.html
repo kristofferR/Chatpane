@@ -248,12 +248,13 @@
       .theme-browse .count { font-size: 26px; font-weight: 700; line-height: 1.1; color: #0866ff; }
       /* The Browse sheet and the expanded preview open over Settings with one
          short fade. */
-      dialog.sheet, dialog.expanded {
+      dialog.sheet, dialog.expanded, dialog.add-dialog {
         border: 0; padding: 0; border-radius: 14px; background: #ffffff; color: #1c1e21;
         box-shadow: 0 16px 48px rgba(0,0,0,.28); max-height: calc(100vh - 32px);
       }
-      dialog.sheet::backdrop, dialog.expanded::backdrop { background: rgba(0,0,0,.42); }
-      dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop {
+      dialog.sheet::backdrop, dialog.expanded::backdrop, dialog.add-dialog::backdrop { background: rgba(0,0,0,.42); }
+      dialog[open].sheet, dialog[open].expanded, dialog[open].add-dialog,
+      dialog[open].sheet::backdrop, dialog[open].expanded::backdrop, dialog[open].add-dialog::backdrop {
         animation: dialog-in .16s ease-out;
       }
       @keyframes dialog-in { from { opacity: 0; } }
@@ -263,7 +264,8 @@
       }
       .dialog-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; background: rgba(0,0,0,.42); }
       @media (prefers-reduced-motion: reduce) {
-        dialog[open].sheet, dialog[open].expanded, dialog[open].sheet::backdrop, dialog[open].expanded::backdrop { animation: none; }
+        dialog[open].sheet, dialog[open].expanded, dialog[open].add-dialog,
+        dialog[open].sheet::backdrop, dialog[open].expanded::backdrop, dialog[open].add-dialog::backdrop { animation: none; }
       }
       .dialog-close {
         flex: none; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 50%; cursor: pointer;
@@ -310,6 +312,50 @@
       .expanded-translucent { display: flex; align-items: center; gap: 8px; }
       .expanded-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 14px; }
       .expanded-foot .action:disabled { opacity: .55; cursor: default; }
+      /* Sources: show one source's themes, or remove an added collection. */
+      .sources { position: relative; display: flex; }
+      .sources-button {
+        max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer;
+        font: inherit; font-size: 13px; color: inherit; text-align: start;
+        padding-block: 6px; padding-inline: 10px 30px; border: 1px solid #ccd0d5; border-radius: 8px;
+        background: #ffffff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%2365676b' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center / 10px 6px;
+      }
+      :root[dir="rtl"] .sources-button { background-position: left 11px center; }
+      .sources-button:focus-visible, .source-pick:focus-visible { outline: 2px solid #0866ff; outline-offset: 1px; }
+      .sources-menu {
+        position: absolute; top: calc(100% + 4px); inset-inline-end: 0; z-index: 2; min-width: 240px; padding: 6px;
+        background: #ffffff; border: 1px solid #e4e6eb; border-radius: 10px; box-shadow: 0 8px 24px rgba(0,0,0,.18);
+      }
+      .source-row { display: flex; align-items: center; gap: 8px; }
+      .source-pick {
+        flex: 1; min-width: 0; padding: 7px 10px; border: 0; border-radius: 6px; cursor: pointer;
+        background: transparent; font: inherit; font-size: 13px; color: inherit; text-align: start;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .source-pick:hover { background: #f0f2f5; }
+      .source-pick[aria-pressed="true"] { font-weight: 600; color: #0866ff; }
+      .source-row .link-button { padding: 0 8px; font-size: 13px; }
+      /* Add a theme: a link, what it holds, and the file picker as a fallback. */
+      dialog.add-dialog { width: min(620px, calc(100vw - 32px)); }
+      .add-inner { padding: 22px 24px 20px; }
+      .add-inner h2 { margin: 0 0 6px; font-size: 20px; }
+      .add-intro, .add-note, .found-head span { color: #65676b; }
+      .add-intro { margin: 0 0 12px; }
+      .link-input {
+        width: 100%; font: inherit; color: inherit; padding: 9px 12px;
+        border: 1px solid #ccd0d5; border-radius: 8px; background: #ffffff;
+      }
+      .link-input:focus-visible { outline: 2px solid #0866ff; outline-offset: -1px; }
+      .add-result { margin-top: 12px; }
+      .add-result > .hint, .add-result > .notice { margin: 0; }
+      .found { border: 1px solid #e4e6eb; border-radius: 10px; padding: 12px 14px; }
+      .found-head { margin: 0 0 10px; }
+      .found-previews { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+      .found-theme { margin: 0; min-width: 0; }
+      .found-theme figcaption { margin-top: 4px; font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .add-note { font-size: 12.5px; margin: 12px 0 16px; }
+      .add-foot { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; }
+      .add-foot .action:disabled { opacity: .5; cursor: default; }
       .theme-links { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; font-size: 13px; padding: 12px 0 14px; }
       .theme-links .hint { margin: 0; }
       .link-button { border: 0; background: transparent; padding: 0; font: inherit; color: #0866ff; cursor: pointer; text-align: start; }
@@ -391,8 +437,15 @@
         .theme-card[aria-checked="true"] .preview { outline-color: #5b9bff; }
         .theme-add .preview, .theme-browse .preview { outline-color: #5a5c60; color: #b0b3b8; }
         .theme-browse .count { color: #5b9bff; }
-        dialog.sheet, dialog.expanded { background: #242526; color: #e4e6eb; }
-        dialog.sheet::backdrop, dialog.expanded::backdrop { background: rgba(0,0,0,.6); }
+        dialog.sheet, dialog.expanded, dialog.add-dialog { background: #242526; color: #e4e6eb; }
+        dialog.sheet::backdrop, dialog.expanded::backdrop, dialog.add-dialog::backdrop { background: rgba(0,0,0,.6); }
+        .add-intro, .add-note, .found-head span { color: #b0b3b8; }
+        .link-input { background: #3a3b3c; border-color: #4e4f50; }
+        .found, .sources-menu { border-color: #3a3b3c; }
+        .sources-menu { background: #2f3031; }
+        .source-pick:hover { background: #3a3b3c; }
+        .source-pick[aria-pressed="true"] { color: #5b9bff; }
+        .sources-button { background-color: #3a3b3c; border-color: #4e4f50; background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 6'%3E%3Cpath d='M1 1l4 4 4-4' fill='none' stroke='%23b0b3b8' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"); }
         .dialog-close { color: #b0b3b8; }
         .dialog-close:hover { background: #3a3b3c; }
         .sheet-intro, .chip .count, .sheet-empty, .expanded-facts, .expanded-translucent { color: #b0b3b8; }

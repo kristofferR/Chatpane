@@ -2,9 +2,9 @@
 //! keeps downloaded ones current, and removes them (#427).
 //!
 //! A catalog is data: an id, an HTTPS folder URL and the URL of its index.
-//! Chatpane's own (theme_catalog.rs) is the only one for now; themes and
-//! collections added from a link become more (#536). Everything is kept per
-//! catalog, so two catalogs can't collide, and Settings names a catalog theme
+//! Chatpane's own (theme_catalog.rs) comes first, then the collections added
+//! from a link (theme_links.rs). Everything is kept per catalog, so two
+//! catalogs can't collide, and Settings names a catalog theme
 //! `<catalog>:<theme>`, which no built-in or imported theme id can be:
 //!
 //! ```text
@@ -40,16 +40,17 @@ use crate::themes::{
     parse_header, read_catalog_theme,
 };
 
+const CHATPANE_ID: &str = "chatpane";
 const CHATPANE_CATALOG: &str =
     "https://raw.githubusercontent.com/kristofferR/Chatpane/main/themes/";
-const INDEX_MAX_BYTES: u64 = 256 * 1024;
+pub(crate) const INDEX_MAX_BYTES: u64 = 256 * 1024;
 const INDEX_MAX_AGE: Duration = Duration::from_secs(24 * 60 * 60);
 const CATALOGS_DIR: &str = "catalogs";
 const STORE_FILE: &str = "store.json";
 const CACHE_DIR: &str = "theme-catalogs";
 
 /// Only local file and record mutations; never held across network work.
-static STORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+pub(crate) static STORE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// A slower index response must not overwrite a newer one.
 static INDEX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// Runs the update loop now (`wake_updates`).
@@ -65,10 +66,12 @@ pub(crate) struct Catalog {
     /// The folder themes and previews are fetched from.
     base: Url,
     index: Url,
+    /// A collection added from a link, rather than Chatpane's own.
+    added: bool,
 }
 
 impl Catalog {
-    fn new(id: &str, name: &str, base: &str, index: &str) -> Result<Self, String> {
+    pub(crate) fn new(id: &str, name: &str, base: &str, index: &str) -> Result<Self, String> {
         if !is_catalog_id(id) {
             return Err(format!("{id:?} is not a catalog id"));
         }
@@ -95,12 +98,46 @@ impl Catalog {
             name: name.into(),
             base,
             index,
+            added: false,
         })
     }
 
     fn chatpane() -> Self {
-        Self::new("chatpane", APP_NAME, CHATPANE_CATALOG, "index.json")
+        Self::new(CHATPANE_ID, APP_NAME, CHATPANE_CATALOG, "index.json")
             .expect("Chatpane's catalog is an HTTPS folder")
+    }
+
+    /// A collection added from a link; None when its record is unusable.
+    pub(crate) fn added(source: &crate::theme_links::Source) -> Option<Self> {
+        if source.id == CHATPANE_ID {
+            return None;
+        }
+        let mut catalog = Self::new(&source.id, &source.name, &source.base, &source.index)
+            .inspect_err(|error| log::warn!("theme source {}: {error}", source.id))
+            .ok()?;
+        catalog.added = true;
+        Some(catalog)
+    }
+
+    /// The folder of a theme file or index a link points to, as a catalog
+    /// to fetch it from.
+    pub(crate) fn for_link(name: &str, file: &Url) -> Result<Self, String> {
+        let folder = file.join("./").map_err(|error| error.to_string())?;
+        let mut catalog = Self::new("link", name, folder.as_str(), file.as_str())?;
+        catalog.added = true;
+        Ok(catalog)
+    }
+
+    pub(crate) fn id(&self) -> &str {
+        &self.id
+    }
+
+    pub(crate) fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn is_added(&self) -> bool {
+        self.added
     }
 
     /// A file the index names. Entries only name their own files
@@ -113,25 +150,32 @@ impl Catalog {
             .ok_or_else(|| StoreError::Unreadable(format!("{path} is outside the catalog")))
     }
 
-    fn source(&self) -> ThemeSource {
+    pub(crate) fn source(&self) -> ThemeSource {
         ThemeSource::Catalog {
             id: self.id.clone(),
             name: self.name.clone(),
+            added: self.added,
         }
     }
 }
 
-/// The catalogs themes come from. Chatpane's own is the only one until
-/// themes can be added from a link (#536).
-fn catalogs() -> Vec<Catalog> {
-    vec![Catalog::chatpane()]
+/// The catalogs themes come from: Chatpane's own, then the collections added
+/// from a link.
+pub(crate) fn catalogs(dirs: &Dirs) -> Vec<Catalog> {
+    let mut catalogs = vec![Catalog::chatpane()];
+    catalogs.extend(
+        crate::theme_links::sources(&dirs.themes)
+            .iter()
+            .filter_map(Catalog::added),
+    );
+    catalogs
 }
 
-fn find_catalog(id: &str) -> Option<Catalog> {
-    catalogs().into_iter().find(|catalog| catalog.id == id)
+fn find_catalog(dirs: &Dirs, id: &str) -> Option<Catalog> {
+    catalogs(dirs).into_iter().find(|catalog| catalog.id == id)
 }
 
-fn is_catalog_id(id: &str) -> bool {
+pub(crate) fn is_catalog_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= 40
         && id
@@ -180,7 +224,7 @@ impl ThemeRef {
     }
 }
 
-fn catalog_folder(themes: &Path, catalog: &str) -> PathBuf {
+pub(crate) fn catalog_folder(themes: &Path, catalog: &str) -> PathBuf {
     themes.join(CATALOGS_DIR).join(catalog)
 }
 
@@ -189,13 +233,13 @@ pub(crate) fn theme_path(themes: &Path, id: &str) -> Option<PathBuf> {
     ThemeRef::parse(id).map(|theme| theme.path(themes))
 }
 
-struct Dirs {
-    themes: PathBuf,
+pub(crate) struct Dirs {
+    pub(crate) themes: PathBuf,
     cache: PathBuf,
 }
 
 impl Dirs {
-    fn of(app: &tauri::AppHandle) -> Result<Self, String> {
+    pub(crate) fn of(app: &tauri::AppHandle) -> Result<Self, String> {
         Ok(Self {
             themes: crate::themes::themes_dir(app)?,
             cache: app
@@ -301,11 +345,11 @@ fn now() -> u64 {
 
 /// Why the store couldn't do something.
 #[derive(Debug)]
-enum StoreError {
+pub(crate) enum StoreError {
     /// No connection to the catalog.
     Offline,
     /// The catalog answered with something unusable.
-    Unreadable(#[expect(dead_code, reason = "only for the log, through Debug")] String),
+    Unreadable(String),
     /// A response passed its size cap.
     TooLarge,
     /// The catalog doesn't list the theme.
@@ -327,7 +371,7 @@ impl StoreError {
     }
 
     /// What Settings shows. `theme` names the theme being chosen, if any.
-    fn message(&self, theme: Option<&str>) -> String {
+    pub(crate) fn message(&self, theme: Option<&str>) -> String {
         let name = theme.unwrap_or_default();
         match self {
             Self::Offline if theme.is_some() => {
@@ -345,13 +389,13 @@ impl StoreError {
 }
 
 /// Fetches files from one catalog, and only from there.
-struct Fetcher {
+pub(crate) struct Fetcher {
     client: reqwest::Client,
     catalog: Catalog,
 }
 
 impl Fetcher {
-    fn new(catalog: &Catalog) -> Result<Self, StoreError> {
+    pub(crate) fn new(catalog: &Catalog) -> Result<Self, StoreError> {
         // reqwest is built without a crypto provider; use the updater's.
         if rustls::crypto::CryptoProvider::get_default().is_none() {
             let _ = rustls::crypto::ring::default_provider().install_default();
@@ -381,7 +425,7 @@ impl Fetcher {
     }
 
     /// A file of the catalog, refused as soon as it passes `cap` bytes.
-    async fn get(&self, url: Url, cap: u64) -> Result<Vec<u8>, StoreError> {
+    pub(crate) async fn get(&self, url: Url, cap: u64) -> Result<Vec<u8>, StoreError> {
         let mut response = self
             .client
             .get(url)
@@ -408,7 +452,7 @@ impl Fetcher {
         Ok(body)
     }
 
-    async fn index(&self) -> Result<CatalogIndex, StoreError> {
+    pub(crate) async fn index(&self) -> Result<CatalogIndex, StoreError> {
         let body = self
             .get(self.catalog.index.clone(), INDEX_MAX_BYTES)
             .await?;
@@ -449,7 +493,7 @@ fn verify(entry: &CatalogEntry, body: Vec<u8>) -> Result<String, StoreError> {
 }
 
 /// Write a file whole or not at all.
-fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let dir = path
         .parent()
         .ok_or_else(|| std::io::Error::other("no folder"))?;
@@ -469,6 +513,16 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         let _ = std::fs::remove_file(&temp);
     }
     result
+}
+
+/// Whether a collection is still added, the same one: removing it while one
+/// of its themes downloads must not bring the theme back. Called with
+/// STORE_LOCK held.
+fn still_added(dirs: &Dirs, catalog: &Catalog) -> bool {
+    !catalog.added
+        || crate::theme_links::sources(&dirs.themes)
+            .iter()
+            .any(|source| source.id == catalog.id && source.index == catalog.index.as_str())
 }
 
 /// Write a verified theme and record where it came from.
@@ -585,7 +639,7 @@ async fn download(
         }
         let css = fetcher.theme(entry).await?;
         let _store = STORE_LOCK.lock().await;
-        if downloaded && !theme.path(&dirs.themes).is_file() {
+        if (downloaded && !theme.path(&dirs.themes).is_file()) || !still_added(dirs, catalog) {
             return Err(StoreError::Gone);
         }
         if theme.path(&dirs.themes).is_file()
@@ -640,7 +694,7 @@ async fn update(
         match fetcher.theme(entry).await {
             Ok(css) => {
                 let _store = STORE_LOCK.lock().await;
-                if !enabled() {
+                if !enabled() || !still_added(dirs, catalog) {
                     break;
                 }
                 // Removal and another download may have happened while fetching.
@@ -730,6 +784,50 @@ fn mode_name(mode: ThemeMode) -> &'static str {
     }
 }
 
+/// A catalog theme that isn't downloaded, as its index entry describes it.
+pub(crate) fn entry_info(catalog: &Catalog, entry: &CatalogEntry) -> ThemeInfo {
+    ThemeInfo {
+        id: format!("{}:{}", catalog.id, entry.id),
+        name: entry.name.clone(),
+        author: entry.author.clone(),
+        mode: entry.mode,
+        preview: entry.colors.clone(),
+        translucent: entry.translucent,
+        source: catalog.source(),
+        downloaded: false,
+        available: entry.compatible(),
+        description: Some(entry.description.clone()),
+        bytes: Some(entry.bytes),
+        palette: None,
+    }
+}
+
+/// Cache a collection's index when it is added, so its themes list at once.
+pub(crate) fn cache_index(dirs: &Dirs, catalog: &str, index: CatalogIndex) {
+    CachedIndex {
+        fetched_at: now(),
+        index,
+    }
+    .save(&dirs.index(catalog));
+}
+
+/// Forget a catalog: its downloaded themes, their records and its cache.
+/// Called with STORE_LOCK held.
+pub(crate) fn forget_catalog(dirs: &Dirs, catalog: &str) -> std::io::Result<()> {
+    match std::fs::remove_dir_all(catalog_folder(&dirs.themes, catalog)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut store = Store::load(&dirs.themes);
+    let before = store.themes.len();
+    store.themes.retain(|record| record.catalog != catalog);
+    if store.themes.len() != before {
+        store.save(&dirs.themes)?;
+    }
+    let _ = std::fs::remove_dir_all(dirs.cache.join(catalog));
+    Ok(())
+}
+
 /// Catalog themes for the gallery, each catalog's in its index's order (from
 /// the cached index, so offline too), downloaded or not, then the downloaded
 /// ones it no longer lists.
@@ -766,20 +864,7 @@ fn list(dirs: &Dirs, catalogs: &[Catalog]) -> Vec<ThemeInfo> {
         for entry in &entries {
             match downloaded.iter().position(|(id, _)| *id == entry.id) {
                 Some(at) => themes.push(downloaded.remove(at).1),
-                None => themes.push(ThemeInfo {
-                    id: format!("{}:{}", catalog.id, entry.id),
-                    name: entry.name.clone(),
-                    author: entry.author.clone(),
-                    mode: entry.mode,
-                    preview: entry.colors.clone(),
-                    translucent: entry.translucent,
-                    source: catalog.source(),
-                    downloaded: false,
-                    available: entry.compatible(),
-                    description: Some(entry.description.clone()),
-                    bytes: Some(entry.bytes),
-                    palette: None,
-                }),
+                None => themes.push(entry_info(catalog, entry)),
             }
         }
         downloaded.sort_by_key(|(_, info)| info.name.to_lowercase());
@@ -791,7 +876,7 @@ fn list(dirs: &Dirs, catalogs: &[Catalog]) -> Vec<ThemeInfo> {
 /// The catalogs' themes, in their order.
 pub(crate) fn catalog_themes(app: &tauri::AppHandle) -> Vec<ThemeInfo> {
     match Dirs::of(app) {
-        Ok(dirs) => list(&dirs, &catalogs()),
+        Ok(dirs) => list(&dirs, &catalogs(&dirs)),
         Err(error) => {
             log::warn!("theme store: {error}");
             Vec::new()
@@ -811,7 +896,7 @@ async fn update_all(app: &tauri::AppHandle) -> Result<(), StoreError> {
             return Ok(());
         }
     }
-    for catalog in catalogs() {
+    for catalog in catalogs(&dirs) {
         match update(&dirs, &catalog, || {
             updates_enabled(app) && has_downloads(app)
         })
@@ -838,7 +923,7 @@ fn has_downloads(app: &tauri::AppHandle) -> bool {
     let Ok(dirs) = Dirs::of(app) else {
         return false;
     };
-    catalogs().iter().any(|catalog| {
+    catalogs(&dirs).iter().any(|catalog| {
         std::fs::read_dir(catalog_folder(&dirs.themes, &catalog.id))
             .into_iter()
             .flatten()
@@ -912,24 +997,30 @@ fn display_name(dirs: &Dirs, theme: &ThemeRef) -> String {
 
 /// Settings shows the gallery: fetch each catalog's index when it is a day
 /// old and return the gallery's list. Downloaded themes are updated only by
-/// `spawn_updates`. On failure the list Settings has stays, and the error
-/// says why.
+/// `spawn_updates`. When Chatpane's own catalog fails the error says why; an
+/// added collection that fails keeps its cached list, and the log says why.
 #[tauri::command]
 pub(crate) async fn refresh_theme_catalogs(
     app: tauri::AppHandle,
 ) -> Result<Vec<ThemeInfo>, String> {
     let dirs = Dirs::of(&app)?;
-    for catalog in catalogs() {
+    let mut failed = None;
+    for catalog in catalogs(&dirs) {
         let fetched = match Fetcher::new(&catalog) {
             Ok(fetcher) => index(&dirs, &fetcher, false).await.map(drop),
             Err(error) => Err(error),
         };
         if let Err(error) = fetched {
             log::warn!("theme catalog {} was not refreshed: {error:?}", catalog.id);
-            return Err(error.message(None));
+            if !catalog.added {
+                failed = Some(error.message(None));
+            }
         }
     }
-    Ok(crate::themes::list_themes(app).await)
+    match failed {
+        Some(error) => Err(error),
+        None => Ok(crate::themes::list_themes(app).await),
+    }
 }
 
 /// What choosing a catalog theme did: the settings with it selected, and a
@@ -952,8 +1043,8 @@ pub(crate) async fn choose_catalog_theme(
 ) -> Result<ChosenTheme, String> {
     let gone = || StoreError::Gone.message(None);
     let theme = ThemeRef::parse(&id).ok_or_else(gone)?;
-    let catalog = find_catalog(&theme.catalog).ok_or_else(gone)?;
     let dirs = Dirs::of(&app)?;
+    let catalog = find_catalog(&dirs, &theme.catalog).ok_or_else(gone)?;
     let kept = {
         match download(&dirs, &catalog, &theme).await {
             Ok(kept) => kept,
@@ -987,8 +1078,8 @@ pub(crate) async fn catalog_theme_preview(
     dark: bool,
 ) -> Option<String> {
     let theme = ThemeRef::parse(&id)?;
-    let catalog = find_catalog(&theme.catalog)?;
     let dirs = Dirs::of(&app).ok()?;
+    let catalog = find_catalog(&dirs, &theme.catalog)?;
     let mode = if dark {
         ThemeMode::Dark
     } else {
@@ -1003,7 +1094,7 @@ pub(crate) async fn catalog_theme_preview(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::collections::HashMap;
     use std::io::{BufRead, BufReader};
     use std::net::TcpListener;
@@ -1013,11 +1104,11 @@ mod tests {
     use super::*;
     use crate::theme_catalog::{Previews, THEME_HOOKS_VERSION};
 
-    const FJORD: &str = "/* Chatpane theme\n   name: Fjord\n   author: ingrid\n   mode: dark\n   translucent: yes\n*/\n:root { --chatpane-out: #5e81ac; }\n";
+    pub(crate) const FJORD: &str = "/* Chatpane theme\n   name: Fjord\n   author: ingrid\n   mode: dark\n   translucent: yes\n*/\n:root { --chatpane-out: #5e81ac; }\n";
     const PNG: &[u8] = include_bytes!("../icons/32x32.png");
 
     #[derive(Clone)]
-    enum Reply {
+    pub(crate) enum Reply {
         Ok(Vec<u8>),
         /// No Content-Length: the body ends when the connection closes.
         Stream(Vec<u8>),
@@ -1026,14 +1117,14 @@ mod tests {
     }
 
     /// A catalog served over HTTP from 127.0.0.1, at `/themes/`.
-    struct Server {
-        base: String,
-        origin: String,
+    pub(crate) struct Server {
+        pub(crate) base: String,
+        pub(crate) origin: String,
         routes: Arc<Mutex<HashMap<String, Reply>>>,
     }
 
     impl Server {
-        fn start() -> Self {
+        pub(crate) fn start() -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let origin = format!("http://{}", listener.local_addr().unwrap());
             let routes = Arc::new(Mutex::new(HashMap::<String, Reply>::new()));
@@ -1087,14 +1178,14 @@ mod tests {
             }
         }
 
-        fn serve(&self, path: &str, reply: Reply) {
+        pub(crate) fn serve(&self, path: &str, reply: Reply) {
             self.routes
                 .lock()
                 .unwrap()
                 .insert(format!("/themes/{path}"), reply);
         }
 
-        fn serve_index(&self, entries: &[CatalogEntry]) {
+        pub(crate) fn serve_index(&self, entries: &[CatalogEntry]) {
             let index = serde_json::json!({ "version": 1, "themes": entries });
             self.serve("index.json", Reply::Ok(index.to_string().into_bytes()));
         }
@@ -1114,7 +1205,7 @@ mod tests {
         }
     }
 
-    fn entry(id: &str, css: &str, version: u32) -> CatalogEntry {
+    pub(crate) fn entry(id: &str, css: &str, version: u32) -> CatalogEntry {
         CatalogEntry {
             id: id.into(),
             name: "Fjord".into(),
@@ -1136,7 +1227,7 @@ mod tests {
         }
     }
 
-    fn dirs(name: &str) -> Dirs {
+    pub(crate) fn dirs(name: &str) -> Dirs {
         let root =
             std::env::temp_dir().join(format!("chatpane-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
@@ -1150,13 +1241,13 @@ mod tests {
         ThemeRef::parse(&format!("{catalog}:fjord")).unwrap()
     }
 
-    fn run<T>(future: impl std::future::Future<Output = T>) -> T {
+    pub(crate) fn run<T>(future: impl std::future::Future<Output = T>) -> T {
         tauri::async_runtime::block_on(future)
     }
 
     /// Nothing was written: no theme file, no record.
     /// The listed themes, downloaded and not.
-    fn listed(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
+    pub(crate) fn listed(dirs: &Dirs, catalogs: &[Catalog]) -> (Vec<ThemeInfo>, Vec<ThemeInfo>) {
         list(dirs, catalogs)
             .into_iter()
             .partition(|info| info.downloaded)
@@ -1267,7 +1358,8 @@ mod tests {
             info.source,
             ThemeSource::Catalog {
                 id: "test".into(),
-                name: "Test".into()
+                name: "Test".into(),
+                added: false,
             }
         );
     }

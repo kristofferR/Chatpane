@@ -26,6 +26,8 @@ use crate::themes::{THEME_MAX_BYTES, ThemeMode, is_hex_color, is_user_theme_id};
 pub(crate) const THEME_HOOKS_VERSION: u32 = 1;
 /// The index format this Chatpane reads.
 const INDEX_FORMAT: u32 = 1;
+/// The most themes Chatpane reads from one index; the rest are left out.
+pub(crate) const MAX_THEMES: usize = 500;
 pub(crate) const PREVIEW_MAX_BYTES: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -167,6 +169,10 @@ pub(crate) fn parse_index(json: &[u8]) -> Result<CatalogIndex, String> {
     }
     let mut themes: Vec<CatalogEntry> = Vec::new();
     for value in raw.themes {
+        if themes.len() == MAX_THEMES {
+            log::warn!("theme catalog: only the first {MAX_THEMES} themes are read");
+            break;
+        }
         let entry = serde_json::from_value::<CatalogEntry>(value)
             .map_err(|error| error.to_string())
             .and_then(|entry| entry.check().map(|()| entry));

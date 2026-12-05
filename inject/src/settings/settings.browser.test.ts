@@ -115,7 +115,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     mode: null,
     preview: null,
     translucent: false,
-    source: { kind: "catalog", id: "chatpane", name: "Chatpane" },
+    source: { kind: "catalog", id: "chatpane", name: "Chatpane", added: false },
     downloaded: false,
     available: true,
     description: null,
@@ -161,6 +161,30 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
         case "list_themes":
         case "refresh_theme_catalogs":
           return structuredClone(fixture.themes);
+        case "list_theme_sources":
+          return [
+            { id: "chatpane", name: "Chatpane", added: false },
+            ...(fixture.themes.some((theme) => theme.id.startsWith("aiko-themes:"))
+              ? [{ id: "aiko-themes", name: "aiko/themes", added: true }]
+              : []),
+          ];
+        case "inspect_theme_link":
+          return {
+            kind: "collection",
+            source: "aiko/themes",
+            count: 1,
+            themes: [theme("link:moss", "Moss")],
+          };
+        case "add_theme_link": {
+          const source = {
+            kind: "catalog",
+            id: "aiko-themes",
+            name: "aiko/themes",
+            added: true,
+          } as const;
+          fixture.themes.push(theme("aiko-themes:moss", "Moss", { source }));
+          return { kind: "collection", id: "aiko-themes", name: "aiko/themes" };
+        }
         case "choose_catalog_theme": {
           await new Promise<void>((resolve) => {
             fixture.download = resolve;
@@ -424,6 +448,39 @@ async function exerciseSettings() {
       "reselecting after a built-in choice also reuses its download",
     );
     document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    await settle();
+
+    // A link shows what it holds before it is added; a collection then opens
+    // in the sheet.
+    document.querySelector<HTMLButtonElement>(".theme-add")!.click();
+    await settle();
+    const adding = document.querySelector<HTMLDialogElement>("dialog.add-dialog")!;
+    const link = adding.querySelector<HTMLInputElement>("input")!;
+    assert(document.activeElement === link, "the dialog opens on its link field");
+    link.value = "https://github.com/aiko/themes";
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    assert(adding.textContent!.includes("Theme collection"), "the dialog says what it found");
+    // Editing the link drops what was found for the old one.
+    const addButton = adding.querySelector<HTMLButtonElement>(".add-foot .action")!;
+    link.value = "https://github.com/aiko/other";
+    link.dispatchEvent(new Event("input"));
+    assert(addButton.disabled && !adding.textContent!.includes("Theme collection"), "stale find");
+    link.value = "https://github.com/aiko/themes";
+    link.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    fixture.calls.length = 0;
+    addButton.click();
+    await settle();
+    assert(fixture.calls.includes("add_theme_link"), "adding goes through native");
+    const opened = document.querySelector<HTMLDialogElement>("dialog.sheet");
+    assert(
+      opened?.querySelector(".sources-button")?.textContent === "aiko/themes" &&
+        opened.querySelector(".theme-card .name")?.firstChild?.textContent === "Moss",
+      "the sheet shows the new collection's themes",
+    );
+    opened!.querySelector<HTMLButtonElement>(".dialog-close")!.click();
+    await settle();
 
     fixture.current.app_icon = "mono-light";
     document.querySelector<HTMLInputElement>(".icon-switch input")!.click();
