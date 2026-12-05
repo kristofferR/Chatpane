@@ -207,11 +207,11 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] [data-chatpane-settin
   width: 320px !important;
 }
 
-/* The chats scroll under the header, search and filters, which are glass
-   over them as in Messages. Those rows get fixed heights, so the list can
-   start that far up and pad its top by as much. */
+/* The chats scroll under the header and search field, which are glass over
+   them as in Messages. Those rows get fixed heights, so the list can start
+   that far up and pad its top by as much. */
 html[data-chatpane-chats] [data-chatpane-list] {
-  --imessage-list-top: 140px;
+  --imessage-list-top: 92px;
 }
 
 html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
@@ -245,6 +245,11 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div div:has(> label
 
 html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
   height: 48px !important;
+}
+
+/* No filter row: Messages has none under its search field. */
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"]) {
+  display: none !important;
 }
 
 html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
@@ -574,7 +579,7 @@ html[data-chatpane-chats] [role="log"] [data-message-id] [role="presentation"] {
    strip there. */
 html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-list] {
   --imessage-row: max(22px, calc(var(--chatpane-title-bar-inset, 28px) / 2));
-  --imessage-list-top: 96px;
+  --imessage-list-top: 48px;
 }
 
 html[data-chatpane-title-bar="macos"][data-chatpane-chats] [data-chatpane-ui="list-header"] {
