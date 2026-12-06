@@ -141,12 +141,14 @@ html[data-chatpane-title-bar="windows"] #chatpane-window-controls button {
   width: calc(var(--chatpane-title-bar-inset, 0px) * 46 / 32);
   height: 100%;
 }
+/* Important, so a theme's own font for everything can't turn the glyphs
+   into missing-character boxes. */
 #chatpane-window-controls span {
-  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets";
-  font-size: calc(var(--chatpane-title-bar-inset, 0px) * 10 / 32);
-  font-style: normal;
-  font-weight: normal;
-  line-height: 1;
+  font-family: "Segoe Fluent Icons", "Segoe MDL2 Assets" !important;
+  font-size: calc(var(--chatpane-title-bar-inset, 0px) * 10 / 32) !important;
+  font-style: normal !important;
+  font-weight: normal !important;
+  line-height: 1 !important;
 }
 /* The media viewer is dark in either theme; a dialog over it (Forward) dims it
    in the theme's own colour again. */
