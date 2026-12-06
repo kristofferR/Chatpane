@@ -27,10 +27,11 @@ export function shouldKeepEnterInComposer(state: ComposerEnterState): boolean {
 
 /**
  * Messenger's X that discards a voice clip being recorded or replayed, by the
- * start of its icon's path rather than its translated label. From fMess
- * (github.com/toanbku/fmess, MIT).
+ * start of its icon's path rather than its translated label. The start runs
+ * into the X itself: the composer's + (More actions, shown once there is
+ * text) begins with the same circle. From fMess (github.com/toanbku/fmess, MIT).
  */
-const VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z";
+const VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
 
 export const isVoiceClipCancelIcon = (path: string | null | undefined) =>
   !!path?.startsWith(VOICE_CLIP_CANCEL_ICON);
@@ -39,7 +40,7 @@ export interface VoiceClipEscapeState {
   key: string;
   isComposing: boolean;
   defaultPrevented: boolean;
-  /** A dialog, a menu, or Chatpane's zoom overlay is open and owns Escape. */
+  /** A dialog, a menu, a media viewer or Chatpane's zoom overlay is open and owns Escape. */
   escapeOwnedElsewhere: boolean;
   /** The key went to the chat (or to nothing focused), not to another surface. */
   inChat: boolean;

@@ -7,6 +7,7 @@ import {
   shouldEscapeCancelVoiceClip,
   shouldKeepEnterInComposer,
 } from "../lib/composer-keys";
+import { MEDIA_VIEWER_ATTR } from "../lib/media-viewer";
 import { isMediaZoomActive } from "./media-viewer";
 
 const isMac = /mac/i.test(navigator.platform) || /mac/i.test(navigator.userAgent);
@@ -33,7 +34,8 @@ function voiceClipCancelButton(): HTMLElement | undefined {
 }
 
 // Escape discards a voice clip being recorded or replayed, like its X button.
-// Dialogs, menus, Chatpane's zoom overlay and fullscreen media keep Escape.
+// Dialogs, menus, media viewers (an encrypted chat's is no dialog), Chatpane's
+// zoom overlay and fullscreen media keep Escape.
 function onVoiceClipEscape(event: KeyboardEvent) {
   if (event.key !== "Escape") return;
   const target = event.target;
@@ -44,7 +46,9 @@ function onVoiceClipEscape(event: KeyboardEvent) {
   const escapeOwnedElsewhere =
     isMediaZoomActive() ||
     !!document.fullscreenElement ||
-    [...document.querySelectorAll('[role="dialog"], [role="menu"]')].some(isShown);
+    [...document.querySelectorAll(`[role="dialog"], [role="menu"], [${MEDIA_VIEWER_ATTR}]`)].some(
+      isShown,
+    );
   if (
     !shouldEscapeCancelVoiceClip({
       key: event.key,
