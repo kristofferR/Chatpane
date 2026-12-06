@@ -29,6 +29,21 @@
     if (lang.includes("-")) return lang;
     return globalThis.navigator?.languages?.find((tag) => tag.split("-")[0] === lang) ?? lang;
   }
+  function timeOfDayFormat(locale, hourCycle) {
+    const twelveHour = hourCycle === void 0 ? new Intl.DateTimeFormat(locale, { hour: "numeric" }).resolvedOptions().hour12 : hourCycle === "h12";
+    return new Intl.DateTimeFormat(locale, {
+      hour: twelveHour ? "numeric" : "2-digit",
+      minute: "2-digit",
+      hourCycle: twelveHour ? "h12" : "h23"
+    });
+  }
+  var clock;
+  function timeOfDay(ms) {
+    const offset = (/* @__PURE__ */ new Date()).getTimezoneOffset();
+    if (clock?.offset !== offset)
+      clock = { format: timeOfDayFormat(formatLocale(), current().hourCycle), offset };
+    return clock.format.format(ms);
+  }
   function fill(text2, vars) {
     if (!vars) return text2;
     const locale = formatLocale();
@@ -4782,7 +4797,7 @@ ${button.innerHTML}`)
     const bytes = crypto.getRandomValues(new Uint8Array(16));
     return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
   }
-  async function exportConversation(threadId, format) {
+  async function exportConversation(threadId, format2) {
     toast(t("page.export.preparing"));
     const conversation = await readConversationExport(
       threadId,
@@ -4803,7 +4818,7 @@ ${button.innerHTML}`)
     }
     const reveal = `chatpane-export:${randomHex()}`;
     try {
-      await chatpaneExportConversation({ format, conversation, reveal });
+      await chatpaneExportConversation({ format: format2, conversation, reveal });
     } catch (error) {
       if (error instanceof Error && error.message === "export cancelled") {
         toast(t("page.export.cancelled"));
@@ -4820,7 +4835,7 @@ ${button.innerHTML}`)
     });
   }
   var busy = false;
-  function startConversationExport(format, threadId = threadIdFromHref(location.pathname)) {
+  function startConversationExport(format2, threadId = threadIdFromHref(location.pathname)) {
     if (!threadId) {
       toast(t("page.export.no_conversation"));
       return;
@@ -4830,7 +4845,7 @@ ${button.innerHTML}`)
       return;
     }
     busy = true;
-    exportConversation(threadId, format).catch(() => {
+    exportConversation(threadId, format2).catch(() => {
       diag("export.run", "export failed");
       toast(t("page.export.failed"), void 0, { warning: true });
     }).finally(() => {
@@ -4838,8 +4853,8 @@ ${button.innerHTML}`)
     });
   }
   function initConversationExport() {
-    window.__chatpaneExportConversation = (format) => {
-      if (format === "html" || format === "json") startConversationExport(format);
+    window.__chatpaneExportConversation = (format2) => {
+      if (format2 === "html" || format2 === "json") startConversationExport(format2);
     };
   }
 
@@ -6846,7 +6861,7 @@ ${button.innerHTML}`)
     const nativeSetAttribute2 = HTMLImageElement.prototype.setAttribute;
     if (!sourceDescriptor?.set) return;
     const pending = /* @__PURE__ */ new Set();
-    let scanTimer;
+    let scanTimer2;
     const promote = (image) => {
       image.loading = "eager";
       const source = image.currentSrc || image.getAttribute("src") || image.src;
@@ -6854,7 +6869,7 @@ ${button.innerHTML}`)
       pending.delete(image);
     };
     const scan = () => {
-      scanTimer = void 0;
+      scanTimer2 = void 0;
       for (const image of pending) {
         if (!image.isConnected) {
           pending.delete(image);
@@ -6867,8 +6882,8 @@ ${button.innerHTML}`)
       }
     };
     const scheduleScan = () => {
-      if (scanTimer !== void 0) return;
-      scanTimer = setTimeout(scan, SCAN_DELAY_MS);
+      if (scanTimer2 !== void 0) return;
+      scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
     const defer = (image) => {
       image.loading = "lazy";
@@ -9820,6 +9835,300 @@ ${time}`;
     window.addEventListener("blur", hide);
   }
 
+  // inject/src/messenger/lib/list-row-marks.ts
+  var COUNT_LIMIT = 99;
+  function countUnread(newestFirst, readUpTo, me, complete = true) {
+    let count = 0;
+    for (const message of newestFirst) {
+      if (message.at <= readUpTo || count > COUNT_LIMIT) return count || null;
+      if (!message.admin && message.sender !== me) count++;
+    }
+    return count > COUNT_LIMIT || complete ? count || null : null;
+  }
+  function unreadLabel(unread) {
+    if (unread === false) return null;
+    if (unread === null) return "•";
+    return unread > COUNT_LIMIT ? `${COUNT_LIMIT}+` : String(unread);
+  }
+  var formats = /* @__PURE__ */ new Map();
+  var format = (key, make) => {
+    let found = formats.get(key);
+    if (!found) {
+      found = make();
+      formats.set(key, found);
+    }
+    return found;
+  };
+  function rowTime(at, now, locale, clock3) {
+    const midnight = (value) => new Date(value).setHours(0, 0, 0, 0);
+    const days = Math.round((midnight(now) - midnight(at)) / 864e5);
+    if (days <= 0) return clock3(at);
+    if (days === 1) {
+      const text2 = format(
+        `rel:${locale}`,
+        () => new Intl.RelativeTimeFormat(locale, { numeric: "auto" })
+      ).format(-1, "day");
+      return text2.charAt(0).toLocaleUpperCase(locale) + text2.slice(1);
+    }
+    if (days < 7)
+      return format(
+        `day:${locale}`,
+        () => new Intl.DateTimeFormat(locale, { weekday: "long" })
+      ).format(at);
+    return format(
+      `date:${locale}`,
+      () => new Intl.DateTimeFormat(locale, { dateStyle: "short" })
+    ).format(at);
+  }
+  function untilMidnight(now) {
+    const next = new Date(now);
+    next.setHours(24, 0, 0, 0);
+    return next.getTime() - now;
+  }
+  async function watchThreads(load, onChange, active) {
+    if (typeof load !== "function") return null;
+    try {
+      const singleton = load("LSDatabaseSingleton");
+      const db = await singleton.LSDatabaseSingleton;
+      if (!active()) return null;
+      const off = db?.tables?.threads?.subscribe?.(
+        (_key, change) => {
+          const row = change?.value ?? change?.prevValue;
+          const id = pageId(row?.threadKey, load);
+          if (id) onChange(id);
+        },
+        void 0,
+        ["lastReadWatermarkTimestampMs", "lastActivityTimestampMs"]
+      );
+      return typeof off === "function" ? off : null;
+    } catch {
+      return null;
+    }
+  }
+  function readRowStates(ids, load, me, timeoutMs = 1500) {
+    return readMessengerDatabase(
+      load,
+      async ({ db, i64, load: load2 }) => {
+        const { isThreadUnreadForViewer } = load2("MWPIsThreadUnread");
+        if (typeof isThreadUnreadForViewer !== "function") {
+          throw new Error("Messenger thread APIs changed");
+        }
+        const q = load2("ReQL");
+        const states = /* @__PURE__ */ new Map();
+        for (const id of ids) {
+          if (!/^\d+$/.test(id)) continue;
+          const key = i64.of_string(id);
+          const thread2 = await db.tables.threads.get(key);
+          if (!thread2 || typeof thread2 !== "object") continue;
+          const activity = messengerMillis(thread2.lastActivityTimestampMs, load2) || null;
+          let unread = false;
+          if (isThreadUnreadForViewer(thread2) === true) {
+            const messages = await q.toArrayAsync(
+              q.fromTableDescending(db.tables.messages).getKeyRange(key).take(2 * (COUNT_LIMIT + 1))
+            );
+            const read = Array.isArray(messages) ? messages : [];
+            let whole = false;
+            if (read.length < 2 * (COUNT_LIMIT + 1)) {
+              try {
+                const ranges = await q.toArrayAsync(
+                  q.fromTableAscending(
+                    db.tables.messages_ranges_v2__generated
+                  ).getKeyRange(key)
+                );
+                whole = exportHistory(Array.isArray(ranges) ? ranges : [], false) === "complete";
+              } catch {
+              }
+            }
+            unread = countUnread(
+              read.map((message) => ({
+                sender: pageId(message.senderId, load2),
+                at: messengerMillis(message.timestampMs, load2) ?? 0,
+                admin: message.isAdminMessage === true
+              })),
+              messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0,
+              me,
+              whole
+            );
+          }
+          states.set(id, { unread, activity });
+        }
+        return states;
+      },
+      timeoutMs
+    );
+  }
+
+  // inject/src/messenger/features/list-row-marks.ts
+  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var LIST_ATTR = "data-chatpane-list";
+  var COUNT_ATTR = "data-chatpane-unread-count";
+  var TIME_VAR = "--chatpane-row-time";
+  var ROW = '[role="row"]';
+  var READ_WAIT_MS = 150;
+  var RETRY_MS = 3e3;
+  var RETRIES = 3;
+  var KEEP = 500;
+  function initListRowMarks() {
+    const root = document.documentElement;
+    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const states = /* @__PURE__ */ new Map();
+    const shown = /* @__PURE__ */ new Set();
+    let unwatchThreads = null;
+    let watchingThreads = false;
+    let watchFailures = 0;
+    let generation2 = 0;
+    const pending = /* @__PURE__ */ new Set();
+    const touched = /* @__PURE__ */ new Set();
+    const marked = /* @__PURE__ */ new Set();
+    let list = null;
+    let fresh = false;
+    let frame = 0;
+    let readTimer = 0;
+    let midnightTimer = 0;
+    let reading = false;
+    let failures2 = 0;
+    const apply2 = (row, state3, now) => {
+      const count = state3 ? unreadLabel(state3.unread) : null;
+      const time = state3?.activity ? JSON.stringify(rowTime(state3.activity, now, formatLocale(), timeOfDay)) : null;
+      if (count === null) row.removeAttribute(COUNT_ATTR);
+      else if (row.getAttribute(COUNT_ATTR) !== count) row.setAttribute(COUNT_ATTR, count);
+      if (time === null) row.style.removeProperty(TIME_VAR);
+      else if (row.style.getPropertyValue(TIME_VAR) !== time) row.style.setProperty(TIME_VAR, time);
+      if (count !== null || time !== null) marked.add(row);
+      else marked.delete(row);
+    };
+    const read = () => {
+      readTimer = 0;
+      const load = pageRequire();
+      if (reading || !pending.size || !hooked() || !load) return;
+      const ids = [...pending];
+      pending.clear();
+      reading = true;
+      readRowStates(ids, load, accountId(document.cookie)).then((found) => {
+        if (!found) {
+          if (++failures2 < RETRIES) {
+            for (const id of ids) pending.add(id);
+            readTimer = setTimeout(read, RETRY_MS);
+          }
+          return;
+        }
+        failures2 = 0;
+        for (const id of ids) {
+          states.delete(id);
+          states.set(id, found.get(id) ?? null);
+        }
+        while (states.size > KEEP) states.delete(states.keys().next().value);
+        schedule();
+      }).catch(() => {
+      }).finally(() => {
+        reading = false;
+        if (pending.size && !readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+      });
+    };
+    const mark = () => {
+      frame = 0;
+      if (!hooked() || !list?.isConnected) return;
+      const now = Date.now();
+      const seen = /* @__PURE__ */ new Set();
+      shown.clear();
+      for (const link of list.querySelectorAll('a[href*="/t/"]')) {
+        const id = threadIdFromHref(link.getAttribute("href"));
+        const row = link.closest(ROW) ?? link;
+        if (!id || seen.has(row) || !list.contains(row)) continue;
+        seen.add(row);
+        shown.add(id);
+        apply2(row, states.get(id) ?? void 0, now);
+        if (!states.has(id) || touched.has(row) || fresh) pending.add(id);
+      }
+      touched.clear();
+      fresh = false;
+      for (const row of marked) if (!seen.has(row)) apply2(row, void 0, now);
+      if (pending.size && !readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+      const load = pageRequire();
+      if (!watchingThreads && load && watchFailures < RETRIES) {
+        watchingThreads = true;
+        const started = generation2;
+        watchThreads(
+          load,
+          (id) => {
+            if (!shown.has(id) || !hooked()) return;
+            pending.add(id);
+            if (!readTimer) readTimer = setTimeout(read, READ_WAIT_MS);
+          },
+          () => started === generation2
+        ).then((off) => {
+          if (started !== generation2) off?.();
+          else if (off) unwatchThreads = off;
+          else {
+            watchFailures++;
+            watchingThreads = false;
+          }
+        });
+      }
+      if (marked.size && !midnightTimer)
+        midnightTimer = setTimeout(() => {
+          midnightTimer = 0;
+          schedule();
+        }, untilMidnight(now) + 1e3);
+    };
+    const schedule = () => {
+      if (!frame && hooked()) frame = requestAnimationFrame(mark);
+    };
+    const observer = new MutationObserver((records) => {
+      for (const record4 of records) {
+        const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
+        const row = target?.closest(ROW);
+        if (row) touched.add(row);
+        for (const node of record4.addedNodes) {
+          if (!(node instanceof Element)) continue;
+          if (node.matches(ROW)) touched.add(node);
+          for (const inner of node.querySelectorAll(ROW)) touched.add(inner);
+        }
+      }
+      schedule();
+    });
+    const watch = () => {
+      const next = hooked() ? document.querySelector(`[${LIST_ATTR}]`) : null;
+      if (next === list) return;
+      observer.disconnect();
+      list = next;
+      if (!list) return;
+      fresh = true;
+      observer.observe(list, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["href"]
+      });
+      schedule();
+    };
+    const clear = () => {
+      observer.disconnect();
+      list = null;
+      const now = Date.now();
+      for (const row of marked) apply2(row, void 0, now);
+      states.clear();
+      shown.clear();
+      pending.clear();
+      unwatchThreads?.();
+      unwatchThreads = null;
+      watchingThreads = false;
+      watchFailures = 0;
+      generation2++;
+      touched.clear();
+      clearTimeout(readTimer);
+      clearTimeout(midnightTimer);
+      readTimer = 0;
+      midnightTimer = 0;
+    };
+    new MutationObserver(() => hooked() ? watch() : clear()).observe(root, {
+      subtree: true,
+      attributes: true,
+      attributeFilter: [HOOKS_ATTR, LIST_ATTR]
+    });
+  }
+
   // inject/src/messenger/features/login-tidy.ts
   var HIDE = "data-chatpane-hide";
   var COL = "data-chatpane-login-col";
@@ -10598,7 +10907,8 @@ ${time}`;
   var OWN_COLUMN = ':scope > [role="presentation"]:first-child > [role="presentation"] > [role="none"]';
   var SENDER_PICTURE = '[role="button"] > img[style*="border-radius: 50%"]';
   var REACTION_PILL = '[role="button"] > span > div[role="none"] > div > div > span > img';
-  function clock(ms) {
+  var BUBBLE = '[role="none"] > div:not([role]) > [role="presentation"]';
+  function clock2(ms) {
     const at = new Date(ms);
     return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   }
@@ -10608,9 +10918,13 @@ ${time}`;
       name: null,
       repeat: false,
       time: null,
+      at: null,
+      receipt: null,
+      newestOwn: false,
       date: row.date,
       reactions: false,
       runStart: false,
+      runEnd: false,
       picture: null
     }));
     const who = rows.map(() => null);
@@ -10637,9 +10951,11 @@ ${time}`;
         Object.assign(marks[at], {
           sender: own ? "me" : "them",
           name: name || null,
-          time: sent ? clock(sent.at) : null,
+          time: sent ? clock2(sent.at) : null,
+          at: sent?.at ?? null,
           reactions: row.reactions,
           runStart: index === 0,
+          runEnd: index === run.length - 1,
           picture: index === 0 && !own ? picture?.src ?? null : null
         });
       });
@@ -10660,7 +10976,67 @@ ${time}`;
     rows.forEach((_, at) => {
       marks[at].repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
     });
+    const receipts = context2.receipts;
+    const oldestKnown = rows.findIndex((row) => row.id && context2.sent.has(row.id));
+    let floor = null;
+    let newest = true;
+    for (let at = rows.length - 1; receipts && at >= 0; at--) {
+      const mark = marks[at];
+      if (mark.sender !== "me") continue;
+      mark.newestOwn = newest;
+      newest = false;
+      const id = rows[at].id;
+      const sent = id ? context2.sent.get(id) : void 0;
+      mark.receipt = sent ? receiptFor(sent, receipts) : id && at < oldestKnown && context2.missing?.has(id) ? floor : null;
+      if (RECEIPT_ORDER.indexOf(mark.receipt) > RECEIPT_ORDER.indexOf(floor)) floor = mark.receipt;
+    }
     return marks;
+  }
+  var RECEIPT_ORDER = [null, "sent", "delivered", "read"];
+  function receiptFor(sent, receipts) {
+    if (sent.state === "sending" || sent.state === "failed" || sent.state === "none") return null;
+    if (!receipts.off && sent.at <= receipts.read) return "read";
+    if (sent.at <= Math.max(receipts.read, receipts.delivered)) return "delivered";
+    return sent.state === "sent" ? "sent" : null;
+  }
+  function sendState(status) {
+    if (status === 1) return "sending";
+    if (status === 2 || status === 6) return "sent";
+    if (status === 4 || status === 5) return "failed";
+    return void 0;
+  }
+  function chatReceipts(members, me, memberCount, off) {
+    const others = members.filter((member) => member.id !== me);
+    if (me === null || !others.length) return null;
+    if (memberCount !== null && members.length < memberCount) return null;
+    return {
+      read: Math.min(...others.map((member) => member.read)),
+      delivered: Math.min(...others.map((member) => Math.max(member.read, member.delivered))),
+      off
+    };
+  }
+  function receiptsOff(chat, account4) {
+    if (chat !== 0) return chat !== 2;
+    return account4 !== 0 && account4 !== 2;
+  }
+  function chatKind(threadType, types) {
+    if (threadType == null || !types) return null;
+    try {
+      if (types.isOneToOne?.(threadType) === true) return "direct";
+      if (types.isGroup?.(threadType) === true) return "group";
+    } catch {
+    }
+    return null;
+  }
+  function reactionBoxes(row) {
+    const pill = row.querySelector(REACTION_PILL);
+    const bubble = row.querySelector(BUBBLE);
+    if (!pill || !bubble) return null;
+    let box = pill;
+    while (box.parentElement && box.parentElement !== row && !box.parentElement.contains(bubble))
+      box = box.parentElement;
+    const bubbleBox = box.parentElement;
+    return bubbleBox && bubbleBox !== row ? { bubbleBox, reactionsBox: box } : null;
   }
   function handleFor(username, name) {
     const plain = username && /^[\w.]+$/.test(username) ? username : null;
@@ -10669,9 +11045,12 @@ ${time}`;
   }
 
   // inject/src/messenger/features/message-marks.ts
-  var HOOKS_ATTR = "data-chatpane-theme-hooks";
+  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
   var HIDE_NAMES = "data-chatpane-hide-names";
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
+  var BUBBLE_BOX = "data-chatpane-bubble-box";
+  var REACTIONS_BOX = "data-chatpane-reactions-box";
+  var KIND_ATTR = "data-chatpane-chat-kind";
   var ME_VARS = [
     "--chatpane-me-name",
     "--chatpane-me-picture",
@@ -10681,7 +11060,10 @@ ${time}`;
   var NEWEST = 1e3;
   var READ_EVERY_MS = 3e3;
   var READ_TRIES = 3;
+  var RECEIPTS_WAIT_MS = 250;
+  var RECEIPTS_POLL_MS = 1e4;
   var cssString = (text2) => JSON.stringify(text2);
+  var receiptLabel = (receipt) => receipt === "read" ? t("page.receipt.read") : receipt === "delivered" ? t("page.receipt.delivered") : t("page.receipt.sent");
   var cssUrl = (url) => `url(${JSON.stringify(url)})`;
   var VAULTED2 = /\d{10}##\d{10}/;
   function readRow2(element2) {
@@ -10705,12 +11087,13 @@ ${time}`;
   }
   function initMessageMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
     let log = null;
     let frame = 0;
     let thread2 = null;
     const sent = /* @__PURE__ */ new Map();
     const tries = /* @__PURE__ */ new Map();
+    const missing = /* @__PURE__ */ new Set();
     let readAt = 0;
     let reading = false;
     const names = /* @__PURE__ */ new Map();
@@ -10718,6 +11101,14 @@ ${time}`;
     let me = { id: null, name: null, username: null, picture: null };
     let profileRead = false;
     let readingMe = false;
+    let kind = null;
+    let receipts = null;
+    let kindAsked = false;
+    let unwatch = [];
+    let receiptsTimer = 0;
+    let threadReads = 0;
+    let messageNotices = 0;
+    let messagesChanged = false;
     const contactOf = (load, id) => readMessengerDatabase(
       load,
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
@@ -10725,6 +11116,7 @@ ${time}`;
     const readChat = async (id, load, asked) => {
       reading = true;
       readAt = Date.now();
+      const notices = messageNotices;
       try {
         const rows = await readMessengerDatabase(
           load,
@@ -10737,16 +11129,22 @@ ${time}`;
           },
           3e3
         );
-        if (thread2 !== id || !Array.isArray(rows)) return;
+        if (thread2 !== id || notices !== messageNotices) return;
+        if (!Array.isArray(rows)) return;
+        const returned = /* @__PURE__ */ new Set();
         for (const row of rows) {
           const sender = pageId(row.senderId, load);
           const at = messengerMillis(row.timestampMs, load);
+          const state3 = row.isAdminMessage === true || row.isUnsent === true ? "none" : sendState(messengerMillis(row.sendStatusV2, load));
+          if (typeof row.messageId === "string") returned.add(row.messageId);
           if (typeof row.messageId === "string" && sender && at)
-            sent.set(row.messageId, { sender, at });
+            sent.set(row.messageId, { sender, at, state: state3 });
         }
         for (const message of asked) {
+          if (!returned.has(message)) missing.add(message);
           if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
         }
+        if (!unwatch.length) refreshReceipts(id);
       } finally {
         reading = false;
         schedule();
@@ -10805,6 +11203,160 @@ ${time}`;
         readingMe = false;
       }
     };
+    const readThread = async (id, load, attempt = 1) => {
+      const reads = ++threadReads;
+      const read = await readMessengerDatabase(
+        load,
+        async ({ db, i64, load: load2 }) => {
+          const key = i64.of_string(id);
+          const found = await db.tables.threads.get(key);
+          if (!found) return null;
+          const q = load2("ReQL");
+          const tables = db.tables;
+          const members = await q.toArrayAsync(
+            q.fromTableAscending(tables.participants).getKeyRange(key)
+          );
+          const int = (value) => messengerMillis(value, load2);
+          const setting = (value) => {
+            if (value == null) return 0;
+            try {
+              const number = load2("LSIntEnum").toNumber?.(
+                value
+              );
+              if (typeof number === "number" && Number.isInteger(number)) return number;
+            } catch {
+            }
+            return int(value);
+          };
+          const meKey = me.id ? i64.of_string(me.id) : null;
+          let account4 = null;
+          try {
+            const settings = meKey ? await q.toArrayAsync(
+              q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey)
+            ) : [];
+            if (settings[0]) account4 = setting(settings[0].readReceiptsDisabled);
+            else {
+              const page2 = load2("MessengerWebPrivacySettings").read_receipts_disabled;
+              account4 = typeof page2 === "number" ? page2 : null;
+            }
+          } catch {
+          }
+          if (!unwatch.length && thread2 === id && hooked()) {
+            const watch2 = (table, bound, fields, onChange) => {
+              try {
+                const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
+                if (typeof off === "function") unwatch.push(off);
+              } catch {
+              }
+            };
+            const receiptsMoved = () => {
+              threadReads++;
+              refreshReceipts(id);
+            };
+            const settingChanged = () => {
+              withholdRead();
+              receiptsMoved();
+            };
+            watch2(
+              tables.participants,
+              key,
+              ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
+              receiptsMoved
+            );
+            watch2(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            if (meKey)
+              watch2(
+                tables.messaging_privacy_settings,
+                meKey,
+                ["readReceiptsDisabled"],
+                settingChanged
+              );
+            watch2(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+              const row = change?.value ?? change?.prevValue;
+              if (typeof row?.messageId === "string") {
+                sent.delete(row.messageId);
+                tries.delete(row.messageId);
+                missing.delete(row.messageId);
+              }
+              messageNotices++;
+              messagesChanged = true;
+              schedule();
+            });
+          }
+          const participants = [];
+          for (const member of Array.isArray(members) ? members : []) {
+            const contact = pageId(member.contactId, load2);
+            if (contact)
+              participants.push({
+                id: contact,
+                read: int(member.readWatermarkTimestampMs) ?? 0,
+                delivered: int(member.deliveredWatermarkTimestampMs) ?? 0
+              });
+          }
+          return {
+            kind: chatKind(found.threadType, load2("LSMessagingThreadTypeUtil")),
+            receipts: chatReceipts(
+              participants,
+              me.id,
+              int(found.memberCount),
+              receiptsOff(setting(found.readReceiptsDisabledV2), account4)
+            )
+          };
+        },
+        3e3
+      );
+      if (thread2 !== id || reads !== threadReads) return;
+      if (read == null) {
+        if (attempt < READ_TRIES)
+          setTimeout(() => {
+            if (thread2 === id && reads === threadReads)
+              readThread(id, load, attempt + 1).catch(() => {
+              });
+          }, READ_EVERY_MS);
+        withholdRead();
+        return;
+      }
+      kind = read.kind;
+      showKind();
+      if (JSON.stringify(read.receipts) !== JSON.stringify(receipts)) {
+        receipts = read.receipts;
+        schedule();
+      }
+    };
+    const withholdRead = () => {
+      if (!receipts || receipts.off) return;
+      receipts = { ...receipts, off: true };
+      schedule();
+    };
+    const refreshReceipts = (id, wait = RECEIPTS_WAIT_MS) => {
+      if (receiptsTimer) return;
+      receiptsTimer = setTimeout(() => {
+        receiptsTimer = 0;
+        const load = pageRequire();
+        if (!load || thread2 !== id || !hooked()) return;
+        readThread(id, load).catch(() => {
+        }).finally(() => {
+          if (unwatch.length || thread2 !== id || !hooked()) return;
+          messagesChanged = true;
+          schedule();
+          refreshReceipts(id, RECEIPTS_POLL_MS);
+        });
+      }, wait);
+    };
+    const unwatchThread = () => {
+      for (const off of unwatch) {
+        try {
+          off();
+        } catch {
+        }
+      }
+      unwatch = [];
+      clearTimeout(receiptsTimer);
+      receiptsTimer = 0;
+      receipts = null;
+      messagesChanged = false;
+    };
+    const showKind = () => put(root, KIND_ATTR, hooked() && log?.isConnected && kind ? kind : null);
     const showMe = () => {
       const on2 = hooked();
       const hideNames = root.hasAttribute(HIDE_NAMES);
@@ -10823,6 +11375,20 @@ ${time}`;
       );
     };
     const marked = /* @__PURE__ */ new Set();
+    const boxes = /* @__PURE__ */ new WeakMap();
+    const markBoxes = (element2, reactions) => {
+      const found = reactions ? reactionBoxes(element2) : null;
+      const next = found ? [found.bubbleBox, found.reactionsBox] : [];
+      for (const box of boxes.get(element2) ?? []) {
+        if (box !== found?.bubbleBox) box.removeAttribute(BUBBLE_BOX);
+        if (box !== found?.reactionsBox) box.removeAttribute(REACTIONS_BOX);
+      }
+      if (found) {
+        put(found.bubbleBox, BUBBLE_BOX, "");
+        put(found.reactionsBox, REACTIONS_BOX, "");
+        boxes.set(element2, next);
+      } else boxes.delete(element2);
+    };
     const apply2 = (element2, marks) => {
       if (marks) marked.add(element2);
       else marked.delete(element2);
@@ -10832,9 +11398,18 @@ ${time}`;
       put(element2, "data-chatpane-sender-name", !hideNames ? marks?.name ?? null : null);
       put(element2, "data-chatpane-sender-repeat", marks?.repeat ? "" : null);
       put(element2, "data-chatpane-time", marks?.time ?? null);
+      putVar(element2, "--chatpane-time", marks?.at ? cssString(timeOfDay(marks.at)) : null);
       put(element2, "data-chatpane-date", marks?.date ? "" : null);
       put(element2, "data-chatpane-reactions", marks?.reactions ? "" : null);
+      markBoxes(element2, marks?.reactions ?? false);
+      put(element2, "data-chatpane-receipt", marks?.receipt ?? null);
+      putVar(
+        element2,
+        "--chatpane-receipt-label",
+        marks?.newestOwn && marks.receipt ? cssString(receiptLabel(marks.receipt)) : null
+      );
       put(element2, "data-chatpane-run-start", marks?.runStart ? "" : null);
+      put(element2, "data-chatpane-run-end", marks?.runEnd ? "" : null);
       putVar(
         element2,
         "--chatpane-sender-picture",
@@ -10860,19 +11435,37 @@ ${time}`;
         thread2 = id;
         sent.clear();
         tries.clear();
+        missing.clear();
         readAt = 0;
+        kind = null;
+        kindAsked = false;
+        unwatchThread();
       }
+      showKind();
       me.id ?? (me.id = accountId(document.cookie));
       const elements = [...log.querySelectorAll(MESSAGE_ROW)];
       const rows = elements.map(readRow2);
-      const marks = messageMarks(rows, { me: me.id, meName: me.name, sent, names });
+      const marks = messageMarks(rows, {
+        me: me.id,
+        meName: me.name,
+        sent,
+        names,
+        receipts,
+        missing
+      });
       elements.forEach((element2, at) => apply2(element2, marks[at] ?? null));
       if (!id || !load) return;
+      if (!kindAsked) {
+        kindAsked = true;
+        readThread(id, load).catch(() => {
+        });
+      }
       const unknown = rows.filter(
-        (row) => row.id && !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES
+        (row) => row.id && (sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
       );
-      if (unknown.length && !reading) {
-        const wait = READ_EVERY_MS - (Date.now() - readAt);
+      if ((unknown.length || messagesChanged) && !reading) {
+        const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+        messagesChanged = false;
         if (wait > 0) setTimeout(schedule, wait);
         else
           readChat(
@@ -10900,6 +11493,9 @@ ${time}`;
       log = null;
       for (const element2 of marked) apply2(element2, null);
       for (const name of ME_VARS) root.style.removeProperty(name);
+      root.removeAttribute(KIND_ATTR);
+      unwatchThread();
+      thread2 = null;
     };
     const watch = () => {
       if (!hooked()) return;
@@ -10911,6 +11507,7 @@ ${time}`;
       observer.disconnect();
       if (log) clearRows(log);
       log = next;
+      if (!log) showKind();
       if (log) {
         observer.observe(log, {
           childList: true,
@@ -10935,7 +11532,7 @@ ${time}`;
       }
       watch();
       schedule();
-    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR, HIDE_NAMES, HIDE_AVATARS] });
+    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR2, HIDE_NAMES, HIDE_AVATARS] });
   }
 
   // inject/src/messenger/lib/message-reply.ts
@@ -16063,7 +16660,7 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/scrollbars.ts
-  var KIND_ATTR = "data-chatpane-scrollbars";
+  var KIND_ATTR2 = "data-chatpane-scrollbars";
   var INDICATOR_ID = "chatpane-scroll-indicator";
   var CHATS_ATTR = "data-chatpane-chats";
   var COVER_CHECK_MS = 250;
@@ -16082,7 +16679,7 @@ ${text2}`)) {
   function initScrollbars() {
     const html = document.documentElement;
     const overlay = drawsOverlayScrollbars(html);
-    html.setAttribute(KIND_ATTR, overlay ? "overlay" : "classic");
+    html.setAttribute(KIND_ATTR2, overlay ? "overlay" : "classic");
     if (overlay) return;
     const indicator = document.createElement("div");
     indicator.id = INDICATOR_ID;
@@ -16618,14 +17215,107 @@ ${text2}`)) {
     return node !== navigation && children.length > 1 ? node : null;
   }
 
+  // inject/src/messenger/lib/strip-controls.ts
+  var MAX_CONTROLS = 64;
+  function visibleEdge(inside2, outside, hits) {
+    if (hits(outside)) return outside;
+    let shown = inside2;
+    let hidden = outside;
+    while (Math.abs(hidden - shown) > 1) {
+      const middle = Math.trunc((shown + hidden) / 2);
+      if (hits(middle)) shown = middle;
+      else hidden = middle;
+    }
+    return shown;
+  }
+  function stripControlRects(elements, inset, width2, topmost) {
+    const rects = [];
+    for (const element2 of elements) {
+      const r = element2.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0 || r.top >= inset || r.bottom <= 0) continue;
+      const left = Math.max(0, Math.floor(r.left));
+      const right = Math.min(width2, Math.ceil(r.right));
+      const top = Math.max(0, Math.floor(r.top));
+      const bottom = Math.min(inset, Math.ceil(r.bottom));
+      if (right <= left || bottom <= top) continue;
+      const hits = (x2, y2) => {
+        const hit = topmost(x2, y2);
+        return hit !== null && element2.contains(hit);
+      };
+      const column = Math.trunc((left + right - 1) / 2);
+      const row = Math.trunc((top + bottom - 1) / 2);
+      const x = column + 0.5;
+      const y = row + 0.5;
+      if (!hits(x, y)) continue;
+      const first = visibleEdge(column, left, (c) => hits(c + 0.5, y));
+      const last = visibleEdge(column, right - 1, (c) => hits(c + 0.5, y));
+      const firstRow = visibleEdge(row, top, (r2) => hits(x, r2 + 0.5));
+      const lastRow = visibleEdge(row, bottom - 1, (r2) => hits(x, r2 + 0.5));
+      rects.push([first, firstRow, last + 1 - first, lastRow + 1 - firstRow]);
+      if (rects.length >= MAX_CONTROLS) break;
+    }
+    return rects;
+  }
+
   // inject/src/messenger/features/title-bar.ts
   var INSET_VAR = "--chatpane-title-bar-inset";
-  var KIND_ATTR2 = "data-chatpane-title-bar";
+  var KIND_ATTR3 = "data-chatpane-title-bar";
+  var STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
   var COLUMN_ATTR = "data-chatpane-list-column";
   var LIST_SELECTOR = ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
   var STRIP_ID = "chatpane-title-strip";
   var CONTROLS_ID = "chatpane-window-controls";
   var state2 = null;
+  var CONTROL_SELECTOR = 'a[href], button, input, textarea, select, [role="button"], [role="link"], [role="tab"], [role="switch"], [role="checkbox"], [contenteditable="true"]';
+  var reportedControls = "";
+  var REPORT_GAP_MS = 250;
+  var reporting = false;
+  var reportAgain = false;
+  function reportStripControls() {
+    if (!state2 || state2.controls || state2.inset <= 0 || document.hidden) return;
+    if (reporting) {
+      reportAgain = true;
+      return;
+    }
+    const width2 = window.innerWidth;
+    const rects = stripControlRects(
+      document.querySelectorAll(CONTROL_SELECTOR),
+      state2.inset,
+      width2,
+      (x, y) => document.elementFromPoint(x, y)
+    );
+    const key = `${width2}:${JSON.stringify(rects)}`;
+    if (key === reportedControls) return;
+    reportedControls = key;
+    reporting = true;
+    const done = () => setTimeout(() => {
+      reporting = false;
+      if (reportAgain) {
+        reportAgain = false;
+        reportStripControls();
+      }
+    }, REPORT_GAP_MS);
+    const failed = () => {
+      reportedControls = "";
+      diag("title-bar.controls", "chatpane:strip-controls emit failed");
+      done();
+    };
+    const sent = chatpaneStripControls(width2, rects);
+    if (sent) sent.then(done, failed);
+    else failed();
+  }
+  var SCAN_GAP_MS = 100;
+  var scanTimer;
+  var lastScan = 0;
+  function reportStripControlsSoon() {
+    if (scanTimer) return;
+    const wait = Math.max(0, lastScan + SCAN_GAP_MS - performance.now());
+    scanTimer = setTimeout(() => {
+      scanTimer = void 0;
+      lastScan = performance.now();
+      reportStripControls();
+    }, wait);
+  }
   function windowControl(action2) {
     chatpaneWindowControl(action2)?.catch?.(
       () => diag("title-bar.control", "chatpane:window-control emit failed")
@@ -16712,9 +17402,11 @@ ${text2}`)) {
     if (!root) return;
     root.style.setProperty(INSET_VAR, `${next.inset}px`);
     const kind = next.inset > 0 ? next.controls ?? "macos" : null;
-    if (kind) root.setAttribute(KIND_ATTR2, kind);
-    else root.removeAttribute(KIND_ATTR2);
+    if (kind) root.setAttribute(KIND_ATTR3, kind);
+    else root.removeAttribute(KIND_ATTR3);
+    root.toggleAttribute(STRIP_CLICKS_ATTR, kind === "macos");
     markListColumn();
+    reportStripControls();
     const drawn = next.inset > 0 ? next.controls : null;
     let controls = document.getElementById(CONTROLS_ID);
     let strip = document.getElementById(STRIP_ID);
@@ -16755,16 +17447,30 @@ ${text2}`)) {
     const root = document.documentElement;
     if (root) {
       root.style.setProperty(INSET_VAR, `${initial.inset}px`);
-      if (initial.inset > 0) root.setAttribute(KIND_ATTR2, initial.controls ?? "macos");
+      if (initial.inset > 0) root.setAttribute(KIND_ATTR3, initial.controls ?? "macos");
+      root.toggleAttribute(STRIP_CLICKS_ATTR, initial.inset > 0 && !initial.controls);
     }
     const start = () => apply(state2 ?? initial);
     if (document.readyState === "loading") {
       document.addEventListener("DOMContentLoaded", start, { once: true });
     } else start();
     window.addEventListener("resize", placeStrip, { passive: true });
+    if (!initial.controls) {
+      window.addEventListener("resize", reportStripControlsSoon, { passive: true });
+      document.addEventListener(
+        "pointermove",
+        (event) => {
+          if (state2 && event.clientY < state2.inset + 48) reportStripControlsSoon();
+        },
+        { passive: true }
+      );
+    }
     setInterval(() => {
       if (document.hidden || !state2 || state2.inset <= 0) return;
-      if (!state2.controls) return markListColumn();
+      if (!state2.controls) {
+        markListColumn();
+        return reportStripControls();
+      }
       if (!document.getElementById(STRIP_ID)?.isConnected) apply(state2);
       else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
     }, 1e3);
@@ -17636,17 +18342,17 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/theme-marks.ts
-  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
-  var LIST_ATTR = "data-chatpane-list";
+  var HOOKS_ATTR3 = "data-chatpane-theme-hooks";
+  var LIST_ATTR2 = "data-chatpane-list";
   var PASS_MS = 1e3;
   function initThemeMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR3);
     const clear = () => {
       for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
         element2.removeAttribute(UI_ATTR);
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`))
-        element2.removeAttribute(LIST_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`))
+        element2.removeAttribute(LIST_ATTR2);
     };
     const pass = () => {
       if (document.hidden || !hooked()) return;
@@ -17654,10 +18360,10 @@ ${text2}`)) {
       const main2 = document.querySelector('[role="main"]');
       const log = main2?.querySelector('[role="log"]') ?? null;
       const list = main2?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`)) {
-        if (element2 !== list) element2.removeAttribute(LIST_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`)) {
+        if (element2 !== list) element2.removeAttribute(LIST_ATTR2);
       }
-      if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
+      if (list && !list.hasAttribute(LIST_ATTR2)) list.setAttribute(LIST_ATTR2, "");
       if (list) listHeaderMarks(list, marks);
       const textbox = main2?.querySelector('[role="textbox"][contenteditable="true"]');
       const region = textbox?.closest('[role="region"]');
@@ -17704,7 +18410,7 @@ ${text2}`)) {
     );
     new MutationObserver(() => hooked() ? pass() : clear()).observe(root, {
       attributes: true,
-      attributeFilter: [HOOKS_ATTR2]
+      attributeFilter: [HOOKS_ATTR3]
     });
   }
 
@@ -17976,6 +18682,11 @@ ${text2}`)) {
       accountStorageKey || "__chatpane_muted_unreads_anonymous__"
     );
     let ignoreMutedPolicy = null;
+    const markUnread = (n) => {
+      const dot = window.__CHATPANE_SETTINGS__?.badge_mode === "dot";
+      if (n > 0) document.documentElement.setAttribute("data-chatpane-unread", dot ? "•" : String(n));
+      else document.documentElement.removeAttribute("data-chatpane-unread");
+    };
     const setBadge = (n, force) => {
       const dockError = isMac4 && rateLimitRemainingMs() > 0;
       if (n === last && dockError === lastDockError && !force) return;
@@ -17988,6 +18699,7 @@ ${text2}`)) {
       invoke("plugin:event|emit", { event: "chatpane:unread", payload: n })?.catch?.(
         () => diag("badge.emit", "chatpane:unread emit failed")
       );
+      markUnread(n);
     };
     const apply2 = (force) => {
       const s = window.__CHATPANE_SETTINGS__ || {};
@@ -18022,6 +18734,7 @@ ${text2}`)) {
       const ready2 = conv ? conversations.ready : document.readyState === "complete" && (document.title || "").trim().length > 0;
       if (n === null || n === 0 && !ready2) {
         if (isMac4 && rateLimitRemainingMs() > 0) setBadge(last ?? 0, force);
+        else if (last !== null) markUnread(last);
         return;
       }
       setBadge(n, force);
@@ -18398,6 +19111,7 @@ ${text2}`)) {
     initFeature("pane-resize", initPaneResize);
     initFeature("theme-marks", initThemeMarks);
     initFeature("message-marks", initMessageMarks);
+    initFeature("list-row-marks", initListRowMarks);
     initFeature("system-emoji", initSystemEmoji);
     initFeature("media-permissions", initMediaPermissionWarning);
     initFeature("linux-call-notice", initLinuxCallNotice);

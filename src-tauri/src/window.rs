@@ -643,6 +643,9 @@ fn build_app_window_with_render_budget(
             tauri::webview::PageLoadEvent::Started => {
                 page_load_watchdog.navigation_started();
                 crate::actions::messenger_page_started(&window);
+                // The old page's controls in the title strip go with it.
+                #[cfg(target_os = "macos")]
+                crate::macos::title_bar::clear_strip_controls(window.label());
             }
             tauri::webview::PageLoadEvent::Finished => {
                 if !is_messenger_web_url(payload.url()) {
@@ -928,7 +931,7 @@ fn build_app_window_with_render_budget(
             .lock()
             .unwrap()
             .insert(label.to_string(), download_reveal_token);
-        state.signed_action_nonces.lock().unwrap().remove(label);
+        crate::forget_signed_nonces(&mut state.signed_action_nonces.lock().unwrap(), label);
     }
     let token_cleanup_handle = app.clone();
     let token_cleanup_label = label.to_string();
@@ -939,11 +942,10 @@ fn build_app_window_with_render_budget(
             let mut tokens = state.download_reveal_tokens.lock().unwrap();
             if tokens.get(&token_cleanup_label) == Some(&token_cleanup_value) {
                 tokens.remove(&token_cleanup_label);
-                state
-                    .signed_action_nonces
-                    .lock()
-                    .unwrap()
-                    .remove(&token_cleanup_label);
+                crate::forget_signed_nonces(
+                    &mut state.signed_action_nonces.lock().unwrap(),
+                    &token_cleanup_label,
+                );
                 state
                     .context_menu_copy_values
                     .lock()
@@ -1811,6 +1813,12 @@ fn init_script(
       return NativePromise.reject(new Error('native bridge unavailable'));
     }}
     return chatpaneAuthorizedEmit('chatpane:media-viewer', {{ open: open }});
+  }};
+  var chatpaneStripControls = function (width, rects) {{
+    if (!chatpaneAuthorizedEmit) {{
+      return NativePromise.reject(new Error('native bridge unavailable'));
+    }}
+    return chatpaneAuthorizedEmit('chatpane:strip-controls', {{ width: width, rects: rects }});
   }};
   var chatpaneClaimContextAction = function (action) {{
     if (!chatpaneAuthorizedEmit) {{

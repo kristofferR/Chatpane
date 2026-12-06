@@ -2,14 +2,289 @@
   "version": 1,
   "themes": [
     {
-      "id": "telegram",
-      "name": "Telegram style",
-      "author": "Dva204",
-      "credit": "Ported from aMess, a fork of fMess (MIT)",
-      "description": "Telegram for macOS: its green wallpaper, with the header and message box floating over it",
+      "id": "terminal-classic",
+      "name": "Terminal Classic",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "A dark terminal, IRC-style lines, JetBrains Mono",
+      "mode": "dark",
+      "translucent": false,
+      "version": 2,
+      "hooks": 1,
+      "css": "terminal-classic.css",
+      "sha256": "8c478d479a67d356cccc980245b1a5ff211290512dd0ae1151a8ca01abbb43fe",
+      "bytes": 121554,
+      "colors": [
+        "#0b0d10",
+        "#0b0d10",
+        "#101216",
+        "#5fd787",
+        "#262b33"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-classic-dark.png"
+      }
+    },
+    {
+      "id": "terminal-green",
+      "name": "Terminal Green",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Green phosphor, IRC-style lines",
+      "mode": "dark",
+      "translucent": false,
+      "version": 2,
+      "hooks": 1,
+      "css": "terminal-green.css",
+      "sha256": "4f748836dfa2833e0fc95f16d004e89501fd3260224eaf1c7c6f089472401e7d",
+      "bytes": 121520,
+      "colors": [
+        "#030803",
+        "#030803",
+        "#050c06",
+        "#39ff6a",
+        "#12331a"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-green-dark.png"
+      }
+    },
+    {
+      "id": "terminal-amber",
+      "name": "Terminal Amber",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Amber monochrome, IRC-style lines",
+      "mode": "dark",
+      "translucent": false,
+      "version": 2,
+      "hooks": 1,
+      "css": "terminal-amber.css",
+      "sha256": "7420abc8e1858ed762ab22a3503a7ec8be8085a1814473ab6c1a1b563b5a8e4c",
+      "bytes": 121521,
+      "colors": [
+        "#080500",
+        "#080500",
+        "#0d0900",
+        "#ffb000",
+        "#3a2a0f"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-amber-dark.png"
+      }
+    },
+    {
+      "id": "terminal-crt",
+      "name": "Terminal CRT",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Green phosphor with scanlines and a glow",
+      "mode": "dark",
+      "translucent": false,
+      "version": 2,
+      "hooks": 1,
+      "css": "terminal-crt.css",
+      "sha256": "67b4156ed9001f18b8d1781f4f439307c30d3ee3fc2e51affb9be0170d260736",
+      "bytes": 122502,
+      "colors": [
+        "#020602",
+        "#020602",
+        "#050c06",
+        "#39ff6a",
+        "#12331a"
+      ],
+      "preview": {
+        "light": null,
+        "dark": "previews/terminal-crt-dark.png"
+      }
+    },
+    {
+      "id": "github",
+      "name": "GitHub style",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Chats as a diff: yours added lines, theirs removed, dates as hunks",
       "mode": null,
       "translucent": false,
       "version": 3,
+      "hooks": 1,
+      "css": "github.css",
+      "sha256": "54f765af69b5c9a5521aeb9fbda1a09ad5f3f072f07aa795a1916b12c9b56357",
+      "bytes": 52914,
+      "colors": [
+        "#f6f8fa",
+        "#ffffff",
+        "#ffffff",
+        "#dafbe1",
+        "#ffebe9"
+      ],
+      "preview": {
+        "light": "previews/github-light.png",
+        "dark": "previews/github-dark.png"
+      }
+    },
+    {
+      "id": "github-split",
+      "name": "GitHub Split style",
+      "author": "darkpiv",
+      "credit": "Ported from fMess (MIT)",
+      "description": "The GitHub style as a side-by-side diff, theirs left and yours right",
+      "mode": null,
+      "translucent": false,
+      "version": 3,
+      "hooks": 1,
+      "css": "github-split.css",
+      "sha256": "2f0159327c18dc52a9232bfd1bd66596f67242bcdd351f421bd6c97232d43da4",
+      "bytes": 55781,
+      "colors": [
+        "#f6f8fa",
+        "#ffffff",
+        "#f6f8fa",
+        "#dafbe1",
+        "#ffebe9"
+      ],
+      "preview": {
+        "light": "previews/github-split-light.png",
+        "dark": "previews/github-split-dark.png"
+      }
+    },
+    {
+      "id": "slack",
+      "name": "Slack style",
+      "author": "lyng148",
+      "credit": "Ported from fMess (MIT)",
+      "description": "Slack's aubergine window, rail and top bar; no bubbles, sender pictures",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "slack.css",
+      "sha256": "06fa8ab036e2f9b664652e099e490f9d9cbaa77fb19ab5e8af0a91c034c85148",
+      "bytes": 824588,
+      "colors": [
+        "#4a154b",
+        "#5d2d5f",
+        "#ffffff",
+        "#f8f8f8",
+        "#f8f8f8"
+      ],
+      "preview": {
+        "light": "previews/slack-light.png",
+        "dark": "previews/slack-dark.png"
+      }
+    },
+    {
+      "id": "whatsapp",
+      "name": "WhatsApp style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT); WhatsApp's art © WhatsApp LLC",
+      "description": "WhatsApp's rail, wordmark and doodle wallpaper, green bubbles with tails and a floating message box",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "whatsapp.css",
+      "sha256": "80cd0dc5c81bb0ca47ccc9c5f1beeb16c5552c9badf7a869e0bc15b60cdf96b3",
+      "bytes": 645258,
+      "colors": [
+        "#ffffff",
+        "#ffffff",
+        "#f5f1eb",
+        "#d9fdd3",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/whatsapp-light.png",
+        "dark": "previews/whatsapp-dark.png"
+      }
+    },
+    {
+      "id": "teams",
+      "name": "Teams style",
+      "author": "toanbku",
+      "credit": "Ported from fMess (MIT); Teams' art © Microsoft",
+      "description": "Teams' title bar with search, its app bar, and lavender bubbles under the sender's name",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "teams.css",
+      "sha256": "d86daadc7439f76ad792b90aefc441a68a6d3106fc1d03e35d935fd131fe541a",
+      "bytes": 425381,
+      "colors": [
+        "#ebebeb",
+        "#ebebeb",
+        "#ffffff",
+        "#e8ebfa",
+        "#f5f5f5"
+      ],
+      "preview": {
+        "light": "previews/teams-light.png",
+        "dark": "previews/teams-dark.png"
+      }
+    },
+    {
+      "id": "google-chat",
+      "name": "Google Chat style",
+      "author": "toanbku & Hlong-Dev",
+      "credit": "Ported from fMess (MIT); Google Chat's art © Google",
+      "description": "Google's bar, rail and side panel, the Home card, Google Sans and Material 3 pills",
+      "mode": null,
+      "translucent": false,
+      "version": 4,
+      "hooks": 1,
+      "css": "google-chat.css",
+      "sha256": "cd678a0a45d8f0cae848a2f98e9c4dd086048c978ef53877eb79f6e05a8c01cc",
+      "bytes": 967127,
+      "colors": [
+        "#f8fafd",
+        "#ffffff",
+        "#ffffff",
+        "#d3e3fd",
+        "#f2f2f2"
+      ],
+      "preview": {
+        "light": "previews/google-chat-light.png",
+        "dark": "previews/google-chat-dark.png"
+      }
+    },
+    {
+      "id": "imessage",
+      "name": "iMessage style",
+      "author": "Chatpane",
+      "credit": null,
+      "description": "Blue and grey bubbles, a floating sidebar and a centred chat title",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "imessage.css",
+      "sha256": "5884ac7c6f13d1af434d035f0942d824bc9471fe65c7a9d072d0b9e3c616c274",
+      "bytes": 44393,
+      "colors": [
+        "#007aff",
+        "#ededec",
+        "#ffffff",
+        "#4fa6f8",
+        "#e6e6e8"
+      ],
+      "preview": {
+        "light": "previews/imessage-light.png",
+        "dark": "previews/imessage-dark.png"
+      }
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram style",
+      "author": "Dva204",
+      "credit": null,
+      "description": "Telegram for macOS: its green wallpaper, with the header and message box floating over it",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
       "hooks": 1,
       "css": "telegram.css",
       "sha256": "e109e3b28f6c9ffb986558ac44663968c26ac893fecbd14d31dd8b3975294c31",

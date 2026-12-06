@@ -34,6 +34,11 @@ Every theme starts with a comment like this:
   windows](#translucent-windows)). The system picks the effect (Mica, Acrylic,
   Liquid Glass or the desktop's blur); a theme never names one. With `mode`,
   the theme is translucent only in that mode. Any other value is ignored.
+- `title-bar` is optional: `tall` gives the window buttons on macOS a 52pt
+  strip instead of the usual 28pt, centred in it and 20pt from the left edge,
+  as in Messages' toolbar. `--chatpane-title-bar-inset` follows, so lay the
+  list's top row out against it. Windows and Linux ignore it, and so does any
+  other value.
 
 ## The rules
 
@@ -99,15 +104,28 @@ generated and change often, and its labels are translated, so select by roles
 and structure (`[role="main"]`, `[role="log"]`, `[data-message-id]`), never by
 class names or English labels alone. The skill's
 [hooks reference](../skills/chatpane-theme/hooks.md) lists what is stable,
-including the marks Chatpane puts on the message box, the headers and the
-reaction picker for layout themes (`[data-chatpane-ui="send"]`). They are only
-on the page while the theme uses one.
+including the marks Chatpane puts on the page for layout themes:
+
+- the message box, the headers and the reaction picker
+  (`[data-chatpane-ui="send"]`);
+- each message's sender, run, time on the user's 12- or 24-hour clock
+  (`var(--chatpane-time)`), reaction pills and, on yours, how far it has got
+  (`[data-chatpane-receipt="read"]`);
+- whether the open chat is one-to-one or a group
+  (`html[data-chatpane-chat-kind="direct"]`);
+- each chat-list row's unread count and last activity
+  (`attr(data-chatpane-unread-count)`, `var(--chatpane-row-time)`).
+
+They are only on the page while the theme uses one.
 
 Keep these in mind:
 
 - Light and dark both, unless the header's `mode` says otherwise.
-- Nothing on screen that does nothing: no fake buttons, title bars or panels.
-- No brand logos or wordmarks, and no animations that run forever.
+- Decoration, such as a copied app's bars, rails and panels, never takes
+  clicks or covers Messenger's controls or the window buttons.
+- No animations that run forever.
+- A port keeps its original's look, brand art included, credited to its
+  owners.
 - No shadows or filters on message bubbles.
 - A picture behind the whole chat goes on a `::before` layer, not on the
   scrolling area.
@@ -229,6 +247,13 @@ author, mode and colors from the header, the size and SHA-256, and the
 previews. It refuses a theme Chatpane would refuse and lists what is still
 missing, such as the entry's `description` (a few words for the gallery).
 Write that, and for a port its `credit`, then run it again.
+
+Themes that share most of their CSS, such as the Terminal family, are built
+from parts in `themes/src/<family>/`: each `<id>.src.css` there becomes
+`themes/<id>.css`, with `{{include:file.css}}` and `{{font:file.woff2}}`
+filled in. Edit the parts, not the built file, and run
+`bun run build:theme-sources` before `bun run build:themes`; CI fails while a
+built theme differs from its parts.
 
 When you change a theme's CSS or its screenshots, raise its `version` and run
 `bun run build:themes` again. Automatic catalog downloads and updates require

@@ -43,6 +43,12 @@ declare const chatpaneWindowControl: (
   action: "minimize" | "toggle-maximize" | "toggle-fullscreen" | "close" | "drag",
 ) => Promise<unknown> | undefined;
 declare const chatpaneMediaViewer: (open: boolean) => Promise<unknown> | undefined;
+/** macOS: the page's controls inside the title bar strip, in CSS pixels
+ * (`[x, y, width, height]`), which the strip then lets presses through to. */
+declare const chatpaneStripControls: (
+  width: number,
+  rects: [number, number, number, number][],
+) => Promise<unknown> | undefined;
 declare const chatpaneScheduledSend: (
   request: import("./messenger/lib/scheduled-send").ScheduleRequest,
 ) => Promise<import("./messenger/lib/scheduled-send").ScheduleResponse>;
@@ -136,6 +142,8 @@ interface Window {
   /** Tauri's always-present internal IPC bridge (no `withGlobalTauri`). */
   __TAURI_INTERNALS__?: {
     invoke(cmd: string, args?: Record<string, unknown>): Promise<unknown>;
+    /** Registers a callback native code can call, by the id it returns. */
+    transformCallback?<T>(callback: (response: T) => void, once?: boolean): number;
     metadata?: { currentWindow?: { label?: string } };
   };
   /** The title bar strip Chatpane keeps (src-tauri/src/title_bar.rs). */

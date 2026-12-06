@@ -43,7 +43,7 @@ test.skipIf(!chromium)(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=5000",
+          "--virtual-time-budget=20000",
           "--dump-dom",
           server.url.href,
         ],
@@ -80,6 +80,13 @@ async function runFixture(initMessageMarks: () => void) {
     '<div><div role="presentation"><div role="presentation"><div role="none"></div></div></div></div>';
   const pill =
     '<div><div role="button"><span><div role="none"><div><div><span><img alt="r"></span></div></div></div></span></div></div>';
+  // A text bubble with pills, as Messenger nests them (a one-to-one chat).
+  const reacted =
+    '<div role="presentation"><div><div role="presentation"><div role="presentation" id="k-bubble-box">' +
+    '<div role="presentation"><div><span><div role="none"><div><div role="presentation"><div dir="auto">text</div></div></div></div></span></div></div>' +
+    '<div role="presentation" id="k-reactions-box"><div><div role="none"><div role="none">' +
+    pill.slice(5, -6) +
+    "</div></div></div></div></div></div></div></div>";
   document.body.insertAdjacentHTML(
     "afterbegin",
     `<div role="main"><div role="log">
@@ -88,6 +95,7 @@ async function runFixture(initMessageMarks: () => void) {
       <div data-scope="messages_table" id="date"><div data-scope="date_break">Today</div></div>
       ${message("c", heading + text + ownColumn)}
       ${message("d", text + pill)}
+      ${message("k", reacted)}
     </div></div>`,
   );
   const root = document.documentElement;
@@ -124,6 +132,8 @@ async function runFixture(initMessageMarks: () => void) {
     assert("a: name string", style("a", "--chatpane-sender-name"), '"Bo Berg"');
     assert("b: repeats", attr("b", "data-chatpane-sender-repeat"), "");
     assert("b: no run mark", attr("b", "data-chatpane-run-start"), null);
+    assert("a: doesn't end the run", attr("a", "data-chatpane-run-end"), null);
+    assert("b: ends the run before the date", attr("b", "data-chatpane-run-end"), "");
     assert("date", attr("date", "data-chatpane-date"), "");
     assert("date: no sender", attr("date", "data-chatpane-sender"), null);
     assert("c: yours", attr("c", "data-chatpane-sender"), "me");
@@ -131,6 +141,19 @@ async function runFixture(initMessageMarks: () => void) {
     assert("c: no picture of yours", style("c", "--chatpane-sender-picture"), null);
     assert("d: reactions", attr("d", "data-chatpane-reactions"), "");
     assert("d: yours too", attr("d", "data-chatpane-sender"), "me");
+    const box = (id: string, name: string) => document.getElementById(id)!.hasAttribute(name);
+    assert("k: bubble box", box("k-bubble-box", "data-chatpane-bubble-box"), true);
+    assert("k: reactions box", box("k-reactions-box", "data-chatpane-reactions-box"), true);
+    assert(
+      "k: one of each",
+      document.querySelectorAll("[data-chatpane-bubble-box], [data-chatpane-reactions-box]").length,
+      2,
+    );
+    // The reaction goes: so do the boxes.
+    document.querySelector("#k-reactions-box img")!.remove();
+    await frames();
+    assert("k: no reactions", attr("k", "data-chatpane-reactions"), null);
+    assert("k: boxes gone", box("k-bubble-box", "data-chatpane-bubble-box"), false);
 
     // Hide Names & Avatars: a theme can't show what they blur.
     root.setAttribute("data-chatpane-hide-names", "");
@@ -156,6 +179,14 @@ async function runFixture(initMessageMarks: () => void) {
       .insertAdjacentHTML("beforeend", message("e", heading + text));
     await frames();
     assert("e: new run", attr("e", "data-chatpane-run-start"), "");
+    assert("e: the newest ends its run", attr("e", "data-chatpane-run-end"), "");
+    assert("k: ends its run before e's", attr("k", "data-chatpane-run-end"), "");
+    assert("d: k follows in its run", attr("d", "data-chatpane-run-end"), null);
+    // A message that joins the run moves its end.
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("g", text));
+    await frames();
+    assert("e: no longer the end", attr("e", "data-chatpane-run-end"), null);
+    assert("g: the new end", attr("g", "data-chatpane-run-end"), "");
 
     // Facebook changes a row in place: a new sender picture renames the run.
     document.querySelector("#b img")!.setAttribute("alt", "Bo Bergen");
@@ -211,6 +242,165 @@ async function runFixture(initMessageMarks: () => void) {
       ).length,
       0,
     );
+
+    // Messenger's database, faked: thread rows, participants, the account's
+    // privacy settings and messages, and its change notices.
+    const types: Record<string, number> = { "5": 15, "6": 16, "8": 15 };
+    const minute = (n: number) => Date.UTC(2026, 11, 3, 9, n);
+    const messages = [
+      { messageId: "m3", senderId: "1", timestampMs: minute(3), sendStatusV2: 2 },
+      { messageId: "m2", senderId: "1", timestampMs: minute(2), sendStatusV2: 2 },
+      { messageId: "m1", senderId: "2", timestampMs: minute(1), sendStatusV2: 2 },
+    ];
+    const members = [
+      { contactId: "1", readWatermarkTimestampMs: minute(3), deliveredWatermarkTimestampMs: 0 },
+      {
+        contactId: "2",
+        readWatermarkTimestampMs: minute(2),
+        deliveredWatermarkTimestampMs: minute(3),
+      },
+    ];
+    let account = 2;
+    let notify: (() => void) | null = null;
+    let privacyChanged: (() => void) | null = null;
+    let messageChanged: (() => void) | null = null;
+    const tables = {
+      threads: {
+        get: async (id: string) =>
+          id in types ? { threadType: types[id], readReceiptsDisabledV2: 0 } : null,
+        index: () => null,
+      },
+      contacts: { get: async () => null },
+      messages: {
+        name: "messages",
+        subscribe: (onChange: () => void) => {
+          messageChanged = onChange;
+          return () => {};
+        },
+      },
+      participants: {
+        name: "participants",
+        subscribe: (onChange: () => void) => {
+          notify = onChange;
+          return () => {
+            notify = null;
+          };
+        },
+      },
+      messaging_privacy_settings: {
+        name: "privacy",
+        subscribe: (onChange: () => void) => {
+          privacyChanged = onChange;
+          return () => {};
+        },
+      },
+    };
+    const query = (table: { name: string }) => ({
+      getKeyRange: (key: string) => ({
+        table: table.name,
+        key,
+        take: () => ({ table: table.name, key }),
+      }),
+    });
+    const modules: Record<string, unknown> = {
+      LSDatabaseSingleton: { LSDatabaseSingleton: Promise.resolve({ tables }) },
+      I64: { of_string: (value: string) => value },
+      ReQL: {
+        fromTableDescending: query,
+        fromTableAscending: query,
+        toArrayAsync: async ({ table, key }: { table: string; key: string }) =>
+          table === "privacy"
+            ? [{ readReceiptsDisabled: account }]
+            : key !== "8"
+              ? []
+              : table === "participants"
+                ? members
+                : messages,
+      },
+      LSMessagingThreadTypeUtil: {
+        isOneToOne: (type: number) => type === 15,
+        isGroup: (type: number) => type === 16,
+      },
+    };
+    (window as unknown as { require: (name: string) => unknown }).require = (name) => {
+      if (name in modules) return modules[name];
+      throw new Error(`no module ${name}`);
+    };
+
+    // A chat's kind: a one-to-one chat, then a group.
+    const kind = () => root.getAttribute("data-chatpane-chat-kind");
+    history.replaceState(null, "", "/t/5/");
+    root.setAttribute("data-chatpane-theme-hooks", "");
+    await new Promise((resolve) => setTimeout(resolve, 1_100));
+    assert("one-to-one", kind(), "direct");
+    history.replaceState(null, "", "/t/6/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("h", text));
+    await frames();
+    assert("a group", kind(), "group");
+    // A chat Messenger hasn't stored: no kind rather than the last one's.
+    history.replaceState(null, "", "/t/7/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("i", text));
+    await frames();
+    assert("unknown kind", kind(), null);
+    // Stored a moment later: asked again, and the kind follows.
+    types["7"] = 15;
+    await new Promise((resolve) => setTimeout(resolve, 3_300));
+    assert("kind once stored", kind(), "direct");
+    history.replaceState(null, "", "/t/6/");
+    document.querySelector('[role="log"]')!.insertAdjacentHTML("beforeend", message("j", text));
+    await frames();
+    assert("group again", kind(), "group");
+    root.removeAttribute("data-chatpane-theme-hooks");
+    await frames();
+    assert("kind gone with the theme", kind(), null);
+    root.setAttribute("data-chatpane-theme-hooks", "");
+    await frames();
+    assert("kind back with the theme", kind(), "group");
+
+    // Times and receipts, in a chat whose messages the database holds.
+    Object.defineProperty(document, "cookie", { get: () => "c_user=1" });
+    history.replaceState(null, "", "/t/8/");
+    document.querySelector('[role="log"]')!.innerHTML =
+      message("m1", heading + text) +
+      message("m2", heading + text + ownColumn) +
+      message("m3", text);
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    const time = (id: string) =>
+      getComputedStyle(document.querySelector(`#${id} [dir="auto"]`)!).getPropertyValue(
+        "--chatpane-time",
+      );
+    assert("a time string", /^"\d{1,2}[:.]\d{2}/.test(style("m1", "--chatpane-time") ?? ""), true);
+    assert("the bubble inherits it", time("m1").trim(), style("m1", "--chatpane-time"));
+    assert("m2: read", attr("m2", "data-chatpane-receipt"), "read");
+    assert("m3: delivered", attr("m3", "data-chatpane-receipt"), "delivered");
+    assert("m1: theirs has none", attr("m1", "data-chatpane-receipt"), null);
+    // Your newest message spells it out (the fixture has no translations).
+    assert("m3: label", style("m3", "--chatpane-receipt-label"), '"page.receipt.delivered"');
+    assert("m2: no label", style("m2", "--chatpane-receipt-label"), null);
+    // A receipt arrives: Messenger's notice reads the chat again.
+    members[1]!.readWatermarkTimestampMs = minute(3);
+    notify!();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert("m3: read", attr("m3", "data-chatpane-receipt"), "read");
+    // Read receipts off for the account: no one's read state shows, at once.
+    account = 1;
+    privacyChanged!();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert("m3: off", attr("m3", "data-chatpane-receipt"), "delivered");
+    // A message unsent in place keeps its id: Messenger's notice reads it again.
+    (messages[0] as { isUnsent?: boolean }).isUnsent = true;
+    messageChanged!();
+    await frames();
+    await frames();
+    assert("m3: unsent, no receipt", attr("m3", "data-chatpane-receipt"), null);
+    // Facebook reuses a row for a message the database doesn't hold.
+    document.getElementById("m1")!.setAttribute("data-message-id", "m9");
+    await frames();
+    assert("recycled row: no time", style("m1", "--chatpane-time"), null);
+    root.removeAttribute("data-chatpane-theme-hooks");
+    await frames();
+    assert("receipts gone with the theme", attr("m3", "data-chatpane-receipt"), null);
+    assert("notices stopped", notify, null);
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${error instanceof Error ? error.message : String(error)}`;

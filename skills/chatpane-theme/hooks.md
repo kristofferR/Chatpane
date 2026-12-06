@@ -70,7 +70,11 @@ same selectors the mapping uses):
 | `--messenger-card-spacing`, `--messenger-card-corner-radius`, `--messenger-card-box-shadow` | the gaps, corners and shadows of the panes |
 
 `--header-height` is forced to `0px` by `messenger.css` (Facebook's top bar is
-hidden). Leave it alone.
+hidden). Leave it alone, unless the theme draws a band across the top of the
+window: then set it, with `!important`, on `html[data-chatpane-chats]` and
+its descendants to the band's height, at least
+`var(--chatpane-title-bar-inset, 0px)`, so Messenger's page starts below the
+band. The photo viewer and Facebook's top bar keep `56px`.
 
 ### Translucent windows
 
@@ -125,8 +129,8 @@ worked examples; themes/README.md has the block they share):
 | `html[data-chatpane-chats]` | the path is `/messages…` or `/messenger_media…` | scoping anything drawn on `html`/`body` to the chats |
 | `html[data-chatpane-login]` | the login page (Chatpane tidies it; its dark mode is Chatpane's own) | leave the login page alone: scope rules to `[data-chatpane-chats]` |
 | `[data-chatpane-media-viewer]` | on the photo/video viewer while it is open: its `[role="dialog"]`, or in an encrypted chat the layer that holds it, which has no role | `html:has([data-chatpane-media-viewer])` hides what the theme draws over the window |
-| `html[data-chatpane-title-bar="macos" \| "windows" \| "linux"]`, `--chatpane-title-bar-inset` | the strip for the window buttons: on macOS they float over the top of the chat list, on Windows and Linux Chatpane draws them at the top right over a strip above the chat. The inset is `0px` when there is no strip (tiling window managers, full screen) | keep that strip clear; never draw window buttons of your own |
-| `#chatpane-window-controls`, `#chatpane-title-strip` | Chatpane's own window buttons and drag strip (Windows, Linux) | don't restyle or cover them |
+| `html[data-chatpane-title-bar="macos" \| "windows" \| "linux"]`, `--chatpane-title-bar-inset` | the strip for the window buttons: on macOS they float over the top of the chat list, on Windows and Linux Chatpane draws them at the top right over a strip above the chat. The inset is `0px` when there is no strip (tiling window managers, full screen). On macOS the strip runs the window's full width and drags it, except on the page's own controls there (links, buttons, fields), which take clicks; `html[data-chatpane-strip-clicks]` marks a version that does this | a band of your own may run behind it as decoration; keep the window buttons clear and never draw window buttons of your own. On macOS a theme may put Messenger's controls level with the window buttons, and `title-bar: tall` in its header makes the strip 52pt with the buttons centred in it (the inset follows); on Windows and Linux keep them out of the strip above the chat |
+| `#chatpane-window-controls`, `#chatpane-title-strip` | Chatpane's own window buttons and drag strip (Windows, Linux) | don't cover them; over a band of your own, set `--primary-text` on `#chatpane-window-controls`, which they use for their color |
 | `[data-chatpane-pane="list"]` | the chat list `[role="navigation"]`, marked once the window has shown the chats (not while it stays hidden) | the list pane |
 | `[data-chatpane-chat-row]` | the row holding the chat and its details, once a chat is open; the details are its second child | the details pane: `[data-chatpane-chat-row] > :nth-child(2)` |
 | `.chatpane-pane-edge`, `html[data-chatpane-resizing]` | the 9px drag handles between panes, and while one is dragged | don't cover or hide the handles |
@@ -134,6 +138,7 @@ worked examples; themes/README.md has the block they share):
 | `html[data-chatpane-hide-names]`, `html[data-chatpane-hide-avatars]`, `[data-chatpane-private-identity]`, `[data-chatpane-private-avatar]`, `[data-chatpane-private-prefix]` | Hide Names & Avatars is on; those elements are blurred with `filter: blur(6px) !important` | never set `filter`, `content` or `-webkit-text-fill-color` on names or pictures, and never show them anywhere else (`attr()`, `content:`). Test with both settings on |
 | `html[data-chatpane-system-emoji]`, `[data-chatpane-emoji-sprite]`, `[data-chatpane-system-emoji-glyph]` | System emoji is on: Facebook's emoji pictures are hidden and a text glyph shown | an emoji picture swap (`img[alt] { content: … }`) doesn't apply there |
 | `[data-chatpane-settings-button]` | Chatpane's Settings button in the chat list header | may be restyled; keep it visible and clickable |
+| `html[data-chatpane-unread]` | what Chatpane's badge shows: the unread count (`"3"`), or `"•"` when Settings show a dot; absent at 0 and while the badge is off | a count drawn by the theme: `content: attr(data-chatpane-unread)`. Each chat's own count is on its row (`data-chatpane-unread-count`, "Marks on chat-list rows") |
 
 ## Marks for layout themes
 
@@ -178,8 +183,13 @@ runs with the sender's picture over the first message), under the same gate
 | `data-chatpane-sender-name` | their full name, or yours (for `attr()`) |
 | `data-chatpane-sender-repeat` | the same sender as the message before |
 | `data-chatpane-run-start` | the first message of a run, with `--chatpane-sender-picture` (`url(…)`, someone else's) and `--chatpane-sender-name` (a CSS string) |
-| `data-chatpane-time` | when it was sent: `"14:32"`, local, 24-hour |
+| `data-chatpane-run-end` | the last message of a run: the next row is another sender's, a date or a new run after a pause, or there is none. For a tail on a run's last bubble |
+| `data-chatpane-time` | when it was sent: `"14:32"`, local, always 24-hour (an IRC-style line's fixed width) |
+| `--chatpane-time` | the same time as a CSS string on the user's clock: `"14:32"` or `"2:32 PM"`, in Chatpane's formatting locale (its language, in the OS's region when the OS prefers that language), with the OS's 12- or 24-hour choice (`LC_TIME` on Linux, the 24-hour switch on macOS, the time format on Windows). It inherits, so the bubble or the name line can show it (`content: var(--chatpane-sender-name) "  " var(--chatpane-time)`), where `attr()` only reads the row itself |
 | `data-chatpane-reactions` | it has reaction pills |
+| `[data-chatpane-bubble-box]`, `[data-chatpane-reactions-box]` | inside a row with reactions and a text bubble: the nearest part that holds both the bubble and the pills, and its child that holds the pills (Messenger nests them differently in one-to-one chats and groups). For pills on the bubble's corner: `[data-chatpane-bubble-box] { position: relative }`, `[data-chatpane-reactions-box] { position: absolute; top: -12px }` |
+| `data-chatpane-receipt="sent" \| "delivered" \| "read"` | on your messages: how far it has got, for ✓, ✓✓ and blue ✓✓. `read` once everyone else in the chat has read it, `delivered` once everyone has it, `sent` once Facebook's server has it. Never `read` while read receipts are off, by the chat's setting or the account's: Messenger then shows no one's, and the message counts as delivered, as Messenger shows it. Absent while sending, after a failure, and until Messenger's database has answered for the chat. A message older than the database holds gets as far as your next one. It never says who read |
+| `--chatpane-receipt-label` | on your newest message with a receipt: the receipt spelled out in Chatpane's language (`"Delivered"`), a CSS string for a line under the bubble |
 | `data-chatpane-date` | on a date between messages; it ends a run |
 
 On `<html>`: `--chatpane-me-name` and `--chatpane-me-handle` (CSS strings;
@@ -189,11 +199,31 @@ number, for `calc(… * 1ch)`) and `--chatpane-me-picture` (`url(…)`). Your ru
 have no `--chatpane-sender-picture`: use
 `var(--chatpane-sender-picture, var(--chatpane-me-picture))`.
 
+Also on `<html>`, `data-chatpane-chat-kind="direct" | "group"`: the open chat
+is one-to-one or a group, by Messenger's own thread types, so apps that differ
+by kind can (no pictures beside messages in one-to-one chats). It is absent
+with no chat open and while the kind is unknown: a page or a channel, or a chat
+Messenger hasn't stored yet.
+
 Nothing is read from Facebook's text: senders, times and names come from
 Messenger's database (a chat's newest 1000 messages), the read-receipt column
 on your rows and the sender pictures. A message the database doesn't hold has
 no time, and its run is named from the picture beside it. While Hide Names &
 Avatars is on, the names and pictures are left out.
+
+### Marks on chat-list rows
+
+On each row of the chat list (`[data-chatpane-list] [role="row"]`), under the
+same gate (`features/list-row-marks.ts`), from Messenger's database:
+
+| Hook | What |
+|---|---|
+| `data-chatpane-unread-count` | the chat is unread: how many messages from others came after you last read it (`"3"`, at most `"99+"`), or `"•"` when they can't be counted (Messenger holds none of them, or not all). Absent once read. For WhatsApp's green count: `content: attr(data-chatpane-unread-count)` |
+| `--chatpane-row-time` | when the chat was last active, as Messages and WhatsApp put it: the time today on the user's clock (`"9:41"`), `"Yesterday"`, the weekday within the past week, else a short date, in Chatpane's language. A CSS string; it changes at midnight |
+
+A row is read again when it changes (a new message, read on another device, a
+row scrolled into view), so the marks follow the row's chat when Facebook
+reuses a row for another one.
 
 ## The selector rule
 

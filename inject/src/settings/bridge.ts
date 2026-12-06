@@ -1,5 +1,6 @@
 import type {
   AddedLink,
+  BackdropStatus,
   ChosenTheme,
   FoundLink,
   MessengerAccountChange,
@@ -19,6 +20,7 @@ import type {
 interface Commands {
   window_control: [{ action: "drag" | "close" }, null];
   get_settings: [undefined, Settings];
+  backdrop_status: [undefined, BackdropStatus];
   update_setting: [{ change: SettingsChange }, Settings];
   reset_settings: [undefined, Settings];
   autostart_status: [undefined, Status | null];
@@ -67,4 +69,18 @@ export function invoke<K extends keyof Commands>(
 ): Promise<Commands[K][1]> {
   const bridge = window.__TAURI_INTERNALS__!;
   return bridge.invoke(command, args[0]) as Promise<Commands[K][1]>;
+}
+
+/**
+ * Call `handler` each time `event` arrives. Any page can send Chatpane's
+ * events, so their payloads are ignored: the handler reads what changed
+ * through a command.
+ */
+export function listen(event: "chatpane:backdrop", handler: () => void) {
+  const bridge = window.__TAURI_INTERNALS__!;
+  return bridge.invoke("plugin:event|listen", {
+    event,
+    target: { kind: "Any" },
+    handler: bridge.transformCallback!(() => handler()),
+  });
 }

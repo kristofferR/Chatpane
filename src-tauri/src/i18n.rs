@@ -264,6 +264,9 @@ struct Payload {
     languages: Option<Vec<Choice>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     system: Option<&'static str>,
+    /// The OS's clock for times of day, `"h12"` or `"h23"` (`clock.rs`).
+    #[serde(rename = "hourCycle", skip_serializing_if = "Option::is_none")]
+    hour_cycle: Option<&'static str>,
 }
 
 /// A statement that sets `window.__CHATPANE_I18N__` for `audience`, for an
@@ -294,6 +297,7 @@ pub(crate) fn script(audience: Audience) -> String {
                 .collect()
         }),
         system: settings.then(|| resolve(SYSTEM, sys_locale::get_locales()).code),
+        hour_cycle: crate::clock::hour_cycle(),
     };
     format!(
         "window.__CHATPANE_I18N__ = {};",

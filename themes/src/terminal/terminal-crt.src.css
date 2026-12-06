@@ -1,0 +1,9 @@
+/* Chatpane theme
+   name: Terminal CRT
+   author: darkpiv
+   mode: dark
+   preview: #020602 #020602 #050c06 #39ff6a #12331a
+*/
+{{include:base.css}}
+{{include:green.css}}
+{{include:crt.css}}

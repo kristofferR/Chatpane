@@ -10,6 +10,10 @@
 //!   through the `chatpane:window-control` event. A window the compositor tiles
 //!   or gives a title bar of its own has neither (crate::linux_tiling).
 //!
+//! On macOS a theme may ask for a taller strip (`title-bar: tall`, themes.rs):
+//! [`TALL_INSET`] points with the window buttons centred in it, as Messages'
+//! toolbar has them. The Settings window keeps the usual one.
+//!
 //! The strip goes in full screen and, on macOS, while the photo viewer has a
 //! title bar of its own.
 //!
@@ -39,6 +43,41 @@ pub(crate) const INSET: f64 = if cfg!(target_os = "macos") {
 } else {
     32.0
 };
+
+/// macOS: the strip's height while the theme asks for a tall one, as the 52pt
+/// toolbar of Messages.
+#[cfg(target_os = "macos")]
+pub(crate) const TALL_INSET: f64 = 52.0;
+
+/// macOS: whether the theme asks for the tall strip.
+#[cfg(target_os = "macos")]
+static TALL: AtomicBool = AtomicBool::new(false);
+
+/// The strip's height at 100% zoom (CSS pixels, macOS points) in a Messenger
+/// window or, with `messenger` false, the Settings window.
+pub(crate) fn strip_height(messenger: bool) -> f64 {
+    #[cfg(target_os = "macos")]
+    if messenger && TALL.load(Ordering::Relaxed) {
+        return TALL_INSET;
+    }
+    let _ = messenger;
+    INSET
+}
+
+/// macOS: follow the selected theme's `title-bar:`. Messenger windows' strips
+/// and window buttons change at once.
+#[cfg(target_os = "macos")]
+pub(crate) fn set_tall(app: &tauri::AppHandle, tall: bool) {
+    use tauri::Manager;
+    if TALL.swap(tall, Ordering::Relaxed) == tall {
+        return;
+    }
+    for (label, window) in app.webview_windows() {
+        if is_messenger_window_label(&label) {
+            sync(&window);
+        }
+    }
+}
 
 /// Which window controls Chatpane draws in the page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -102,9 +141,9 @@ fn told() -> &'static Mutex<HashMap<String, String>> {
     TOLD.get_or_init(Default::default)
 }
 
-/// The strip in CSS pixels at a page zoom of `zoom_percent`.
-pub(crate) fn css_inset(zoom_percent: i32) -> f64 {
-    INSET * 100.0 / f64::from(zoom_percent.max(1))
+/// A strip of `height` (at 100%) in CSS pixels at a page zoom of `zoom_percent`.
+pub(crate) fn css_inset(height: f64, zoom_percent: i32) -> f64 {
+    height * 100.0 / f64::from(zoom_percent.max(1))
 }
 
 /// What the page needs: the strip's height, the controls to draw, which of
@@ -137,9 +176,9 @@ fn is_maximized(window: &WebviewWindow) -> bool {
 }
 
 /// Set before the page's features run (window::init_script), so Messenger's
-/// first layout already keeps the strip. The Settings window gets it too, at
-/// 100%: page zoom applies only to Messenger.
-pub(crate) fn initial_script(settings: &Settings, zoomed: bool) -> String {
+/// first layout already keeps the strip. The Settings window (`messenger`
+/// false) gets it too, at 100%: page zoom applies only to Messenger.
+pub(crate) fn initial_script(settings: &Settings, messenger: bool) -> String {
     // The first window is built before the settings are first applied.
     settings_changed(settings);
     // A new window counts as tiled until the compositor says otherwise.
@@ -151,7 +190,10 @@ pub(crate) fn initial_script(settings: &Settings, zoomed: bool) -> String {
     let (minimize, maximize) = buttons();
     let state = PageState {
         inset: if has_strip(controls) {
-            css_inset(if zoomed { settings.zoom } else { 100 })
+            css_inset(
+                strip_height(messenger),
+                if messenger { settings.zoom } else { 100 },
+            )
         } else {
             0.0
         },
@@ -166,20 +208,21 @@ pub(crate) fn initial_script(settings: &Settings, zoomed: bool) -> String {
     )
 }
 
-fn page_state(window: &WebviewWindow) -> PageState {
+fn page_state(window: &WebviewWindow, height: f64) -> PageState {
     let controls = window_controls(window.label());
     let fullscreen = window.is_fullscreen().unwrap_or(false);
     #[cfg(target_os = "macos")]
     let viewer = crate::macos::title_bar::viewer_open(window.label());
     #[cfg(not(target_os = "macos"))]
     let viewer = false;
-    let zoom = if is_messenger_window_label(window.label()) {
+    let messenger = is_messenger_window_label(window.label());
+    let zoom = if messenger {
         ZOOM_PERCENT.load(Ordering::Relaxed)
     } else {
         100
     };
     let inset = if has_strip(controls) && !fullscreen && !viewer {
-        css_inset(zoom)
+        css_inset(height, zoom)
     } else {
         0.0
     };
@@ -199,7 +242,15 @@ pub(crate) fn sync(window: &WebviewWindow) {
     if !has_title_bar(window.label()) {
         return;
     }
-    let state = page_state(window);
+    let height = strip_height(is_messenger_window_label(window.label()));
+    let state = page_state(window, height);
+    // AppKit puts the window buttons back on some changes (resizes, leaving
+    // full screen, the photo viewer's title bar): place them every time.
+    #[cfg(target_os = "macos")]
+    crate::macos::title_bar::place_window_buttons(
+        window,
+        state.inset > 0.0 && height == TALL_INSET,
+    );
     let json = serde_json::to_string(&state).expect("title bar state serialises");
     if told()
         .lock()
@@ -218,7 +269,7 @@ pub(crate) fn sync(window: &WebviewWindow) {
         inset = state.inset
     ));
     #[cfg(target_os = "macos")]
-    crate::macos::title_bar::set_strip_hidden(window, state.inset == 0.0);
+    crate::macos::title_bar::set_strip_height(window, if state.inset > 0.0 { height } else { 0.0 });
 }
 
 /// Keep a Messenger window's page in step with full screen and maximizing,
@@ -343,7 +394,8 @@ mod tests {
 
     #[test]
     fn the_strip_shrinks_as_the_page_zooms_in() {
-        assert_eq!(css_inset(100), INSET);
-        assert_eq!(css_inset(200), INSET / 2.0);
+        assert_eq!(css_inset(INSET, 100), INSET);
+        assert_eq!(css_inset(INSET, 200), INSET / 2.0);
+        assert_eq!(css_inset(52.0, 80), 65.0);
     }
 }

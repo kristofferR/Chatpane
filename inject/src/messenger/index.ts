@@ -29,6 +29,7 @@ import { initHideNames } from "./features/hide-names";
 import { initImagePaste } from "./features/image-paste";
 import { initLinkHandling } from "./features/link-handling";
 import { initLinuxCallNotice } from "./features/linux-call-notice";
+import { initListRowMarks } from "./features/list-row-marks";
 import { initLoginTidy } from "./features/login-tidy";
 import { initMediaAutoplay } from "./features/media-autoplay";
 import { initMediaPermissionWarning } from "./features/media-permissions";
@@ -132,6 +133,7 @@ function main() {
   // After pane-resize: it marks the row the chat's details sit in.
   initFeature("theme-marks", initThemeMarks);
   initFeature("message-marks", initMessageMarks);
+  initFeature("list-row-marks", initListRowMarks);
   initFeature("system-emoji", initSystemEmoji);
   initFeature("media-permissions", initMediaPermissionWarning);
   initFeature("linux-call-notice", initLinuxCallNotice);
