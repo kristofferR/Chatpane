@@ -300,6 +300,31 @@
         "light": "previews/discord-light.png",
         "dark": "previews/discord-dark.png"
       }
+    },
+    {
+      "id": "telegram",
+      "name": "Telegram style",
+      "author": "Dva204",
+      "credit": null,
+      "description": "Telegram for macOS: its green wallpaper, with the header and message box floating over it",
+      "mode": null,
+      "translucent": false,
+      "version": 1,
+      "hooks": 1,
+      "css": "telegram.css",
+      "sha256": "e109e3b28f6c9ffb986558ac44663968c26ac893fecbd14d31dd8b3975294c31",
+      "bytes": 21957,
+      "colors": [
+        "#2481cc",
+        "#ffffff",
+        "#9cc08a",
+        "#eeffde",
+        "#ffffff"
+      ],
+      "preview": {
+        "light": "previews/telegram-light.png",
+        "dark": "previews/telegram-dark.png"
+      }
     }
   ]
 }
