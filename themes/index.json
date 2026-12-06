@@ -277,6 +277,31 @@
       }
     },
     {
+      "id": "discord",
+      "name": "Discord style",
+      "author": "Dva204",
+      "credit": "Ported from aMess, a fork of fMess (MIT); Discord's logo © Discord Inc.",
+      "description": "Discord's title bar, server rail and user panel, messages without bubbles, light and dark",
+      "mode": null,
+      "translucent": false,
+      "version": 2,
+      "hooks": 1,
+      "css": "discord.css",
+      "sha256": "678552d463a237e8322dc9c9c7a1ad0a76515c9e1605b9a693cdf2749661894f",
+      "bytes": 54349,
+      "colors": [
+        "#5865f2",
+        "#2b2d31",
+        "#313338",
+        "#5865f2",
+        "#383a40"
+      ],
+      "preview": {
+        "light": "previews/discord-light.png",
+        "dark": "previews/discord-dark.png"
+      }
+    },
+    {
       "id": "telegram",
       "name": "Telegram style",
       "author": "Dva204",

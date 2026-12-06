@@ -3706,10 +3706,110 @@ ${button.innerHTML}`)
     if (state3.isComposing || state3.compositionActive || state3.keyCode === 229) return true;
     return state3.requireAccelerator && !state3.acceleratorPressed && !state3.shiftKey;
   }
-  var VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z";
+  var VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
   var isVoiceClipCancelIcon = (path) => !!path?.startsWith(VOICE_CLIP_CANCEL_ICON);
   function shouldEscapeCancelVoiceClip(state3) {
     return state3.key === "Escape" && !state3.isComposing && !state3.defaultPrevented && !state3.escapeOwnedElsewhere && state3.inChat;
+  }
+
+  // inject/src/messenger/lib/emoji-images.ts
+  var FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
+  var isFacebookEmojiImage = (value) => typeof value === "string" && value.includes(FACEBOOK_EMOJI_PATH);
+  function hasImageArea(rect) {
+    return rect.right > rect.left && rect.bottom > rect.top;
+  }
+  function intersectsImageClip(rect, clip) {
+    return !(rect.bottom < clip.top || rect.top > clip.bottom || rect.right < clip.left || rect.left > clip.right);
+  }
+  function intersectImageClips(left, right) {
+    return {
+      top: Math.max(left.top, right.top),
+      right: Math.min(left.right, right.right),
+      bottom: Math.min(left.bottom, right.bottom),
+      left: Math.max(left.left, right.left)
+    };
+  }
+  function expandedImageClip(rect, margin) {
+    return {
+      top: rect.top - margin,
+      right: rect.right + margin,
+      bottom: rect.bottom + margin,
+      left: rect.left - margin
+    };
+  }
+
+  // inject/src/messenger/lib/media-viewer.ts
+  var MEDIA_VIEWER_ATTR = "data-chatpane-media-viewer";
+  var DIALOG = '[role="dialog"]';
+  var SURFACE = '[role="main"]';
+  var HIDDEN = '[hidden], [aria-hidden="true"], [inert]';
+  function isMediaViewerShape(shape) {
+    if (shape.excluded || !shape.overlay || !shape.hasMedia) return false;
+    if (!shape.hasDownload && !shape.hasVideoControls) return false;
+    return coversViewport(shape.rect, shape.viewport);
+  }
+  function coversViewport(rect, viewport) {
+    const visible = intersectImageClips(rect, viewport);
+    const width2 = viewport.right - viewport.left;
+    const height = viewport.bottom - viewport.top;
+    return width2 > 0 && height > 0 && visible.right - visible.left >= width2 * 0.75 && visible.bottom - visible.top >= height * 0.7;
+  }
+  function isRendered(element2) {
+    const rect = element2.getBoundingClientRect();
+    return getComputedStyle(element2).visibility === "visible" && rect.width > 0 && rect.height > 0;
+  }
+  function isVisible(element2) {
+    return !element2.closest(HIDDEN) && isRendered(element2);
+  }
+  function mediaViewerCandidates(surface) {
+    const candidates = new Set(document.querySelectorAll(DIALOG));
+    const hidden = surface?.closest(HIDDEN);
+    for (const layer of hidden?.parentElement?.children ?? []) {
+      if (layer !== hidden && layer instanceof HTMLElement) candidates.add(layer);
+    }
+    return candidates;
+  }
+  function ownsViewerElement(viewer, element2) {
+    return (element2.closest(DIALOG) ?? viewer) === viewer;
+  }
+  function isMediaViewer(candidate, surface) {
+    if (!isVisible(candidate)) return false;
+    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
+    const rect = candidate.getBoundingClientRect();
+    if (!coversViewport(rect, viewport)) return false;
+    let overlay = !(surface && isVisible(surface)) || candidate.getAttribute("aria-modal") === "true";
+    let excluded = !!candidate.closest("[data-chatpane-shortcuts-overlay]");
+    for (let ancestor = candidate; ancestor; ancestor = ancestor.parentElement) {
+      const position = getComputedStyle(ancestor).position;
+      if (position === "fixed" || position === "absolute") overlay = true;
+    }
+    const owns = (element2) => ownsViewerElement(candidate, element2);
+    const shows = (element2) => owns(element2) && isRendered(element2);
+    excluded || (excluded = [
+      ...candidate.querySelectorAll('[role="navigation"], [contenteditable="true"]')
+    ].some(owns));
+    if (excluded || !overlay) return false;
+    const media = [
+      ...candidate.querySelectorAll("img, video")
+    ].filter((element2) => {
+      if (!shows(element2)) return false;
+      const bounds = element2.getBoundingClientRect();
+      const visible = intersectImageClips(intersectImageClips(bounds, rect), viewport);
+      const width2 = (visible.right - visible.left) / Math.min(rect.width, viewport.right);
+      const height = (visible.bottom - visible.top) / Math.min(rect.height, viewport.bottom);
+      return width2 > 0 && height > 0 && (width2 >= 0.15 && height >= 0.15 || width2 >= 0.5 || height >= 0.5);
+    });
+    return isMediaViewerShape({
+      rect,
+      viewport,
+      overlay,
+      excluded,
+      hasMedia: media.length > 0,
+      hasDownload: [...candidate.querySelectorAll("a[download]")].some(shows),
+      hasVideoControls: media.some(
+        (element2) => element2 instanceof HTMLVideoElement && element2.controls
+      )
+    });
   }
 
   // inject/src/messenger/lib/media-zoom.ts
@@ -3962,7 +4062,9 @@ ${button.innerHTML}`)
     if (event.key !== "Escape") return;
     const target = event.target;
     const inChat = target === document.body || target === document.documentElement || target instanceof Element && !!target.closest('[role="main"]');
-    const escapeOwnedElsewhere = isMediaZoomActive() || !!document.fullscreenElement || [...document.querySelectorAll('[role="dialog"], [role="menu"]')].some(isShown2);
+    const escapeOwnedElsewhere = isMediaZoomActive() || !!document.fullscreenElement || [...document.querySelectorAll(`[role="dialog"], [role="menu"], [${MEDIA_VIEWER_ATTR}]`)].some(
+      isShown2
+    );
     if (!shouldEscapeCancelVoiceClip({
       key: event.key,
       isComposing: event.isComposing,
@@ -6801,32 +6903,6 @@ ${button.innerHTML}`)
       },
       true
     );
-  }
-
-  // inject/src/messenger/lib/emoji-images.ts
-  var FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
-  var isFacebookEmojiImage = (value) => typeof value === "string" && value.includes(FACEBOOK_EMOJI_PATH);
-  function hasImageArea(rect) {
-    return rect.right > rect.left && rect.bottom > rect.top;
-  }
-  function intersectsImageClip(rect, clip) {
-    return !(rect.bottom < clip.top || rect.top > clip.bottom || rect.right < clip.left || rect.left > clip.right);
-  }
-  function intersectImageClips(left, right) {
-    return {
-      top: Math.max(left.top, right.top),
-      right: Math.min(left.right, right.right),
-      bottom: Math.min(left.bottom, right.bottom),
-      left: Math.max(left.left, right.left)
-    };
-  }
-  function expandedImageClip(rect, margin) {
-    return {
-      top: rect.top - margin,
-      right: rect.right + margin,
-      bottom: rect.bottom + margin,
-      left: rect.left - margin
-    };
   }
 
   // inject/src/messenger/features/emoji-images.ts
@@ -18789,80 +18865,6 @@ ${text2}`)) {
     apply2(true);
     setTimeout(() => apply2(true), 1500);
     setTimeout(() => apply2(true), 4e3);
-  }
-
-  // inject/src/messenger/lib/media-viewer.ts
-  var MEDIA_VIEWER_ATTR = "data-chatpane-media-viewer";
-  var DIALOG = '[role="dialog"]';
-  var SURFACE = '[role="main"]';
-  var HIDDEN = '[hidden], [aria-hidden="true"], [inert]';
-  function isMediaViewerShape(shape) {
-    if (shape.excluded || !shape.overlay || !shape.hasMedia) return false;
-    if (!shape.hasDownload && !shape.hasVideoControls) return false;
-    return coversViewport(shape.rect, shape.viewport);
-  }
-  function coversViewport(rect, viewport) {
-    const visible = intersectImageClips(rect, viewport);
-    const width2 = viewport.right - viewport.left;
-    const height = viewport.bottom - viewport.top;
-    return width2 > 0 && height > 0 && visible.right - visible.left >= width2 * 0.75 && visible.bottom - visible.top >= height * 0.7;
-  }
-  function isRendered(element2) {
-    const rect = element2.getBoundingClientRect();
-    return getComputedStyle(element2).visibility === "visible" && rect.width > 0 && rect.height > 0;
-  }
-  function isVisible(element2) {
-    return !element2.closest(HIDDEN) && isRendered(element2);
-  }
-  function mediaViewerCandidates(surface) {
-    const candidates = new Set(document.querySelectorAll(DIALOG));
-    const hidden = surface?.closest(HIDDEN);
-    for (const layer of hidden?.parentElement?.children ?? []) {
-      if (layer !== hidden && layer instanceof HTMLElement) candidates.add(layer);
-    }
-    return candidates;
-  }
-  function ownsViewerElement(viewer, element2) {
-    return (element2.closest(DIALOG) ?? viewer) === viewer;
-  }
-  function isMediaViewer(candidate, surface) {
-    if (!isVisible(candidate)) return false;
-    const viewport = { left: 0, top: 0, right: innerWidth, bottom: innerHeight };
-    const rect = candidate.getBoundingClientRect();
-    if (!coversViewport(rect, viewport)) return false;
-    let overlay = !(surface && isVisible(surface)) || candidate.getAttribute("aria-modal") === "true";
-    let excluded = !!candidate.closest("[data-chatpane-shortcuts-overlay]");
-    for (let ancestor = candidate; ancestor; ancestor = ancestor.parentElement) {
-      const position = getComputedStyle(ancestor).position;
-      if (position === "fixed" || position === "absolute") overlay = true;
-    }
-    const owns = (element2) => ownsViewerElement(candidate, element2);
-    const shows = (element2) => owns(element2) && isRendered(element2);
-    excluded || (excluded = [
-      ...candidate.querySelectorAll('[role="navigation"], [contenteditable="true"]')
-    ].some(owns));
-    if (excluded || !overlay) return false;
-    const media = [
-      ...candidate.querySelectorAll("img, video")
-    ].filter((element2) => {
-      if (!shows(element2)) return false;
-      const bounds = element2.getBoundingClientRect();
-      const visible = intersectImageClips(intersectImageClips(bounds, rect), viewport);
-      const width2 = (visible.right - visible.left) / Math.min(rect.width, viewport.right);
-      const height = (visible.bottom - visible.top) / Math.min(rect.height, viewport.bottom);
-      return width2 > 0 && height > 0 && (width2 >= 0.15 && height >= 0.15 || width2 >= 0.5 || height >= 0.5);
-    });
-    return isMediaViewerShape({
-      rect,
-      viewport,
-      overlay,
-      excluded,
-      hasMedia: media.length > 0,
-      hasDownload: [...candidate.querySelectorAll("a[download]")].some(shows),
-      hasVideoControls: media.some(
-        (element2) => element2 instanceof HTMLVideoElement && element2.controls
-      )
-    });
   }
 
   // inject/src/messenger/lib/viewer-controls.ts
