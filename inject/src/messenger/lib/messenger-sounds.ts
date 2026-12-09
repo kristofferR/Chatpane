@@ -30,6 +30,16 @@ export function playsMessageSound(state: MessageSoundState): boolean {
   return state.focused && !state.globallyMuted && !state.oldNews;
 }
 
+/**
+ * Whether a Messenger sound element that just started playing should be
+ * paused again. The page's own play() is honored; anything else is the
+ * system's (a headset's resume-after-call, a media key, Control Center)
+ * replaying a sound Messenger already stopped, often the looping ringtone.
+ */
+export function stopsUnrequestedSound(soundElement: boolean, pageStarted: boolean): boolean {
+  return soundElement && !pageStarted;
+}
+
 /** Longest sound copied; Messenger's is about a second. */
 const MAX_SECONDS = 10;
 

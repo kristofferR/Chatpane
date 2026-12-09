@@ -670,6 +670,9 @@
   function playsMessageSound(state3) {
     return state3.focused && !state3.globallyMuted && !state3.oldNews;
   }
+  function stopsUnrequestedSound(soundElement, pageStarted2) {
+    return soundElement && !pageStarted2;
+  }
   var MAX_SECONDS = 10;
   function encodeWav(channels, sampleRate) {
     const count = channels.length;
@@ -8271,6 +8274,8 @@ ${button.innerHTML}`)
   var RESUME_WAIT_MS = 1e3;
   var pageLoad = () => window.require;
   var soundPlayerCalls = 0;
+  var soundElements = /* @__PURE__ */ new WeakSet();
+  var pageStarted = /* @__PURE__ */ new WeakSet();
   var MESSAGE_SOUND_RING_MS = 5e3;
   var messageSound = null;
   function messageSoundJustPlayed(thread2, messageId = "") {
@@ -8349,6 +8354,8 @@ ${button.innerHTML}`)
     const nativePlay = proto.play;
     const nativePause = proto.pause;
     proto.play = function() {
+      pageStarted.add(this);
+      if (soundPlayerCalls > 0 && this instanceof HTMLAudioElement) soundElements.add(this);
       const isSound = soundPlayerCalls > 0 && this instanceof HTMLAudioElement && Boolean(this.src) && !this.loop && !this.srcObject;
       if (!isSound) {
         unquiet(this);
@@ -8365,6 +8372,7 @@ ${button.innerHTML}`)
       });
     };
     proto.pause = function() {
+      pageStarted.delete(this);
       if (this instanceof HTMLAudioElement) {
         pauses.set(this, pausesOf(this) + 1);
         for (const source of sources.get(this) ?? []) {
@@ -8376,6 +8384,24 @@ ${button.innerHTML}`)
       }
       return nativePause.call(this);
     };
+    document.addEventListener(
+      "play",
+      (event) => {
+        const element2 = event.target;
+        if (!(element2 instanceof HTMLAudioElement)) return;
+        if (!stopsUnrequestedSound(soundElements.has(element2), pageStarted.has(element2))) return;
+        diag("sound.unrequested", "paused a Messenger sound the system replayed");
+        element2.pause();
+      },
+      true
+    );
+    document.addEventListener(
+      "ended",
+      (event) => {
+        if (event.target instanceof HTMLMediaElement) pageStarted.delete(event.target);
+      },
+      true
+    );
   }
   function quietPreloaded(urls) {
     const paths = /* @__PURE__ */ new Set();
@@ -8404,8 +8430,6 @@ ${button.innerHTML}`)
       };
     }
     exports.play = function(...args) {
-      const loop = args[1]?.loop === true;
-      if (loop) return Reflect.apply(play, this, args);
       soundPlayerCalls += 1;
       try {
         return Reflect.apply(play, this, args);

@@ -14,6 +14,11 @@
 // Messenger's new-message sound (`MWLSChatPopperCommon.playChatTabSound`)
 // never plays: Chatpane's own message sound replaces it (see
 // lib/messenger-sounds.ts).
+//
+// A stopped ringtone stays the system's Now Playing item, so a Bluetooth
+// headset's resume-after-call (or a media key) replays it natively, with
+// Messenger's `loop` still set: it rang until reload. A Messenger sound that
+// starts without the page's own play() is paused again.
 /*! Includes code adapted from fMess (https://github.com/toanbku/fmess).
  *
  * MIT License
@@ -39,7 +44,7 @@
  * SOFTWARE.
  */
 import { diag, invoke } from "../bridge";
-import { playsMessageSound } from "../lib/messenger-sounds";
+import { playsMessageSound, stopsUnrequestedSound } from "../lib/messenger-sounds";
 import { notificationsGloballyMuted } from "../lib/mute";
 import {
   isOldNews,
@@ -61,8 +66,11 @@ const pageLoad = () => (window as unknown as { require?: unknown }).require;
 
 /* ---- Web Audio playback ---- */
 
-// While above zero, an <audio> element's play() is one of SoundPlayer's one-shots.
+// While above zero, an <audio> element's play() comes from SoundPlayer.
 let soundPlayerCalls = 0;
+// SoundPlayer's elements, and those the page itself started and hasn't paused.
+const soundElements = new WeakSet<HTMLMediaElement>();
+const pageStarted = new WeakSet<HTMLMediaElement>();
 // A native notification this soon after the in-front message sound is silent.
 const MESSAGE_SOUND_RING_MS = 5000;
 let messageSound: {
@@ -169,6 +177,8 @@ export function installMessengerSoundPlayback() {
   const nativePlay = proto.play;
   const nativePause = proto.pause;
   proto.play = function (this: HTMLMediaElement) {
+    pageStarted.add(this);
+    if (soundPlayerCalls > 0 && this instanceof HTMLAudioElement) soundElements.add(this);
     const isSound =
       soundPlayerCalls > 0 &&
       this instanceof HTMLAudioElement &&
@@ -191,6 +201,7 @@ export function installMessengerSoundPlayback() {
     });
   };
   proto.pause = function (this: HTMLMediaElement) {
+    pageStarted.delete(this);
     if (this instanceof HTMLAudioElement) {
       pauses.set(this, pausesOf(this) + 1);
       for (const source of sources.get(this) ?? []) {
@@ -201,6 +212,25 @@ export function installMessengerSoundPlayback() {
     }
     return nativePause.call(this);
   };
+  // Media events don't bubble; a capturing listener still sees them.
+  document.addEventListener(
+    "play",
+    (event) => {
+      const element = event.target;
+      if (!(element instanceof HTMLAudioElement)) return;
+      if (!stopsUnrequestedSound(soundElements.has(element), pageStarted.has(element))) return;
+      diag("sound.unrequested", "paused a Messenger sound the system replayed");
+      element.pause();
+    },
+    true,
+  );
+  document.addEventListener(
+    "ended",
+    (event) => {
+      if (event.target instanceof HTMLMediaElement) pageStarted.delete(event.target);
+    },
+    true,
+  );
 }
 
 /* ---- Facebook modules ---- */
@@ -232,9 +262,8 @@ function patchSoundPlayer(exports: Record<string, unknown>): boolean {
     };
   }
   exports.play = function (this: unknown, ...args: unknown[]) {
-    // A looping sound is a ringtone: a media element, as Messenger plays it.
-    const loop = (args[1] as { loop?: unknown } | null | undefined)?.loop === true;
-    if (loop) return Reflect.apply(play, this, args);
+    // A looping sound is a ringtone: SoundPlayer sets `loop` first, so play()
+    // leaves it a media element, as Messenger plays it.
     soundPlayerCalls += 1;
     try {
       return Reflect.apply(play, this, args);
