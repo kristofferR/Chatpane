@@ -17,12 +17,24 @@ export interface FacebookFTSRestoreSync {
   startSyncingLoop(): unknown;
 }
 
+export type FacebookRestoreSyncKind = "fts" | "media";
+
 export interface FacebookSearchInputDescriptor {
   hasAccessibleName: boolean;
   insideForm: boolean;
   insideMain: boolean;
   role: string | null;
   type: string;
+}
+
+export interface FacebookMediaTriggerDescriptor {
+  ariaExpanded: string | null;
+  insideComposer: boolean;
+  insideDetails: boolean;
+  insideLog: boolean;
+  insideMain: boolean;
+  isInteractive: boolean;
+  isTextInput: boolean;
 }
 
 export function isConversationSearchInput({
@@ -40,9 +52,33 @@ export function isConversationSearchInput({
   );
 }
 
+export function isMediaRestoreTrigger({
+  ariaExpanded,
+  insideComposer,
+  insideDetails,
+  insideLog,
+  insideMain,
+  isInteractive,
+  isTextInput,
+}: FacebookMediaTriggerDescriptor): boolean {
+  if (!isInteractive || isTextInput) return false;
+  if (insideDetails) return true;
+  return insideMain && !insideLog && !insideComposer && ariaExpanded === "false";
+}
+
+/**
+ * Whether clicking the conversation-info toggle opens the details pane. Falls
+ * back to the pane's presence when the button doesn't report `aria-expanded`.
+ */
+export function opensConversationInfo(ariaExpanded: string | null, detailsOpen: boolean): boolean {
+  return ariaExpanded === null ? !detailsOpen : ariaExpanded === "false";
+}
+
 const NULL_COMPONENT_MODULES = new Set([
-  // Chatpane's CSS already hides this entire Facebook-wide header tree. Removing
-  // the React root prevents its search, notification, account, and portal work.
+  // Chatpane's CSS already hides this entire Facebook-wide header tree. Stubbing
+  // the React roots with zero dependencies skips loading their transitive
+  // search, notification, account, and portal modules.
+  "CometAppLoggedInNavigation.react",
   "CometBaseAppNavigation.react",
   // Messenger's server-driven promotion banner is not part of messaging.
   "MWInboxQuickPromotionWrapper.react",
@@ -55,6 +91,10 @@ const NULL_COMPONENT_MODULES = new Set([
   "CometBrowserPushRoot.react",
   // Casting is Facebook-wide video chrome, not Messenger media playback.
   "CometCastingMiniplayerRoot.react",
+]);
+
+const NULL_COMPONENT_NAMED_EXPORTS = new Map<string, readonly string[]>([
+  ["MWThreadListQP.react", ["MWThreadListQP"]],
 ]);
 
 const TELEMETRY_MODULES = new Set([
@@ -86,16 +126,25 @@ const NICKNAME_SNIPPET_DEPS = [
   "ReStoreVaulting",
 ] as const;
 
-type TelemetryMethodSpec = readonly [method: string, blockedResult: () => unknown];
+type MethodPatchSpec = readonly [method: string, blockedResult: () => unknown];
 
 const returnUndefined = () => undefined;
+const returnTrue = () => true;
 const returnFalse = () => false;
 const returnEmptyArray = () => [];
 const returnResolvedPromise = () => Promise.resolve();
 const noop = () => {};
 const returnNoop = () => noop;
 
-const TYPING_PERF_SPECS: readonly TelemetryMethodSpec[] = TYPING_PERF_METHODS.map(
+// Always-on lazy-loading optimizations: Messenger eagerly spins up a dedicated
+// Media WASM Web Worker (~35-60 MB) at boot even when no media is ever sent or
+// transcoded. MediaWorkerPool constructs the worker lazily on real media work.
+const DEFERRED_PREWARM_METHOD_SPECS = new Map<string, readonly MethodPatchSpec[]>([
+  ["WAMediaWasmWorkerClient", [["prewarmMediaWasmWorker", returnResolvedPromise]]],
+  ["WAPrewarmMediaValidate", [["prewarmMediaValidate", returnResolvedPromise]]],
+]);
+
+const TYPING_PERF_SPECS: readonly MethodPatchSpec[] = TYPING_PERF_METHODS.map(
   (method) => [method, returnNoop] as const,
 );
 
@@ -106,7 +155,7 @@ const TYPING_PERF_SPECS: readonly TelemetryMethodSpec[] = TYPING_PERF_METHODS.ma
 // DOMMutationTracker.init, ImageMutationTracker.init, ScrollPerfTracker.init)
 // suppress calls made while blocking is on; toggling after boot takes effect on
 // reload without replaying skipped setup or tearing down running trackers.
-const TELEMETRY_METHOD_SPECS = new Map<string, readonly TelemetryMethodSpec[]>([
+const TELEMETRY_METHOD_SPECS = new Map<string, readonly MethodPatchSpec[]>([
   ["Banzai", [["post", returnUndefined]]],
   ["ODS", ODS_METHODS.map((method) => [method, returnUndefined] as const)],
   ["TimeSpentImmediateActiveSecondsLogger", [["maybeReportActiveSecond", returnUndefined]]],
@@ -145,8 +194,9 @@ const TELEMETRY_METHOD_SPECS = new Map<string, readonly TelemetryMethodSpec[]>([
   ],
 ]);
 
-const wrappedTelemetryMethods = new WeakSet<object>();
+const wrappedPatchedMethods = new WeakSet<object>();
 const wrappedFalcoFactories = new WeakSet<object>();
+const wrappedRestoreSyncGetters = new WeakSet<object>();
 
 function nullComponent() {
   return null;
@@ -155,103 +205,171 @@ function nullComponent() {
 Object.defineProperty(nullComponent, "displayName", {
   value: "ChatpaneNullFacebookComponent",
 });
+// A CommonJS stub exports the function itself; its own `default` keeps
+// `importNamespace(name).default` consumers rendering null too.
+Object.defineProperty(nullComponent, "default", {
+  enumerable: true,
+  value: nullComponent,
+});
 
-type ComponentReplacement = typeof nullComponent;
+// Haste's `__d` flag for ES-module exports (`special & R` in Facebook's loader):
+// the loader then reads the module's default export from `exports.default`.
+const HASTE_ES_MODULE_EXPORTS = 64;
 
-function replaceFunctionExport(value: unknown, replacement: ComponentReplacement): unknown {
-  if (typeof value === "function") return replacement;
-  if (!value || typeof value !== "object") return value;
-
-  const record = value as Record<string, unknown>;
-  if (typeof record.default === "function") {
-    try {
-      record.default = replacement;
-    } catch (_) {}
-  }
-  return value;
+function isHasteESModule(flags: unknown): boolean {
+  return typeof flags === "number" && (flags & HASTE_ES_MODULE_EXPORTS) !== 0;
 }
 
-function replaceComponentExports(
-  result: unknown,
-  factoryArgs: unknown[],
-  replacement: ComponentReplacement,
-): unknown {
-  // Facebook's Haste factory ABI exposes module and exports in the final two
-  // positions. Do not inspect dependency arguments: some are objects with
-  // unrelated default exports that must remain untouched.
-  const firstExportIndex = Math.max(0, factoryArgs.length - 2);
-  for (let index = firstExportIndex; index < factoryArgs.length; index++) {
-    const candidate = factoryArgs[index];
-    if (!candidate || typeof candidate !== "object") continue;
-    const record = candidate as Record<string, unknown>;
-    // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
-    if (Object.prototype.hasOwnProperty.call(record, "exports")) {
-      try {
-        record.exports = replaceFunctionExport(record.exports, replacement);
-      } catch (_) {}
+function createNullComponentFactory(
+  factory: FacebookModuleFactory,
+  esModule: boolean,
+  namedExports: readonly string[] = [],
+): FacebookModuleFactory {
+  const stub = function (this: unknown, ...factoryArgs: unknown[]) {
+    // Facebook's Haste factory ABI exposes `module` and `exports` in the final
+    // two positions. Fill one without invoking the original factory or touching
+    // earlier dependency slots.
+    let module: Record<string, unknown> | undefined;
+    let namespace: Record<string, unknown> | undefined;
+    for (const candidate of factoryArgs.slice(-2)) {
+      if (!candidate || typeof candidate !== "object") continue;
+      const record = candidate as Record<string, unknown>;
+      // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+      if (Object.prototype.hasOwnProperty.call(record, "exports")) module = record;
+      else namespace = record;
     }
-    replaceFunctionExport(record, replacement);
-  }
-  return replaceFunctionExport(result, replacement);
-}
-
-function findFTSRestoreSync(
-  value: unknown,
-  seen: WeakSet<object>,
-): FacebookFTSRestoreSync | undefined {
-  if (!value || typeof value !== "object" || seen.has(value)) return undefined;
-  seen.add(value);
-  const record = value as Record<string, unknown>;
-  const getter = record.getFTSRestoreSync;
-  if (typeof getter === "function") {
     try {
-      const restore = Reflect.apply(getter, value, []) as
-        | Partial<FacebookFTSRestoreSync>
-        | undefined;
-      if (
-        restore &&
-        typeof restore.setKeepWhileLoop_FOR_TESTING_ONLY === "function" &&
-        typeof restore.setIsStarted === "function" &&
-        typeof restore.startSyncingLoop === "function"
-      ) {
-        return restore as FacebookFTSRestoreSync;
+      // ES modules keep their namespace object; CommonJS exports the component.
+      if (namespace && (esModule || !module)) {
+        namespace.default = nullComponent;
+        for (const name of namedExports) namespace[name] = nullComponent;
+      } else if (module) {
+        if (namedExports.length > 0) {
+          const exportsValue = () => null;
+          Object.defineProperty(exportsValue, "default", {
+            enumerable: true,
+            value: nullComponent,
+          });
+          for (const name of namedExports) {
+            Object.defineProperty(exportsValue, name, {
+              enumerable: true,
+              value: nullComponent,
+            });
+          }
+          module.exports = exportsValue;
+        } else {
+          module.exports = nullComponent;
+        }
       }
     } catch (_) {}
+    // Haste adopts any object or function a factory returns as the module's
+    // whole export, which would replace an ES namespace with the bare function.
+    return undefined;
+  };
+  // Haste records the generated factory arity and uses it to select the
+  // invocation ABI. Rest-parameter wrappers otherwise report length 0.
+  return preserveArity(stub, factory);
+}
+
+const RESTORE_SYNC_GETTERS: readonly (readonly [
+  getterName: string,
+  kind: FacebookRestoreSyncKind,
+])[] = [
+  ["getFTSRestoreSync", "fts"],
+  ["getMediaRestoreSync", "media"],
+];
+
+function isFacebookFTSRestoreSync(value: unknown): value is FacebookFTSRestoreSync {
+  if (!value || typeof value !== "object") return false;
+  const restore = value as Record<string, unknown>;
+  return (
+    typeof readProperty(restore, "setKeepWhileLoop_FOR_TESTING_ONLY") === "function" &&
+    typeof readProperty(restore, "setIsStarted") === "function" &&
+    typeof readProperty(restore, "startSyncingLoop") === "function"
+  );
+}
+
+function collectRestoreSyncs(
+  value: unknown,
+  seen: WeakSet<object>,
+  emitted: WeakSet<object>,
+  onFTSRestoreSync: (restore: FacebookFTSRestoreSync, kind: FacebookRestoreSyncKind) => void,
+) {
+  if (!value || typeof value !== "object" || seen.has(value)) return;
+  seen.add(value);
+  const record = value as Record<string, unknown>;
+  const notify = (candidate: unknown, kind: FacebookRestoreSyncKind) => {
+    if (!isFacebookFTSRestoreSync(candidate) || emitted.has(candidate)) return;
+    emitted.add(candidate);
+    try {
+      onFTSRestoreSync(candidate, kind);
+    } catch (_) {}
+  };
+
+  for (const [getterName, kind] of RESTORE_SYNC_GETTERS) {
+    const getter = readProperty(record, getterName);
+    if (typeof getter !== "function") continue;
+    try {
+      notify(Reflect.apply(getter, value, []), kind);
+    } catch (_) {}
+
+    // Wrap the getter too so restores created lazily after module boot (or
+    // recreated after a worker reset) are paused before callers invoke them.
+    if (!wrappedRestoreSyncGetters.has(getter)) {
+      const originalGetter = getter as FacebookModuleFactory;
+      const wrappedGetter = preserveArity(function (this: unknown, ...args: unknown[]) {
+        const restore = Reflect.apply(originalGetter, this, args);
+        notify(restore, kind);
+        return restore;
+      }, originalGetter);
+      wrappedRestoreSyncGetters.add(wrappedGetter);
+      assignMethod(record, getterName, wrappedGetter, true);
+    }
   }
-  return findFTSRestoreSync(record.default, seen);
+
+  collectRestoreSyncs(readProperty(record, "default"), seen, emitted, onFTSRestoreSync);
 }
 
 function captureFTSRestoreSync(
   result: unknown,
   factoryArgs: unknown[],
-  onFTSRestoreSync: (restore: FacebookFTSRestoreSync) => void,
+  onFTSRestoreSync: (restore: FacebookFTSRestoreSync, kind: FacebookRestoreSyncKind) => void,
 ) {
   const seen = new WeakSet<object>();
+  const emitted = new WeakSet<object>();
   const inspect = (value: unknown) => {
-    const restore = findFTSRestoreSync(value, seen);
-    if (restore) onFTSRestoreSync(restore);
+    collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync);
   };
   inspect(result);
-  for (let index = 4; index < factoryArgs.length; index++) {
+  const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+  for (let index = firstExportIndex; index < factoryArgs.length; index++) {
     const candidate = factoryArgs[index];
     inspect(candidate);
-    if (candidate && typeof candidate === "object") {
-      inspect((candidate as Record<string, unknown>).exports);
+    if (!candidate || typeof candidate !== "object") continue;
+    const record = candidate as Record<string, unknown>;
+    // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+    if (Object.prototype.hasOwnProperty.call(record, "exports")) {
+      inspect(readProperty(record, "exports"));
     }
   }
 }
 
 /**
- * Keeps Messenger's expensive encrypted-history index restoration asleep until
- * the user explicitly opens conversation search.
+ * Keeps Messenger's expensive encrypted-history index and media-gallery
+ * restoration asleep until the user explicitly opens search or media details.
  */
 export class FacebookFTSIdleCoordinator {
   private active = false;
-  private readonly restores = new Set<FacebookFTSRestoreSync>();
+  private readonly restores = new Map<
+    FacebookFTSRestoreSync,
+    (this: unknown, ...args: unknown[]) => unknown
+  >();
 
   register(restore: FacebookFTSRestoreSync) {
     if (this.restores.has(restore)) return;
-    this.restores.add(restore);
+    const original = restore.startSyncingLoop as (this: unknown, ...args: unknown[]) => unknown;
+    this.restores.set(restore, original);
+    this.wrapStartSyncingLoop(restore, original);
     if (this.active) this.start(restore);
     else this.stop(restore);
   }
@@ -259,19 +377,34 @@ export class FacebookFTSIdleCoordinator {
   wake() {
     if (this.active) return;
     this.active = true;
-    for (const restore of this.restores) this.start(restore);
+    for (const restore of this.restores.keys()) this.start(restore);
   }
 
   pause() {
     this.active = false;
-    for (const restore of this.restores) this.stop(restore);
+    for (const restore of this.restores.keys()) this.stop(restore);
+  }
+
+  private wrapStartSyncingLoop(
+    restore: FacebookFTSRestoreSync,
+    original: (this: unknown, ...args: unknown[]) => unknown,
+  ) {
+    const isActive = () => this.active;
+    const wrapped = preserveArity(function (this: unknown, ...args: unknown[]) {
+      if (!isActive()) return Promise.resolve();
+      return Reflect.apply(original, this, args);
+    }, original);
+    try {
+      restore.startSyncingLoop = wrapped;
+    } catch (_) {}
   }
 
   private start(restore: FacebookFTSRestoreSync) {
     try {
       restore.setKeepWhileLoop_FOR_TESTING_ONLY(true);
       restore.setIsStarted(false);
-      const result = restore.startSyncingLoop();
+      const original = this.restores.get(restore) ?? restore.startSyncingLoop;
+      const result = Reflect.apply(original, restore, []);
       if (result && typeof (result as PromiseLike<unknown>).then === "function") {
         Promise.resolve(result).catch(() => {});
       }
@@ -303,48 +436,77 @@ function readProperty(record: Record<string, unknown>, key: string): unknown {
   }
 }
 
-function wrapTelemetryFunction(
+/**
+ * Assign `value` to `record[key]`. `allowGetterFallback` also replaces a
+ * configurable getter-only export, the shape some media and restore modules
+ * export; telemetry modules keep plain assignment.
+ */
+function assignMethod(
+  record: Record<string, unknown>,
+  key: string,
+  value: unknown,
+  allowGetterFallback = false,
+): boolean {
+  try {
+    record[key] = value;
+    if (readProperty(record, key) === value) return true;
+  } catch (_) {}
+  if (!allowGetterFallback) return false;
+
+  try {
+    const descriptor = Object.getOwnPropertyDescriptor(record, key);
+    if (descriptor?.configurable && typeof descriptor.get === "function" && !descriptor.set) {
+      Object.defineProperty(record, key, {
+        configurable: true,
+        enumerable: descriptor.enumerable ?? true,
+        value,
+        writable: true,
+      });
+      return readProperty(record, key) === value;
+    }
+  } catch (_) {}
+
+  return false;
+}
+
+function wrapPatchedFunction(
   original: FacebookModuleFactory,
-  shouldBlockTelemetry: () => boolean,
+  shouldPatch: () => boolean,
   blockedResult: () => unknown,
 ): FacebookModuleFactory {
-  if (wrappedTelemetryMethods.has(original)) return original;
+  if (wrappedPatchedMethods.has(original)) return original;
   const wrapped = preserveArity(function (this: unknown, ...args: unknown[]) {
-    if (shouldBlockTelemetry()) return blockedResult();
+    if (shouldPatch()) return blockedResult();
     return Reflect.apply(original, this, args);
   }, original);
-  wrappedTelemetryMethods.add(wrapped);
+  wrappedPatchedMethods.add(wrapped);
   return wrapped;
 }
 
-function wrapTelemetryMethod(
+function wrapPatchedMethod(
   record: Record<string, unknown>,
   key: string,
-  shouldBlockTelemetry: () => boolean,
+  shouldPatch: () => boolean,
   blockedResult: () => unknown = returnUndefined,
+  allowGetterFallback = false,
 ): boolean {
   const original = readProperty(record, key);
   if (typeof original !== "function") return false;
-  if (wrappedTelemetryMethods.has(original)) return true;
+  if (wrappedPatchedMethods.has(original)) return true;
 
-  const wrapped = wrapTelemetryFunction(
+  const wrapped = wrapPatchedFunction(
     original as FacebookModuleFactory,
-    shouldBlockTelemetry,
+    shouldPatch,
     blockedResult,
   );
-  try {
-    record[key] = wrapped;
-    return readProperty(record, key) === wrapped;
-  } catch (_) {
-    return false;
-  }
+  return assignMethod(record, key, wrapped, allowGetterFallback);
 }
 
 function patchFalcoLogger(value: unknown, shouldBlockTelemetry: () => boolean) {
   if (!value || typeof value !== "object") return;
   const logger = value as Record<string, unknown>;
   for (const method of FALCO_METHODS) {
-    wrapTelemetryMethod(logger, method, shouldBlockTelemetry);
+    wrapPatchedMethod(logger, method, shouldBlockTelemetry);
   }
 }
 
@@ -375,7 +537,7 @@ function patchHyperionAutoLogging(
   for (const method of HYPERION_METHODS) {
     if (
       typeof readProperty(target, method) === "function" &&
-      !wrapTelemetryMethod(target, method, shouldBlockTelemetry, returnFalse)
+      !wrapPatchedMethod(target, method, shouldBlockTelemetry, returnFalse)
     ) {
       needsProxy = true;
     }
@@ -389,12 +551,12 @@ function patchHyperionAutoLogging(
     const overrides = new Map<PropertyKey, FacebookModuleFactory>();
     for (const method of HYPERION_METHODS) {
       const original = readProperty(target, method);
-      if (typeof original !== "function" || wrappedTelemetryMethods.has(original)) continue;
+      if (typeof original !== "function" || wrappedPatchedMethods.has(original)) continue;
       const wrapped = function (this: unknown, ...args: unknown[]) {
         if (shouldBlockTelemetry()) return false;
         return Reflect.apply(original, this === proxy ? target : this, args);
       };
-      wrappedTelemetryMethods.add(wrapped);
+      wrappedPatchedMethods.add(wrapped);
       overrides.set(method, wrapped);
     }
     if (overrides.size === 0) return;
@@ -449,47 +611,82 @@ function patchHyperionAutoLogging(
 
 function patchMethodsOnObject(
   record: Record<string, unknown>,
-  specs: readonly TelemetryMethodSpec[],
-  shouldBlockTelemetry: () => boolean,
+  specs: readonly MethodPatchSpec[],
+  shouldPatch: () => boolean,
+  allowGetterFallback: boolean,
 ) {
   for (const [method, blockedResult] of specs) {
-    wrapTelemetryMethod(record, method, shouldBlockTelemetry, blockedResult);
+    wrapPatchedMethod(record, method, shouldPatch, blockedResult, allowGetterFallback);
   }
 }
 
-function patchTelemetryTarget(
+function patchMethodTarget(
   value: unknown,
-  specs: readonly TelemetryMethodSpec[],
-  shouldBlockTelemetry: () => boolean,
+  specs: readonly MethodPatchSpec[],
+  shouldPatch: () => boolean,
   seen: WeakSet<object>,
   namedExportKey?: string,
+  allowGetterFallback = false,
 ) {
   if (!value || (typeof value !== "object" && typeof value !== "function")) return;
   if (seen.has(value)) return;
   seen.add(value);
 
   const record = value as Record<string, unknown>;
-  patchMethodsOnObject(record, specs, shouldBlockTelemetry);
+  patchMethodsOnObject(record, specs, shouldPatch, allowGetterFallback);
 
   if (typeof value === "function") {
     const proto = readProperty(record, "prototype");
     if (proto && typeof proto === "object" && !seen.has(proto)) {
       seen.add(proto);
-      patchMethodsOnObject(proto as Record<string, unknown>, specs, shouldBlockTelemetry);
+      patchMethodsOnObject(
+        proto as Record<string, unknown>,
+        specs,
+        shouldPatch,
+        allowGetterFallback,
+      );
     }
     return;
   }
 
   const defaultExport = readProperty(record, "default");
   if (defaultExport !== undefined && defaultExport !== value) {
-    patchTelemetryTarget(defaultExport, specs, shouldBlockTelemetry, seen, namedExportKey);
+    patchMethodTarget(defaultExport, specs, shouldPatch, seen, namedExportKey, allowGetterFallback);
   }
   if (namedExportKey) {
     const namedExport = readProperty(record, namedExportKey);
     if (namedExport !== undefined && namedExport !== value) {
-      patchTelemetryTarget(namedExport, specs, shouldBlockTelemetry, seen);
+      patchMethodTarget(namedExport, specs, shouldPatch, seen, undefined, allowGetterFallback);
     }
   }
+}
+
+function patchMethodExports(
+  moduleName: string,
+  result: unknown,
+  factoryArgs: unknown[],
+  specs: readonly MethodPatchSpec[],
+  shouldPatch: () => boolean,
+) {
+  const seen = new WeakSet<object>();
+  // Used exclusively for DEFERRED_PREWARM_METHOD_SPECS (WAMediaWasmWorkerClient
+  // and WAPrewarmMediaValidate), whose Haste ESM exports are configurable
+  // getter-only descriptors and therefore intentionally allow getter fallback.
+  const patch = (value: unknown) =>
+    patchMethodTarget(value, specs, shouldPatch, seen, moduleName, true);
+  patch(result);
+  const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+  for (let index = firstExportIndex; index < factoryArgs.length; index++) {
+    const candidate = factoryArgs[index];
+    patch(candidate);
+    if (!candidate || typeof candidate !== "object") continue;
+    const record = candidate as Record<string, unknown>;
+    // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+    if (Object.prototype.hasOwnProperty.call(record, "exports")) {
+      patch(readProperty(record, "exports"));
+    }
+  }
+  return result;
 }
 
 function patchTelemetryValue(
@@ -500,7 +697,7 @@ function patchTelemetryValue(
 ) {
   const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
   if (specs) {
-    patchTelemetryTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+    patchMethodTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
     return;
   }
   if (!value || typeof value !== "object" || seen.has(value)) return;
@@ -545,7 +742,7 @@ function wrapFactory(
   moduleName: string,
   factory: FacebookModuleFactory,
   shouldBlockTelemetry: () => boolean,
-  onFTSRestoreSync: (restore: FacebookFTSRestoreSync) => void,
+  onFTSRestoreSync: (restore: FacebookFTSRestoreSync, kind: FacebookRestoreSyncKind) => void,
   onFacebookError: (error: unknown) => void,
   onWorkerSetup: (exports: unknown) => void,
   onProcessingLogger: (exports: unknown) => void,
@@ -622,8 +819,9 @@ function wrapFactory(
         observeFacebookErrors(result, factoryArgs, onFacebookError);
         return result;
       }
-      if (NULL_COMPONENT_MODULES.has(moduleName)) {
-        return replaceComponentExports(result, factoryArgs, nullComponent);
+      const prewarmSpecs = DEFERRED_PREWARM_METHOD_SPECS.get(moduleName);
+      if (prewarmSpecs) {
+        return patchMethodExports(moduleName, result, factoryArgs, prewarmSpecs, returnTrue);
       }
       if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
         captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
@@ -674,7 +872,10 @@ export function interceptOnce(
 export function createFacebookModuleDefineInterceptor(
   define: FacebookModuleDefine,
   shouldBlockTelemetry: () => boolean,
-  onFTSRestoreSync: (restore: FacebookFTSRestoreSync) => void = () => {},
+  onFTSRestoreSync: (
+    restore: FacebookFTSRestoreSync,
+    kind: FacebookRestoreSyncKind,
+  ) => void = () => {},
   onFacebookError: (error: unknown) => void = () => {},
   onWorkerSetup: (exports: unknown) => void = () => {},
   onProcessingLogger: (exports: unknown) => void = () => {},
@@ -710,6 +911,22 @@ export function createFacebookModuleDefineInterceptor(
     });
   };
 
+  const registerNullComponent = (moduleName: string) => {
+    const nextDefine = targetFor(moduleName);
+    const namedExports = NULL_COMPONENT_NAMED_EXPORTS.get(moduleName);
+    dispatch.set(moduleName, (thisArg, args) => {
+      if (Array.isArray(args[1])) {
+        args[1] = [];
+      }
+      args[2] = createNullComponentFactory(
+        args[2] as FacebookModuleFactory,
+        isHasteESModule(args[3]),
+        namedExports,
+      );
+      return nextDefine.apply(thisArg, args);
+    });
+  };
+
   if (nicknamePreference !== undefined) {
     registerWrapped("MWPContactContext.react");
     registerWrapped("useLSGetThreadTitle.react", NICKNAME_DEPS);
@@ -722,7 +939,8 @@ export function createFacebookModuleDefineInterceptor(
   registerWrapped("MAWWebWorkerSingleton");
   registerWrapped("MAWBridgeUIEventQueueQPLLogger");
   registerWrapped("ErrorPubSub");
-  for (const moduleName of NULL_COMPONENT_MODULES) registerWrapped(moduleName);
+  for (const moduleName of NULL_COMPONENT_MODULES) registerNullComponent(moduleName);
+  for (const moduleName of DEFERRED_PREWARM_METHOD_SPECS.keys()) registerWrapped(moduleName);
   for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);
   for (const moduleName of TELEMETRY_MODULES) registerWrapped(moduleName);
 
