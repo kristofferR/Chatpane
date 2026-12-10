@@ -4,7 +4,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     io::Write,
     path::PathBuf,
-    sync::Mutex,
+    sync::{Arc, Mutex},
     time::Duration,
 };
 
@@ -15,6 +15,11 @@ use crate::i18n::t;
 
 const EVENT: &str = "chatpane:scheduled-send";
 const GRACE_MS: u64 = 120_000;
+const SENDING_EXTRA_GRACE_MS: u64 = 15_000;
+/// Cap individual sleeps while items are queued so wall-clock jumps and system
+/// sleep/wake still expire overdue messages promptly. An empty queue sleeps
+/// indefinitely until notified.
+const MAX_WATCH_SLEEP: Duration = Duration::from_secs(60);
 const MAX_ITEMS: usize = 100;
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -56,10 +61,39 @@ impl Message {
             } else if self.status == Status::Draft {
                 self.status = Status::MissedDraft;
             } else if self.status == Status::Sending
-                && now > self.due.saturating_add(GRACE_MS + 15_000)
+                && now > self.due.saturating_add(GRACE_MS + SENDING_EXTRA_GRACE_MS)
             {
                 self.status = Status::Uncertain;
             }
+        }
+    }
+
+    fn needs_expire(&self, now: u64) -> bool {
+        match self.status {
+            Status::Scheduled | Status::Draft => now > self.due.saturating_add(GRACE_MS),
+            Status::Sending => now > self.due.saturating_add(GRACE_MS + SENDING_EXTRA_GRACE_MS),
+            Status::Missed | Status::MissedDraft | Status::Uncertain => false,
+        }
+    }
+
+    fn needs_warning(&self) -> bool {
+        matches!(
+            self.status,
+            Status::Missed | Status::MissedDraft | Status::Uncertain
+        ) && !self.notified
+    }
+
+    fn next_deadline_ms(&self) -> Option<u64> {
+        match self.status {
+            Status::Scheduled | Status::Draft => self
+                .due
+                .checked_add(GRACE_MS)
+                .and_then(|deadline| deadline.checked_add(1)),
+            Status::Sending => self
+                .due
+                .checked_add(GRACE_MS + SENDING_EXTRA_GRACE_MS)
+                .and_then(|deadline| deadline.checked_add(1)),
+            Status::Missed | Status::MissedDraft | Status::Uncertain => None,
         }
     }
 }
@@ -68,6 +102,7 @@ struct Store {
     path: PathBuf,
     items: Vec<Message>,
     unavailable: bool,
+    revision: u64,
 }
 
 impl Store {
@@ -111,6 +146,7 @@ impl Store {
             path,
             items: loaded.unwrap_or_default(),
             unavailable,
+            revision: 0,
         };
         if !store.unavailable {
             match Self::recovery_marker(&store.path).try_exists() {
@@ -222,7 +258,52 @@ impl Store {
             return Err(t("schedule.error.save_failed").into());
         }
         self.items = items;
+        self.revision = self.revision.wrapping_add(1);
         Ok(())
+    }
+
+    fn next_watch_wait(&self, now: u64) -> Option<Duration> {
+        if self.unavailable {
+            return None;
+        }
+        let earliest = self
+            .items
+            .iter()
+            .filter_map(Message::next_deadline_ms)
+            .min()?;
+        Some(Duration::from_millis(earliest.saturating_sub(now)).min(MAX_WATCH_SLEEP))
+    }
+
+    /// Expire overdue items, mark unnotified failures, and return whether to
+    /// show a warning plus how long the watcher may sleep before the next
+    /// deadline (`None` when nothing pending can expire).
+    fn sweep(&mut self, now: u64) -> (bool, Option<Duration>) {
+        if self.unavailable {
+            return (false, None);
+        }
+        let needs_work = self
+            .items
+            .iter()
+            .any(|item| item.needs_expire(now) || item.needs_warning());
+        let warn = if needs_work {
+            let mut items = self.items.clone();
+            let mut changed = false;
+            let mut warn = false;
+            for item in &mut items {
+                let before = item.status;
+                item.expire(now);
+                changed |= before != item.status;
+                if item.needs_warning() {
+                    item.notified = true;
+                    changed = true;
+                    warn = true;
+                }
+            }
+            changed && self.commit(items).is_ok() && warn
+        } else {
+            false
+        };
+        (warn, self.next_watch_wait(now))
     }
 
     fn apply(
@@ -426,14 +507,39 @@ fn now_ms() -> u64 {
         .as_millis() as u64
 }
 
+struct ScheduledSendState {
+    store: Arc<Mutex<Store>>,
+    wake: Arc<tokio::sync::Notify>,
+}
+
+async fn watch_loop(
+    store: Arc<Mutex<Store>>,
+    wake: Arc<tokio::sync::Notify>,
+    now: impl Fn() -> u64,
+    on_warn: impl Fn(),
+) {
+    loop {
+        let (warn, next_wait) = store.lock().unwrap().sweep(now());
+        if warn {
+            on_warn();
+        }
+        match next_wait {
+            None => wake.notified().await,
+            Some(wait) => {
+                let _ = tokio::time::timeout(wait, wake.notified()).await;
+            }
+        }
+    }
+}
+
 fn respond(
     app: &tauri::AppHandle,
     label: &str,
     request: &Request,
     outcome: Result<Option<String>, String>,
 ) {
-    let store = app.state::<Mutex<Store>>();
-    let store = store.lock().unwrap();
+    let state = app.state::<ScheduledSendState>();
+    let store = state.store.lock().unwrap();
     let rows: Vec<_> = store
         .items
         .iter()
@@ -504,7 +610,12 @@ pub(crate) fn install(app: &tauri::AppHandle, single_instance: bool) {
     if changed {
         let _ = store.commit(recovered);
     }
-    app.manage(Mutex::new(store));
+    let store = Arc::new(Mutex::new(store));
+    let wake = Arc::new(tokio::sync::Notify::new());
+    app.manage(ScheduledSendState {
+        store: Arc::clone(&store),
+        wake: Arc::clone(&wake),
+    });
     let handle = app.clone();
     app.listen_any(EVENT, move |event| {
         let Ok(signed) = serde_json::from_str::<crate::SignedAction>(event.payload()) else {
@@ -521,46 +632,23 @@ pub(crate) fn install(app: &tauri::AppHandle, single_instance: bool) {
         }
         let handle = handle.clone();
         tauri::async_runtime::spawn_blocking(move || {
-            let outcome =
-                handle
-                    .state::<Mutex<Store>>()
-                    .lock()
-                    .unwrap()
-                    .apply(&request, &label, now_ms());
+            let state = handle.state::<ScheduledSendState>();
+            let (outcome, committed) = {
+                let mut store = state.store.lock().unwrap();
+                let before = store.revision;
+                let outcome = store.apply(&request, &label, now_ms());
+                (outcome, store.revision != before)
+            };
+            if committed {
+                state.wake.notify_one();
+            }
             respond(&handle, &label, &request, outcome);
         });
     });
     let handle = app.clone();
-    tauri::async_runtime::spawn(async move {
-        loop {
-            let warn = {
-                let state = handle.state::<Mutex<Store>>();
-                let mut store = state.lock().unwrap();
-                let mut items = store.items.clone();
-                let mut changed = false;
-                let mut warn = false;
-                for item in &mut items {
-                    let before = item.status;
-                    item.expire(now_ms());
-                    changed |= before != item.status;
-                    if matches!(
-                        item.status,
-                        Status::Missed | Status::MissedDraft | Status::Uncertain
-                    ) && !item.notified
-                    {
-                        item.notified = true;
-                        changed = true;
-                        warn = true;
-                    }
-                }
-                changed && store.commit(items).is_ok() && warn
-            };
-            if warn {
-                crate::notifications::show_scheduled_send_warning(&handle);
-            }
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
-    });
+    tauri::async_runtime::spawn(watch_loop(store, wake, now_ms, move || {
+        crate::notifications::show_scheduled_send_warning(&handle);
+    }));
 }
 
 #[cfg(test)]
@@ -854,6 +942,125 @@ mod tests {
         assert_eq!(recovered.items[2].status, Status::Scheduled);
         assert_eq!(recovered.items[3].status, Status::Uncertain);
         assert_eq!(recovered.items[4].status, Status::Uncertain);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn sweep_computes_exact_and_capped_waits_and_sleeps_indefinitely_when_idle() {
+        let dir =
+            std::env::temp_dir().join(format!("chatpane-schedule-test-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.join("messages.json"));
+
+        // Empty queue needs no timer at all.
+        assert_eq!(store.sweep(1_000), (false, None));
+
+        // Far-future item clamps sleep to MAX_WATCH_SLEEP for clock-jump resilience.
+        let mut far = message();
+        far.due = 10_000_000;
+        store.commit(vec![far]).unwrap();
+        assert_eq!(store.sweep(1_000), (false, Some(MAX_WATCH_SLEEP)));
+
+        // Near-term item sleeps until due + GRACE_MS + 1.
+        let mut near = message();
+        near.due = 1_000;
+        store.commit(vec![near]).unwrap();
+        assert_eq!(
+            store.sweep(120_000),
+            (false, Some(Duration::from_millis(1_001)))
+        );
+
+        // In-flight Sending item sleeps until due + GRACE_MS + 15_000 + 1.
+        let mut sending = message();
+        sending.due = 1_000;
+        sending.status = Status::Sending;
+        store.commit(vec![sending]).unwrap();
+        assert_eq!(
+            store.sweep(130_000),
+            (false, Some(Duration::from_millis(6_001)))
+        );
+
+        // Once expired and notified, no further wakeups are needed.
+        assert_eq!(store.sweep(136_001), (true, None));
+        assert_eq!(store.items[0].status, Status::Uncertain);
+        assert!(store.items[0].notified);
+        assert_eq!(store.sweep(200_000), (false, None));
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn watcher_sleeps_when_empty_and_wakes_promptly_for_earlier_or_due_messages() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("chatpane-schedule-test-{}", uuid::Uuid::new_v4()));
+        let store = Arc::new(Mutex::new(Store::load(dir.join("messages.json"))));
+        let wake = Arc::new(tokio::sync::Notify::new());
+        let sweeps = Arc::new(AtomicUsize::new(0));
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let warned = Arc::new(tokio::sync::Notify::new());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+
+        rt.block_on(async {
+            let loop_store = Arc::clone(&store);
+            let loop_wake = Arc::clone(&wake);
+            let loop_sweeps = Arc::clone(&sweeps);
+            let loop_warnings = Arc::clone(&warnings);
+            let loop_warned = Arc::clone(&warned);
+            let task = tokio::spawn(watch_loop(
+                loop_store,
+                loop_wake,
+                move || {
+                    loop_sweeps.fetch_add(1, Ordering::SeqCst);
+                    now_ms()
+                },
+                move || {
+                    loop_warnings.fetch_add(1, Ordering::SeqCst);
+                    loop_warned.notify_one();
+                },
+            ));
+
+            // 1. Empty queue runs one initial sweep and then parks without polling.
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            assert_eq!(sweeps.load(Ordering::SeqCst), 1);
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            // 2. Queueing a far-future message schedules a long sleep; adding an
+            //    earlier soon-due message wakes the watcher promptly instead of
+            //    waiting for the 60s cap.
+            let mut far = message();
+            far.id = "far".into();
+            far.due = now_ms() + 600_000;
+            store.lock().unwrap().commit(vec![far.clone()]).unwrap();
+            wake.notify_one();
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            assert_eq!(warnings.load(Ordering::SeqCst), 0);
+
+            let mut soon = message();
+            soon.id = "soon".into();
+            soon.due = now_ms().saturating_sub(GRACE_MS) + 50;
+            store.lock().unwrap().commit(vec![far, soon]).unwrap();
+            wake.notify_one();
+
+            // 3. The soon-due message fires on time (well under 1s).
+            tokio::time::timeout(Duration::from_millis(500), warned.notified())
+                .await
+                .expect("due scheduled message should expire and warn promptly");
+            assert_eq!(warnings.load(Ordering::SeqCst), 1);
+            {
+                let guard = store.lock().unwrap();
+                let expired = guard.items.iter().find(|m| m.id == "soon").unwrap();
+                assert_eq!(expired.status, Status::Missed);
+                assert!(expired.notified);
+            }
+
+            task.abort();
+        });
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

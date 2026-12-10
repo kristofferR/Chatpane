@@ -104,22 +104,92 @@ pub(crate) fn personalize_dword(name: &str) -> Option<u32> {
     (status == 0).then_some(data) // ERROR_SUCCESS
 }
 
-/// Call `changed` once the watch is on, and after each change in
-/// `HKCU\...\Themes\Personalize`, from a thread of its own. A switch writes
-/// several values, so `changed` should read the state it needs rather than
-/// count calls.
+#[cfg(any(target_os = "windows", test))]
+type PersonalizeCallback = std::sync::Arc<dyn Fn() + Send + Sync>;
+
+#[cfg(any(target_os = "windows", test))]
+struct PersonalizeSubscribers {
+    callbacks: Vec<PersonalizeCallback>,
+    started: bool,
+    armed: bool,
+}
+
+#[cfg(any(target_os = "windows", test))]
+impl PersonalizeSubscribers {
+    const fn new() -> Self {
+        Self {
+            callbacks: Vec::new(),
+            started: false,
+            armed: false,
+        }
+    }
+
+    fn register(&mut self, callback: PersonalizeCallback) -> (bool, bool) {
+        self.callbacks.push(callback);
+        let should_start = !self.started;
+        self.started = true;
+        (should_start, self.armed)
+    }
+
+    fn snapshot_and_arm(&mut self) -> Vec<PersonalizeCallback> {
+        self.armed = true;
+        self.callbacks.clone()
+    }
+
+    /// Mark the watcher as gone, so the next subscriber starts a new one. The
+    /// callbacks stay registered and the new watcher's first round calls them.
+    fn reset(&mut self) {
+        self.started = false;
+        self.armed = false;
+    }
+}
+
 #[cfg(target_os = "windows")]
-pub(crate) fn watch_personalize(thread: &str, changed: impl Fn() + Send + 'static) {
+static PERSONALIZE_SUBSCRIBERS: std::sync::Mutex<PersonalizeSubscribers> =
+    std::sync::Mutex::new(PersonalizeSubscribers::new());
+
+/// Call `changed` once the shared watch is on, and after each change in
+/// `HKCU\...\Themes\Personalize`. All callers share one watcher thread. A
+/// switch writes several values, so `changed` should read the state it needs
+/// rather than count calls.
+#[cfg(target_os = "windows")]
+pub(crate) fn watch_personalize(changed: impl Fn() + Send + Sync + 'static) {
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
     use windows_sys::Win32::System::Registry::{
         HKEY, HKEY_CURRENT_USER, KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, RegCloseKey,
         RegNotifyChangeKeyValue, RegOpenKeyExW,
     };
     use windows_sys::Win32::System::Threading::{CreateEventW, INFINITE, WaitForSingleObject};
-    let name = thread.to_string();
+
+    let callback: PersonalizeCallback = std::sync::Arc::new(changed);
+    let (should_start, already_armed) = PERSONALIZE_SUBSCRIBERS
+        .lock()
+        .unwrap()
+        .register(std::sync::Arc::clone(&callback));
+    if already_armed {
+        // The shared watcher already armed its first watch before this
+        // subscriber joined; catch up with any write since its initial read.
+        callback();
+    }
+    if !should_start {
+        return;
+    }
+
     let spawned = std::thread::Builder::new()
-        .name(thread.into())
+        .name("personalize-watch".into())
         .spawn(move || {
+            // Resets the shared state however this thread ends, including a
+            // panic in a callback, so a later subscriber can restart it.
+            struct ResetOnExit;
+            impl Drop for ResetOnExit {
+                fn drop(&mut self) {
+                    PERSONALIZE_SUBSCRIBERS
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .reset();
+                }
+            }
+            let _reset_on_exit = ResetOnExit;
             let subkey = wide(PERSONALIZE);
             let mut key: HKEY = std::ptr::null_mut();
             // SAFETY: opens a well-known HKCU subkey for notification only, and
@@ -132,24 +202,27 @@ pub(crate) fn watch_personalize(thread: &str, changed: impl Fn() + Send + 'stati
             };
             if status == 0 && !event.is_null() {
                 // SAFETY: the key and event opened above. Each notification is
-                // one-shot, so every round arms it before `changed` reads: the
-                // first round rereads what the caller read before the watch
-                // was on, and a write from then on signals another round.
+                // one-shot, so every round arms it before subscribers read: the
+                // first round rereads what callers read before the watch was
+                // on, and a write from then on signals another round.
                 let armed = || unsafe {
                     RegNotifyChangeKeyValue(key, 0, REG_NOTIFY_CHANGE_LAST_SET, event, 1)
                 };
                 let mut status = armed();
                 while status == 0 {
-                    changed();
+                    let callbacks = PERSONALIZE_SUBSCRIBERS.lock().unwrap().snapshot_and_arm();
+                    for callback in callbacks {
+                        callback();
+                    }
                     // SAFETY: a blocking wait on the event created above.
                     if unsafe { WaitForSingleObject(event, INFINITE) } != WAIT_OBJECT_0 {
                         break;
                     }
                     status = armed();
                 }
-                log::warn!("{name}: stopped ({status})");
+                log::warn!("personalize-watch: stopped ({status})");
             } else {
-                log::warn!("{name}: could not watch the Personalize key ({status})");
+                log::warn!("personalize-watch: could not watch the Personalize key ({status})");
             }
             // SAFETY: closes what was opened above; nothing uses them after.
             unsafe {
@@ -162,11 +235,102 @@ pub(crate) fn watch_personalize(thread: &str, changed: impl Fn() + Send + 'stati
             }
         });
     if let Err(error) = spawned {
-        log::warn!("could not start {thread}: {error}");
+        PERSONALIZE_SUBSCRIBERS
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+        log::warn!("could not start personalize-watch: {error}");
     }
 }
 
 #[cfg(target_os = "windows")]
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain(std::iter::once(0)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[test]
+    fn personalize_subscribers_share_one_watcher_and_catch_up_after_arming() {
+        let mut subscribers = PersonalizeSubscribers::new();
+        let first_hits = Arc::new(AtomicUsize::new(0));
+        let second_hits = Arc::new(AtomicUsize::new(0));
+
+        let hits = Arc::clone(&first_hits);
+        assert_eq!(
+            subscribers.register(Arc::new(move || {
+                hits.fetch_add(1, Ordering::Relaxed);
+            })),
+            (true, false)
+        );
+        // Second subscriber joining before the first arm shares the same
+        // watcher without needing an immediate catch-up call.
+        let hits = Arc::clone(&second_hits);
+        assert_eq!(
+            subscribers.register(Arc::new(move || {
+                hits.fetch_add(1, Ordering::Relaxed);
+            })),
+            (false, false)
+        );
+
+        for cb in subscribers.snapshot_and_arm() {
+            cb();
+        }
+        assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(second_hits.load(Ordering::Relaxed), 1);
+
+        // A subscriber joining after the watcher armed does not start another
+        // watcher, and is told to run a catch-up read.
+        let third_hits = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&third_hits);
+        assert_eq!(
+            subscribers.register(Arc::new(move || {
+                hits.fetch_add(1, Ordering::Relaxed);
+            })),
+            (false, true)
+        );
+        for cb in subscribers.snapshot_and_arm() {
+            cb();
+        }
+        assert_eq!(first_hits.load(Ordering::Relaxed), 2);
+        assert_eq!(second_hits.load(Ordering::Relaxed), 2);
+        assert_eq!(third_hits.load(Ordering::Relaxed), 1);
+    }
+
+    #[test]
+    fn personalize_subscribers_restart_the_watcher_after_reset() {
+        let mut subscribers = PersonalizeSubscribers::new();
+        let first_hits = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&first_hits);
+        assert_eq!(
+            subscribers.register(Arc::new(move || {
+                hits.fetch_add(1, Ordering::Relaxed);
+            })),
+            (true, false)
+        );
+        subscribers.snapshot_and_arm();
+
+        // The watcher failed or exited: the next subscriber starts a new one
+        // and waits for its first round instead of catching up on its own.
+        subscribers.reset();
+        let second_hits = Arc::new(AtomicUsize::new(0));
+        let hits = Arc::clone(&second_hits);
+        assert_eq!(
+            subscribers.register(Arc::new(move || {
+                hits.fetch_add(1, Ordering::Relaxed);
+            })),
+            (true, false)
+        );
+
+        // The new watcher's first round reaches the earlier subscriber too.
+        for cb in subscribers.snapshot_and_arm() {
+            cb();
+        }
+        assert_eq!(first_hits.load(Ordering::Relaxed), 1);
+        assert_eq!(second_hits.load(Ordering::Relaxed), 1);
+    }
 }
