@@ -23,6 +23,123 @@ export const TELEMETRY_BLOCK_RE = new RegExp(
   ].join("|"),
 );
 
+export const RESOURCE_TIMING_BUFFER_CAP = 50;
+const DEFAULT_RESOURCE_TIMING_BUFFER_SIZE = 250;
+
+export interface ResourceTimingPerformanceLike {
+  setResourceTimingBufferSize?: (maxSize: number) => void;
+  clearResourceTimings?: () => void;
+  addEventListener?: (type: string, listener: () => void) => void;
+}
+
+/**
+ * Caps the browser's PerformanceResourceTiming buffer while telemetry blocking
+ * is enabled and clears it when full so long sessions do not retain thousands
+ * of fbcdn resource timing entries in JS/WebKit heap. Also intercepts
+ * `setResourceTimingBufferSize` so post-boot page calls cannot raise the cap
+ * while blocking, and restores the page's last requested size on opt-out.
+ */
+export function installResourceTimingBufferCap(
+  perf: ResourceTimingPerformanceLike | null | undefined,
+  shouldBlockTelemetry: () => boolean,
+  onSettingsChange?: (listener: () => void) => void,
+): () => void {
+  if (!perf) return () => {};
+  let appliedCap = false;
+  let clearedOnce = false;
+  let requestedSize = DEFAULT_RESOURCE_TIMING_BUFFER_SIZE;
+
+  // Prefer an own setter on `perf` so it cannot shadow a prototype patch.
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+  const hasOwnSetSize = Object.prototype.hasOwnProperty.call(perf, "setResourceTimingBufferSize");
+  const proto = Object.getPrototypeOf(perf) as ResourceTimingPerformanceLike | null;
+  const patchTarget =
+    hasOwnSetSize && typeof perf.setResourceTimingBufferSize === "function"
+      ? perf
+      : proto &&
+          proto !== Object.prototype &&
+          // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+          Object.prototype.hasOwnProperty.call(proto, "setResourceTimingBufferSize") &&
+          typeof proto.setResourceTimingBufferSize === "function"
+        ? proto
+        : perf;
+  const nativeSetSize =
+    typeof patchTarget.setResourceTimingBufferSize === "function"
+      ? patchTarget.setResourceTimingBufferSize
+      : typeof perf.setResourceTimingBufferSize === "function"
+        ? perf.setResourceTimingBufferSize
+        : undefined;
+
+  const applyNativeSize = (receiver: unknown, size: number) => {
+    if (!nativeSetSize) return;
+    Reflect.apply(nativeSetSize, receiver, [size]);
+  };
+
+  if (nativeSetSize) {
+    try {
+      patchTarget.setResourceTimingBufferSize = function (this: unknown, ...args: unknown[]) {
+        if (this !== perf || args.length === 0) return Reflect.apply(nativeSetSize, this, args);
+        // Web IDL converts `unsigned long` via ToNumber + ToUint32 (`+x >>> 0`),
+        // throwing TypeError on BigInt and wrapping negative values like `-1`
+        // to 4_294_967_295 instead of bypassing the cap.
+        const requested = +(args[0] as number) >>> 0;
+        requestedSize = requested;
+        let blocked = false;
+        try {
+          blocked = shouldBlockTelemetry();
+        } catch (_) {}
+        const effective = blocked ? Math.min(requested, RESOURCE_TIMING_BUFFER_CAP) : requested;
+        return Reflect.apply(nativeSetSize, this, [effective]);
+      };
+    } catch (_) {}
+  }
+
+  const sync = () => {
+    let blocked = false;
+    try {
+      blocked = shouldBlockTelemetry();
+    } catch (_) {
+      return;
+    }
+    if (blocked) {
+      try {
+        applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+        appliedCap = true;
+      } catch (_) {}
+      if (!clearedOnce) {
+        try {
+          perf.clearResourceTimings?.();
+          clearedOnce = true;
+        } catch (_) {}
+      }
+    } else if (appliedCap) {
+      try {
+        applyNativeSize(perf, requestedSize);
+        appliedCap = false;
+        clearedOnce = false;
+      } catch (_) {}
+    }
+  };
+
+  try {
+    perf.addEventListener?.("resourcetimingbufferfull", () => {
+      try {
+        if (shouldBlockTelemetry()) {
+          perf.clearResourceTimings?.();
+          applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+        }
+      } catch (_) {}
+    });
+  } catch (_) {}
+
+  sync();
+  try {
+    onSettingsChange?.(sync);
+  } catch (_) {}
+
+  return sync;
+}
+
 /** Whether a request URL (resolved against `base`) is a pure telemetry sink. */
 export function isBlockedTelemetryUrl(raw: string | URL, base: string): boolean {
   let u: URL;

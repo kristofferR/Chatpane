@@ -5,7 +5,10 @@ import {
   interceptOnce,
   isConversationSearchInput,
 } from "../lib/facebook-modules";
+import { ERROR_BLOCK_MODULE } from "../lib/messenger-error-block";
 import { nicknameMode } from "../lib/nicknames";
+import { CHAT_POPPER_MODULE, DESKTOP_NOTIFICATIONS_MODULE } from "../lib/page-notifications";
+import { THREAD_LIST_MODULE } from "../lib/pinned-chats-section";
 import { isFacebookRateLimitError } from "../lib/rate-limit";
 import { interceptErrorBlock } from "./messenger-error-block";
 import { installMessengerSoundPlayback, interceptSoundModules } from "./messenger-sounds";
@@ -17,6 +20,19 @@ import { interceptUnsentMessageModules } from "./unsent-messages";
 import { workerRecovery, workerReplacement } from "./worker-recovery";
 
 const SEARCH_INDEX_WAKE_MS = 5 * 60_000;
+
+// Exact module names owned by the feature interceptors below so non-matching
+// __d() calls (~99.8% of ~12,000 Haste modules) skip every nested Proxy layer.
+const UNSENT_MESSAGE_MODULES = [
+  "LSUpsertMessage",
+  "LSDeleteThenInsertMessage",
+  "MAWBridgeDeleteMessagesHandler",
+  "MAWBridgeNewMsgHandler",
+  "MAWUpdateMsg",
+  "MWV2ChatUnsentMessage.react",
+] as const;
+
+const SOUND_MODULES = ["SoundPlayer", "MWLSChatPopperCommon"] as const;
 
 /**
  * Intercept the few Facebook modules Chatpane intentionally replaces before the
@@ -75,13 +91,22 @@ export function initFacebookModuleInterception() {
     if (typeof value !== "function" || wrappedDefines.has(value)) return value;
     const wrapped = interceptOnce(
       value as FacebookModuleDefine,
-      (define) =>
-        createFacebookModuleDefineInterceptor(
-          interceptUnsentMessageModules(
-            interceptPinnedChatModules(
-              interceptNotificationModules(interceptErrorBlock(interceptSoundModules(define))),
-            ),
-          ) as FacebookModuleDefine,
+      (define) => {
+        const unsent = interceptUnsentMessageModules(define) as FacebookModuleDefine;
+        const pinned = interceptPinnedChatModules(define) as FacebookModuleDefine;
+        const notifications = interceptNotificationModules(define) as FacebookModuleDefine;
+        const errorBlock = interceptErrorBlock(define) as FacebookModuleDefine;
+        const sounds = interceptSoundModules(define) as FacebookModuleDefine;
+        const externalDefines = new Map<string, FacebookModuleDefine>([
+          ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent] as const),
+          [THREAD_LIST_MODULE, pinned],
+          [CHAT_POPPER_MODULE, notifications],
+          [DESKTOP_NOTIFICATIONS_MODULE, notifications],
+          [ERROR_BLOCK_MODULE, errorBlock],
+          ...SOUND_MODULES.map((name) => [name, sounds] as const),
+        ]);
+        return createFacebookModuleDefineInterceptor(
+          define,
           shouldBlockTelemetry,
           (restore) => searchIndex.register(restore),
           (error) => {
@@ -97,7 +122,9 @@ export function initFacebookModuleInterception() {
           // second window moved the session onto Facebook's shared engine.
           /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
           nicknamePreference,
-        ),
+          externalDefines,
+        );
+      },
       interceptedFactories,
     );
     wrappedDefines.add(wrapped);

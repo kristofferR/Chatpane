@@ -540,6 +540,429 @@ describe("Facebook module interception", () => {
     searchIndex.pause();
     expect(keepRunning).toHaveBeenLastCalledWith(false);
   });
+
+  test("stops RSTWebWorkerClientMainThreadImpl worker launch when telemetry is blocked at boot", () => {
+    const runBoot = (blocked: boolean) => {
+      const { define, definitions } = definitionHarness();
+      const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+      const launches: Array<{ self: unknown; arg: unknown }> = [];
+
+      class RSTWebWorkerClientMainThreadImpl {
+        readonly id: string;
+        constructor(id: string) {
+          this.id = id;
+        }
+        startRSTFromMainThread(arg: unknown) {
+          launches.push({ self: this, arg });
+          return "started";
+        }
+      }
+
+      defineDefaultExport(
+        intercepted,
+        "RSTWebWorkerClientMainThreadImpl",
+        RSTWebWorkerClientMainThreadImpl,
+      );
+      const { exports } = execute(definitions.get("RSTWebWorkerClientMainThreadImpl")!.factory);
+      const Client = exports.default as typeof RSTWebWorkerClientMainThreadImpl;
+      const instance = new Client("rst-1");
+      const result = instance.startRSTFromMainThread("boot");
+      return { instance, launches, result };
+    };
+
+    const blockedRun = runBoot(true);
+    expect(blockedRun.result).toBeUndefined();
+    expect(blockedRun.launches).toHaveLength(0);
+
+    const enabledRun = runBoot(false);
+    expect(enabledRun.result).toBe("started");
+    expect(enabledRun.launches).toEqual([{ self: enabledRun.instance, arg: "boot" }]);
+
+    // Also covers CommonJS / plain object exports.
+    const { define, definitions } = definitionHarness();
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
+    const staticLaunch = mock(() => "static");
+    intercepted("RSTWebWorkerClientMainThreadImpl", [], (...args: unknown[]) => {
+      (args[5] as { exports: unknown }).exports = { startRSTFromMainThread: staticLaunch };
+    });
+    const cjs = execute(definitions.get("RSTWebWorkerClientMainThreadImpl")!.factory).module
+      .exports as { startRSTFromMainThread: () => unknown };
+    expect(cjs.startRSTFromMainThread()).toBeUndefined();
+    expect(staticLaunch).not.toHaveBeenCalled();
+  });
+
+  test("stops ResponsiveTrackerMainThread setup at boot and toggles repeated event posting live", () => {
+    const runBoot = (blockedAtBoot: boolean) => {
+      const { define, definitions } = definitionHarness();
+      let blocked = blockedAtBoot;
+      const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+      const methods = {
+        init: mock(() => "init"),
+        postEvent: mock(() => "event"),
+        postEventLightweight: mock(() => "lightweight"),
+        start: mock(() => "start"),
+      };
+      intercepted("ResponsiveTrackerMainThread", [], (...args: unknown[]) => {
+        Object.assign(args[6] as Record<string, unknown>, methods);
+      });
+      const { exports } = execute(definitions.get("ResponsiveTrackerMainThread")!.factory);
+      return { exports, methods, setBlocked: (value: boolean) => (blocked = value) };
+    };
+
+    const blockedBoot = runBoot(true);
+    expect((blockedBoot.exports.init as () => unknown)()).toBeUndefined();
+    expect((blockedBoot.exports.start as () => unknown)()).toBeUndefined();
+    expect((blockedBoot.exports.postEvent as () => unknown)()).toBeUndefined();
+    expect((blockedBoot.exports.postEventLightweight as () => unknown)()).toBeUndefined();
+    for (const fn of Object.values(blockedBoot.methods)) expect(fn).not.toHaveBeenCalled();
+
+    // Repeated posting methods consult the live setting without needing a reload.
+    blockedBoot.setBlocked(false);
+    expect((blockedBoot.exports.postEvent as () => unknown)()).toBe("event");
+    expect((blockedBoot.exports.postEventLightweight as () => unknown)()).toBe("lightweight");
+
+    // When unblocked at boot, one-shot setup runs normally and later blocking still silences posts.
+    const unblockedBoot = runBoot(false);
+    expect((unblockedBoot.exports.init as () => unknown)()).toBe("init");
+    expect((unblockedBoot.exports.start as () => unknown)()).toBe("start");
+    unblockedBoot.setBlocked(true);
+    expect((unblockedBoot.exports.postEvent as () => unknown)()).toBeUndefined();
+    expect((unblockedBoot.exports.postEventLightweight as () => unknown)()).toBeUndefined();
+    expect(unblockedBoot.methods.postEvent).not.toHaveBeenCalled();
+    expect(unblockedBoot.methods.postEventLightweight).not.toHaveBeenCalled();
+  });
+
+  test("disables hyperionAutoLogging AutoLogging.init and initSurfaces at boot, including frozen exports", () => {
+    const runFrozenBoot = (blocked: boolean) => {
+      const { define, definitions } = definitionHarness();
+      const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+      const init = mock(function (this: unknown) {
+        return this === frozenAutoLogging;
+      });
+      const initSurfaces = mock(() => true);
+      const getInitOptions = mock(function (this: unknown) {
+        return this === frozenAutoLogging ? { surface: "messenger" } : null;
+      });
+      const frozenAutoLogging = Object.freeze({
+        getInitOptions,
+        init,
+        initSurfaces,
+      });
+
+      intercepted("hyperionAutoLogging", [], (...args: unknown[]) => {
+        (args[6] as Record<string, unknown>).AutoLogging = frozenAutoLogging;
+      });
+
+      const { exports } = execute(definitions.get("hyperionAutoLogging")!.factory);
+      const autoLogging = exports.AutoLogging as {
+        getInitOptions: () => unknown;
+        init: () => boolean;
+        initSurfaces: () => boolean;
+      };
+      return { autoLogging, init, initSurfaces };
+    };
+
+    const blockedRun = runFrozenBoot(true);
+    expect(blockedRun.autoLogging.getInitOptions()).toEqual({ surface: "messenger" });
+    expect(blockedRun.autoLogging.init()).toBe(false);
+    expect(blockedRun.autoLogging.initSurfaces()).toBe(false);
+    expect(blockedRun.init).not.toHaveBeenCalled();
+    expect(blockedRun.initSurfaces).not.toHaveBeenCalled();
+
+    const unblockedRun = runFrozenBoot(false);
+    expect(unblockedRun.autoLogging.init()).toBe(true);
+    expect(unblockedRun.autoLogging.initSurfaces()).toBe(true);
+    expect(unblockedRun.init).toHaveBeenCalledTimes(1);
+    expect(unblockedRun.initSurfaces).toHaveBeenCalledTimes(1);
+
+    // Also covers mutable AutoLogging objects in place without cloning.
+    const { define, definitions } = definitionHarness();
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
+    const mutableInit = mock(() => true);
+    const mutableSurfaces = mock(() => true);
+    const mutableAutoLogging = { init: mutableInit, initSurfaces: mutableSurfaces };
+    intercepted("hyperionAutoLogging", [], (...args: unknown[]) => {
+      (args[6] as Record<string, unknown>).AutoLogging = mutableAutoLogging;
+    });
+    const mutableExports = execute(definitions.get("hyperionAutoLogging")!.factory).exports;
+    expect(mutableExports.AutoLogging).toBe(mutableAutoLogging);
+    expect(mutableAutoLogging.init()).toBe(false);
+    expect(mutableAutoLogging.initSurfaces()).toBe(false);
+    expect(mutableInit).not.toHaveBeenCalled();
+    expect(mutableSurfaces).not.toHaveBeenCalled();
+  });
+
+  test.each(["DOMMutationTracker", "ImageMutationTracker", "ScrollPerfTracker"])(
+    "suppresses %s.init at boot when blocked without touching dependency arguments",
+    (moduleName) => {
+      const runBoot = (blocked: boolean) => {
+        const { define, definitions } = definitionHarness();
+        const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+        const init = mock(() => "initialized");
+        const factory = (...args: unknown[]) => {
+          (args[args.length - 1] as Record<string, unknown>).init = init;
+        };
+        Object.defineProperty(factory, "length", { value: 8 });
+
+        intercepted(moduleName, [], factory);
+        const registered = definitions.get(moduleName)!.factory;
+        expect(registered.length).toBe(8);
+
+        const dependencyInit = mock(() => "dependency");
+        const dependency = { init: dependencyInit };
+        const exports: Record<string, unknown> = {};
+        const module = { exports };
+        registered(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          dependency,
+          undefined,
+          module,
+          exports,
+        );
+        return {
+          init,
+          dependencyInit,
+          dependency,
+          result: (exports.init as () => unknown)(),
+        };
+      };
+
+      const blockedRun = runBoot(true);
+      expect(blockedRun.result).toBeUndefined();
+      expect(blockedRun.init).not.toHaveBeenCalled();
+      expect(blockedRun.dependency.init()).toBe("dependency");
+      expect(blockedRun.dependencyInit).toHaveBeenCalledTimes(1);
+
+      const unblockedRun = runBoot(false);
+      expect(unblockedRun.result).toBe("initialized");
+      expect(unblockedRun.init).toHaveBeenCalledTimes(1);
+    },
+  );
+
+  test("wraps TypingPerfMetric object/prototype methods and leaves raw function exports intact", () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = true;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+
+    // 1. Plain object exports: wraps known lifecycle methods returning a no-op cleanup
+    const realCleanup = mock(() => "cleaned");
+    const objTrack = mock(() => realCleanup);
+    const objInit = mock(() => realCleanup);
+    intercepted("TypingPerfMetric", [], (...args: unknown[]) => {
+      Object.assign(args[6] as Record<string, unknown>, { init: objInit, track: objTrack });
+    });
+    const objExports = execute(definitions.get("TypingPerfMetric")!.factory).exports;
+    const blockedCleanup = (objExports.track as () => () => unknown)();
+    expect(blockedCleanup).toBeFunction();
+    expect(blockedCleanup()).toBeUndefined();
+    expect(((objExports.init as () => () => unknown)() as () => unknown)()).toBeUndefined();
+    expect(objTrack).not.toHaveBeenCalled();
+    expect(objInit).not.toHaveBeenCalled();
+
+    blocked = false;
+    expect((objExports.track as () => unknown)()).toBe(realCleanup);
+    expect(objTrack).toHaveBeenCalledTimes(1);
+
+    // 2. Class export: preserves constructor identity (instanceof) and sibling methods
+    blocked = true;
+    const classInit = mock(() => "class-init");
+    const classStop = mock(() => "stopped");
+    class TypingTracker {
+      init() {
+        return classInit();
+      }
+      stop() {
+        return classStop();
+      }
+    }
+    defineDefaultExport(intercepted, "TypingPerfMetric", TypingTracker);
+    const ClassCtor = execute(definitions.get("TypingPerfMetric")!.factory).exports
+      .default as typeof TypingTracker;
+    expect(ClassCtor).toBe(TypingTracker);
+    const tracker = new ClassCtor();
+    expect(tracker).toBeInstanceOf(ClassCtor);
+    const classCleanup = tracker.init() as unknown as () => unknown;
+    expect(classCleanup).toBeFunction();
+    expect(classCleanup()).toBeUndefined();
+    expect(classInit).not.toHaveBeenCalled();
+    expect(tracker.stop()).toBe("stopped");
+
+    // 3. Unfamiliar raw function exports (including hooks/constructors) stay untouched
+    function rawExport() {
+      return realCleanup;
+    }
+    defineDefaultExport(intercepted, "TypingPerfMetric", rawExport);
+    expect(execute(definitions.get("TypingPerfMetric")!.factory).exports.default).toBe(rawExport);
+  });
+
+  test("suppresses BanzaiLazyQueue queuePost and returns a fresh empty array from flushQueue", () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = true;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+    const queued: unknown[] = [];
+    const queuePost = mock((event: unknown) => {
+      queued.push(event);
+    });
+    const flushQueue = mock(() => queued.splice(0));
+
+    intercepted("BanzaiLazyQueue", [], (...args: unknown[]) => {
+      Object.assign(args[6] as Record<string, unknown>, { queuePost, flushQueue });
+    });
+
+    const { exports } = execute(definitions.get("BanzaiLazyQueue")!.factory);
+    const post = exports.queuePost as (event: unknown) => unknown;
+    const flush = exports.flushQueue as () => unknown[];
+
+    expect(post({ name: "metric" })).toBeUndefined();
+    const first = flush();
+    expect(first).toEqual([]);
+    first.push("mutated");
+    expect(flush()).toEqual([]);
+    expect(queuePost).not.toHaveBeenCalled();
+    expect(flushQueue).not.toHaveBeenCalled();
+
+    blocked = false;
+    post({ name: "live" });
+    expect(flush()).toEqual([{ name: "live" }]);
+  });
+
+  test("suppresses ZenonLSLogsUploader log upload methods while leaving unrelated exports intact", async () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = true;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+    const logCallStartEvents = mock(() => Promise.resolve("uploaded"));
+    const uploadLogs = mock(() => Promise.resolve("batch"));
+    const unrelatedHelper = mock(() => "keep");
+
+    intercepted("ZenonLSLogsUploader", [], (...args: unknown[]) => {
+      Object.assign(args[6] as Record<string, unknown>, {
+        logCallStartEvents,
+        uploadLogs,
+        unrelatedHelper,
+      });
+    });
+
+    const { exports } = execute(definitions.get("ZenonLSLogsUploader")!.factory);
+    await expect((exports.logCallStartEvents as () => Promise<unknown>)()).resolves.toBeUndefined();
+    await expect((exports.uploadLogs as () => Promise<unknown>)()).resolves.toBeUndefined();
+    expect(logCallStartEvents).not.toHaveBeenCalled();
+    expect(uploadLogs).not.toHaveBeenCalled();
+    expect((exports.unrelatedHelper as () => unknown)()).toBe("keep");
+
+    blocked = false;
+    await expect((exports.logCallStartEvents as () => Promise<unknown>)()).resolves.toBe(
+      "uploaded",
+    );
+    await expect((exports.uploadLogs as () => Promise<unknown>)()).resolves.toBe("batch");
+  });
+
+  test("fails open on frozen exports and throwing export getters while preserving factory arity and result", () => {
+    const { define, definitions } = definitionHarness();
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
+
+    const frozen = Object.freeze({ init: () => "frozen" });
+    const factory = (
+      _a: unknown,
+      _b: unknown,
+      _c: unknown,
+      _d: unknown,
+      _e: unknown,
+      module: { exports: unknown },
+      _g: unknown,
+    ) => {
+      module.exports = frozen;
+    };
+    intercepted("DOMMutationTracker", [], factory);
+    const registered = definitions.get("DOMMutationTracker")!.factory;
+    expect(registered.length).toBe(7);
+    expect(() => execute(registered)).not.toThrow();
+    expect(frozen.init()).toBe("frozen");
+
+    // A throwing getter on module exports must never fail the Haste factory load
+    // or abort patching sibling/named exports on the same object.
+    const postEvent = mock(() => "event");
+    const namedStart = mock(() => "named-start");
+    const sentinel = { loaded: true };
+    intercepted("ResponsiveTrackerMainThread", [], (...args: unknown[]) => {
+      const exports = args[6] as Record<string, unknown>;
+      Object.defineProperty(exports, "init", {
+        enumerable: true,
+        get() {
+          throw new Error("getter exploded");
+        },
+      });
+      exports.postEvent = postEvent;
+      Object.defineProperty(exports, "default", {
+        enumerable: true,
+        get() {
+          throw new Error("default getter exploded");
+        },
+      });
+      exports.ResponsiveTrackerMainThread = { start: namedStart };
+      return sentinel;
+    });
+    const executed = execute(definitions.get("ResponsiveTrackerMainThread")!.factory);
+    expect(executed.result).toBe(sentinel);
+    expect((executed.exports.postEvent as () => unknown)()).toBeUndefined();
+    expect(postEvent).not.toHaveBeenCalled();
+    expect(
+      (executed.exports.ResponsiveTrackerMainThread as { start: () => unknown }).start(),
+    ).toBeUndefined();
+    expect(namedStart).not.toHaveBeenCalled();
+  });
+
+  test("routes externalDefines in a single pass, preserves define.length, and skips unrelated modules", () => {
+    const { define, definitions } = definitionHarness();
+    const defineWithArity: FacebookModuleDefine = (a, b, c, _d) => define(a, b, c);
+    expect(defineWithArity.length).toBe(4);
+    const intercepted = new WeakSet<object>();
+    const soundCalls: string[] = [];
+    const wrapped = interceptOnce(
+      defineWithArity,
+      (innerDefine) => {
+        expect(innerDefine.length).toBe(4);
+        const soundDefine: FacebookModuleDefine = (name, deps, factory) => {
+          soundCalls.push(String(name));
+          const orig = factory as ModuleFactory;
+          return innerDefine(name, deps, (...args: unknown[]) => `sound:${String(orig(...args))}`);
+        };
+        const dispatched = createFacebookModuleDefineInterceptor(
+          innerDefine,
+          () => true,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          new Map([["SoundPlayer", soundDefine]]),
+        );
+        expect(dispatched.length).toBe(4);
+        return dispatched;
+      },
+      intercepted,
+    );
+    expect(wrapped.length).toBe(4);
+
+    const unrelated = () => "plain";
+    wrapped("UnrelatedModule", [], unrelated);
+    expect(soundCalls).toEqual([]);
+    expect(definitions.get("UnrelatedModule")?.factory).toBe(unrelated);
+
+    const soundFactory = () => "ping";
+    wrapped("SoundPlayer", [], soundFactory);
+    expect(soundCalls).toEqual(["SoundPlayer"]);
+    const wrappedSound = definitions.get("SoundPlayer")!.factory;
+    expect(wrappedSound()).toBe("sound:ping");
+
+    // Replaying the already-wrapped factory bypasses interception cleanly.
+    wrapped("SoundPlayer", [], wrappedSound);
+    expect(soundCalls).toEqual(["SoundPlayer"]);
+  });
 });
 
 test("observes ErrorPubSub once, preserves exports, and isolates listener failures", () => {

@@ -7774,14 +7774,78 @@ ${button.innerHTML}`)
   ]);
   var TELEMETRY_MODULES = /* @__PURE__ */ new Set([
     "Banzai",
+    "BanzaiLazyQueue",
+    "DOMMutationTracker",
     "FalcoLoggerInternal",
+    "ImageMutationTracker",
     "ODS",
+    "RSTWebWorkerClientMainThreadImpl",
+    "ResponsiveTrackerMainThread",
+    "ScrollPerfTracker",
     "TimeSpentImmediateActiveSecondsLogger",
-    "TimeSpentImmediateActiveSecondsLoggerComet"
+    "TimeSpentImmediateActiveSecondsLoggerComet",
+    "TypingPerfMetric",
+    "ZenonLSLogsUploader",
+    "hyperionAutoLogging"
   ]);
   var BACKGROUND_SERVICE_MODULES = /* @__PURE__ */ new Set(["MAWFTSRestoreSync"]);
   var ODS_METHODS = ["bumpEntityKey", "bumpFraction", "flush", "setEntitySample"];
   var FALCO_METHODS = ["log", "logAsync", "logCritical", "logImmediately"];
+  var HYPERION_METHODS = ["init", "initSurfaces"];
+  var TYPING_PERF_METHODS = ["init", "track", "start", "measure"];
+  var NICKNAME_DEPS = ["react", "I64", "LSMessagingThreadTypeUtil"];
+  var NICKNAME_SNIPPET_DEPS = [
+    "react",
+    "I64",
+    "LSMessagingThreadTypeUtil",
+    "ReStoreVaulting"
+  ];
+  var returnUndefined = () => void 0;
+  var returnFalse = () => false;
+  var returnEmptyArray = () => [];
+  var returnResolvedPromise = () => Promise.resolve();
+  var noop = () => {
+  };
+  var returnNoop = () => noop;
+  var TYPING_PERF_SPECS = TYPING_PERF_METHODS.map(
+    (method2) => [method2, returnNoop]
+  );
+  var TELEMETRY_METHOD_SPECS = /* @__PURE__ */ new Map([
+    ["Banzai", [["post", returnUndefined]]],
+    ["ODS", ODS_METHODS.map((method2) => [method2, returnUndefined])],
+    ["TimeSpentImmediateActiveSecondsLogger", [["maybeReportActiveSecond", returnUndefined]]],
+    ["TimeSpentImmediateActiveSecondsLoggerComet", [["maybeReportActiveSecond", returnUndefined]]],
+    ["RSTWebWorkerClientMainThreadImpl", [["startRSTFromMainThread", returnUndefined]]],
+    [
+      "ResponsiveTrackerMainThread",
+      ["init", "postEvent", "postEventLightweight", "start"].map(
+        (method2) => [method2, returnUndefined]
+      )
+    ],
+    ["DOMMutationTracker", [["init", returnUndefined]]],
+    ["ImageMutationTracker", [["init", returnUndefined]]],
+    ["ScrollPerfTracker", [["init", returnUndefined]]],
+    ["TypingPerfMetric", TYPING_PERF_SPECS],
+    [
+      "BanzaiLazyQueue",
+      [
+        ["queuePost", returnUndefined],
+        ["flushQueue", returnEmptyArray]
+      ]
+    ],
+    [
+      "ZenonLSLogsUploader",
+      [
+        "logCallStartEvents",
+        "uploadLogs",
+        "uploadLSLogs",
+        "uploadPendingLogs",
+        "maybeUploadLogs",
+        "upload",
+        "startUploadingLogs"
+      ].map((method2) => [method2, returnResolvedPromise])
+    ]
+  ]);
   var wrappedTelemetryMethods = /* @__PURE__ */ new WeakSet();
   var wrappedFalcoFactories = /* @__PURE__ */ new WeakSet();
   function nullComponent() {
@@ -7888,17 +7952,43 @@ ${button.innerHTML}`)
       }
     }
   };
-  function wrapTelemetryMethod(record4, key, shouldBlockTelemetry) {
-    const original = record4[key];
-    if (typeof original !== "function" || wrappedTelemetryMethods.has(original)) return;
-    const wrapped3 = function(...args) {
-      if (shouldBlockTelemetry()) return void 0;
+  function preserveArity(wrapper, original) {
+    try {
+      Object.defineProperty(wrapper, "length", { value: original.length });
+    } catch (_) {
+    }
+    return wrapper;
+  }
+  function readProperty(record4, key) {
+    try {
+      return record4[key];
+    } catch (_) {
+      return void 0;
+    }
+  }
+  function wrapTelemetryFunction(original, shouldBlockTelemetry, blockedResult) {
+    if (wrappedTelemetryMethods.has(original)) return original;
+    const wrapped3 = preserveArity(function(...args) {
+      if (shouldBlockTelemetry()) return blockedResult();
       return Reflect.apply(original, this, args);
-    };
+    }, original);
     wrappedTelemetryMethods.add(wrapped3);
+    return wrapped3;
+  }
+  function wrapTelemetryMethod(record4, key, shouldBlockTelemetry, blockedResult = returnUndefined) {
+    const original = readProperty(record4, key);
+    if (typeof original !== "function") return false;
+    if (wrappedTelemetryMethods.has(original)) return true;
+    const wrapped3 = wrapTelemetryFunction(
+      original,
+      shouldBlockTelemetry,
+      blockedResult
+    );
     try {
       record4[key] = wrapped3;
+      return readProperty(record4, key) === wrapped3;
     } catch (_) {
+      return false;
     }
   }
   function patchFalcoLogger(value, shouldBlockTelemetry) {
@@ -7909,7 +7999,7 @@ ${button.innerHTML}`)
     }
   }
   function wrapFalcoFactory(record4, shouldBlockTelemetry) {
-    const original = record4.create;
+    const original = readProperty(record4, "create");
     if (typeof original !== "function" || wrappedFalcoFactories.has(original)) return;
     const wrapped3 = function(...args) {
       const logger = Reflect.apply(original, this, args);
@@ -7922,38 +8012,143 @@ ${button.innerHTML}`)
     } catch (_) {
     }
   }
-  function patchTelemetryValue(moduleName, value, shouldBlockTelemetry) {
-    if (!value || typeof value !== "object") return;
+  function patchHyperionAutoLogging(record4, shouldBlockTelemetry) {
+    const autoLogging = readProperty(record4, "AutoLogging");
+    if (!autoLogging || typeof autoLogging !== "object") return;
+    const target = autoLogging;
+    let needsProxy = false;
+    for (const method2 of HYPERION_METHODS) {
+      if (typeof readProperty(target, method2) === "function" && !wrapTelemetryMethod(target, method2, shouldBlockTelemetry, returnFalse)) {
+        needsProxy = true;
+      }
+    }
+    if (!needsProxy) return;
+    try {
+      const overrides = /* @__PURE__ */ new Map();
+      for (const method2 of HYPERION_METHODS) {
+        const original = readProperty(target, method2);
+        if (typeof original !== "function" || wrappedTelemetryMethods.has(original)) continue;
+        const wrapped3 = function(...args) {
+          if (shouldBlockTelemetry()) return false;
+          return Reflect.apply(original, this === proxy ? target : this, args);
+        };
+        wrappedTelemetryMethods.add(wrapped3);
+        overrides.set(method2, wrapped3);
+      }
+      if (overrides.size === 0) return;
+      const boundMethods = /* @__PURE__ */ new WeakMap();
+      const wrapMethod = (fn) => {
+        let bound = boundMethods.get(fn);
+        if (!bound) {
+          bound = function(...args) {
+            return Reflect.apply(fn, this === proxy ? target : this, args);
+          };
+          boundMethods.set(fn, bound);
+        }
+        return bound;
+      };
+      const shadow = Object.create(Object.getPrototypeOf(target));
+      const proxy = new Proxy(shadow, {
+        get(_shadow, prop) {
+          const overridden = overrides.get(prop);
+          if (overridden !== void 0) return overridden;
+          const value = Reflect.get(target, prop, target);
+          return typeof value === "function" ? wrapMethod(value) : value;
+        },
+        has(_shadow, prop) {
+          return Reflect.has(target, prop);
+        },
+        ownKeys() {
+          return Reflect.ownKeys(target);
+        },
+        getOwnPropertyDescriptor(_shadow, prop) {
+          const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
+          if (!descriptor) return void 0;
+          const overridden = overrides.get(prop);
+          if (overridden !== void 0) {
+            return {
+              configurable: true,
+              enumerable: descriptor.enumerable ?? true,
+              writable: true,
+              value: overridden
+            };
+          }
+          return { ...descriptor, configurable: true };
+        }
+      });
+      record4.AutoLogging = proxy;
+    } catch (_) {
+    }
+  }
+  function patchMethodsOnObject(record4, specs, shouldBlockTelemetry) {
+    for (const [method2, blockedResult] of specs) {
+      wrapTelemetryMethod(record4, method2, shouldBlockTelemetry, blockedResult);
+    }
+  }
+  function patchTelemetryTarget(value, specs, shouldBlockTelemetry, seen, namedExportKey) {
+    if (!value || typeof value !== "object" && typeof value !== "function") return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    const record4 = value;
+    patchMethodsOnObject(record4, specs, shouldBlockTelemetry);
+    if (typeof value === "function") {
+      const proto = readProperty(record4, "prototype");
+      if (proto && typeof proto === "object" && !seen.has(proto)) {
+        seen.add(proto);
+        patchMethodsOnObject(proto, specs, shouldBlockTelemetry);
+      }
+      return;
+    }
+    const defaultExport2 = readProperty(record4, "default");
+    if (defaultExport2 !== void 0 && defaultExport2 !== value) {
+      patchTelemetryTarget(defaultExport2, specs, shouldBlockTelemetry, seen, namedExportKey);
+    }
+    if (namedExportKey) {
+      const namedExport = readProperty(record4, namedExportKey);
+      if (namedExport !== void 0 && namedExport !== value) {
+        patchTelemetryTarget(namedExport, specs, shouldBlockTelemetry, seen);
+      }
+    }
+  }
+  function patchTelemetryValue(moduleName, value, shouldBlockTelemetry, seen) {
+    const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
+    if (specs) {
+      patchTelemetryTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+      return;
+    }
+    if (!value || typeof value !== "object" || seen.has(value)) return;
+    seen.add(value);
     const record4 = value;
     if (moduleName === "FalcoLoggerInternal") {
       wrapFalcoFactory(record4, shouldBlockTelemetry);
-    } else {
-      const methods = moduleName === "Banzai" ? ["post"] : moduleName === "ODS" ? ODS_METHODS : ["maybeReportActiveSecond"];
-      for (const method2 of methods) wrapTelemetryMethod(record4, method2, shouldBlockTelemetry);
+    } else if (moduleName === "hyperionAutoLogging") {
+      patchHyperionAutoLogging(record4, shouldBlockTelemetry);
     }
-    if (record4.default && record4.default !== value && typeof record4.default === "object") {
-      patchTelemetryValue(moduleName, record4.default, shouldBlockTelemetry);
+    const defaultExport2 = readProperty(record4, "default");
+    if (defaultExport2 && defaultExport2 !== value && typeof defaultExport2 === "object") {
+      patchTelemetryValue(moduleName, defaultExport2, shouldBlockTelemetry, seen);
     }
   }
   function patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry) {
-    patchTelemetryValue(moduleName, result, shouldBlockTelemetry);
-    for (let index = 4; index < factoryArgs.length; index++) {
+    const seen = /* @__PURE__ */ new WeakSet();
+    patchTelemetryValue(moduleName, result, shouldBlockTelemetry, seen);
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
       const candidate = factoryArgs[index];
-      patchTelemetryValue(moduleName, candidate, shouldBlockTelemetry);
+      patchTelemetryValue(moduleName, candidate, shouldBlockTelemetry, seen);
       if (!candidate || typeof candidate !== "object") continue;
-      patchTelemetryValue(
-        moduleName,
-        candidate.exports,
-        shouldBlockTelemetry
-      );
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        patchTelemetryValue(moduleName, readProperty(record4, "exports"), shouldBlockTelemetry, seen);
+      }
     }
     return result;
   }
   function wrapFactory(moduleName, factory, shouldBlockTelemetry, onFTSRestoreSync, onFacebookError, onWorkerSetup, onProcessingLogger, onWorkerLifecycle, nicknamePreference) {
     const wrapped3 = function(...factoryArgs) {
       const result = Reflect.apply(factory, this, factoryArgs);
-      if ((moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && nicknamePreference) {
-        try {
+      try {
+        if ((moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && nicknamePreference) {
           if (moduleName === "MWThreadSnippetForDisplay.react") {
             nativeSnippetPrefixes.draftLabel = readDraftLabel(
               Function.prototype.toString.call(factory)
@@ -7981,90 +8176,114 @@ ${button.innerHTML}`)
               }
             }
           }
-        } catch (_) {
+          return result;
         }
-        return result;
-      }
-      if (moduleName === "MAWSetupWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWBridgeUIEventQueueQPLLogger") {
-        const observe = moduleName === "MAWSetupWorker" ? onWorkerSetup : moduleName === "MAWWebWorkerSingleton" ? onWorkerLifecycle : moduleName === "shouldUseMAWSharedWorker" ? preferDedicatedWorkerExports : onProcessingLogger;
-        for (const candidate of [result, ...factoryArgs.slice(-2)]) {
-          try {
-            observe(candidate);
-            if (candidate && typeof candidate === "object") {
-              observe(candidate.exports);
+        if (moduleName === "MAWSetupWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWBridgeUIEventQueueQPLLogger") {
+          const observe = moduleName === "MAWSetupWorker" ? onWorkerSetup : moduleName === "MAWWebWorkerSingleton" ? onWorkerLifecycle : moduleName === "shouldUseMAWSharedWorker" ? preferDedicatedWorkerExports : onProcessingLogger;
+          for (const candidate of [result, ...factoryArgs.slice(-2)]) {
+            try {
+              observe(candidate);
+              if (candidate && typeof candidate === "object") {
+                observe(candidate.exports);
+              }
+            } catch (_) {
             }
-          } catch (_) {
           }
+          return result;
         }
+        if (moduleName === "ErrorPubSub") {
+          observeFacebookErrors(result, factoryArgs, onFacebookError);
+          return result;
+        }
+        if (NULL_COMPONENT_MODULES.has(moduleName)) {
+          return replaceComponentExports(result, factoryArgs, nullComponent);
+        }
+        if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
+          captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
+          return result;
+        }
+        return patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry);
+      } catch (_) {
         return result;
       }
-      if (moduleName === "ErrorPubSub") {
-        observeFacebookErrors(result, factoryArgs, onFacebookError);
-        return result;
-      }
-      if (NULL_COMPONENT_MODULES.has(moduleName)) {
-        return replaceComponentExports(result, factoryArgs, nullComponent);
-      }
-      if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
-        captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
-        return result;
-      }
-      return patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry);
     };
-    try {
-      Object.defineProperty(wrapped3, "length", { value: factory.length });
-    } catch (_) {
-    }
-    return wrapped3;
+    return preserveArity(wrapped3, factory);
   }
   function interceptOnce(define, intercept, intercepted) {
-    const chain = intercept(
-      new Proxy(define, {
-        apply(target, thisArg, args) {
-          if (typeof args[2] === "function") intercepted.add(args[2]);
-          return Reflect.apply(target, thisArg, args);
-        }
-      })
-    );
-    return new Proxy(define, {
-      apply(target, thisArg, args) {
-        const replayed = typeof args[2] === "function" && intercepted.has(args[2]);
-        return Reflect.apply(replayed ? target : chain, thisArg, args);
+    const record4 = preserveArity(function(...args) {
+      const factory = args[2];
+      if (typeof factory === "function") intercepted.add(factory);
+      return define.apply(this, args);
+    }, define);
+    const chain = intercept(record4);
+    return preserveArity(function(...args) {
+      const factory = args[2];
+      if (typeof factory === "function" && intercepted.has(factory)) {
+        return define.apply(this, args);
       }
-    });
+      return chain.apply(this, args);
+    }, define);
   }
   function createFacebookModuleDefineInterceptor(define, shouldBlockTelemetry, onFTSRestoreSync = () => {
   }, onFacebookError = () => {
   }, onWorkerSetup = () => {
   }, onProcessingLogger = () => {
   }, onWorkerLifecycle = () => {
-  }, preferDedicatedWorker = false, nicknamePreference) {
-    return new Proxy(define, {
-      apply(target, thisArg, args) {
-        const moduleName = args[0];
-        const factory = args[2];
-        if (typeof moduleName === "string" && typeof factory === "function" && (moduleName === "MAWSetupWorker" || nicknamePreference !== void 0 && (moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") || preferDedicatedWorker && moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "MAWBridgeUIEventQueueQPLLogger" || moduleName === "ErrorPubSub" || NULL_COMPONENT_MODULES.has(moduleName) || TELEMETRY_MODULES.has(moduleName) || BACKGROUND_SERVICE_MODULES.has(moduleName))) {
-          if ((moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && Array.isArray(args[1])) {
-            args[1] = [.../* @__PURE__ */ new Set([...args[1], "react", "I64", "LSMessagingThreadTypeUtil"])];
-          }
-          if (moduleName === "MWThreadSnippetForDisplay.react" && Array.isArray(args[1])) {
-            args[1] = [.../* @__PURE__ */ new Set([...args[1], "ReStoreVaulting"])];
-          }
-          args[2] = wrapFactory(
-            moduleName,
-            factory,
-            shouldBlockTelemetry,
-            onFTSRestoreSync,
-            onFacebookError,
-            onWorkerSetup,
-            onProcessingLogger,
-            onWorkerLifecycle,
-            nicknamePreference
-          );
+  }, preferDedicatedWorker = false, nicknamePreference, externalDefines) {
+    const dispatch = /* @__PURE__ */ new Map();
+    const targetFor = (moduleName) => externalDefines?.get(moduleName) ?? define;
+    const registerWrapped = (moduleName, extraDeps) => {
+      const nextDefine = targetFor(moduleName);
+      dispatch.set(moduleName, (thisArg, args) => {
+        if (extraDeps && Array.isArray(args[1])) {
+          args[1] = [.../* @__PURE__ */ new Set([...args[1], ...extraDeps])];
         }
-        return Reflect.apply(target, thisArg, args);
+        args[2] = wrapFactory(
+          moduleName,
+          args[2],
+          shouldBlockTelemetry,
+          onFTSRestoreSync,
+          onFacebookError,
+          onWorkerSetup,
+          onProcessingLogger,
+          onWorkerLifecycle,
+          nicknamePreference
+        );
+        return nextDefine.apply(thisArg, args);
+      });
+    };
+    if (nicknamePreference !== void 0) {
+      registerWrapped("MWPContactContext.react");
+      registerWrapped("useLSGetThreadTitle.react", NICKNAME_DEPS);
+      registerWrapped("MWPThreadCapabilitiesContext", NICKNAME_DEPS);
+      registerWrapped("MWThreadSnippetForDisplay.react", NICKNAME_SNIPPET_DEPS);
+      registerWrapped("useMWReplySnippetContent", NICKNAME_DEPS);
+    }
+    if (preferDedicatedWorker) registerWrapped("shouldUseMAWSharedWorker");
+    registerWrapped("MAWSetupWorker");
+    registerWrapped("MAWWebWorkerSingleton");
+    registerWrapped("MAWBridgeUIEventQueueQPLLogger");
+    registerWrapped("ErrorPubSub");
+    for (const moduleName of NULL_COMPONENT_MODULES) registerWrapped(moduleName);
+    for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);
+    for (const moduleName of TELEMETRY_MODULES) registerWrapped(moduleName);
+    if (externalDefines) {
+      for (const [moduleName, externalDefine] of externalDefines) {
+        if (!dispatch.has(moduleName)) {
+          dispatch.set(moduleName, (thisArg, args) => externalDefine.apply(thisArg, args));
+        }
       }
-    });
+    }
+    return preserveArity(function(...args) {
+      const moduleName = args[0];
+      if (typeof moduleName === "string") {
+        const handle = dispatch.get(moduleName);
+        if (handle !== void 0 && typeof args[2] === "function") {
+          return handle(this, args);
+        }
+      }
+      return define.apply(this, args);
+    }, define);
   }
   var dedicatedWorkerGates = /* @__PURE__ */ new WeakSet();
   function preferDedicatedWorkerExports(value) {
@@ -8955,6 +9174,15 @@ ${time}`;
 
   // inject/src/messenger/features/facebook-modules.ts
   var SEARCH_INDEX_WAKE_MS = 5 * 6e4;
+  var UNSENT_MESSAGE_MODULES = [
+    "LSUpsertMessage",
+    "LSDeleteThenInsertMessage",
+    "MAWBridgeDeleteMessagesHandler",
+    "MAWBridgeNewMsgHandler",
+    "MAWUpdateMsg",
+    "MWV2ChatUnsentMessage.react"
+  ];
+  var SOUND_MODULES = ["SoundPlayer", "MWLSChatPopperCommon"];
   function initFacebookModuleInterception() {
     const page2 = window;
     const shouldBlockTelemetry = () => window.__CHATPANE_SETTINGS__?.block_telemetry === true;
@@ -8999,28 +9227,40 @@ ${time}`;
       if (typeof value !== "function" || wrappedDefines.has(value)) return value;
       const wrapped3 = interceptOnce(
         value,
-        (define) => createFacebookModuleDefineInterceptor(
-          interceptUnsentMessageModules(
-            interceptPinnedChatModules(
-              interceptNotificationModules(interceptErrorBlock(interceptSoundModules(define)))
-            )
-          ),
-          shouldBlockTelemetry,
-          (restore2) => searchIndex.register(restore2),
-          (error) => {
-            if (isFacebookRateLimitError(error)) reportRateLimit("graphql-1675004");
-          },
-          (exports) => workerRecovery.observeSetupExports(exports),
-          (exports) => syncProcessing.observeLogger(exports),
-          (exports) => {
-            workerRecovery.observeLifecycleExports(exports);
-            workerReplacement.observeLifecycleExports(exports);
-          },
-          // macOS keeps Messenger's encrypted engine per window (#295), unless a
-          // second window moved the session onto Facebook's shared engine.
-          /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
-          nicknamePreference
-        ),
+        (define) => {
+          const unsent = interceptUnsentMessageModules(define);
+          const pinned = interceptPinnedChatModules(define);
+          const notifications = interceptNotificationModules(define);
+          const errorBlock = interceptErrorBlock(define);
+          const sounds = interceptSoundModules(define);
+          const externalDefines = new Map([
+            ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent]),
+            [THREAD_LIST_MODULE, pinned],
+            [CHAT_POPPER_MODULE, notifications],
+            [DESKTOP_NOTIFICATIONS_MODULE, notifications],
+            [ERROR_BLOCK_MODULE, errorBlock],
+            ...SOUND_MODULES.map((name) => [name, sounds])
+          ]);
+          return createFacebookModuleDefineInterceptor(
+            define,
+            shouldBlockTelemetry,
+            (restore2) => searchIndex.register(restore2),
+            (error) => {
+              if (isFacebookRateLimitError(error)) reportRateLimit("graphql-1675004");
+            },
+            (exports) => workerRecovery.observeSetupExports(exports),
+            (exports) => syncProcessing.observeLogger(exports),
+            (exports) => {
+              workerRecovery.observeLifecycleExports(exports);
+              workerReplacement.observeLifecycleExports(exports);
+            },
+            // macOS keeps Messenger's encrypted engine per window (#295), unless a
+            // second window moved the session onto Facebook's shared engine.
+            /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
+            nicknamePreference,
+            externalDefines
+          );
+        },
         interceptedFactories
       );
       wrappedDefines.add(wrapped3);
@@ -18206,6 +18446,88 @@ ${text2}`)) {
       // browser JS-error reporting
     ].join("|")
   );
+  var RESOURCE_TIMING_BUFFER_CAP = 50;
+  var DEFAULT_RESOURCE_TIMING_BUFFER_SIZE = 250;
+  function installResourceTimingBufferCap(perf, shouldBlockTelemetry, onSettingsChange) {
+    if (!perf) return () => {
+    };
+    let appliedCap = false;
+    let clearedOnce = false;
+    let requestedSize = DEFAULT_RESOURCE_TIMING_BUFFER_SIZE;
+    const hasOwnSetSize = Object.prototype.hasOwnProperty.call(perf, "setResourceTimingBufferSize");
+    const proto = Object.getPrototypeOf(perf);
+    const patchTarget = hasOwnSetSize && typeof perf.setResourceTimingBufferSize === "function" ? perf : proto && proto !== Object.prototype && // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+    Object.prototype.hasOwnProperty.call(proto, "setResourceTimingBufferSize") && typeof proto.setResourceTimingBufferSize === "function" ? proto : perf;
+    const nativeSetSize = typeof patchTarget.setResourceTimingBufferSize === "function" ? patchTarget.setResourceTimingBufferSize : typeof perf.setResourceTimingBufferSize === "function" ? perf.setResourceTimingBufferSize : void 0;
+    const applyNativeSize = (receiver, size) => {
+      if (!nativeSetSize) return;
+      Reflect.apply(nativeSetSize, receiver, [size]);
+    };
+    if (nativeSetSize) {
+      try {
+        patchTarget.setResourceTimingBufferSize = function(...args) {
+          if (this !== perf || args.length === 0) return Reflect.apply(nativeSetSize, this, args);
+          const requested = +args[0] >>> 0;
+          requestedSize = requested;
+          let blocked = false;
+          try {
+            blocked = shouldBlockTelemetry();
+          } catch (_) {
+          }
+          const effective = blocked ? Math.min(requested, RESOURCE_TIMING_BUFFER_CAP) : requested;
+          return Reflect.apply(nativeSetSize, this, [effective]);
+        };
+      } catch (_) {
+      }
+    }
+    const sync2 = () => {
+      let blocked = false;
+      try {
+        blocked = shouldBlockTelemetry();
+      } catch (_) {
+        return;
+      }
+      if (blocked) {
+        try {
+          applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+          appliedCap = true;
+        } catch (_) {
+        }
+        if (!clearedOnce) {
+          try {
+            perf.clearResourceTimings?.();
+            clearedOnce = true;
+          } catch (_) {
+          }
+        }
+      } else if (appliedCap) {
+        try {
+          applyNativeSize(perf, requestedSize);
+          appliedCap = false;
+          clearedOnce = false;
+        } catch (_) {
+        }
+      }
+    };
+    try {
+      perf.addEventListener?.("resourcetimingbufferfull", () => {
+        try {
+          if (shouldBlockTelemetry()) {
+            perf.clearResourceTimings?.();
+            applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+          }
+        } catch (_) {
+        }
+      });
+    } catch (_) {
+    }
+    sync2();
+    try {
+      onSettingsChange?.(sync2);
+    } catch (_) {
+    }
+    return sync2;
+  }
   function isBlockedTelemetryUrl(raw, base) {
     let u;
     try {
@@ -18282,6 +18604,14 @@ ${text2}`)) {
         }
         return origBeacon.apply(this, args);
       };
+    } catch (_) {
+    }
+    try {
+      installResourceTimingBufferCap(
+        typeof performance !== "undefined" ? performance : void 0,
+        on2,
+        (listener) => window.addEventListener("chatpane:settings", listener)
+      );
     } catch (_) {
     }
   }
