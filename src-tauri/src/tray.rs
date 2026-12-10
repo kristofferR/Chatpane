@@ -29,39 +29,39 @@ pub(crate) type PlatformTrayIcon = TrayIcon;
 
 #[cfg(target_os = "linux")]
 pub(crate) struct PlatformTrayIcon {
-    handle: ksni::blocking::Handle<LinuxTray>,
+    handle: ksni::Handle<LinuxTray>,
 }
 
 #[cfg(target_os = "linux")]
 impl PlatformTrayIcon {
+    fn update(&self, f: impl FnOnce(&mut LinuxTray)) -> tauri::Result<()> {
+        async_io::block_on(self.handle.update(f)).ok_or_else(tray_service_closed)
+    }
+
     pub(crate) fn set_tooltip<S: AsRef<str>>(&self, tooltip: Option<S>) -> tauri::Result<()> {
         let tooltip = tooltip
             .as_ref()
             .map(AsRef::as_ref)
             .unwrap_or_default()
             .to_string();
-        self.handle
-            .update(move |tray| tray.tooltip = tooltip)
-            .ok_or_else(tray_service_closed)
+        self.update(move |tray| tray.tooltip = tooltip)
     }
 
     pub(crate) fn set_menu(&self, _menu: Option<()>) -> tauri::Result<()> {
         // Recent conversations live in AppState and LinuxTray::menu reads them
         // fresh. An empty update asks KSNI to diff that newly built menu and
         // notify the desktop shell.
-        self.handle.update(|_| ()).ok_or_else(tray_service_closed)
+        self.update(|_| ())
     }
 
     pub(crate) fn set_unread(&self, bucket: UnreadBucket) -> tauri::Result<()> {
-        self.handle
-            .update(move |tray| {
-                if tray.unread == bucket {
-                    return;
-                }
-                tray.unread = bucket;
-                tray.rebuild_badge();
-            })
-            .ok_or_else(tray_service_closed)
+        self.update(move |tray| {
+            if tray.unread == bucket {
+                return;
+            }
+            tray.unread = bucket;
+            tray.rebuild_badge();
+        })
     }
 
     pub(crate) fn set_icon_style(
@@ -69,37 +69,33 @@ impl PlatformTrayIcon {
         style: TrayIconStyle,
         dark_panel: bool,
     ) -> tauri::Result<()> {
-        self.handle
-            .update(move |tray| {
-                if tray.style == style && tray.symbolic_dark == dark_panel {
-                    return;
-                }
-                tray.style = style;
-                tray.symbolic_dark = dark_panel;
-                tray.rebuild_base();
-            })
-            .ok_or_else(tray_service_closed)
+        self.update(move |tray| {
+            if tray.style == style && tray.symbolic_dark == dark_panel {
+                return;
+            }
+            tray.style = style;
+            tray.symbolic_dark = dark_panel;
+            tray.rebuild_base();
+        })
     }
 
     pub(crate) fn set_symbolic_dark(&self, dark_panel: bool) -> tauri::Result<()> {
-        self.handle
-            .update(move |tray| {
-                if tray.symbolic_dark == dark_panel {
-                    return;
-                }
-                tray.symbolic_dark = dark_panel;
-                if tray.style == TrayIconStyle::Symbolic {
-                    tray.rebuild_base();
-                }
-            })
-            .ok_or_else(tray_service_closed)
+        self.update(move |tray| {
+            if tray.symbolic_dark == dark_panel {
+                return;
+            }
+            tray.symbolic_dark = dark_panel;
+            if tray.style == TrayIconStyle::Symbolic {
+                tray.rebuild_base();
+            }
+        })
     }
 }
 
 #[cfg(target_os = "linux")]
 impl Drop for PlatformTrayIcon {
     fn drop(&mut self) {
-        self.handle.shutdown().wait();
+        async_io::block_on(self.handle.shutdown());
     }
 }
 
@@ -900,7 +896,7 @@ pub(crate) fn build_tray_with_menu(
     _menu: (),
     _icon_style: TrayIconStyle,
 ) -> tauri::Result<PlatformTrayIcon> {
-    use ksni::blocking::TrayMethods;
+    use ksni::TrayMethods;
 
     let (icon, base_rgba) = linux_tray_base_image(app)?;
     let symbolic =
@@ -924,11 +920,14 @@ pub(crate) fn build_tray_with_menu(
     // Keep the service alive so KSNI registers the icon when the watcher appears.
     // Snap cannot safely whitelist KSNI's PID-derived well-known name, so
     // register the sandbox's unique connection name with the watcher instead.
-    let handle = tray
-        .disable_dbus_name(crate::install_environment::is_snap())
-        .assume_sni_available(true)
-        .spawn()
-        .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
+    // Async `spawn()` shares KSNI's single async-io executor thread with zbus
+    // instead of spawning a second blocking service thread.
+    let handle = async_io::block_on(
+        tray.disable_dbus_name(crate::install_environment::is_snap())
+            .assume_sni_available(true)
+            .spawn(),
+    )
+    .map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
     Ok(PlatformTrayIcon { handle })
 }
 

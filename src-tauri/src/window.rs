@@ -7,7 +7,6 @@ use tauri::{
     utils::config::BackgroundThrottlingPolicy,
     webview::{Color, DownloadEvent},
 };
-use tauri_plugin_notification::NotificationExt;
 use url::Url;
 
 use crate::custom_css::apply_custom_css;
@@ -1133,13 +1132,12 @@ pub(crate) fn install_main_close_handler(app: &tauri::AppHandle, window: &Webvie
                     let _ = w.hide();
                 }
                 if first_tray_notice {
-                    match handle
-                        .notification()
-                        .builder()
-                        .title(crate::i18n::t("notification.tray_notice.title"))
-                        .body(crate::i18n::t("notification.tray_notice.body"))
-                        .show()
-                    {
+                    match crate::notifications::deliver_plain_notice(
+                        &handle,
+                        crate::i18n::t("notification.tray_notice.title").into(),
+                        crate::i18n::t("notification.tray_notice.body").into(),
+                        crate::sound::Sound::Silent,
+                    ) {
                         Ok(()) => {
                             state
                                 .tray_notice_delivered

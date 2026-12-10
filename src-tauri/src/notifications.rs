@@ -1,12 +1,14 @@
 //! New-message notifications: the `chatpane:notify` payload, the image
-//! temp-PNG cache, and the platform delivery paths (macOS goes through
-//! `UNUserNotificationCenter` in [`crate::macos::notifications`]; Linux uses
-//! the notification portal in Snap and freedesktop D-Bus elsewhere; Windows
-//! uses notify-rust directly).
+//! temp-PNG cache (macOS/Windows), and the platform delivery paths (macOS goes
+//! through `UNUserNotificationCenter` in [`crate::macos::notifications`]; Linux
+//! uses the notification portal in Snap and a single shared async freedesktop
+//! D-Bus connection elsewhere; Windows uses WinRT toasts directly).
 
 use std::collections::{HashMap, VecDeque};
-use std::hash::{BuildHasher, Hash, Hasher};
-#[cfg(unix)]
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+use std::hash::BuildHasher;
+use std::hash::{Hash, Hasher};
+#[cfg(any(target_os = "macos", all(unix, test)))]
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -19,7 +21,7 @@ use base64::Engine as _;
 #[cfg(target_os = "linux")]
 use futures_util::future::{Either, select};
 #[cfg(target_os = "linux")]
-use futures_util::{StreamExt, pin_mut};
+use futures_util::{FutureExt, StreamExt, pin_mut};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
@@ -950,12 +952,15 @@ pub(crate) fn update_notification_route(app: &tauri::AppHandle, msg: &NotifyRout
 }
 
 /// Unique-name counter for avatar temp files (see [`avatar_to_temp_png`]).
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 static AVATAR_SEQ: AtomicUsize = AtomicUsize::new(0);
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 static AVATAR_CACHE_DIR: OnceLock<Option<PathBuf>> = OnceLock::new();
 const MAX_AVATAR_BYTES: usize = 1 << 20; // 1 MiB decoded
 
 /// Decode an avatar or media thumbnail into a private PNG for native delivery.
 /// Images are best-effort: invalid input returns `None`.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn avatar_to_temp_png(data_url: &str) -> Option<PathBuf> {
     let bytes = decode_png_data_url(data_url)?;
     // A private per-process directory keeps `multi_instance` runs from colliding
@@ -1031,12 +1036,14 @@ fn sweep_stale_avatars(dir: &Path) {
 /// This process's private avatar-cache directory. The random suffix prevents a
 /// different local user from pre-creating the path as a symlink before the first
 /// notification.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn avatar_cache_dir() -> Option<PathBuf> {
     AVATAR_CACHE_DIR
         .get_or_init(create_avatar_cache_dir)
         .clone()
 }
 
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn create_avatar_cache_dir() -> Option<PathBuf> {
     let temp_dir = std::env::temp_dir();
     for attempt in 0..16 {
@@ -1114,6 +1121,19 @@ pub(crate) fn remove_avatar_cache() {
 }
 
 #[cfg(target_os = "linux")]
+const FDO_NOTIFICATIONS_DESTINATION: &str = "org.freedesktop.Notifications";
+#[cfg(target_os = "linux")]
+const FDO_NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
+#[cfg(target_os = "linux")]
+const FDO_NOTIFICATIONS_INTERFACE: &str = "org.freedesktop.Notifications";
+#[cfg(target_os = "linux")]
+const MAX_PENDING_LINUX_NOTIFICATIONS: usize = 128;
+#[cfg(target_os = "linux")]
+const MAX_EARLY_LINUX_SIGNALS: usize = 64;
+#[cfg(target_os = "linux")]
+const LINUX_DBUS_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 struct LinuxNotificationCapabilities {
     actions: bool,
@@ -1123,16 +1143,63 @@ struct LinuxNotificationCapabilities {
 }
 
 #[cfg(target_os = "linux")]
-fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
-    static CAPABILITIES: OnceLock<LinuxNotificationCapabilities> = OnceLock::new();
-    *CAPABILITIES.get_or_init(|| {
-        let capabilities = notify_rust::get_capabilities().unwrap_or_default();
-        LinuxNotificationCapabilities {
-            actions: capabilities.iter().any(|value| value == "actions"),
-            inline_reply: capabilities.iter().any(|value| value == "inline-reply"),
-            sound: capabilities.iter().any(|value| value == "sound"),
+fn capabilities_from_names(names: &[String]) -> LinuxNotificationCapabilities {
+    LinuxNotificationCapabilities {
+        actions: names.iter().any(|value| value == "actions"),
+        inline_reply: names.iter().any(|value| value == "inline-reply"),
+        sound: names.iter().any(|value| value == "sound"),
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
+    static CAPABILITIES: OnceLock<tokio::sync::Mutex<Option<LinuxNotificationCapabilities>>> =
+        OnceLock::new();
+    let mut cached = CAPABILITIES
+        .get_or_init(|| tokio::sync::Mutex::new(None))
+        .lock()
+        .await;
+    if let Some(capabilities) = *cached {
+        return capabilities;
+    }
+    let Ok(session) = crate::linux::session_connection().await else {
+        return LinuxNotificationCapabilities::default();
+    };
+    let call = tokio::time::timeout(
+        LINUX_DBUS_CALL_TIMEOUT,
+        session.connection.call_method(
+            Some(FDO_NOTIFICATIONS_DESTINATION),
+            FDO_NOTIFICATIONS_PATH,
+            Some(FDO_NOTIFICATIONS_INTERFACE),
+            "GetCapabilities",
+            &(),
+        ),
+    )
+    .await;
+    match call {
+        Ok(Ok(reply)) => match reply.body().deserialize::<Vec<String>>() {
+            Ok(names) => {
+                let capabilities = capabilities_from_names(&names);
+                *cached = Some(capabilities);
+                capabilities
+            }
+            Err(error) => {
+                log::warn!("failed to decode Linux notification capabilities: {error}");
+                LinuxNotificationCapabilities::default()
+            }
+        },
+        Ok(Err(error)) => {
+            if crate::linux::is_dbus_transport_error(&error) {
+                crate::linux::reset_session_connection(session.generation).await;
+            }
+            log::warn!("failed to query Linux notification capabilities: {error}");
+            LinuxNotificationCapabilities::default()
         }
-    })
+        Err(_) => {
+            log::warn!("timed out querying Linux notification capabilities");
+            LinuxNotificationCapabilities::default()
+        }
+    }
 }
 
 #[cfg(target_os = "linux")]
@@ -1150,8 +1217,17 @@ fn linux_sound_server(
     }
 }
 
-/// Reads the sound theme through GTK on the main thread, so call it from a
-/// notification's own thread.
+#[cfg(target_os = "linux")]
+fn linux_sound_needs_theme_lookup(sound: &Sound, server: crate::sound::SoundServer) -> bool {
+    use crate::sound::SoundServer;
+    matches!(
+        (sound, server),
+        (Sound::Named(_), _) | (Sound::Default, SoundServer::IgnoresSound)
+    )
+}
+
+/// Reads the sound theme through GTK on the main thread, so call it only from a
+/// blocking worker thread.
 #[cfg(target_os = "linux")]
 fn linux_notification_sound(
     app: &tauri::AppHandle,
@@ -1299,94 +1375,303 @@ fn linux_notification_sender_matches(actual: Option<&str>, expected: &str) -> bo
 }
 
 #[cfg(target_os = "linux")]
-fn decode_linux_notification_signal(
+fn decode_linux_notification_message(
     message: &zbus::Message,
-    expected_id: u32,
-    expected_sender: &str,
-) -> Option<LinuxNotificationSignal> {
+) -> Option<(u32, LinuxNotificationSignal)> {
     let header = message.header();
-    if !linux_notification_sender_matches(
-        header.sender().map(|sender| sender.as_str()),
-        expected_sender,
-    ) {
-        return None;
-    }
     match header.member()?.as_str() {
         "ActivationToken" => {
             let (id, token) = message.body().deserialize::<(u32, String)>().ok()?;
-            (id == expected_id).then_some(LinuxNotificationSignal::ActivationToken(token))
+            Some((id, LinuxNotificationSignal::ActivationToken(token)))
         }
         "ActionInvoked" => {
             let (id, action) = message.body().deserialize::<(u32, String)>().ok()?;
-            (id == expected_id).then_some(LinuxNotificationSignal::Action(action))
+            Some((id, LinuxNotificationSignal::Action(action)))
         }
         "NotificationReplied" => {
             let (id, text) = message.body().deserialize::<(u32, String)>().ok()?;
-            (id == expected_id).then_some(LinuxNotificationSignal::Reply(text))
+            Some((id, LinuxNotificationSignal::Reply(text)))
         }
         "NotificationClosed" => {
             let (id, _reason) = message.body().deserialize::<(u32, u32)>().ok()?;
-            (id == expected_id).then_some(LinuxNotificationSignal::Closed)
+            Some((id, LinuxNotificationSignal::Closed))
         }
         _ => None,
     }
 }
 
 #[cfg(target_os = "linux")]
-async fn wait_for_linux_notification_response(
-    mut messages: impl futures_util::Stream<Item = Result<zbus::Message, zbus::Error>> + Unpin,
-    notification_id: u32,
-    notification_sender: &str,
-) -> Result<(LinuxNotificationResponse, Option<String>), zbus::Error> {
-    let terminal_deadline = Instant::now() + LINUX_NOTIFICATION_RESPONSE_TIMEOUT;
-    let mut reply_deadline: Option<Instant> = None;
-    let mut activation_token = None;
+type LinuxResponse = (LinuxNotificationResponse, Option<String>);
+#[cfg(target_os = "linux")]
+type LinuxResponseHandler = Box<dyn FnOnce(LinuxResponse) + Send>;
 
-    loop {
-        let next_message = messages.next();
-        pin_mut!(next_message);
-        let (deadline, timeout_kind) = next_linux_wait_deadline(reply_deadline, terminal_deadline);
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        if remaining.is_zero() {
-            return Ok((linux_timeout_response(timeout_kind), activation_token));
+#[cfg(target_os = "linux")]
+struct PendingLinuxNotification {
+    owner: String,
+    terminal_deadline: Instant,
+    reply_deadline: Option<Instant>,
+    activation_token: Option<String>,
+    handler: LinuxResponseHandler,
+}
+
+#[cfg(target_os = "linux")]
+struct EarlyLinuxSignal {
+    sender: String,
+    id: u32,
+    signal: LinuxNotificationSignal,
+    received_at: Instant,
+}
+
+#[cfg(target_os = "linux")]
+#[derive(Default)]
+struct PendingLinuxNotifications {
+    entries: HashMap<u32, PendingLinuxNotification>,
+    /// Number of outgoing `Notify` RPCs currently in flight on the active bus.
+    /// While positive, unmatched signals are briefly buffered so a signal
+    /// emitted right before `Notify` replies can replay onto the registered ID.
+    in_flight_dispatches: usize,
+    early_signals: VecDeque<EarlyLinuxSignal>,
+}
+
+#[cfg(target_os = "linux")]
+impl PendingLinuxNotifications {
+    fn note_dispatch_started(&mut self) {
+        self.in_flight_dispatches += 1;
+    }
+
+    fn note_dispatch_finished(&mut self) {
+        self.in_flight_dispatches = self.in_flight_dispatches.saturating_sub(1);
+        if self.in_flight_dispatches == 0 {
+            self.early_signals.clear();
         }
-        let timeout = async_io::Timer::after(remaining);
-        pin_mut!(timeout);
-        let next = match select(next_message, timeout).await {
-            Either::Left((message, _)) => message,
-            Either::Right((_, _)) => {
-                return Ok((linux_timeout_response(timeout_kind), activation_token));
-            }
-        };
+    }
 
-        let Some(message) = next else {
-            return Ok((LinuxNotificationResponse::Closed, activation_token));
+    fn reset_in_flight(&mut self) {
+        self.in_flight_dispatches = 0;
+        self.early_signals.clear();
+    }
+
+    fn insert(
+        &mut self,
+        id: u32,
+        owner: String,
+        now: Instant,
+        handler: LinuxResponseHandler,
+    ) -> Option<(LinuxResponseHandler, LinuxResponse)> {
+        let evicted = if !self.entries.contains_key(&id)
+            && self.entries.len() >= MAX_PENDING_LINUX_NOTIFICATIONS
+        {
+            self.entries
+                .iter()
+                .min_by_key(|(_, entry)| entry.terminal_deadline)
+                .map(|(&oldest_id, _)| oldest_id)
+                .and_then(|oldest_id| self.entries.remove(&oldest_id))
+        } else {
+            None
         };
-        let message = message?;
-        let Some(signal) =
-            decode_linux_notification_signal(&message, notification_id, notification_sender)
-        else {
-            continue;
-        };
-        match classify_linux_signal(signal, reply_deadline.is_some()) {
-            LinuxSignalDecision::ActivationToken(token) => activation_token = Some(token),
-            LinuxSignalDecision::Ignore => {}
+        let replaced = self.entries.insert(
+            id,
+            PendingLinuxNotification {
+                owner,
+                terminal_deadline: now + LINUX_NOTIFICATION_RESPONSE_TIMEOUT,
+                reply_deadline: None,
+                activation_token: None,
+                handler,
+            },
+        );
+        replaced.or(evicted).map(|entry| {
+            (
+                entry.handler,
+                (LinuxNotificationResponse::Closed, entry.activation_token),
+            )
+        })
+    }
+
+    /// Registers a newly issued notification ID and replays any buffered early
+    /// signals from `owner` for `id` in arrival order.
+    fn insert_and_replay(
+        &mut self,
+        id: u32,
+        owner: String,
+        now: Instant,
+        handler: LinuxResponseHandler,
+    ) -> Vec<(LinuxResponseHandler, LinuxResponse)> {
+        let mut completed = Vec::new();
+        if let Some(displaced) = self.insert(id, owner.clone(), now, handler) {
+            completed.push(displaced);
+        }
+        if !self.early_signals.is_empty() {
+            let mut remaining = VecDeque::with_capacity(self.early_signals.len());
+            let mut resolved = false;
+            while let Some(early) = self.early_signals.pop_front() {
+                if early.id == id && early.sender == owner {
+                    if !resolved
+                        && let Some(done) = self.apply_signal(
+                            Some(early.sender.as_str()),
+                            early.id,
+                            early.signal,
+                            early.received_at,
+                        )
+                    {
+                        completed.push(done);
+                        resolved = true;
+                    }
+                } else {
+                    remaining.push_back(early);
+                }
+            }
+            self.early_signals = remaining;
+        }
+        if self.in_flight_dispatches == 0 {
+            self.early_signals.clear();
+        }
+        completed
+    }
+
+    fn handle_message(
+        &mut self,
+        message: &zbus::Message,
+        now: Instant,
+    ) -> Option<(LinuxResponseHandler, LinuxResponse)> {
+        let (id, signal) = decode_linux_notification_message(message)?;
+        let header = message.header();
+        let sender = header.sender().map(|sender| sender.as_str());
+        self.handle_signal(sender, id, signal, now)
+    }
+
+    fn handle_signal(
+        &mut self,
+        sender: Option<&str>,
+        id: u32,
+        signal: LinuxNotificationSignal,
+        now: Instant,
+    ) -> Option<(LinuxResponseHandler, LinuxResponse)> {
+        if self
+            .entries
+            .get(&id)
+            .is_some_and(|entry| linux_notification_sender_matches(sender, &entry.owner))
+        {
+            return self.apply_signal(sender, id, signal, now);
+        }
+        if self.in_flight_dispatches > 0
+            && let Some(sender) = sender
+        {
+            if self.early_signals.len() >= MAX_EARLY_LINUX_SIGNALS {
+                self.early_signals.pop_front();
+            }
+            self.early_signals.push_back(EarlyLinuxSignal {
+                sender: sender.to_owned(),
+                id,
+                signal,
+                received_at: now,
+            });
+        }
+        None
+    }
+
+    fn apply_signal(
+        &mut self,
+        sender: Option<&str>,
+        id: u32,
+        signal: LinuxNotificationSignal,
+        now: Instant,
+    ) -> Option<(LinuxResponseHandler, LinuxResponse)> {
+        let entry = self.entries.get_mut(&id)?;
+        if !linux_notification_sender_matches(sender, &entry.owner) {
+            return None;
+        }
+        match classify_linux_signal(signal, entry.reply_deadline.is_some()) {
+            LinuxSignalDecision::ActivationToken(token) => {
+                entry.activation_token = Some(token);
+                None
+            }
+            LinuxSignalDecision::Ignore => None,
+            LinuxSignalDecision::AwaitReply => {
+                entry.reply_deadline = Some(now + REPLY_SIGNAL_GRACE);
+                None
+            }
             LinuxSignalDecision::Open => {
-                return Ok((LinuxNotificationResponse::Open, activation_token));
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (LinuxNotificationResponse::Open, entry.activation_token),
+                ))
             }
             LinuxSignalDecision::Reply(text) => {
-                return Ok((LinuxNotificationResponse::Reply(text), activation_token));
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (
+                        LinuxNotificationResponse::Reply(text),
+                        entry.activation_token,
+                    ),
+                ))
             }
             LinuxSignalDecision::Action(action) => {
-                return Ok((LinuxNotificationResponse::Action(action), activation_token));
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (
+                        LinuxNotificationResponse::Action(action),
+                        entry.activation_token,
+                    ),
+                ))
             }
             LinuxSignalDecision::Closed => {
-                return Ok((LinuxNotificationResponse::Closed, activation_token));
-            }
-            LinuxSignalDecision::AwaitReply => {
-                reply_deadline = Some(Instant::now() + REPLY_SIGNAL_GRACE);
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (LinuxNotificationResponse::Closed, entry.activation_token),
+                ))
             }
         }
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.entries
+            .values()
+            .map(|entry| next_linux_wait_deadline(entry.reply_deadline, entry.terminal_deadline).0)
+            .min()
+    }
+
+    fn expire(&mut self, now: Instant) -> Vec<(LinuxResponseHandler, LinuxResponse)> {
+        let expired: Vec<(u32, LinuxWaitTimeout)> = self
+            .entries
+            .iter()
+            .filter_map(|(&id, entry)| {
+                let (deadline, kind) =
+                    next_linux_wait_deadline(entry.reply_deadline, entry.terminal_deadline);
+                (deadline <= now).then_some((id, kind))
+            })
+            .collect();
+        expired
+            .into_iter()
+            .filter_map(|(id, kind)| {
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (linux_timeout_response(kind), entry.activation_token),
+                ))
+            })
+            .collect()
+    }
+
+    fn drain_closed(&mut self) -> Vec<(LinuxResponseHandler, LinuxResponse)> {
+        self.reset_in_flight();
+        self.entries
+            .drain()
+            .map(|(_, entry)| {
+                (
+                    entry.handler,
+                    (LinuxNotificationResponse::Closed, entry.activation_token),
+                )
+            })
+            .collect()
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.len()
     }
 }
 
@@ -1431,19 +1716,11 @@ fn linux_notification_hints(
 }
 
 #[cfg(target_os = "linux")]
-fn linux_notification_avatar(path: &Path) -> Option<(Vec<u8>, tauri::image::Image<'static>)> {
-    use std::io::Read;
-
-    let mut bytes = Vec::new();
-    std::fs::File::open(path)
-        .ok()?
-        .take((MAX_AVATAR_BYTES + 1) as u64)
-        .read_to_end(&mut bytes)
-        .ok()?;
+fn linux_notification_avatar(bytes: &[u8]) -> Option<tauri::image::Image<'static>> {
     if bytes.len() > MAX_AVATAR_BYTES {
         return None;
     }
-    // The private PNG came from the remote page. Bound dimensions before decoding
+    // The PNG came from the remote page. Bound dimensions before decoding
     // to prevent a tiny compressed payload from allocating an enormous image.
     if bytes.get(..8)? != b"\x89PNG\r\n\x1a\n" || bytes.get(12..16)? != b"IHDR" {
         return None;
@@ -1453,13 +1730,12 @@ fn linux_notification_avatar(path: &Path) -> Option<(Vec<u8>, tauri::image::Imag
     if !(1..=256).contains(&width) || !(1..=256).contains(&height) {
         return None;
     }
-    let image = tauri::image::Image::from_bytes(&bytes).ok()?;
-    Some((bytes, image))
+    tauri::image::Image::from_bytes(bytes).ok()
 }
 
 #[cfg(target_os = "linux")]
-fn linux_notification_image(path: &Path) -> Option<zbus::zvariant::Value<'static>> {
-    let (_, image) = linux_notification_avatar(path)?;
+fn linux_notification_image(bytes: &[u8]) -> Option<zbus::zvariant::Value<'static>> {
+    let image = linux_notification_avatar(bytes)?;
     let (width, height) = (image.width(), image.height());
     // Freedesktop image-data is (width, height, stride, alpha, bits, channels, RGBA).
     Some(zbus::zvariant::Value::Structure(
@@ -1476,126 +1752,691 @@ fn linux_notification_image(path: &Path) -> Option<zbus::zvariant::Value<'static
     ))
 }
 
-/// Show a Linux notification and dispatch its eventual response. KDE targets
-/// `NotificationReplied` to the sender's unique D-Bus name, which is why
-/// notify-rust's private handle connection cannot be replaced by a second
-/// listener connection after `show()`.
 #[cfg(target_os = "linux")]
-fn show_linux_notification<F>(
-    title: &str,
-    body: &str,
-    image: Option<&Path>,
-    sound: &crate::sound::LinuxSound,
+fn linux_notification_actions(
     allow_inline_reply: bool,
     quick_actions: &[NotificationAction],
-    on_response: F,
-) where
-    F: FnOnce((LinuxNotificationResponse, Option<String>)) + Send + 'static,
-{
-    if crate::install_environment::is_snap() {
-        if let Err(error) = portal::show(title, body, image, sound, allow_inline_reply, on_response)
-        {
-            log::warn!("Snap notification portal failed: {error}");
-        }
-        return;
-    }
-    let mut notification = notify_rust::Notification::new();
-    notification.appname("Chatpane").summary(title);
-    if !body.is_empty() {
-        notification.body(body);
-    }
-    notification.icon("chatpane");
-    notification.action("default", t("notification.action.open"));
+) -> Vec<String> {
+    let mut actions =
+        Vec::with_capacity(2 + usize::from(allow_inline_reply) * 2 + quick_actions.len() * 2);
+    actions.push("default".into());
+    actions.push(t("notification.action.open").into());
     if allow_inline_reply {
-        notification.action("inline-reply", t("notification.action.reply"));
+        actions.push("inline-reply".into());
+        actions.push(t("notification.action.reply").into());
     }
     for action in quick_actions {
-        notification.action(action.id(), action.title());
+        actions.push(action.id().into());
+        actions.push(action.title().into());
     }
-
-    let result = (|| -> Result<(LinuxNotificationResponse, Option<String>), String> {
-        let connection =
-            zbus::blocking::Connection::session().map_err(|error| error.to_string())?;
-        let notification_owner = linux_notification_owner(&connection)?;
-        let rule = zbus::MatchRule::builder()
-            .msg_type(zbus::message::Type::Signal)
-            .sender(notification_owner.clone())
-            .map_err(|error| error.to_string())?
-            .path("/org/freedesktop/Notifications")
-            .map_err(|error| error.to_string())?
-            .interface("org.freedesktop.Notifications")
-            .map_err(|error| error.to_string())?
-            .build();
-        let messages = async_io::block_on(zbus::MessageStream::for_match_rule(
-            rule,
-            connection.inner(),
-            Some(16),
-        ))
-        .map_err(|error| error.to_string())?;
-        let mut hints = linux_notification_hints(&sound.hint, allow_inline_reply);
-        if let Some(image) = image.and_then(linux_notification_image) {
-            // Send pixels over D-Bus: the host daemon cannot read sandbox-private paths.
-            hints.insert("image-data", image);
-        }
-        let timeout = i32::from(notification.timeout);
-        let reply = connection
-            .call_method(
-                Some("org.freedesktop.Notifications"),
-                "/org/freedesktop/Notifications",
-                Some("org.freedesktop.Notifications"),
-                "Notify",
-                &(
-                    &notification.appname,
-                    0_u32,
-                    &notification.icon,
-                    &notification.summary,
-                    &notification.body,
-                    &notification.actions,
-                    hints,
-                    timeout,
-                ),
-            )
-            .map_err(|error| error.to_string())?;
-        let notification_id = reply
-            .body()
-            .deserialize::<u32>()
-            .map_err(|error| error.to_string())?;
-        if let Some(file) = &sound.play {
-            crate::sound::play_file(file);
-        }
-        async_io::block_on(wait_for_linux_notification_response(
-            messages,
-            notification_id,
-            notification_owner.as_str(),
-        ))
-        .map_err(|error| error.to_string())
-    })();
-
-    let response = result.unwrap_or_else(|error| {
-        log::warn!("Linux notification response loop failed: {error}");
-        (LinuxNotificationResponse::Closed, None)
-    });
-    on_response(response);
+    actions
 }
 
 #[cfg(target_os = "linux")]
-fn linux_notification_owner(
-    connection: &zbus::blocking::Connection,
-) -> Result<zbus::names::OwnedUniqueName, String> {
-    let dbus =
-        zbus::blocking::fdo::DBusProxy::new(connection).map_err(|error| error.to_string())?;
-    let name = zbus::names::WellKnownName::try_from("org.freedesktop.Notifications").unwrap();
-    match dbus.get_name_owner(name.clone().into()) {
+struct LinuxNotifyPayload {
+    title: String,
+    body: String,
+    actions: Vec<String>,
+    hints: HashMap<&'static str, zbus::zvariant::Value<'static>>,
+}
+
+#[cfg(target_os = "linux")]
+struct PreparedLinuxNotification {
+    payload: LinuxNotifyPayload,
+    play_sound: Option<PathBuf>,
+    on_response: LinuxResponseHandler,
+}
+
+#[cfg(target_os = "linux")]
+struct InFlightLinuxDispatch {
+    bus_generation: u64,
+    play_sound: Option<PathBuf>,
+    on_response: LinuxResponseHandler,
+    allow_retry: bool,
+}
+
+#[cfg(target_os = "linux")]
+enum NotifyRpcError {
+    Transport(Box<LinuxNotifyPayload>),
+    Other,
+}
+
+#[cfg(target_os = "linux")]
+struct NotifyRpcOutcome {
+    dispatch_id: u64,
+    bus_generation: u64,
+    result: Result<(String, u32), NotifyRpcError>,
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxMessageContext {
+    hide_preview: bool,
+    native_id: u64,
+    thread_path: Option<String>,
+    offered_actions: &'static [NotificationAction],
+}
+
+#[cfg(target_os = "linux")]
+struct LinuxNotificationRequest {
+    title: String,
+    body: String,
+    image: Option<Vec<u8>>,
+    sound: Sound,
+    message: Option<LinuxMessageContext>,
+    on_response: LinuxResponseHandler,
+}
+
+#[cfg(target_os = "linux")]
+fn linux_notification_sender()
+-> &'static tokio::sync::mpsc::UnboundedSender<PreparedLinuxNotification> {
+    static SENDER: OnceLock<tokio::sync::mpsc::UnboundedSender<PreparedLinuxNotification>> =
+        OnceLock::new();
+    SENDER.get_or_init(|| {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        tauri::async_runtime::spawn(run_linux_notification_actor(receiver));
+        sender
+    })
+}
+
+#[cfg(target_os = "linux")]
+async fn open_linux_notification_bus()
+-> Result<(u64, zbus::Connection, zbus::MessageStream), zbus::Error> {
+    let session = crate::linux::session_connection().await?;
+    let stream = subscribe_linux_notification_signals(&session.connection).await;
+    match stream {
+        Ok(stream) => Ok((session.generation, session.connection, stream)),
+        Err(error) => {
+            if crate::linux::is_dbus_transport_error(&error) {
+                crate::linux::reset_session_connection(session.generation).await;
+            }
+            Err(error)
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+async fn subscribe_linux_notification_signals(
+    connection: &zbus::Connection,
+) -> Result<zbus::MessageStream, zbus::Error> {
+    let rule = zbus::MatchRule::builder()
+        .msg_type(zbus::message::Type::Signal)
+        .path(FDO_NOTIFICATIONS_PATH)?
+        .interface(FDO_NOTIFICATIONS_INTERFACE)?
+        .build();
+    zbus::MessageStream::for_match_rule(rule, connection, Some(64)).await
+}
+
+#[cfg(target_os = "linux")]
+enum LinuxActorEvent {
+    Message(Option<Result<zbus::Message, zbus::Error>>),
+    Completion(NotifyRpcOutcome),
+    Job(Option<PreparedLinuxNotification>),
+    Timeout,
+}
+
+/// Non-blockingly drains every signal already queued in `stream` so buffered
+/// signals are always processed before timeout expiry or outgoing RPC work.
+/// Returns `true` if the signal stream stayed healthy, or `false` if it ended
+/// or errored.
+#[cfg(target_os = "linux")]
+fn drain_ready_linux_signals(
+    stream: &mut zbus::MessageStream,
+    pending: &mut PendingLinuxNotifications,
+) -> bool {
+    while let Some(item) = stream.next().now_or_never() {
+        match item {
+            Some(Ok(message)) => {
+                if let Some((handler, response)) = pending.handle_message(&message, Instant::now())
+                {
+                    handler(response);
+                }
+            }
+            Some(Err(error)) => {
+                log::warn!("Linux notification signal stream failed: {error}");
+                return false;
+            }
+            None => {
+                log::warn!("Linux notification signal stream ended");
+                return false;
+            }
+        }
+    }
+    true
+}
+
+#[cfg(target_os = "linux")]
+async fn next_linux_actor_event(
+    stream: &mut zbus::MessageStream,
+    completions: &mut tokio::sync::mpsc::UnboundedReceiver<NotifyRpcOutcome>,
+    rx: &mut tokio::sync::mpsc::UnboundedReceiver<PreparedLinuxNotification>,
+    deadline: Option<Instant>,
+) -> LinuxActorEvent {
+    if let Ok(outcome) = completions.try_recv() {
+        return LinuxActorEvent::Completion(outcome);
+    }
+    if let Some(deadline) = deadline
+        && deadline.saturating_duration_since(Instant::now()).is_zero()
+    {
+        return LinuxActorEvent::Timeout;
+    }
+
+    let next_msg = stream.next();
+    let next_completion = completions.recv();
+    let recv_job = rx.recv();
+    pin_mut!(next_msg);
+    pin_mut!(next_completion);
+    pin_mut!(recv_job);
+    let control = select(next_completion, recv_job);
+    let io = select(next_msg, control);
+
+    if let Some(deadline) = deadline {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let sleep = tokio::time::sleep(remaining);
+        pin_mut!(io);
+        pin_mut!(sleep);
+        match select(io, sleep).await {
+            Either::Left((Either::Left((msg, _)), _)) => LinuxActorEvent::Message(msg),
+            Either::Left((Either::Right((Either::Left((Some(outcome), _)), _)), _)) => {
+                LinuxActorEvent::Completion(outcome)
+            }
+            Either::Left((Either::Right((Either::Left((None, _)), _)), _)) => {
+                LinuxActorEvent::Job(None)
+            }
+            Either::Left((Either::Right((Either::Right((job, _)), _)), _)) => {
+                LinuxActorEvent::Job(job)
+            }
+            Either::Right(((), _)) => LinuxActorEvent::Timeout,
+        }
+    } else {
+        match io.await {
+            Either::Left((msg, _)) => LinuxActorEvent::Message(msg),
+            Either::Right((Either::Left((Some(outcome), _)), _)) => {
+                LinuxActorEvent::Completion(outcome)
+            }
+            Either::Right((Either::Left((None, _)), _)) => LinuxActorEvent::Job(None),
+            Either::Right((Either::Right((job, _)), _)) => LinuxActorEvent::Job(job),
+        }
+    }
+}
+
+/// Runs one outgoing `Notify` RPC concurrently with the actor's signal loop so
+/// a slow or stalled notification daemon can never block signal draining for
+/// existing banners or backpressure zbus's socket reader.
+#[cfg(target_os = "linux")]
+async fn execute_notify_rpc(
+    connection: zbus::Connection,
+    bus_generation: u64,
+    dispatch_id: u64,
+    payload: LinuxNotifyPayload,
+    completions: tokio::sync::mpsc::UnboundedSender<NotifyRpcOutcome>,
+) {
+    let result = match tokio::time::timeout(
+        LINUX_DBUS_CALL_TIMEOUT,
+        linux_notification_owner(&connection),
+    )
+    .await
+    {
+        Ok(Ok(owner)) => match tokio::time::timeout(
+            LINUX_DBUS_CALL_TIMEOUT,
+            connection.call_method(
+                Some(FDO_NOTIFICATIONS_DESTINATION),
+                FDO_NOTIFICATIONS_PATH,
+                Some(FDO_NOTIFICATIONS_INTERFACE),
+                "Notify",
+                &(
+                    "Chatpane",
+                    0_u32,
+                    "chatpane",
+                    payload.title.as_str(),
+                    payload.body.as_str(),
+                    &payload.actions,
+                    &payload.hints,
+                    -1_i32,
+                ),
+            ),
+        )
+        .await
+        {
+            Ok(Ok(reply)) => match reply.body().deserialize::<u32>() {
+                Ok(id) => Ok((owner.to_string(), id)),
+                Err(error) => {
+                    log::warn!("Linux notification server returned an invalid id: {error}");
+                    Err(NotifyRpcError::Other)
+                }
+            },
+            Ok(Err(error)) => {
+                log::warn!("Linux notification delivery failed: {error}");
+                if crate::linux::is_dbus_transport_error(&error) {
+                    Err(NotifyRpcError::Transport(Box::new(payload)))
+                } else {
+                    Err(NotifyRpcError::Other)
+                }
+            }
+            Err(_) => {
+                log::warn!("Linux notification delivery timed out");
+                Err(NotifyRpcError::Other)
+            }
+        },
+        Ok(Err(error)) => {
+            log::warn!("Linux notification owner lookup failed: {error}");
+            if crate::linux::is_dbus_transport_error(&error) {
+                Err(NotifyRpcError::Transport(Box::new(payload)))
+            } else {
+                Err(NotifyRpcError::Other)
+            }
+        }
+        Err(_) => {
+            log::warn!("Linux notification owner lookup timed out");
+            Err(NotifyRpcError::Other)
+        }
+    };
+    let _ = completions.send(NotifyRpcOutcome {
+        dispatch_id,
+        bus_generation,
+        result,
+    });
+}
+
+/// Single shared async task driving all non-Snap Linux notifications over one
+/// persistent session D-Bus connection. Keeping every `Notify` and its signal
+/// stream on the same unique bus name preserves KDE's unicast
+/// `NotificationReplied` delivery without per-notification threads or sockets.
+#[cfg(target_os = "linux")]
+async fn run_linux_notification_actor(
+    rx: tokio::sync::mpsc::UnboundedReceiver<PreparedLinuxNotification>,
+) {
+    run_linux_notification_actor_with(rx, open_linux_notification_bus, |generation| async move {
+        crate::linux::reset_session_connection(generation).await
+    })
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
+    mut rx: tokio::sync::mpsc::UnboundedReceiver<PreparedLinuxNotification>,
+    mut open_bus: Open,
+    mut reset_bus: Reset,
+) where
+    Open: FnMut() -> OpenFut,
+    OpenFut: std::future::Future<
+            Output = Result<(u64, zbus::Connection, zbus::MessageStream), zbus::Error>,
+        >,
+    Reset: FnMut(u64) -> ResetFut,
+    ResetFut: std::future::Future<Output = ()>,
+{
+    let mut pending = PendingLinuxNotifications::default();
+    let mut active_bus: Option<(u64, zbus::Connection, zbus::MessageStream)> = None;
+    let mut in_flight_jobs: HashMap<u64, InFlightLinuxDispatch> = HashMap::new();
+    let mut next_dispatch_id: u64 = 1;
+    let (completion_tx, mut completion_rx) = tokio::sync::mpsc::unbounded_channel();
+
+    let spawn_dispatch = |bus_generation: u64,
+                          connection: &zbus::Connection,
+                          job: PreparedLinuxNotification,
+                          allow_retry: bool,
+                          pending: &mut PendingLinuxNotifications,
+                          in_flight_jobs: &mut HashMap<u64, InFlightLinuxDispatch>,
+                          next_dispatch_id: &mut u64| {
+        let dispatch_id = *next_dispatch_id;
+        *next_dispatch_id = next_dispatch_id.wrapping_add(1).max(1);
+        pending.note_dispatch_started();
+        in_flight_jobs.insert(
+            dispatch_id,
+            InFlightLinuxDispatch {
+                bus_generation,
+                play_sound: job.play_sound,
+                on_response: job.on_response,
+                allow_retry,
+            },
+        );
+        tauri::async_runtime::spawn(execute_notify_rpc(
+            connection.clone(),
+            bus_generation,
+            dispatch_id,
+            job.payload,
+            completion_tx.clone(),
+        ));
+    };
+
+    let close_generation_in_flight =
+        |bus_generation: u64, in_flight_jobs: &mut HashMap<u64, InFlightLinuxDispatch>| {
+            let stale_ids: Vec<u64> = in_flight_jobs
+                .iter()
+                .filter_map(|(&id, job)| (job.bus_generation == bus_generation).then_some(id))
+                .collect();
+            for id in stale_ids {
+                if let Some(job) = in_flight_jobs.remove(&id) {
+                    (job.on_response)((LinuxNotificationResponse::Closed, None));
+                }
+            }
+        };
+
+    loop {
+        if active_bus.is_none() {
+            let Some(job) = rx.recv().await else {
+                break;
+            };
+            match open_bus().await {
+                Ok((generation, connection, stream)) => {
+                    spawn_dispatch(
+                        generation,
+                        &connection,
+                        job,
+                        false,
+                        &mut pending,
+                        &mut in_flight_jobs,
+                        &mut next_dispatch_id,
+                    );
+                    active_bus = Some((generation, connection, stream));
+                }
+                Err(error) => {
+                    log::warn!("Linux notification bus connection failed: {error}");
+                    (job.on_response)((LinuxNotificationResponse::Closed, None));
+                }
+            }
+            continue;
+        }
+
+        // Always drain already-buffered D-Bus signals before checking expiries
+        // or starting more outgoing work so a valid reply never loses to a
+        // deadline race.
+        let stream_healthy = {
+            let (_, _, stream) = active_bus.as_mut().unwrap();
+            drain_ready_linux_signals(stream, &mut pending)
+        };
+        if !stream_healthy {
+            let (generation, _, _) = active_bus.take().unwrap();
+            reset_bus(generation).await;
+            for (handler, response) in pending.drain_closed() {
+                handler(response);
+            }
+            close_generation_in_flight(generation, &mut in_flight_jobs);
+            continue;
+        }
+
+        let deadline = pending.next_deadline();
+        let event = {
+            let (_, _, stream) = active_bus.as_mut().unwrap();
+            next_linux_actor_event(stream, &mut completion_rx, &mut rx, deadline).await
+        };
+        match event {
+            LinuxActorEvent::Message(Some(Ok(message))) => {
+                if let Some((handler, response)) = pending.handle_message(&message, Instant::now())
+                {
+                    handler(response);
+                }
+            }
+            LinuxActorEvent::Message(Some(Err(error))) => {
+                log::warn!("Linux notification signal stream failed: {error}");
+                let (generation, _, _) = active_bus.take().unwrap();
+                reset_bus(generation).await;
+                for (handler, response) in pending.drain_closed() {
+                    handler(response);
+                }
+                close_generation_in_flight(generation, &mut in_flight_jobs);
+            }
+            LinuxActorEvent::Message(None) => {
+                log::warn!("Linux notification signal stream ended");
+                let (generation, _, _) = active_bus.take().unwrap();
+                reset_bus(generation).await;
+                for (handler, response) in pending.drain_closed() {
+                    handler(response);
+                }
+                close_generation_in_flight(generation, &mut in_flight_jobs);
+            }
+            LinuxActorEvent::Completion(outcome) => {
+                let Some(in_flight) = in_flight_jobs.remove(&outcome.dispatch_id) else {
+                    continue;
+                };
+                let is_active_generation = active_bus
+                    .as_ref()
+                    .is_some_and(|(active_gen, _, _)| *active_gen == outcome.bus_generation);
+                match outcome.result {
+                    Ok((owner, notification_id)) if is_active_generation => {
+                        if let Some(file) = in_flight.play_sound {
+                            crate::sound::play_file(&file);
+                        }
+                        let replayed = pending.insert_and_replay(
+                            notification_id,
+                            owner,
+                            Instant::now(),
+                            in_flight.on_response,
+                        );
+                        pending.note_dispatch_finished();
+                        for (handler, response) in replayed {
+                            handler(response);
+                        }
+                    }
+                    Ok(_) | Err(NotifyRpcError::Other) => {
+                        if is_active_generation {
+                            pending.note_dispatch_finished();
+                        }
+                        (in_flight.on_response)((LinuxNotificationResponse::Closed, None));
+                    }
+                    Err(NotifyRpcError::Transport(payload)) => {
+                        if is_active_generation {
+                            let (generation, _, _) = active_bus.take().unwrap();
+                            reset_bus(generation).await;
+                            for (handler, response) in pending.drain_closed() {
+                                handler(response);
+                            }
+                            close_generation_in_flight(generation, &mut in_flight_jobs);
+                        }
+                        if in_flight.allow_retry {
+                            let retry_job = PreparedLinuxNotification {
+                                payload: *payload,
+                                play_sound: in_flight.play_sound,
+                                on_response: in_flight.on_response,
+                            };
+                            match open_bus().await {
+                                Ok((generation, connection, stream)) => {
+                                    spawn_dispatch(
+                                        generation,
+                                        &connection,
+                                        retry_job,
+                                        false,
+                                        &mut pending,
+                                        &mut in_flight_jobs,
+                                        &mut next_dispatch_id,
+                                    );
+                                    active_bus = Some((generation, connection, stream));
+                                }
+                                Err(error) => {
+                                    log::warn!("Linux notification bus reconnect failed: {error}");
+                                    (retry_job.on_response)((
+                                        LinuxNotificationResponse::Closed,
+                                        None,
+                                    ));
+                                }
+                            }
+                        } else {
+                            (in_flight.on_response)((LinuxNotificationResponse::Closed, None));
+                        }
+                    }
+                }
+            }
+            LinuxActorEvent::Job(Some(job)) => {
+                let (generation, connection, _) = active_bus.as_ref().unwrap();
+                spawn_dispatch(
+                    *generation,
+                    connection,
+                    job,
+                    true,
+                    &mut pending,
+                    &mut in_flight_jobs,
+                    &mut next_dispatch_id,
+                );
+            }
+            LinuxActorEvent::Job(None) => break,
+            LinuxActorEvent::Timeout => {
+                let stream_healthy = {
+                    let (_, _, stream) = active_bus.as_mut().unwrap();
+                    drain_ready_linux_signals(stream, &mut pending)
+                };
+                if !stream_healthy {
+                    let (generation, _, _) = active_bus.take().unwrap();
+                    reset_bus(generation).await;
+                    for (handler, response) in pending.drain_closed() {
+                        handler(response);
+                    }
+                    close_generation_in_flight(generation, &mut in_flight_jobs);
+                    continue;
+                }
+                for (handler, response) in pending.expire(Instant::now()) {
+                    handler(response);
+                }
+            }
+        }
+    }
+
+    for (handler, response) in pending.drain_closed() {
+        handler(response);
+    }
+    for (_, job) in in_flight_jobs.drain() {
+        (job.on_response)((LinuxNotificationResponse::Closed, None));
+    }
+}
+
+/// Prepare and enqueue a Linux notification without blocking the caller or
+/// spawning a long-lived per-notification thread.
+#[cfg(target_os = "linux")]
+fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationRequest) {
+    tauri::async_runtime::spawn(async move {
+        let LinuxNotificationRequest {
+            title,
+            body,
+            image,
+            sound,
+            message,
+            on_response,
+        } = request;
+
+        if crate::install_environment::is_snap() {
+            let allow_inline_reply = message.as_ref().is_some_and(|ctx| {
+                linux_reply_eligible(
+                    ctx.hide_preview,
+                    ctx.native_id,
+                    ctx.thread_path.as_deref(),
+                    LinuxNotificationCapabilities::default(),
+                    true,
+                )
+            });
+            let server = linux_sound_server(true, LinuxNotificationCapabilities::default());
+            if let Err(error) = tauri::async_runtime::spawn_blocking(move || {
+                let sound = linux_notification_sound(&app, sound, server);
+                if let Err(error) = portal::show(
+                    &title,
+                    &body,
+                    image,
+                    &sound,
+                    allow_inline_reply,
+                    on_response,
+                ) {
+                    log::warn!("Snap notification portal failed: {error}");
+                }
+            })
+            .await
+            {
+                log::warn!("Snap notification worker failed: {error}");
+            }
+            return;
+        }
+
+        let capabilities = if message.is_some() || sound != Sound::Silent {
+            linux_notification_capabilities().await
+        } else {
+            LinuxNotificationCapabilities::default()
+        };
+        let sound_server = linux_sound_server(false, capabilities);
+        let (allow_inline_reply, quick_actions) = match &message {
+            Some(ctx) => (
+                linux_reply_eligible(
+                    ctx.hide_preview,
+                    ctx.native_id,
+                    ctx.thread_path.as_deref(),
+                    capabilities,
+                    false,
+                ),
+                if linux_quick_actions_eligible(
+                    ctx.hide_preview,
+                    ctx.native_id,
+                    ctx.thread_path.as_deref(),
+                    capabilities,
+                    false,
+                ) {
+                    ctx.offered_actions
+                } else {
+                    &[][..]
+                },
+            ),
+            None => (false, &[][..]),
+        };
+
+        let (linux_sound, image_data) =
+            if !linux_sound_needs_theme_lookup(&sound, sound_server) && image.is_none() {
+                (
+                    crate::sound::linux_sound(sound, sound_server, &|_| None),
+                    None,
+                )
+            } else {
+                match tauri::async_runtime::spawn_blocking(move || {
+                    let linux_sound = linux_notification_sound(&app, sound, sound_server);
+                    let image_data = image.as_deref().and_then(linux_notification_image);
+                    (linux_sound, image_data)
+                })
+                .await
+                {
+                    Ok(prepared) => prepared,
+                    Err(error) => {
+                        log::warn!("Linux notification preparation failed: {error}");
+                        on_response((LinuxNotificationResponse::Closed, None));
+                        return;
+                    }
+                }
+            };
+
+        let mut hints = linux_notification_hints(&linux_sound.hint, allow_inline_reply);
+        if let Some(image_data) = image_data {
+            // Send pixels over D-Bus: the host daemon cannot read sandbox-private paths.
+            hints.insert("image-data", image_data);
+        }
+        let prepared = PreparedLinuxNotification {
+            payload: LinuxNotifyPayload {
+                title,
+                body,
+                actions: linux_notification_actions(allow_inline_reply, quick_actions),
+                hints,
+            },
+            play_sound: linux_sound.play,
+            on_response,
+        };
+        if let Err(tokio::sync::mpsc::error::SendError(job)) =
+            linux_notification_sender().send(prepared)
+        {
+            (job.on_response)((LinuxNotificationResponse::Closed, None));
+        }
+    });
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_notification_owner(
+    connection: &zbus::Connection,
+) -> Result<zbus::names::OwnedUniqueName, zbus::Error> {
+    let dbus = zbus::fdo::DBusProxy::new(connection).await?;
+    let name = zbus::names::WellKnownName::try_from(FDO_NOTIFICATIONS_DESTINATION).unwrap();
+    match dbus.get_name_owner(name.clone().into()).await {
         Ok(owner) => Ok(owner),
         Err(zbus::fdo::Error::NameHasNoOwner(_)) => {
             // Activate only an absent daemon. GNOME Shell already owns the name
             // but has no activation file, so StartServiceByName can fail for it.
             dbus.start_service_by_name(name.clone(), 0)
-                .map_err(|error| error.to_string())?;
+                .await
+                .map_err(zbus::Error::from)?;
             dbus.get_name_owner(name.into())
-                .map_err(|error| error.to_string())
+                .await
+                .map_err(zbus::Error::from)
         }
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(error.into()),
     }
 }
 
@@ -1959,49 +2800,9 @@ fn eval_hidden_page_action(
         .map_err(|error| format!("quick-reply eval dispatch failed: {error}"))?
 }
 
-#[cfg(target_os = "linux")]
-fn show_action_failure_notification(_app: &tauri::AppHandle, body: &str) {
-    let mut notification = notify_rust::Notification::new();
-    notification
-        .appname("Chatpane")
-        .summary("Chatpane")
-        .body(body)
-        .hint(notify_rust::Hint::SuppressSound(true));
-    if let Err(error) = notification.show() {
-        log::warn!("failed to show quick-reply failure notification: {error}");
-    }
-}
-
-#[cfg(target_os = "macos")]
-fn show_action_failure_notification(_app: &tauri::AppHandle, body: &str) {
-    deliver_notification_macos(
-        "Chatpane",
-        body,
-        0,
-        None,
-        &Sound::Silent,
-        MacNotificationOptions::default(),
-    );
-}
-
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
 fn show_action_failure_notification(app: &tauri::AppHandle, body: &str) {
-    // A plain, fixed-string toast (no route, no actions, no grouping).
-    crate::windows::toast::deliver_notification_windows(
-        app,
-        crate::windows::toast::WindowsToastOptions {
-            title: "Chatpane".into(),
-            body: body.into(),
-            avatar: None,
-            image: None,
-            sound: Sound::Silent,
-            native_id: 0,
-            page_id: None,
-            thread_path: None,
-            reply_eligible: false,
-            is_sync_alert: true,
-        },
-    );
+    deliver_app_notice(app, 0, "Chatpane".into(), body.into());
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -2455,9 +3256,9 @@ fn request_attention_if_unfocused(app: &tauri::AppHandle, attention_on_message: 
 /// non-blocking and clicks arrive later through the
 /// [`NotifyDelegate`](crate::macos::notifications::NotifyDelegate) (set up at
 /// startup), so there's no per-notification thread. Linux and Windows each
-/// receive responses asynchronously; non-Snap Linux parks one thread per
-/// notification because KDE targets inline-reply signals to the connection
-/// that created it.
+/// receive responses asynchronously; non-Snap Linux multiplexes all
+/// notifications onto a single shared async D-Bus connection so KDE's unicast
+/// inline-reply signals still reach the unique bus name that sent `Notify`.
 /// A Messenger call window is open. Message notifications wait while it is,
 /// so a call is not interrupted by banners (Ref #348). Other popups, such as
 /// a login window, do not count.
@@ -2594,35 +3395,7 @@ pub(crate) fn show_message_notification(
         format!("{subtitle}\n{body}")
     };
     #[cfg(target_os = "linux")]
-    let (allow_inline_reply, quick_actions, sound_server) = {
-        let snap = crate::install_environment::is_snap();
-        let capabilities = if snap {
-            LinuxNotificationCapabilities::default()
-        } else {
-            linux_notification_capabilities()
-        };
-        (
-            linux_reply_eligible(
-                hide_preview,
-                native_id,
-                thread_path.as_deref(),
-                capabilities,
-                snap,
-            ),
-            if linux_quick_actions_eligible(
-                hide_preview,
-                native_id,
-                thread_path.as_deref(),
-                capabilities,
-                snap,
-            ) {
-                offered_actions(native_id)
-            } else {
-                &[]
-            },
-            linux_sound_server(snap, capabilities),
-        )
-    };
+    let linux_offered_actions = offered_actions(native_id);
     // The native id is generated on the trusted side and never reused when the
     // page's callback counter restarts. Old Notification Center entries retain
     // their own in-memory/sidecar route instead of being overwritten here.
@@ -2635,9 +3408,10 @@ pub(crate) fn show_message_notification(
     }
     let sound = crate::sound::resolve(&app, &sound);
     let (icon, preview) = msg.visible_images(hide_preview, hide_avatars);
-    let preview = avatar_to_temp_png(preview);
     #[cfg(target_os = "linux")]
-    let image = preview.or_else(|| avatar_to_temp_png(icon));
+    let image = decode_png_data_url(preview).or_else(|| decode_png_data_url(icon));
+    #[cfg(any(target_os = "macos", target_os = "windows"))]
+    let preview = avatar_to_temp_png(preview);
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let avatar = avatar_to_temp_png(icon);
 
@@ -2706,7 +3480,7 @@ pub(crate) fn show_message_notification(
     }
 
     #[cfg(target_os = "linux")]
-    let _ = (group_by_conversation, attention_on_message, thread_path);
+    let _ = (group_by_conversation, attention_on_message);
     // Windows groups by conversation inherently (the Action Center group id is
     // the thread), so the toggle is not consulted there.
     #[cfg(target_os = "windows")]
@@ -2742,23 +3516,38 @@ pub(crate) fn show_message_notification(
     }
 
     #[cfg(target_os = "linux")]
-    std::thread::spawn(move || {
-        let sound = linux_notification_sound(&app, sound, sound_server);
-        let on_response = move |(response, activation_token)| match response {
-            LinuxNotificationResponse::Open => {
-                activate_notification(app, native_id, Some(page_id), None, activation_token)
-            }
+    {
+        let response_app = app.clone();
+        let on_response = Box::new(move |(response, activation_token)| match response {
+            LinuxNotificationResponse::Open => activate_notification(
+                response_app,
+                native_id,
+                Some(page_id),
+                None,
+                activation_token,
+            ),
             LinuxNotificationResponse::OpenComposer => {
-                open_notification_composer(app, native_id, page_id, activation_token)
+                open_notification_composer(response_app, native_id, page_id, activation_token)
             }
             LinuxNotificationResponse::Reply(text) if text.trim().is_empty() => {
-                activate_notification(app, native_id, Some(page_id), None, activation_token);
+                activate_notification(
+                    response_app,
+                    native_id,
+                    Some(page_id),
+                    None,
+                    activation_token,
+                );
             }
-            LinuxNotificationResponse::Reply(text) => {
-                on_notification_reply(app, native_id, Some(page_id), None, text, activation_token)
-            }
+            LinuxNotificationResponse::Reply(text) => on_notification_reply(
+                response_app,
+                native_id,
+                Some(page_id),
+                None,
+                text,
+                activation_token,
+            ),
             LinuxNotificationResponse::Action(action) => on_notification_action(
-                app,
+                response_app,
                 native_id,
                 Some(page_id),
                 None,
@@ -2768,20 +3557,24 @@ pub(crate) fn show_message_notification(
             LinuxNotificationResponse::Closed => {
                 let _ = take_notification_route(native_id);
             }
-        };
-        show_linux_notification(
-            &title,
-            &body,
-            image.as_deref(),
-            &sound,
-            allow_inline_reply,
-            quick_actions,
-            on_response,
+        });
+        enqueue_linux_notification(
+            app,
+            LinuxNotificationRequest {
+                title,
+                body,
+                image,
+                sound,
+                message: Some(LinuxMessageContext {
+                    hide_preview,
+                    native_id,
+                    thread_path,
+                    offered_actions: linux_offered_actions,
+                }),
+                on_response,
+            },
         );
-        if let Some(path) = image.as_deref() {
-            let _ = std::fs::remove_file(path);
-        }
-    });
+    }
 
     NativeNotificationDelivery::Accepted
 }
@@ -2931,24 +3724,27 @@ pub(crate) fn show_sync_alert(app: tauri::AppHandle, source: SyncAlertSource, ki
     }
 
     #[cfg(target_os = "linux")]
-    std::thread::spawn(move || {
-        show_linux_notification(
-            title,
-            &body,
-            None,
-            &crate::sound::LinuxSound::SILENT,
-            false,
-            &[],
-            move |(response, activation_token)| {
-                if matches!(
-                    response,
-                    LinuxNotificationResponse::Open | LinuxNotificationResponse::OpenComposer
-                ) {
-                    activate_notification(app, id, None, None, activation_token);
-                }
+    {
+        let response_app = app.clone();
+        enqueue_linux_notification(
+            app,
+            LinuxNotificationRequest {
+                title: title.to_string(),
+                body,
+                image: None,
+                sound: Sound::Silent,
+                message: None,
+                on_response: Box::new(move |(response, activation_token)| {
+                    if matches!(
+                        response,
+                        LinuxNotificationResponse::Open | LinuxNotificationResponse::OpenComposer
+                    ) {
+                        activate_notification(response_app, id, None, None, activation_token);
+                    }
+                }),
             },
         );
-    });
+    }
 }
 
 /// Notification activation with an optional route persisted in native
@@ -3009,7 +3805,7 @@ pub(crate) fn show_app_notice(app: &tauri::AppHandle, title: String, body: Strin
 }
 
 fn deliver_app_notice(app: &tauri::AppHandle, id: u64, title: String, body: String) {
-    if let Err(error) = deliver_plain_notice(app, id, title, body, Sound::Silent) {
+    if let Err(error) = deliver_plain_notice_with_id(app, id, title, body, Sound::Silent) {
         log::warn!("failed to present a Chatpane notice: {error}");
     }
 }
@@ -3051,7 +3847,6 @@ pub(crate) fn send_test_notification(app: &tauri::AppHandle) -> Result<String, S
     let sound = crate::sound::resolve(app, &choice);
     deliver_plain_notice(
         app,
-        next_native_notification_id(),
         t("notification.test.title").into(),
         t("notification.test.body").into(),
         sound,
@@ -3059,9 +3854,19 @@ pub(crate) fn send_test_notification(app: &tauri::AppHandle) -> Result<String, S
     Ok(t("notification.test.sent").into())
 }
 
-/// A plain notice through the native path for this platform. Errors are
-/// those the platform reports synchronously; macOS and Linux log theirs.
-fn deliver_plain_notice(
+/// A plain notice through the native path for this platform (no avatar,
+/// actions, or thread route; clicking surfaces Chatpane). Errors are those the
+/// platform reports synchronously; macOS and Linux log theirs.
+pub(crate) fn deliver_plain_notice(
+    app: &tauri::AppHandle,
+    title: String,
+    body: String,
+    sound: Sound,
+) -> Result<(), String> {
+    deliver_plain_notice_with_id(app, next_native_notification_id(), title, body, sound)
+}
+
+fn deliver_plain_notice_with_id(
     app: &tauri::AppHandle,
     id: u64,
     title: String,
@@ -3098,35 +3903,25 @@ fn deliver_plain_notice(
     )?;
     #[cfg(target_os = "linux")]
     {
-        let app = app.clone();
-        let snap = crate::install_environment::is_snap();
-        let server = linux_sound_server(
-            snap,
-            if snap {
-                LinuxNotificationCapabilities::default()
-            } else {
-                linux_notification_capabilities()
-            },
-        );
-        std::thread::spawn(move || {
-            let sound = linux_notification_sound(&app, sound, server);
-            show_linux_notification(
-                &title,
-                &body,
-                None,
-                &sound,
-                false,
-                &[],
-                move |(response, token)| {
+        let response_app = app.clone();
+        enqueue_linux_notification(
+            app.clone(),
+            LinuxNotificationRequest {
+                title,
+                body,
+                image: None,
+                sound,
+                message: None,
+                on_response: Box::new(move |(response, token)| {
                     if matches!(
                         response,
                         LinuxNotificationResponse::Open | LinuxNotificationResponse::OpenComposer
                     ) {
-                        activate_notification(app, id, None, None, token);
+                        activate_notification(response_app, id, None, None, token);
                     }
-                },
-            )
-        });
+                }),
+            },
+        );
     }
     Ok(())
 }
@@ -3227,30 +4022,409 @@ mod tests {
         BufReader::new(bus.0.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
-        let daemon = zbus::blocking::connection::Builder::address(address.trim())
-            .unwrap()
-            .build()
-            .unwrap();
-        daemon
-            .request_name("org.freedesktop.Notifications")
-            .unwrap();
-        let client = zbus::blocking::connection::Builder::address(address.trim())
-            .unwrap()
-            .build()
-            .unwrap();
-        let dbus = zbus::blocking::fdo::DBusProxy::new(&client).unwrap();
-        assert!(matches!(
-            dbus.start_service_by_name("org.freedesktop.Notifications".try_into().unwrap(), 0),
-            Err(zbus::fdo::Error::ServiceUnknown(_))
+        async_io::block_on(async {
+            let daemon = zbus::connection::Builder::address(address.trim())
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+            daemon
+                .request_name("org.freedesktop.Notifications")
+                .await
+                .unwrap();
+            let client = zbus::connection::Builder::address(address.trim())
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+            let dbus = zbus::fdo::DBusProxy::new(&client).await.unwrap();
+            assert!(matches!(
+                dbus.start_service_by_name("org.freedesktop.Notifications".try_into().unwrap(), 0)
+                    .await,
+                Err(zbus::fdo::Error::ServiceUnknown(_))
+            ));
+            assert_eq!(
+                linux_notification_owner(&client).await.unwrap().as_str(),
+                daemon.unique_name().unwrap().as_str()
+            );
+            daemon
+                .release_name("org.freedesktop.Notifications")
+                .await
+                .unwrap();
+            assert!(linux_notification_owner(&client).await.is_err());
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_notification_actor_drains_replies_during_slow_notify_and_replays_early_signals() {
+        use std::io::{BufRead, BufReader};
+        use std::process::{Command, Stdio};
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicU32;
+
+        struct TestBus(std::process::Child, PathBuf);
+        impl Drop for TestBus {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+                let _ = std::fs::remove_file(&self.1);
+            }
+        }
+
+        struct FakeNotifications {
+            next_id: AtomicU32,
+            first_issued: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+            slow_started: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
+            slow_release: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        }
+
+        #[zbus::interface(name = "org.freedesktop.Notifications")]
+        impl FakeNotifications {
+            #[allow(clippy::too_many_arguments)]
+            async fn notify(
+                &self,
+                _app_name: &str,
+                _replaces_id: u32,
+                _app_icon: &str,
+                summary: &str,
+                _body: &str,
+                _actions: Vec<String>,
+                _hints: HashMap<String, zbus::zvariant::OwnedValue>,
+                _expire_timeout: i32,
+            ) -> u32 {
+                let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+                if summary == "First" {
+                    if let Some(tx) = self.first_issued.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    return id;
+                }
+                if summary == "Slow" {
+                    if let Some(tx) = self.slow_started.lock().unwrap().take() {
+                        let _ = tx.send(());
+                    }
+                    let gate = self.slow_release.lock().unwrap().take();
+                    if let Some(rx) = gate {
+                        let _ = rx.await;
+                    }
+                }
+                id
+            }
+        }
+
+        let config = std::env::temp_dir().join(format!(
+            "chatpane-shared-notif-bus-{}.conf",
+            uuid::Uuid::new_v4()
         ));
-        assert_eq!(
-            linux_notification_owner(&client).unwrap().as_str(),
-            daemon.unique_name().unwrap().as_str()
+        std::fs::write(
+            &config,
+            br#"
+            <busconfig>
+              <type>session</type><listen>unix:tmpdir=/tmp</listen>
+              <policy context="default">
+                <allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/>
+              </policy>
+            </busconfig>
+        "#,
+        )
+        .unwrap();
+        let mut bus = TestBus(
+            Command::new("dbus-daemon")
+                .arg("--config-file")
+                .arg(&config)
+                .args(["--nofork", "--print-address=1"])
+                .stdout(Stdio::piped())
+                .spawn()
+                .expect("start isolated test bus"),
+            config,
         );
-        daemon
-            .release_name("org.freedesktop.Notifications")
+        let mut address = String::new();
+        BufReader::new(bus.0.stdout.take().unwrap())
+            .read_line(&mut address)
             .unwrap();
-        assert!(linux_notification_owner(&client).is_err());
+
+        tauri::async_runtime::block_on(async {
+            let (first_issued_tx, first_issued_rx) = tokio::sync::oneshot::channel();
+            let (slow_started_tx, slow_started_rx) = tokio::sync::oneshot::channel();
+            let (slow_release_tx, slow_release_rx) = tokio::sync::oneshot::channel();
+            let daemon = zbus::connection::Builder::address(address.trim())
+                .unwrap()
+                .serve_at(
+                    FDO_NOTIFICATIONS_PATH,
+                    FakeNotifications {
+                        next_id: AtomicU32::new(1),
+                        first_issued: Mutex::new(Some(first_issued_tx)),
+                        slow_started: Mutex::new(Some(slow_started_tx)),
+                        slow_release: Mutex::new(Some(slow_release_rx)),
+                    },
+                )
+                .unwrap()
+                .name(FDO_NOTIFICATIONS_DESTINATION)
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+            let spoofer = zbus::connection::Builder::address(address.trim())
+                .unwrap()
+                .build()
+                .await
+                .unwrap();
+
+            let client_unique_slot: Arc<Mutex<Option<String>>> = Arc::new(Mutex::new(None));
+            let client_unique_for_open = Arc::clone(&client_unique_slot);
+            let bus_address = address.trim().to_string();
+            let (job_tx, job_rx) = tokio::sync::mpsc::unbounded_channel();
+            let actor = tauri::async_runtime::spawn(run_linux_notification_actor_with(
+                job_rx,
+                move || {
+                    let bus_address = bus_address.clone();
+                    let client_unique_for_open = Arc::clone(&client_unique_for_open);
+                    async move {
+                        let client = zbus::connection::Builder::address(bus_address.as_str())?
+                            .build()
+                            .await?;
+                        *client_unique_for_open.lock().unwrap() =
+                            client.unique_name().map(|name| name.to_string());
+                        let stream = subscribe_linux_notification_signals(&client).await?;
+                        Ok((1, client, stream))
+                    }
+                },
+                |_| async {},
+            ));
+
+            let (tx1, rx1) = tokio::sync::oneshot::channel();
+            let (tx2, rx2) = tokio::sync::oneshot::channel();
+            let make_job = |title: &str, tx: tokio::sync::oneshot::Sender<LinuxResponse>| {
+                PreparedLinuxNotification {
+                    payload: LinuxNotifyPayload {
+                        title: title.into(),
+                        body: "hello".into(),
+                        actions: linux_notification_actions(true, &[]),
+                        hints: linux_notification_hints(&crate::sound::SoundHint::Silent, true),
+                    },
+                    play_sound: None,
+                    on_response: Box::new(move |response| {
+                        let _ = tx.send(response);
+                    }),
+                }
+            };
+
+            // Send banner #1 and wait for the daemon to issue its ID.
+            job_tx.send(make_job("First", tx1)).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), first_issued_rx)
+                .await
+                .expect("first Notify reached daemon")
+                .unwrap();
+
+            // Send banner #2 whose Notify RPC blocks on `slow_release_rx`.
+            job_tx.send(make_job("Slow", tx2)).unwrap();
+            tokio::time::timeout(Duration::from_secs(5), slow_started_rx)
+                .await
+                .expect("second Notify entered daemon")
+                .unwrap();
+
+            // Spoofed signal from an unrelated peer must be ignored.
+            spoofer
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "ActionInvoked",
+                    &(1_u32, "default"),
+                )
+                .await
+                .unwrap();
+
+            // While banner #2's Notify RPC is STILL blocked on the daemon,
+            // banner #1 receives ActivationToken + inline-reply + immediate
+            // NotificationClosed (ignored during grace) + KDE-style unicast
+            // NotificationReplied. The actor must drain and deliver this reply
+            // without waiting for banner #2's Notify to return.
+            daemon
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "ActivationToken",
+                    &(1_u32, "wayland-token-1"),
+                )
+                .await
+                .unwrap();
+            daemon
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "ActionInvoked",
+                    &(1_u32, "inline-reply"),
+                )
+                .await
+                .unwrap();
+            daemon
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "NotificationClosed",
+                    &(1_u32, 2_u32),
+                )
+                .await
+                .unwrap();
+            let client_unique = client_unique_slot
+                .lock()
+                .unwrap()
+                .clone()
+                .expect("actor opened client bus");
+            daemon
+                .emit_signal(
+                    Some(client_unique.as_str()),
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "NotificationReplied",
+                    &(1_u32, "on my way"),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), rx1)
+                    .await
+                    .expect("banner #1 resolved while banner #2 Notify was blocked")
+                    .unwrap(),
+                (
+                    LinuxNotificationResponse::Reply("on my way".into()),
+                    Some("wayland-token-1".into())
+                )
+            );
+
+            // Emit signals for banner #2 BEFORE releasing its Notify reply so
+            // they arrive early on the signal stream and must be buffered and
+            // replayed when ID #2 is registered.
+            daemon
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "ActivationToken",
+                    &(2_u32, "early-token-2"),
+                )
+                .await
+                .unwrap();
+            daemon
+                .emit_signal(
+                    None::<&str>,
+                    FDO_NOTIFICATIONS_PATH,
+                    FDO_NOTIFICATIONS_INTERFACE,
+                    "ActionInvoked",
+                    &(2_u32, "default"),
+                )
+                .await
+                .unwrap();
+            tokio::time::sleep(Duration::from_millis(25)).await;
+            slow_release_tx.send(()).unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), rx2)
+                    .await
+                    .expect("banner #2 replayed early signals upon registration")
+                    .unwrap(),
+                (
+                    LinuxNotificationResponse::Open,
+                    Some("early-token-2".into())
+                )
+            );
+
+            drop(job_tx);
+            tokio::time::timeout(Duration::from_secs(5), actor)
+                .await
+                .expect("actor exited cleanly")
+                .unwrap();
+        });
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pending_notifications_replay_early_signals_for_matching_owner_only() {
+        let t0 = Instant::now();
+        let mut pending = PendingLinuxNotifications::default();
+        pending.note_dispatch_started();
+
+        // Spoofed early signal from a foreign bus peer and real early signals
+        // from the daemon arrive before Notify returns ID 42.
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.99"),
+                    42,
+                    LinuxNotificationSignal::ActivationToken("spoofed".into()),
+                    t0,
+                )
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    42,
+                    LinuxNotificationSignal::ActivationToken("real-token".into()),
+                    t0 + Duration::from_millis(1),
+                )
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    42,
+                    LinuxNotificationSignal::Action("inline-reply".into()),
+                    t0 + Duration::from_millis(2),
+                )
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    42,
+                    LinuxNotificationSignal::Closed,
+                    t0 + Duration::from_millis(3),
+                )
+                .is_none()
+        );
+
+        let (tx, rx) = std::sync::mpsc::channel();
+        let completed = pending.insert_and_replay(
+            42,
+            ":1.42".into(),
+            t0 + Duration::from_millis(10),
+            Box::new(move |response| {
+                let _ = tx.send(response);
+            }),
+        );
+        pending.note_dispatch_finished();
+        // Early inline-reply + Closed left the entry pending inside its 2s
+        // grace period with the real token (ignoring the spoofed token).
+        assert!(completed.is_empty());
+        assert_eq!(pending.len(), 1);
+        assert_eq!(
+            pending.next_deadline(),
+            Some(t0 + Duration::from_millis(2) + REPLY_SIGNAL_GRACE)
+        );
+        let (handler, response) = pending
+            .handle_signal(
+                Some(":1.42"),
+                42,
+                LinuxNotificationSignal::Reply("late reply".into()),
+                t0 + Duration::from_millis(50),
+            )
+            .expect("reply resolves entry");
+        handler(response);
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            (
+                LinuxNotificationResponse::Reply("late reply".into()),
+                Some("real-token".into())
+            )
+        );
     }
 
     #[test]
@@ -3335,8 +4509,8 @@ mod tests {
             "data:image/png;base64,{}",
             base64::engine::general_purpose::STANDARD.encode(png)
         );
-        let path = avatar_to_temp_png(&data_url).unwrap();
-        let image = linux_notification_image(&path).unwrap();
+        let bytes = decode_png_data_url(&data_url).unwrap();
+        let image = linux_notification_image(&bytes).unwrap();
         assert_eq!(image.value_signature().to_string(), "(iiibiiay)");
         let zbus::zvariant::Value::Structure(fields) = image else {
             panic!("expected image structure")
@@ -3345,15 +4519,11 @@ mod tests {
         assert_eq!(i32::try_from(&fields.fields()[2]).unwrap(), 128);
         let mut oversized = png.to_vec();
         oversized[16..20].copy_from_slice(&100_000_u32.to_be_bytes());
-        std::fs::write(&path, oversized).unwrap();
-        assert!(linux_notification_image(&path).is_none());
-        std::fs::write(&path, b"invalid PNG").unwrap();
-        assert!(linux_notification_image(&path).is_none());
+        assert!(linux_notification_image(&oversized).is_none());
+        assert!(linux_notification_image(b"invalid PNG").is_none());
         let mut oversized_file = png.to_vec();
         oversized_file.resize(MAX_AVATAR_BYTES + 1, 0);
-        std::fs::write(&path, oversized_file).unwrap();
-        assert!(linux_notification_avatar(&path).is_none());
-        std::fs::remove_file(path).unwrap();
+        assert!(linux_notification_avatar(&oversized_file).is_none());
     }
 
     #[test]
@@ -3597,35 +4767,280 @@ mod tests {
             .unwrap()
         }
 
+        let now = Instant::now();
+        let mut pending = PendingLinuxNotifications::default();
+        let (tx7, rx7) = std::sync::mpsc::channel();
+        assert!(
+            pending
+                .insert(
+                    7,
+                    ":1.42".into(),
+                    now,
+                    Box::new(move |response| {
+                        let _ = tx7.send(response);
+                    }),
+                )
+                .is_none()
+        );
+
         let token = signal(":1.42", "ActivationToken", 7, "compositor-token");
-        assert!(decode_linux_notification_signal(&token, 8, ":1.42").is_none());
-        assert!(decode_linux_notification_signal(&token, 7, ":1.99").is_none());
-        let messages = futures_util::stream::iter([
-            Ok(token),
-            Ok(signal(":1.99", "ActivationToken", 7, "foreign-token")),
-            Ok(signal(
-                ":1.42",
-                "ActivationToken",
-                8,
-                "another-notification",
-            )),
-            Ok(signal(":1.42", "ActionInvoked", 7, "default")),
-        ]);
+        assert!(pending.handle_message(&token, now).is_none());
+        assert!(
+            pending
+                .handle_message(&signal(":1.99", "ActivationToken", 7, "foreign-token"), now)
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_message(
+                    &signal(":1.42", "ActivationToken", 8, "another-notification"),
+                    now,
+                )
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_message(&signal(":1.99", "ActionInvoked", 7, "default"), now)
+                .is_none()
+        );
+        let (handler, response) = pending
+            .handle_message(&signal(":1.42", "ActionInvoked", 7, "default"), now)
+            .expect("matching daemon action resolves");
+        handler(response);
         assert_eq!(
-            async_io::block_on(wait_for_linux_notification_response(messages, 7, ":1.42")).unwrap(),
+            rx7.try_recv().unwrap(),
             (
                 LinuxNotificationResponse::Open,
                 Some("compositor-token".into())
             )
         );
+        assert_eq!(pending.len(), 0);
 
         // Older notification servers do not emit an activation token.
-        let messages =
-            futures_util::stream::iter([Ok(signal(":1.42", "ActionInvoked", 7, "default"))]);
+        let (tx_old, rx_old) = std::sync::mpsc::channel();
+        pending.insert(
+            7,
+            ":1.42".into(),
+            now,
+            Box::new(move |response| {
+                let _ = tx_old.send(response);
+            }),
+        );
+        let (handler, response) = pending
+            .handle_message(&signal(":1.42", "ActionInvoked", 7, "default"), now)
+            .expect("tokenless action resolves");
+        handler(response);
         assert_eq!(
-            async_io::block_on(wait_for_linux_notification_response(messages, 7, ":1.42")).unwrap(),
+            rx_old.try_recv().unwrap(),
             (LinuxNotificationResponse::Open, None)
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pending_notifications_route_timeouts_and_reply_grace() {
+        let t0 = Instant::now();
+        let mut pending = PendingLinuxNotifications::default();
+        assert_eq!(pending.next_deadline(), None);
+
+        let (tx1, rx1) = std::sync::mpsc::channel();
+        let (tx2, rx2) = std::sync::mpsc::channel();
+        pending.insert(
+            1,
+            ":1.42".into(),
+            t0,
+            Box::new(move |response| {
+                let _ = tx1.send(response);
+            }),
+        );
+        pending.insert(
+            2,
+            ":1.42".into(),
+            t0 + Duration::from_secs(10),
+            Box::new(move |response| {
+                let _ = tx2.send(response);
+            }),
+        );
+        assert_eq!(
+            pending.next_deadline(),
+            Some(t0 + LINUX_NOTIFICATION_RESPONSE_TIMEOUT)
+        );
+
+        // Starting inline-reply on #2 shortens the next deadline to its 2s grace.
+        let t_reply = t0 + Duration::from_secs(12);
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    2,
+                    LinuxNotificationSignal::ActivationToken("reply-token".into()),
+                    t_reply,
+                )
+                .is_none()
+        );
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    2,
+                    LinuxNotificationSignal::Action("inline-reply".into()),
+                    t_reply,
+                )
+                .is_none()
+        );
+        // Immediate NotificationClosed during the reply grace is ignored.
+        assert!(
+            pending
+                .handle_signal(
+                    Some(":1.42"),
+                    2,
+                    LinuxNotificationSignal::Closed,
+                    t_reply + Duration::from_millis(50),
+                )
+                .is_none()
+        );
+        assert_eq!(pending.next_deadline(), Some(t_reply + REPLY_SIGNAL_GRACE));
+        assert!(pending.expire(t_reply + Duration::from_secs(1)).is_empty());
+
+        // Grace expiry falls back to OpenComposer with the retained token.
+        let expired = pending.expire(t_reply + REPLY_SIGNAL_GRACE);
+        assert_eq!(expired.len(), 1);
+        for (handler, response) in expired {
+            handler(response);
+        }
+        assert_eq!(
+            rx2.try_recv().unwrap(),
+            (
+                LinuxNotificationResponse::OpenComposer,
+                Some("reply-token".into())
+            )
+        );
+        assert!(rx1.try_recv().is_err());
+        assert_eq!(pending.len(), 1);
+
+        // Untouched #1 expires at the 5-minute terminal deadline as Closed.
+        let expired = pending.expire(t0 + LINUX_NOTIFICATION_RESPONSE_TIMEOUT);
+        assert_eq!(expired.len(), 1);
+        for (handler, response) in expired {
+            handler(response);
+        }
+        assert_eq!(
+            rx1.try_recv().unwrap(),
+            (LinuxNotificationResponse::Closed, None)
+        );
+        assert_eq!(pending.len(), 0);
+        assert_eq!(pending.next_deadline(), None);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_pending_notifications_evict_oldest_at_cap_and_drain_on_disconnect() {
+        let t0 = Instant::now();
+        let mut pending = PendingLinuxNotifications::default();
+        let mut receivers = Vec::new();
+        for id in 1..=MAX_PENDING_LINUX_NOTIFICATIONS as u32 {
+            let (tx, rx) = std::sync::mpsc::channel();
+            assert!(
+                pending
+                    .insert(
+                        id,
+                        ":1.42".into(),
+                        t0 + Duration::from_millis(u64::from(id)),
+                        Box::new(move |response| {
+                            let _ = tx.send(response);
+                        }),
+                    )
+                    .is_none()
+            );
+            receivers.push((id, rx));
+        }
+
+        // Inserting past the cap evicts the oldest entry (#1) as Closed.
+        let (tx_new, rx_new) = std::sync::mpsc::channel();
+        let (evicted_handler, evicted_response) = pending
+            .insert(
+                999,
+                ":1.42".into(),
+                t0 + Duration::from_secs(10),
+                Box::new(move |response| {
+                    let _ = tx_new.send(response);
+                }),
+            )
+            .expect("oldest notification evicted at cap");
+        evicted_handler(evicted_response);
+        assert_eq!(pending.len(), MAX_PENDING_LINUX_NOTIFICATIONS);
+        assert_eq!(
+            receivers[0].1.try_recv().unwrap(),
+            (LinuxNotificationResponse::Closed, None)
+        );
+
+        // Reusing an existing server ID (e.g. after daemon restart) closes the displaced entry.
+        let (tx_replace, rx_replace) = std::sync::mpsc::channel();
+        let (displaced_handler, displaced_response) = pending
+            .insert(
+                999,
+                ":1.99".into(),
+                t0 + Duration::from_secs(11),
+                Box::new(move |response| {
+                    let _ = tx_replace.send(response);
+                }),
+            )
+            .expect("replaced server ID closed");
+        displaced_handler(displaced_response);
+        assert_eq!(
+            rx_new.try_recv().unwrap(),
+            (LinuxNotificationResponse::Closed, None)
+        );
+
+        // Bus disconnect drains every remaining notification cleanly as Closed.
+        let drained = pending.drain_closed();
+        assert_eq!(drained.len(), MAX_PENDING_LINUX_NOTIFICATIONS);
+        for (handler, response) in drained {
+            handler(response);
+        }
+        assert_eq!(pending.len(), 0);
+        assert_eq!(
+            rx_replace.try_recv().unwrap(),
+            (LinuxNotificationResponse::Closed, None)
+        );
+        for (_, rx) in receivers.into_iter().skip(1) {
+            assert_eq!(
+                rx.try_recv().unwrap(),
+                (LinuxNotificationResponse::Closed, None)
+            );
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_capabilities_and_actions_match_freedesktop_wire_shape() {
+        let caps = capabilities_from_names(&[
+            "body".into(),
+            "actions".into(),
+            "inline-reply".into(),
+            "sound".into(),
+        ]);
+        assert_eq!(
+            caps,
+            LinuxNotificationCapabilities {
+                actions: true,
+                inline_reply: true,
+                sound: true,
+            }
+        );
+        assert_eq!(
+            capabilities_from_names(&["body".into()]),
+            LinuxNotificationCapabilities::default()
+        );
+        let actions = linux_notification_actions(
+            true,
+            &[NotificationAction::MarkRead, NotificationAction::Mute],
+        );
+        assert_eq!(actions.len(), 8);
+        assert_eq!(actions[0], "default");
+        assert_eq!(actions[2], "inline-reply");
+        assert_eq!(actions[4], "read");
+        assert_eq!(actions[6], "mute");
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]

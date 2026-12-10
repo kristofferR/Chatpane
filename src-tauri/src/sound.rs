@@ -693,44 +693,128 @@ pub(crate) fn play_file(path: &Path) {
     play_windows(path.as_os_str(), SND_FILENAME);
 }
 
-/// Play a sound file once, without blocking, through the GStreamer that
-/// WebKitGTK already loads.
+#[cfg(target_os = "linux")]
+const LINUX_SOUND_PLAYBACK_TIMEOUT: Duration = Duration::from_secs(30);
+#[cfg(target_os = "linux")]
+const MAX_CONCURRENT_LINUX_SOUNDS: usize = 8;
+
+/// Play a sound file once, without blocking or spawning per-notification OS
+/// threads, through the GStreamer that WebKitGTK already loads. Each clip runs
+/// as a lightweight Tokio task gated by a bounded semaphore, driving `playbin`
+/// completion via GStreamer's bus sync handler and a 30 s Tokio timeout so
+/// burst notification sounds finish independently without preempting each other.
 #[cfg(target_os = "linux")]
 pub(crate) fn play_file(path: &Path) {
     let Ok(uri) = url::Url::from_file_path(path) else {
         return;
     };
-    std::thread::spawn(move || {
-        use gstreamer::prelude::*;
-        if let Err(error) = gstreamer::init() {
+    tauri::async_runtime::spawn(play_linux_uri(uri.into()));
+}
+
+#[cfg(target_os = "linux")]
+fn linux_sound_permits() -> std::sync::Arc<tokio::sync::Semaphore> {
+    static PERMITS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
+        std::sync::OnceLock::new();
+    std::sync::Arc::clone(PERMITS.get_or_init(|| {
+        std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_LINUX_SOUNDS))
+    }))
+}
+
+#[cfg(target_os = "linux")]
+struct ActiveLinuxPlaybin {
+    playbin: gstreamer::Element,
+    bus: gstreamer::Bus,
+}
+
+#[cfg(target_os = "linux")]
+fn start_linux_playbin(
+    uri: &str,
+) -> Option<(
+    ActiveLinuxPlaybin,
+    tokio::sync::oneshot::Receiver<Result<(), String>>,
+)> {
+    use gstreamer::prelude::*;
+
+    if let Err(error) = gstreamer::init() {
+        log::warn!("couldn't play the notification sound: {error}");
+        return None;
+    }
+    let playbin = match gstreamer::ElementFactory::make("playbin")
+        .property("uri", uri)
+        .build()
+    {
+        Ok(playbin) => playbin,
+        Err(error) => {
             log::warn!("couldn't play the notification sound: {error}");
-            return;
+            return None;
         }
-        let playbin = match gstreamer::ElementFactory::make("playbin")
-            .property("uri", uri.as_str())
-            .build()
-        {
-            Ok(playbin) => playbin,
-            Err(error) => {
-                log::warn!("couldn't play the notification sound: {error}");
-                return;
-            }
-        };
-        if playbin.set_state(gstreamer::State::Playing).is_ok()
-            && let Some(bus) = playbin.bus()
-        {
-            let end = bus.timed_pop_filtered(
-                gstreamer::ClockTime::from_seconds(30),
-                &[gstreamer::MessageType::Eos, gstreamer::MessageType::Error],
-            );
-            if let Some(gstreamer::MessageView::Error(error)) = end.as_ref().map(|m| m.view()) {
-                log::warn!("couldn't play the notification sound: {}", error.error());
-            }
-        } else {
-            log::warn!("couldn't play the notification sound");
-        }
+    };
+    let Some(bus) = playbin.bus() else {
+        log::warn!("couldn't play the notification sound");
         let _ = playbin.set_state(gstreamer::State::Null);
+        return None;
+    };
+    let (done_tx, done_rx) = tokio::sync::oneshot::channel();
+    let done_tx = Mutex::new(Some(done_tx));
+    bus.set_sync_handler(move |_, message| {
+        match message.view() {
+            gstreamer::MessageView::Eos(_) => {
+                if let Some(tx) = done_tx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let _ = tx.send(Ok(()));
+                }
+            }
+            gstreamer::MessageView::Error(error) => {
+                if let Some(tx) = done_tx
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                {
+                    let _ = tx.send(Err(error.error().to_string()));
+                }
+            }
+            _ => {}
+        }
+        gstreamer::BusSyncReply::Drop
     });
+    if playbin.set_state(gstreamer::State::Playing).is_err() {
+        log::warn!("couldn't play the notification sound");
+        bus.unset_sync_handler();
+        let _ = playbin.set_state(gstreamer::State::Null);
+        return None;
+    }
+    Some((ActiveLinuxPlaybin { playbin, bus }, done_rx))
+}
+
+#[cfg(target_os = "linux")]
+async fn stop_linux_playbin(active: ActiveLinuxPlaybin) {
+    let _ = tauri::async_runtime::spawn_blocking(move || {
+        use gstreamer::prelude::*;
+        active.bus.unset_sync_handler();
+        let _ = active.playbin.set_state(gstreamer::State::Null);
+    })
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+async fn play_linux_uri(uri: String) {
+    let Ok(_permit) = linux_sound_permits().acquire_owned().await else {
+        return;
+    };
+    let started = tauri::async_runtime::spawn_blocking(move || start_linux_playbin(&uri))
+        .await
+        .ok()
+        .flatten();
+    let Some((active, done_rx)) = started else {
+        return;
+    };
+    if let Ok(Ok(Err(error))) = tokio::time::timeout(LINUX_SOUND_PLAYBACK_TIMEOUT, done_rx).await {
+        log::warn!("couldn't play the notification sound: {error}");
+    }
+    stop_linux_playbin(active).await;
 }
 
 /// How a Linux notification server handles sound.

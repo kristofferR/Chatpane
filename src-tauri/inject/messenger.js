@@ -13551,7 +13551,6 @@ ${time}`;
   var MISMATCH_STABLE_MS = 1e3;
   function initNotificationBridge() {
     if (!window.__TAURI_INTERNALS__) return;
-    invoke("plugin:notification|is_permission_granted")?.then?.((granted) => granted || invoke("plugin:notification|request_permission"))?.catch?.(() => diag("notify.permission", "notification permission invoke failed"));
     const AVATAR_SIZE = 64;
     const loadAvatarImage = (url) => new Promise((resolve) => {
       if (!url) return resolve(null);

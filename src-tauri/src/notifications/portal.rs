@@ -2,7 +2,6 @@
 //! actions instead receive activation data in a call addressed only to Chatpane.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -101,7 +100,7 @@ impl Portal {
 pub(super) fn show(
     title: &str,
     body: &str,
-    image: Option<&Path>,
+    image: Option<Vec<u8>>,
     sound: &crate::sound::LinuxSound,
     reply: bool,
     on_response: impl FnOnce(Response) + Send + 'static,
@@ -173,9 +172,7 @@ pub(super) fn show(
     }
     // Bytes icons work with Ubuntu's version-1 portal and do not expose a
     // sandbox-private filename. Reuse the same bounded PNG validation as FDO.
-    let avatar = image
-        .and_then(super::linux_notification_avatar)
-        .map(|(bytes, _)| bytes);
+    let avatar = image.filter(|bytes| super::linux_notification_avatar(bytes).is_some());
     let icon = avatar.unwrap_or_else(|| include_bytes!("../../icons/icon.png").to_vec());
     notification.insert("icon", Value::from(("bytes", Value::from(icon))));
     if reply {
