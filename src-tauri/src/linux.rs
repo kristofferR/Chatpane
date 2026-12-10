@@ -268,6 +268,8 @@ fn should_log_portal_error(last_error: Option<&str>, message: &str) -> bool {
 fn apply_portal_color_scheme(app: &tauri::AppHandle, scheme: ColorScheme) {
     let state = app.state::<AppState>();
     let dark_panel = matches!(scheme, ColorScheme::PreferDark);
+    // Before anything below reads `window::is_dark`.
+    SYSTEM_DARK.store(dark_panel);
     state
         .linux_panel_dark
         .store(dark_panel, std::sync::atomic::Ordering::Release);
@@ -309,12 +311,12 @@ async fn watch_portal_color_scheme(app: tauri::AppHandle) {
     loop {
         let result = async {
             let portal = PortalSettings::new().await?;
-            // Apply the current value too. This closes the small race between
-            // window creation and subscribing to the signal.
+            // Subscribe before reading the initial value so a desktop change
+            // during startup cannot slip between the read and the stream.
+            let mut changes = portal.receive_color_scheme_changed().await?;
             let current = portal.color_scheme().await?;
             apply_portal_color_scheme(&app, current);
 
-            let mut changes = portal.receive_color_scheme_changed().await?;
             while let Some(scheme) = changes.next().await {
                 apply_portal_color_scheme(&app, scheme);
             }
@@ -347,22 +349,87 @@ pub(crate) fn observe_system_theme_changes(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(watch_portal_color_scheme(app.clone()));
 }
 
-/// Point-in-time read of `org.freedesktop.appearance color-scheme`, used by
-/// `window::is_dark` while Theme = System. This is what `dark-light` did on
-/// Linux, minus the wrapper (and its second ashpd version). Portal-less or
+/// Return freed heap memory to the system. glibc keeps what large one-off
+/// jobs (a font scan, an export) freed, so it would count against Chatpane's
+/// memory for the rest of the session.
+pub(crate) fn trim_heap() {
+    // SAFETY: malloc_trim only releases memory malloc no longer uses.
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// The desktop's dark preference as last seen: unknown until the first read,
+/// then kept current by `watch_portal_color_scheme`.
+struct CachedPreference(std::sync::atomic::AtomicU8);
+
+impl CachedPreference {
+    const UNKNOWN: u8 = 0;
+    const LIGHT: u8 = 1;
+    const DARK: u8 = 2;
+
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU8::new(Self::UNKNOWN))
+    }
+
+    fn encode(dark: bool) -> u8 {
+        if dark { Self::DARK } else { Self::LIGHT }
+    }
+
+    fn get(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+            Self::UNKNOWN => None,
+            value => Some(value == Self::DARK),
+        }
+    }
+
+    /// A change reported by the portal watcher always wins.
+    fn store(&self, dark: bool) {
+        self.0
+            .store(Self::encode(dark), std::sync::atomic::Ordering::Release);
+    }
+
+    /// A one-off read fills the cache only if the watcher has not, so a slow
+    /// read cannot overwrite a newer change. Returns the value now cached.
+    fn fill(&self, dark: bool) -> bool {
+        use std::sync::atomic::Ordering;
+        match self.0.compare_exchange(
+            Self::UNKNOWN,
+            Self::encode(dark),
+            Ordering::AcqRel,
+            Ordering::Acquire,
+        ) {
+            Ok(_) => dark,
+            Err(current) => current == Self::DARK,
+        }
+    }
+}
+
+static SYSTEM_DARK: CachedPreference = CachedPreference::new();
+
+/// `org.freedesktop.appearance color-scheme`, used by `window::is_dark` while
+/// Theme = System. This is what `dark-light` did on Linux, minus the wrapper
+/// (and its second ashpd version). Only the first call asks the portal; after
+/// that the watcher keeps the cached value current, so window creation and
+/// `apply_settings` no longer block the main thread on D-Bus. Portal-less or
 /// hung sessions fall back to light: errors immediately, a stalled portal
-/// after a short timeout so window creation is never blocked indefinitely.
+/// after a short timeout. The watcher corrects it if the portal appears later.
 pub(crate) fn system_prefers_dark() -> bool {
     use futures_util::future::{Either, select};
 
+    if let Some(dark) = SYSTEM_DARK.get() {
+        return dark;
+    }
     let read = std::pin::pin!(async { PortalSettings::new().await?.color_scheme().await });
     let timeout = std::pin::pin!(async_io::Timer::after(std::time::Duration::from_secs(2)));
-    async_io::block_on(async {
+    let dark = async_io::block_on(async {
         match select(read, timeout).await {
             Either::Left((Ok(scheme), _)) => matches!(scheme, ColorScheme::PreferDark),
             _ => false,
         }
-    })
+    });
+    SYSTEM_DARK.fill(dark)
 }
 
 /// The light variant of a GTK theme name: "Adwaita-dark" is "Adwaita".
@@ -415,6 +482,22 @@ pub(crate) fn apply_gtk_theme_name(app: &tauri::AppHandle, theme: Option<tauri::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cached_preference_keeps_watcher_changes_over_one_off_reads() {
+        let cache = CachedPreference::new();
+        assert_eq!(cache.get(), None);
+        assert!(!cache.fill(false));
+        assert_eq!(cache.get(), Some(false));
+
+        // The watcher reports a change; a late one-off read must not undo it.
+        cache.store(true);
+        assert!(cache.fill(false));
+        assert_eq!(cache.get(), Some(true));
+
+        cache.store(false);
+        assert_eq!(cache.get(), Some(false));
+    }
 
     #[test]
     fn portal_color_schemes_map_to_tauri_themes_and_backgrounds() {

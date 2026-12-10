@@ -1903,13 +1903,12 @@ pub fn run() {
                 }
                 match serde_json::from_str::<ReadMsg>(event.payload()) {
                     Ok(read) => {
-                        for confirmed in read.reads {
-                            notification_ledger::forget(
-                                &read.account,
-                                &confirmed.thread,
-                                confirmed.since,
-                            );
-                        }
+                        let reads: Vec<(&str, u64)> = read
+                            .reads
+                            .iter()
+                            .map(|confirmed| (confirmed.thread.as_str(), confirmed.since))
+                            .collect();
+                        notification_ledger::forget_many(&read.account, &reads);
                     }
                     Err(e) => log::warn!("chatpane:notify-read payload did not parse: {e}"),
                 }

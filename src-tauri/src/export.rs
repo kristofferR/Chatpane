@@ -24,6 +24,11 @@ pub(crate) const EVENT: &str = "chatpane:export-conversation";
 /// The request carries the whole conversation model. The page refuses models
 /// over 32 MiB before JSON-escaping them into the signed message.
 pub(crate) const MESSAGE_MAX: usize = 64 * 1024 * 1024;
+/// Upper bound on the outer `SignedAction` JSON payload enclosing a `MESSAGE_MAX` message.
+const PAYLOAD_MAX: usize = MESSAGE_MAX * 2 + 4096;
+/// Bound queued blocking export jobs to one active export plus one concurrent
+/// caller that can validate and return a busy response.
+const MAX_DISPATCHES_IN_FLIGHT: usize = 2;
 const REVEAL_PREFIX: &str = "chatpane-export:";
 
 const FORMAT_NAME: &str = "chatpane-conversation-export";
@@ -902,144 +907,217 @@ impl ExportPermit {
 impl Drop for ExportPermit {
     fn drop(&mut self) {
         EXPORT_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        // The export is over; give a long conversation's memory back. Holders
+        // drop the rendered file before the permit.
+        #[cfg(target_os = "linux")]
+        crate::linux::trim_heap();
     }
 }
+
+static DISPATCHES_IN_FLIGHT: std::sync::atomic::AtomicUsize =
+    std::sync::atomic::AtomicUsize::new(0);
+
+struct DispatchPermit;
+
+impl DispatchPermit {
+    fn acquire() -> Option<Self> {
+        use std::sync::atomic::Ordering::SeqCst;
+        let mut current = DISPATCHES_IN_FLIGHT.load(SeqCst);
+        loop {
+            if current >= MAX_DISPATCHES_IN_FLIGHT {
+                return None;
+            }
+            match DISPATCHES_IN_FLIGHT.compare_exchange_weak(current, current + 1, SeqCst, SeqCst) {
+                Ok(_) => return Some(Self),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+}
+
+impl Drop for DispatchPermit {
+    fn drop(&mut self) {
+        DISPATCHES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
+/// Only run `malloc_trim` after drops that freed substantial memory or ran an export.
+#[cfg(target_os = "linux")]
+const TRIM_PAYLOAD_MIN: usize = 256 * 1024;
 
 pub(crate) fn install(app: &tauri::AppHandle) {
     let handle = app.clone();
     app.listen_any(EVENT, move |event| {
-        let Ok(signed) = serde_json::from_str::<SignedAction>(event.payload()) else {
-            log::warn!("{EVENT} payload did not parse");
-            return;
-        };
-        let Some(label) = signed_action_window(&handle, EVENT, &signed) else {
-            log::warn!("{EVENT} was not authorized");
-            return;
-        };
-        let Ok(msg) = serde_json::from_str::<ExportMsg<serde::de::IgnoredAny>>(&signed.message)
-        else {
-            log::warn!("{EVENT} message did not parse");
-            return;
-        };
-        if msg.request.len() != 32 || !msg.request.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-            log::warn!("{EVENT} had an invalid request token");
+        if event.payload().len() > PAYLOAD_MAX {
+            log::warn!("{EVENT} payload exceeded size limit");
             return;
         }
-        let fail = |reason: &str| {
-            log::warn!("{EVENT} was refused: {reason}");
+        let Some(dispatch_permit) = DispatchPermit::acquire() else {
+            log::warn!("{EVENT} dropped while export queue is saturated");
+            return;
+        };
+        // A long conversation takes a while to parse and render; move the
+        // owned event off the delivery thread without cloning its payload.
+        let handle = handle.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            let _dispatch_permit = dispatch_permit;
+            let payload_len = event.payload().len();
+            let ran_export = export(&handle, event.payload());
+            // The request and its parsed model are freed; a pending save
+            // dialog holds only the rendered file.
+            drop(event);
+            #[cfg(target_os = "linux")]
+            if ran_export || payload_len >= TRIM_PAYLOAD_MIN {
+                crate::linux::trim_heap();
+            }
+            #[cfg(not(target_os = "linux"))]
+            let _ = (ran_export, payload_len);
+        });
+    });
+}
+
+fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
+    let Ok(signed) = serde_json::from_str::<SignedAction>(payload) else {
+        log::warn!("{EVENT} payload did not parse");
+        return false;
+    };
+    let Some(label) = signed_action_window(handle, EVENT, &signed) else {
+        log::warn!("{EVENT} was not authorized");
+        return false;
+    };
+    let Ok(msg) = serde_json::from_str::<ExportMsg<serde::de::IgnoredAny>>(&signed.message) else {
+        log::warn!("{EVENT} message did not parse");
+        return false;
+    };
+    if msg.request.len() != 32 || !msg.request.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        log::warn!("{EVENT} had an invalid request token");
+        return false;
+    }
+    let fail = |reason: &str| {
+        log::warn!("{EVENT} was refused: {reason}");
+        send_result(
+            handle,
+            &label,
+            &msg.request,
+            Outcome::Failed,
+            NativeResultPhase::Complete,
+        );
+    };
+    let (Some(format), Some(reveal)) = (Format::parse(&msg.format), reveal_url(&msg.reveal)) else {
+        fail("invalid format or reveal key");
+        return false;
+    };
+    let Some(permit) = ExportPermit::acquire() else {
+        fail("another export is in progress");
+        return false;
+    };
+    let export = match serde_json::from_str::<ExportMsg<PageExport>>(&signed.message) {
+        Ok(full) => full.conversation,
+        Err(error) => {
+            fail(&format!("model did not parse: {error}"));
+            return true;
+        }
+    };
+    let title = export.conversation.title.clone();
+    let content = match render(format, export, now_ms()) {
+        Ok(content) => content,
+        Err(reason) => {
+            fail(&format!("invalid {reason}"));
+            return true;
+        }
+    };
+    let Some(window) = handle.get_webview_window(&label) else {
+        log::warn!("{EVENT} window was no longer available");
+        return true;
+    };
+    let names_hidden = handle
+        .state::<AppState>()
+        .settings
+        .lock()
+        .unwrap()
+        .hides_names();
+
+    let dialog = window.dialog().file();
+    // macOS shows a parented dialog as a sheet, and Chatpane destroys
+    // Messenger windows on a theme change; AppKit can drop a sheet with
+    // its window without calling back, which would hold the export
+    // permit until restart. A free-standing panel always calls back.
+    #[cfg(not(target_os = "macos"))]
+    let dialog = dialog.set_parent(&window);
+    let mut dialog = dialog
+        .set_title(t("export.dialog.title"))
+        .set_file_name(suggested_file_name(&title, names_hidden, format))
+        .add_filter(format.filter_name(), &[format.extension()]);
+    if let Some(directory) = downloads_dir() {
+        dialog = dialog.set_directory(directory);
+    }
+    let result_handle = handle.clone();
+    let result_label = label.clone();
+    let request = msg.request.clone();
+    dialog.save_file(move |selection| {
+        // Declared in this order so the file is freed before the permit.
+        let permit = permit;
+        let content = content;
+        let Some(selection) = selection else {
             send_result(
-                &handle,
-                &label,
-                &msg.request,
+                &result_handle,
+                &result_label,
+                &request,
+                Outcome::Cancelled,
+                NativeResultPhase::Complete,
+            );
+            return;
+        };
+        let path: Option<PathBuf> = selection
+            .into_path()
+            .ok()
+            .filter(|path| destination_allowed(path));
+        let Some(path) = path else {
+            log::warn!("{EVENT} destination was refused");
+            send_result(
+                &result_handle,
+                &result_label,
+                &request,
                 Outcome::Failed,
                 NativeResultPhase::Complete,
             );
-        };
-        let (Some(format), Some(reveal)) = (Format::parse(&msg.format), reveal_url(&msg.reveal))
-        else {
-            return fail("invalid format or reveal key");
-        };
-        let Some(permit) = ExportPermit::acquire() else {
-            return fail("another export is in progress");
-        };
-        let export = match serde_json::from_str::<ExportMsg<PageExport>>(&signed.message) {
-            Ok(full) => full.conversation,
-            Err(error) => return fail(&format!("model did not parse: {error}")),
-        };
-        let title = export.conversation.title.clone();
-        let content = match render(format, export, now_ms()) {
-            Ok(content) => content,
-            Err(reason) => return fail(&format!("invalid {reason}")),
-        };
-        let Some(window) = handle.get_webview_window(&label) else {
-            log::warn!("{EVENT} window was no longer available");
             return;
         };
-        let names_hidden = handle
-            .state::<AppState>()
-            .settings
-            .lock()
-            .unwrap()
-            .hides_names();
-
-        let dialog = window.dialog().file();
-        // macOS shows a parented dialog as a sheet, and Chatpane destroys
-        // Messenger windows on a theme change; AppKit can drop a sheet with
-        // its window without calling back, which would hold the export
-        // permit until restart. A free-standing panel always calls back.
-        #[cfg(not(target_os = "macos"))]
-        let dialog = dialog.set_parent(&window);
-        let mut dialog = dialog
-            .set_title(t("export.dialog.title"))
-            .set_file_name(suggested_file_name(&title, names_hidden, format))
-            .add_filter(format.filter_name(), &[format.extension()]);
-        if let Some(directory) = downloads_dir() {
-            dialog = dialog.set_directory(directory);
-        }
-        let result_handle = handle.clone();
-        let result_label = label.clone();
-        let request = msg.request.clone();
-        dialog.save_file(move |selection| {
-            let permit = permit;
-            let Some(selection) = selection else {
-                send_result(
-                    &result_handle,
-                    &result_label,
-                    &request,
-                    Outcome::Cancelled,
-                    NativeResultPhase::Complete,
-                );
-                return;
+        tauri::async_runtime::spawn_blocking(move || {
+            let _permit = permit;
+            let content = content;
+            let outcome = match std::fs::write(&path, content.as_bytes()) {
+                Ok(()) => {
+                    let id = reveal.path().to_string();
+                    remember_download(&reveal, id, path);
+                    // Reveal looks up completed entries only.
+                    complete_download(&reveal);
+                    Outcome::Saved
+                }
+                Err(error) => {
+                    log::warn!("failed to write conversation export: {error}");
+                    Outcome::Failed
+                }
             };
-            let path: Option<PathBuf> = selection
-                .into_path()
-                .ok()
-                .filter(|path| destination_allowed(path));
-            let Some(path) = path else {
-                log::warn!("{EVENT} destination was refused");
-                send_result(
-                    &result_handle,
-                    &result_label,
-                    &request,
-                    Outcome::Failed,
-                    NativeResultPhase::Complete,
-                );
-                return;
-            };
-            tauri::async_runtime::spawn_blocking(move || {
-                let _permit = permit;
-                let outcome = match std::fs::write(&path, content.as_bytes()) {
-                    Ok(()) => {
-                        let id = reveal.path().to_string();
-                        remember_download(&reveal, id, path);
-                        // Reveal looks up completed entries only.
-                        complete_download(&reveal);
-                        Outcome::Saved
-                    }
-                    Err(error) => {
-                        log::warn!("failed to write conversation export: {error}");
-                        Outcome::Failed
-                    }
-                };
-                send_result(
-                    &result_handle,
-                    &result_label,
-                    &request,
-                    outcome,
-                    NativeResultPhase::Complete,
-                );
-            });
+            send_result(
+                &result_handle,
+                &result_label,
+                &request,
+                outcome,
+                NativeResultPhase::Complete,
+            );
         });
-        // The dialog can stay open indefinitely; acknowledge it so the page
-        // drops its response timeout.
-        send_result(
-            &handle,
-            &label,
-            &msg.request,
-            Outcome::Saved,
-            NativeResultPhase::Presented,
-        );
     });
+    // The dialog can stay open indefinitely; acknowledge it so the page
+    // drops its response timeout.
+    send_result(
+        handle,
+        &label,
+        &msg.request,
+        Outcome::Saved,
+        NativeResultPhase::Presented,
+    );
+    true
 }
 
 #[cfg(test)]
@@ -1318,5 +1396,16 @@ mod tests {
         assert_eq!(Format::parse("json"), Some(Format::Json));
         assert_eq!(Format::parse("pdf"), None);
         assert!(Format::Json.page_script().ends_with("('json')"));
+    }
+
+    #[test]
+    fn dispatch_permits_bound_concurrent_blocking_exports() {
+        let first = DispatchPermit::acquire().expect("first dispatch slot");
+        let second = DispatchPermit::acquire().expect("second dispatch slot for busy response");
+        assert!(DispatchPermit::acquire().is_none());
+        drop(first);
+        let third = DispatchPermit::acquire().expect("slot freed on drop");
+        assert!(DispatchPermit::acquire().is_none());
+        drop((second, third));
     }
 }

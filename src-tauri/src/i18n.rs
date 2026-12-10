@@ -14,8 +14,10 @@
 //! `shared.` keys to both. Rust can use every key.
 //!
 //! The language is resolved once per launch from `Settings::language`, so a
-//! change applies after a restart.
+//! change applies after a restart. The locale files are embedded deflated
+//! (`build.rs`); a launch inflates only English and its own language.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Display;
 use std::sync::OnceLock;
@@ -34,13 +36,19 @@ pub(crate) struct Language {
     /// The language's name for itself, as the Settings picker lists it.
     pub(crate) name: &'static str,
     rtl: bool,
-    source: &'static str,
+    /// `locales/<code>.json`, deflated by `build.rs`.
+    deflated: &'static [u8],
 }
 
 impl Language {
     /// The writing direction, as HTML's `dir` attribute takes it.
     pub(crate) fn dir(&self) -> &'static str {
         if self.rtl { "rtl" } else { "ltr" }
+    }
+
+    /// The locale file's JSON.
+    fn json(&self) -> Result<Vec<u8>, String> {
+        miniz_oxide::inflate::decompress_to_vec(self.deflated).map_err(|error| error.to_string())
     }
 }
 
@@ -53,7 +61,12 @@ macro_rules! language {
             code: $code,
             name: $name,
             rtl: $rtl,
-            source: include_str!(concat!("../locales/", $code, ".json")),
+            deflated: include_bytes!(concat!(
+                env!("OUT_DIR"),
+                "/locales/",
+                $code,
+                ".json.deflate"
+            )),
         }
     };
 }
@@ -162,10 +175,13 @@ pub(crate) fn is_valid_setting(setting: &str) -> bool {
 }
 
 fn parse(language: &Language) -> HashMap<String, String> {
-    serde_json::from_str(language.source).unwrap_or_else(|error| {
-        log::error!("locales/{}.json is invalid: {error}", language.code);
-        HashMap::new()
-    })
+    language
+        .json()
+        .and_then(|json| serde_json::from_slice(&json).map_err(|error| error.to_string()))
+        .unwrap_or_else(|error| {
+            log::error!("locales/{}.json is invalid: {error}", language.code);
+            HashMap::new()
+        })
 }
 
 fn plural_base(key: &str) -> Option<&str> {
@@ -271,7 +287,16 @@ struct Payload {
 
 /// A statement that sets `window.__CHATPANE_I18N__` for `audience`, for an
 /// initialization script (read by `inject/src/i18n.ts` and the Settings page).
-pub(crate) fn script(audience: Audience) -> String {
+/// Every Messenger window gets the same one, so it is built once.
+pub(crate) fn script(audience: Audience) -> Cow<'static, str> {
+    static PAGE: OnceLock<String> = OnceLock::new();
+    match audience {
+        Audience::Page => Cow::Borrowed(PAGE.get_or_init(|| build_script(audience))),
+        Audience::Settings => Cow::Owned(build_script(audience)),
+    }
+}
+
+fn build_script(audience: Audience) -> String {
     let strings = strings();
     let prefix = match audience {
         Audience::Page => "page.",
@@ -351,8 +376,30 @@ mod tests {
     }
 
     fn locale(language: &Language) -> BTreeMap<String, String> {
-        serde_json::from_str(language.source)
+        language
+            .json()
+            .and_then(|json| serde_json::from_slice(&json).map_err(|error| error.to_string()))
             .unwrap_or_else(|error| panic!("locales/{}.json: {error}", language.code))
+    }
+
+    #[test]
+    fn deflated_locales_inflate_to_their_files() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("locales");
+        for language in LANGUAGES {
+            let file = std::fs::read(dir.join(format!("{}.json", language.code))).unwrap();
+            assert_eq!(language.json().unwrap(), file, "{}", language.code);
+            assert!(language.deflated.len() < file.len(), "{}", language.code);
+        }
+    }
+
+    #[test]
+    fn the_page_script_is_built_once() {
+        let first = script(Audience::Page);
+        assert!(matches!(first, Cow::Borrowed(_)));
+        assert!(std::ptr::eq(
+            first.as_ref(),
+            script(Audience::Page).as_ref()
+        ));
     }
 
     fn placeholders(text: &str) -> BTreeSet<&str> {

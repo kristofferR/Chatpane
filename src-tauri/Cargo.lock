@@ -784,6 +784,7 @@ dependencies = [
  "libc",
  "log",
  "mac-notification-sys",
+ "miniz_oxide 0.9.1",
  "muda",
  "notify-rust",
  "objc2",
