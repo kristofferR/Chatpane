@@ -10,8 +10,9 @@ import {
   type ReturnFocus,
   shouldFocusComposerOnReturn,
 } from "../lib/composer-focus";
+import { onRouteChange, whenMessengerReady } from "../lib/messenger-surface";
 import { threadIdFromHref } from "../lib/threads";
-import { chatRows, focusComposer, isShown } from "./conversation-actions";
+import { focusComposer, isShown } from "./conversation-actions";
 
 // Long enough for a native action evaluated right after the window shows to
 // stamp itself, and for the engine to restore the previously focused element.
@@ -23,6 +24,24 @@ const SETTLE_AFTER_OPEN_MS = 2_500;
 // Native actions that arrive while the page loads are held and dispatched when
 // it finishes. Until then, and briefly after, the page has no say over focus.
 const AFTER_LOAD_MS = 1_000;
+const COMPOSER_SELECTOR = '[role="main"] [contenteditable="true"][role="textbox"]';
+const PENDING_COMPOSER_SELECTOR = '[role="main"] [role="textbox"], [role="main"] [contenteditable]';
+const VISIBILITY_ATTRS = ["hidden", "aria-hidden", "style", "class", "inert"];
+const READINESS_ATTRS = ["role", "contenteditable"];
+
+function sameElements(a: ReadonlySet<Element>, b: ReadonlySet<Element>): boolean {
+  if (a.size !== b.size) return false;
+  for (const el of a) if (!b.has(el)) return false;
+  return true;
+}
+
+function isChatListRow(link: HTMLAnchorElement): boolean {
+  return (
+    !!link.closest('[role="grid"], [role="navigation"]') &&
+    !!threadIdFromHref(link.getAttribute("href")) &&
+    isShown(link)
+  );
+}
 
 function currentFocus(): ReturnFocus {
   const active = document.activeElement;
@@ -30,20 +49,32 @@ function currentFocus(): ReturnFocus {
     return "nothing";
   }
   const link = active.closest("a");
-  return link && chatRows().includes(link as HTMLAnchorElement) ? "chat-list" : "elsewhere";
+  return link && isChatListRow(link) ? "chat-list" : "elsewhere";
 }
 
-function returnState() {
+function hasShownDialog(): boolean {
+  for (const dialog of document.querySelectorAll('[role="dialog"]')) {
+    if (isShown(dialog)) return true;
+  }
+  return false;
+}
+
+function returnState(focus: ReturnFocus = currentFocus()) {
   return {
     enabled: window.__CHATPANE_SETTINGS__?.focus_composer_on_return !== false,
     threadOpen: !!threadIdFromHref(location.pathname),
-    dialogOpen: [...document.querySelectorAll('[role="dialog"]')].some(isShown),
-    focus: currentFocus(),
+    dialogOpen: hasShownDialog(),
+    focus,
   };
 }
 
 export function initComposerFocus() {
+  whenMessengerReady(startComposerFocus);
+}
+
+function startComposerFocus() {
   let loadedAt: number | null = document.readyState === "complete" ? 0 : null;
+  let stopActiveWatch: (() => void) | null = null;
   window.addEventListener(
     "load",
     () => {
@@ -74,6 +105,8 @@ export function initComposerFocus() {
       if (!link || link.closest('[role="main"]')) return;
       const target = threadIdFromHref(link.getAttribute("href"));
       if (!target) return;
+      stopActiveWatch?.();
+
       const startedAt = performance.now();
       let readyAt: number | null = null;
       // Messenger can update the route before it replaces the pane, so the
@@ -84,20 +117,157 @@ export function initComposerFocus() {
       // The user moving focus themselves (a click, Tab, arrow keys) ends the
       // watch; typing does not, since that is what the focus is for.
       let cancelled = false;
+      let frame = 0;
+      let waitTimer = 0;
+      let settleTimer = 0;
+      let observedRoot: Element | null = null;
+      let observer: MutationObserver | null = null;
+      let attrObserver: MutationObserver | null = null;
+      let observedAttrTargets = new Set<Element>();
+      let resizeObserver: ResizeObserver | null = null;
+      let observedResizeTargets = new Set<Element>();
+      let unsubRoute: (() => void) | null = null;
+
       const cancel = (e: Event) => {
         if (e instanceof KeyboardEvent && !/^(Tab|Arrow|Escape|Page|Home|End)/.test(e.key)) return;
-        cancelled = true;
+        stop();
+      };
+      const scheduleCheck = () => {
+        if (cancelled || frame) return;
+        frame = requestAnimationFrame(check);
+      };
+      const onRoute = () => {
+        if (cancelled) return;
+        if (readyAt !== null && threadIdFromHref(location.pathname) !== target) {
+          stop();
+          return;
+        }
+        scheduleCheck();
+      };
+      const onFocusIn = () => {
+        if (cancelled) return;
+        if (readyAt !== null && composerFocused()) return;
+        scheduleCheck();
+      };
+      const onFocusOut = (e: FocusEvent) => {
+        if (cancelled || readyAt === null) return;
+        if (e.relatedTarget instanceof Element && e.relatedTarget.matches(COMPOSER_SELECTOR))
+          return;
+        scheduleCheck();
+      };
+      const disconnectPendingWatch = () => {
+        observer?.disconnect();
+        observer = null;
+        observedRoot = null;
+        attrObserver?.disconnect();
+        attrObserver = null;
+        observedAttrTargets = new Set();
+        resizeObserver?.disconnect();
+        resizeObserver = null;
+        observedResizeTargets = new Set();
+        if (waitTimer) {
+          clearTimeout(waitTimer);
+          waitTimer = 0;
+        }
       };
       const stop = () => {
+        if (cancelled) return;
         cancelled = true;
         removeEventListener("pointerdown", cancel, true);
         removeEventListener("keydown", cancel, true);
+        document.removeEventListener("focusin", onFocusIn, true);
+        document.removeEventListener("focusout", onFocusOut, true);
+        unsubRoute?.();
+        unsubRoute = null;
+        disconnectPendingWatch();
+        if (frame) {
+          cancelAnimationFrame(frame);
+          frame = 0;
+        }
+        if (settleTimer) {
+          clearTimeout(settleTimer);
+          settleTimer = 0;
+        }
+        if (stopActiveWatch === stop) stopActiveWatch = null;
       };
-      addEventListener("pointerdown", cancel, true);
-      addEventListener("keydown", cancel, true);
+      stopActiveWatch = stop;
+
+      const observePending = () => {
+        if (cancelled || readyAt !== null) return;
+        // During the temporary 3 s open wait only, watch document.body for
+        // childList + readiness attributes so replacing any wrapper ancestor
+        // above <main> still triggers re-check without per-frame rAF polling.
+        const nextRoot = document.body ?? document.documentElement;
+        if (nextRoot && nextRoot !== observedRoot) {
+          observer?.disconnect();
+          observedRoot = nextRoot;
+          observer ??= new MutationObserver(scheduleCheck);
+          observer.observe(nextRoot, {
+            childList: true,
+            subtree: true,
+            attributes: true,
+            attributeFilter: READINESS_ATTRS,
+          });
+        }
+        const main = document.querySelector('[role="main"]');
+        // Watch visibility attributes on any pending composer and its ancestors
+        // up to document.body so a composer revealed late in the 3 s window via
+        // hidden/aria-hidden/style/class/inert still focuses without rAF polling.
+        const nextAttrTargets = new Set<Element>();
+        const addAncestors = (start: Element | null) => {
+          for (
+            let node = start;
+            node && node !== document.documentElement;
+            node = node.parentElement
+          ) {
+            nextAttrTargets.add(node);
+            if (node === document.body) break;
+          }
+        };
+        addAncestors(main);
+        addAncestors(log());
+        const nextResizeTargets = new Set<Element>();
+        for (const candidate of document.querySelectorAll(PENDING_COMPOSER_SELECTOR)) {
+          addAncestors(candidate);
+          nextResizeTargets.add(candidate);
+        }
+        if (!sameElements(nextAttrTargets, observedAttrTargets)) {
+          attrObserver?.disconnect();
+          if (nextAttrTargets.size) {
+            attrObserver ??= new MutationObserver(scheduleCheck);
+            for (const el of nextAttrTargets) {
+              attrObserver.observe(el, {
+                attributes: true,
+                attributeFilter: VISIBILITY_ATTRS,
+              });
+            }
+          }
+          observedAttrTargets = nextAttrTargets;
+        }
+        if (typeof ResizeObserver !== "undefined") {
+          for (const el of observedResizeTargets) {
+            if (!nextResizeTargets.has(el)) resizeObserver?.unobserve(el);
+          }
+          if (nextResizeTargets.size) {
+            resizeObserver ??= new ResizeObserver(scheduleCheck);
+            for (const el of nextResizeTargets) {
+              if (!observedResizeTargets.has(el)) resizeObserver.observe(el);
+            }
+          }
+          observedResizeTargets = nextResizeTargets;
+        }
+      };
+
       const check = () => {
+        frame = 0;
         const now = performance.now();
-        if (cancelled || now - startedAt > OPEN_WAIT_MS || explicitActionRecent()) return stop();
+        if (cancelled || explicitActionRecent()) return stop();
+        if (readyAt === null) {
+          if (now - startedAt > OPEN_WAIT_MS) return stop();
+          observePending();
+        } else if (now - readyAt >= SETTLE_AFTER_OPEN_MS) {
+          return stop();
+        }
         const current = log();
         if (
           threadIdFromHref(location.pathname) !== target ||
@@ -105,11 +275,17 @@ export function initComposerFocus() {
           current === staleLog ||
           !focusComposerReady()
         ) {
-          requestAnimationFrame(check);
+          if (readyAt !== null && threadIdFromHref(location.pathname) !== target) return stop();
           return;
         }
-        readyAt ??= now;
-        const state = returnState();
+        if (readyAt === null) {
+          readyAt = now;
+          settleTimer = window.setTimeout(stop, SETTLE_AFTER_OPEN_MS);
+        }
+        if (composerFocused()) {
+          disconnectPendingWatch();
+          return;
+        }
         // The clicked link still holding focus is the click itself, and
         // Messenger moves focus to a page heading as a conversation opens
         // (for screen readers); neither is a choice to keep focus there.
@@ -117,33 +293,37 @@ export function initComposerFocus() {
         // the user.
         const active = document.activeElement;
         const incidental = link.contains(active) || !!active?.matches(":is(h1, h2)");
-        const focus = incidental ? "nothing" : state.focus;
-        if (composerFocused()) {
-          // Already there; keep watching in case Messenger moves it.
-        } else if (shouldFocusComposerOnReturn({ ...state, focus })) {
+        const focus = incidental ? "nothing" : currentFocus();
+        const state = returnState(focus);
+        if (shouldFocusComposerOnReturn(state)) {
           focusComposer();
+          if (composerFocused()) disconnectPendingWatch();
         } else if (focus === "elsewhere") {
-          return stop();
+          stop();
         }
-        // Keep watch briefly: Messenger's heading focus can land after ours.
-        if (now - readyAt < SETTLE_AFTER_OPEN_MS) requestAnimationFrame(check);
-        else stop();
       };
-      requestAnimationFrame(check);
+
+      addEventListener("pointerdown", cancel, true);
+      addEventListener("keydown", cancel, true);
+      document.addEventListener("focusin", onFocusIn, true);
+      document.addEventListener("focusout", onFocusOut, true);
+      unsubRoute = onRouteChange(onRoute);
+      waitTimer = window.setTimeout(stop, OPEN_WAIT_MS);
+      observePending();
+      scheduleCheck();
     },
     true,
   );
 }
 
 function composerFocused() {
-  return !!document.activeElement?.matches(
-    '[role="main"] [contenteditable="true"][role="textbox"]',
-  );
+  return !!document.activeElement?.matches(COMPOSER_SELECTOR);
 }
 
-/** The open conversation's message box is on screen. */
+/** The open conversation's message box is on screen and focusable. */
 function focusComposerReady() {
-  return [
-    ...document.querySelectorAll('[role="main"] [contenteditable="true"][role="textbox"]'),
-  ].some(isShown);
+  for (const el of document.querySelectorAll(COMPOSER_SELECTOR)) {
+    if (isShown(el) && !el.closest("[inert]")) return true;
+  }
+  return false;
 }

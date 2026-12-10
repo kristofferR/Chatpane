@@ -2,6 +2,9 @@ import { componentButton, firstShown, isShown } from "../features/conversation-a
 
 export const COMPOSER_SELECTOR = '[role="main"] [contenteditable="true"][role="textbox"]';
 export const findComposer = () => firstShown<HTMLElement>(COMPOSER_SELECTOR);
+/** Fast non-empty check that avoids the synchronous layout `innerText` forces. */
+export const hasComposerText = (box: HTMLElement): boolean =>
+  (box.textContent ?? "").trim().length > 0;
 export const composerText = (box: HTMLElement) => box.innerText.replace(/\r\n/g, "\n");
 
 /** The footer region contains attachments too, but excludes conversation history. */

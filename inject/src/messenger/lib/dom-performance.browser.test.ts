@@ -3,7 +3,14 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import type { initComposerFocus } from "../features/composer-focus";
+import type { initDownloadAnchors, registerAddedNodeSweep } from "../features/download-anchors";
+import type { initListRowMarks } from "../features/list-row-marks";
+import type { initMessageMarks } from "../features/message-marks";
+import type { initScheduledSend } from "../features/scheduled-send";
 import type { initSettingsButton } from "../features/settings-button";
+import type { initSystemEmoji } from "../features/system-emoji";
+import type { initThemeMarks } from "../features/theme-marks";
 import type { initViewerControls } from "../features/viewer-controls";
 import type { connectedRoots } from "./dom-roots";
 
@@ -21,9 +28,10 @@ test.skipIf(!chromium)(
         stdin: {
           contents: `
             import { initSettingsButton } from "../features/settings-button";
+            import { initSystemEmoji } from "../features/system-emoji";
             import { initViewerControls } from "../features/viewer-controls";
             import { connectedRoots } from "./dom-roots";
-            (${runFixtures.toString()})(initSettingsButton, initViewerControls, connectedRoots);
+            (${runFixtures.toString()})(initSettingsButton, initViewerControls, connectedRoots, initSystemEmoji);
           `,
           resolveDir: import.meta.dir,
         },
@@ -81,6 +89,7 @@ async function runFixtures(
   settings: typeof initSettingsButton,
   viewerControls: typeof initViewerControls,
   roots: typeof connectedRoots,
+  systemEmoji: typeof initSystemEmoji,
 ) {
   const result = document.getElementById("result")!;
   const chat = document.getElementById("chat")!;
@@ -195,6 +204,656 @@ async function runFixtures(
     currentHeader.append(nested);
     const moved = roots(new Set([dialog, nested]));
     assert("moved descendant scanned at its current location", moved.length === 2);
+
+    // System emoji: a new sprite gets its glyph without a document-wide
+    // sweep, and placing the glyph does not trigger another pass.
+    const glyphs = "[data-chatpane-system-emoji-glyph]";
+    const sprite = '<span><img alt="😀" src="/images/emoji/1f600.png"></span>';
+    const emojiBox = document.createElement("div");
+    emojiBox.innerHTML = sprite;
+    document.body.append(emojiBox);
+    (window as unknown as { __CHATPANE_SETTINGS__: object }).__CHATPANE_SETTINGS__ = {
+      system_emoji: true,
+    };
+    systemEmoji();
+    await settle();
+    assert("existing sprite glyph", emojiBox.querySelectorAll(glyphs).length === 1);
+    documentSweeps = 0;
+    emojiBox.insertAdjacentHTML("beforeend", sprite);
+    await settle();
+    assert("new sprite glyph", emojiBox.querySelectorAll(glyphs).length === 2);
+    emojiBox.firstElementChild!.append(" text");
+    await settle();
+    assert(`added sprites and text caused ${documentSweeps} document sweeps`, documentSweeps === 0);
+    emojiBox.querySelector("img")!.remove();
+    await settle();
+    assert("removed sprite loses its glyph", emojiBox.querySelectorAll(glyphs).length === 1);
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+async function runBrowserHarness(
+  name: string,
+  entryContents: string,
+  path: string,
+  bodyHtml: string,
+  virtualTimeBudget = 12000,
+) {
+  const directory = await mkdtemp(join(tmpdir(), `chatpane-${name}-`));
+  try {
+    const bundle = await build({
+      stdin: { contents: entryContents, resolveDir: import.meta.dir },
+      bundle: true,
+      write: false,
+    });
+    const file = join(directory, "index.html");
+    await writeFile(
+      file,
+      `<!doctype html><html><body>${bodyHtml}<pre id="result">RUNNING</pre>
+        <script>
+        globalThis.__CHATPANE_I18N__ = ${JSON.stringify(globalThis.__CHATPANE_I18N__)};
+        window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+        ${bundle.outputFiles[0]!.text}
+        </script></body></html>`,
+    );
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () => new Response(Bun.file(file)),
+    });
+    try {
+      const process = Bun.spawn(
+        [
+          chromium!,
+          "--headless",
+          "--disable-gpu",
+          "--no-sandbox",
+          "--no-first-run",
+          `--user-data-dir=${join(directory, "profile")}`,
+          `--virtual-time-budget=${virtualTimeBudget}`,
+          "--dump-dom",
+          new URL(path, server.url).href,
+        ],
+        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
+      );
+      const [output, errors, exit] = await Promise.all([
+        new Response(process.stdout).text(),
+        new Response(process.stderr).text(),
+        process.exited,
+      ]);
+      expect(exit, errors).toBe(0);
+      expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
+    } finally {
+      await server.stop(true);
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+}
+
+test.skipIf(!chromium)(
+  "Messenger-only observers stay off on login and checkpoint pages until Messenger mounts",
+  async () => {
+    await runBrowserHarness(
+      "route-gate",
+      `
+        import { initComposerFocus } from "../features/composer-focus";
+        import { initDownloadAnchors, registerAddedNodeSweep } from "../features/download-anchors";
+        import { initListRowMarks } from "../features/list-row-marks";
+        import { initMessageMarks } from "../features/message-marks";
+        import { initScheduledSend } from "../features/scheduled-send";
+        import { initSettingsButton } from "../features/settings-button";
+        import { initSystemEmoji } from "../features/system-emoji";
+        import { initThemeMarks } from "../features/theme-marks";
+        import { initViewerControls } from "../features/viewer-controls";
+        (${runRouteGateFixture.toString()})({
+          initComposerFocus,
+          initDownloadAnchors,
+          initListRowMarks,
+          initMessageMarks,
+          initScheduledSend,
+          initSettingsButton,
+          initSystemEmoji,
+          initThemeMarks,
+          initViewerControls,
+          registerAddedNodeSweep,
+        });
+      `,
+      "/login.php",
+      `<form><input name="email"><input name="pass" type="password"></form>`,
+    );
+  },
+  60_000,
+);
+
+async function runRouteGateFixture(features: {
+  initComposerFocus: typeof initComposerFocus;
+  initDownloadAnchors: typeof initDownloadAnchors;
+  initListRowMarks: typeof initListRowMarks;
+  initMessageMarks: typeof initMessageMarks;
+  initScheduledSend: typeof initScheduledSend;
+  initSettingsButton: typeof initSettingsButton;
+  initSystemEmoji: typeof initSystemEmoji;
+  initThemeMarks: typeof initThemeMarks;
+  initViewerControls: typeof initViewerControls;
+  registerAddedNodeSweep: typeof registerAddedNodeSweep;
+}) {
+  const result = document.getElementById("result")!;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  try {
+    let observeCalls = 0;
+    const realObserve = MutationObserver.prototype.observe;
+    MutationObserver.prototype.observe = function (target, options) {
+      observeCalls += 1;
+      return realObserve.call(this, target, options);
+    };
+    (window as unknown as { __CHATPANE_SETTINGS__: object }).__CHATPANE_SETTINGS__ = {
+      system_emoji: true,
+    };
+    (window as unknown as { chatpaneVerifyResult: () => Promise<boolean> }).chatpaneVerifyResult =
+      async () => false;
+    (window as unknown as { chatpaneScheduledSend: () => Promise<object> }).chatpaneScheduledSend =
+      async () => ({ items: [], claimed: null, saved: null, error: null, can_deliver: false });
+
+    features.initComposerFocus();
+    features.initSettingsButton();
+    features.initDownloadAnchors();
+    features.registerAddedNodeSweep(() => {});
+    features.initScheduledSend();
+    features.initThemeMarks();
+    features.initMessageMarks();
+    features.initListRowMarks();
+    features.initSystemEmoji();
+    features.initViewerControls();
+    await settle();
+    assert(`login page started ${observeCalls} observers`, observeCalls === 0);
+
+    // Checkpoint stays gated off even when the auth cookie exists.
+    // biome-ignore lint/suspicious/noDocumentCookie: simulate auth cookie in isolated harness.
+    document.cookie = "c_user=123; path=/";
+    history.pushState(null, "", "/checkpoint/123/");
+    await settle();
+    assert(`checkpoint page started ${observeCalls} observers`, observeCalls === 0);
+
+    // Transition to Messenger: observers start cleanly and features activate.
+    document.querySelector("form")!.remove();
+    const header = document.createElement("header");
+    header.innerHTML =
+      '<div><button style="width:40px;height:40px"><svg><path d="M2.25 10a1.75 1.75 0 1 1 3.5 0"></path></svg></button></div><div>Compose</div>';
+    const dl = document.createElement("a");
+    dl.setAttribute("download", "photo.jpg");
+    dl.setAttribute("target", "_blank");
+    dl.href = "https://example.com/photo.jpg";
+    const main = document.createElement("main");
+    main.setAttribute("role", "main");
+    const dialog = document.createElement("div");
+    dialog.setAttribute("role", "dialog");
+    dialog.style.cssText = "position:fixed;inset:0";
+    dialog.innerHTML = '<video controls style="width:80vw;height:80vh"></video>';
+    document.body.prepend(header, dl, main, dialog);
+
+    history.pushState(null, "", "/messages/t/1/");
+    await settle();
+    assert("Messenger observers started on navigation", observeCalls > 0);
+    assert(
+      "settings gear mounted after Messenger navigation",
+      !!header.querySelector("[data-chatpane-settings-button]"),
+    );
+    assert(
+      "download anchor target stripped after Messenger navigation",
+      !dl.hasAttribute("target"),
+    );
+    assert(
+      "media viewer marked after Messenger navigation",
+      dialog.hasAttribute("data-chatpane-media-viewer"),
+    );
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+test.skipIf(!chromium)(
+  "direct /messenger_media/attachment/ loads run viewer controls and download sweeps on facebook.com",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chatpane-messenger-media-"));
+    try {
+      const bundle = await build({
+        stdin: {
+          contents: `
+            import { initDownloadAnchors } from "../features/download-anchors";
+            import { initViewerControls } from "../features/viewer-controls";
+            globalThis.__chatpaneTestLocation = {
+              hostname: "www.facebook.com",
+              pathname: "/messenger_media/attachment/",
+              href: "https://www.facebook.com/messenger_media/attachment/?attachment_id=1",
+            };
+            (${runMessengerMediaFixture.toString()})(initViewerControls, initDownloadAnchors);
+          `,
+          resolveDir: import.meta.dir,
+        },
+        bundle: true,
+        write: false,
+        define: {
+          location: "globalThis.__chatpaneTestLocation",
+        },
+      });
+      const file = join(directory, "index.html");
+      await writeFile(
+        file,
+        `<!doctype html><html><body>
+          <div role="dialog" id="viewer" style="position:fixed;inset:0">
+            <video controls style="width:80vw;height:80vh"></video>
+            <a id="dl" download="clip.mp4" target="_blank" href="https://example.com/clip.mp4">Download</a>
+          </div>
+          <pre id="result">RUNNING</pre>
+          <script>
+          globalThis.__CHATPANE_I18N__ = ${JSON.stringify(globalThis.__CHATPANE_I18N__)};
+          window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+          ${bundle.outputFiles[0]!.text}
+          </script></body></html>`,
+      );
+      const server = Bun.serve({
+        hostname: "127.0.0.1",
+        port: 0,
+        fetch: () => new Response(Bun.file(file)),
+      });
+      try {
+        const process = Bun.spawn(
+          [
+            chromium!,
+            "--headless",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--no-first-run",
+            `--user-data-dir=${join(directory, "profile")}`,
+            "--virtual-time-budget=10000",
+            "--dump-dom",
+            new URL("/messenger_media/attachment/", server.url).href,
+          ],
+          { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
+        );
+        const [output, errors, exit] = await Promise.all([
+          new Response(process.stdout).text(),
+          new Response(process.stderr).text(),
+          process.exited,
+        ]);
+        expect(exit, errors).toBe(0);
+        expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
+      } finally {
+        await server.stop(true);
+      }
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+async function runMessengerMediaFixture(
+  viewerControls: typeof initViewerControls,
+  downloadAnchors: typeof initDownloadAnchors,
+) {
+  const result = document.getElementById("result")!;
+  const viewer = document.getElementById("viewer")!;
+  const dl = document.getElementById("dl")!;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 120));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  try {
+    // biome-ignore lint/suspicious/noDocumentCookie: simulate auth cookie in isolated harness.
+    document.cookie = "c_user=123; path=/";
+    (window as unknown as { chatpaneVerifyResult: () => Promise<boolean> }).chatpaneVerifyResult =
+      async () => false;
+    viewerControls();
+    downloadAnchors();
+    await settle();
+    assert(
+      "viewer marked on /messenger_media/attachment/",
+      viewer.hasAttribute("data-chatpane-media-viewer"),
+    );
+    assert("download target stripped on /messenger_media/attachment/", !dl.hasAttribute("target"));
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+test.skipIf(!chromium)(
+  "scheduled-send skips layout reads on nonempty typing and decouples delivery polling",
+  async () => {
+    await runBrowserHarness(
+      "scheduled-send-rects",
+      `
+        import { initScheduledSend } from "../features/scheduled-send";
+        (${runScheduledSendRectsFixture.toString()})(initScheduledSend);
+      `,
+      "/messages/t/456/",
+      `<style>
+        button,[role=button]{width:32px;height:32px}
+        [contenteditable]{width:250px;min-height:30px}
+        .row{display:flex}
+        img{width:100px;height:70px}
+        .parent-staged{display:none}
+        #composer-parent.has-media .parent-staged{display:block}
+      </style>
+      <main role="main">
+        <div role="log" data-thread-id="456"></div>
+        <div id="composer-parent">
+          <div role="region" id="region">
+            <div class="row">
+              <div contenteditable="true" role="textbox" id="composer"></div>
+              <div id="emoji-wrapper"><div role="button"><svg width="20" height="20" viewBox="0 0 20 20"><path fill="rgb(0, 237, 136)" d="M10 0a10 10 0 1 0 0 20 10 10 0 0 0 0-20"/></svg></div></div>
+            </div>
+            <button><img alt="" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg'/%3E"></button>
+            <img class="parent-staged" alt="">
+          </div>
+        </div>
+      </main>`,
+      15000,
+    );
+  },
+  60_000,
+);
+
+async function runScheduledSendRectsFixture(init: typeof initScheduledSend) {
+  const result = document.getElementById("result")!;
+  const box = document.getElementById("composer")!;
+  const settle = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  const clock = () => document.querySelector("[data-chatpane-schedule]");
+  try {
+    // biome-ignore lint/suspicious/noDocumentCookie: simulate auth cookie in isolated harness.
+    document.cookie = "c_user=123; path=/";
+    let listCalls = 0;
+    (
+      window as unknown as {
+        __CHATPANE_SCHEDULED_SEND_AVAILABLE__: boolean;
+        chatpaneScheduledSend: (req: { op: string }) => Promise<object>;
+      }
+    ).__CHATPANE_SCHEDULED_SEND_AVAILABLE__ = true;
+    (
+      window as unknown as {
+        chatpaneScheduledSend: (req: { op: string }) => Promise<object>;
+      }
+    ).chatpaneScheduledSend = async (req) => {
+      if (req.op === "list") {
+        listCalls += 1;
+        if (listCalls === 1) throw new Error("transient startup failure");
+      }
+      return { items: [], claimed: null, saved: null, error: null, can_deliver: false };
+    };
+
+    init();
+    await settle();
+    assert("empty composer has no clock", !clock());
+
+    box.textContent = "Draft 1";
+    await settle();
+    assert("initial text mounts clock", !!clock());
+
+    let rectReads = 0;
+    const realRect = Element.prototype.getBoundingClientRect;
+    Element.prototype.getBoundingClientRect = function () {
+      rectReads += 1;
+      return realRect.call(this);
+    };
+
+    for (const next of ["Draft 2", "Draft 3", "Draft 4", "Draft 5"]) {
+      box.textContent = next;
+      box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+      await settle();
+    }
+    // In-place Text node edits (with or without an input event) must also skip layout reads.
+    (box.firstChild as Text).data = "Draft 6";
+    await settle();
+    (box.firstChild as Text).data = "Draft 7";
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await settle();
+    assert(
+      `nonempty text edits triggered ${rectReads} getBoundingClientRect calls`,
+      rectReads === 0,
+    );
+
+    // Clearing a draft by editing its text node without an input event hides the clock.
+    (box.firstChild as Text).data = "   ";
+    await settle();
+    assert("characterData clear without input hides clock", !clock());
+
+    // Attachment insertion inside the composer still hides the clock.
+    box.textContent = "Caption";
+    await settle();
+    assert("clock remounted for text", !!clock());
+    const img = document.createElement("img");
+    box.append(img);
+    await settle();
+    assert("attachment hides clock", !clock());
+    img.remove();
+    await settle();
+    assert("removing attachment restores clock", !!clock());
+
+    // Revealing an already-mounted attachment via style hides the clock, and hiding restores it.
+    const staged = document.createElement("img");
+    staged.style.display = "none";
+    document.getElementById("region")!.append(staged);
+    await settle();
+    assert("hidden attachment keeps clock visible", !!clock());
+    staged.style.display = "block";
+    await settle();
+    assert("revealing mounted attachment via style hides clock", !clock());
+    staged.style.display = "none";
+    await settle();
+    assert("re-hiding mounted attachment restores clock", !!clock());
+    staged.remove();
+    await settle();
+
+    // Toggling a class on the region's parent that reveals an attachment hides the clock.
+    const parent = document.getElementById("composer-parent")!;
+    parent.classList.add("has-media");
+    await settle();
+    assert("parent class revealing attachment hides clock", !clock());
+    parent.classList.remove("has-media");
+    await settle();
+    assert("removing parent class restores clock", !!clock());
+
+    // Hiding and re-showing the composer region keeps observing and restores the clock.
+    const region = document.getElementById("region") as HTMLElement;
+    region.hidden = true;
+    await settle();
+    assert("hiding region removes clock", !clock());
+    region.hidden = false;
+    await settle();
+    assert("re-showing region restores clock", !!clock());
+    region.style.display = "none";
+    await settle();
+    assert("display:none on region removes clock", !clock());
+    region.style.display = "";
+    await settle();
+    assert("clearing display:none on region restores clock", !!clock());
+
+    // Failed startup list retries on the 5 s delivery poll without forcing extra
+    // composer rect reads once steady.
+    await settle(5_500);
+    assert(`failed startup list retried (${listCalls} calls)`, listCalls >= 2);
+    rectReads = 0;
+    await settle(5_500);
+    assert(`steady delivery poll triggered ${rectReads} rect reads`, rectReads === 0);
+    assert("steady delivery poll kept running", listCalls >= 3);
+
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+test.skipIf(!chromium)(
+  "composer-focus catches composers revealed by attribute changes late in the 3s window without rAF polling",
+  async () => {
+    await runBrowserHarness(
+      "composer-focus-attr",
+      `
+        import { initComposerFocus } from "../features/composer-focus";
+        (${runComposerFocusFixture.toString()})(initComposerFocus);
+      `,
+      "/messages/t/1/",
+      `<style>
+        a{display:inline-block;width:120px;height:30px}
+        [contenteditable]{width:240px;height:32px}
+      </style>
+      <nav role="navigation">
+        <a id="link-2" href="/messages/t/2/">Chat 2</a>
+        <a id="link-3" href="/messages/t/3/">Chat 3</a>
+        <a id="link-4" href="/messages/t/4/">Chat 4</a>
+        <a id="link-5" href="/messages/t/5/">Chat 5</a>
+      </nav>
+      <div id="shell-host">
+        <div id="app-shell">
+          <main role="main">
+            <h2 id="heading" tabindex="-1">Conversation</h2>
+            <div role="log" id="log-1"></div>
+            <div id="composer-wrap"><div id="composer" contenteditable="true" role="textbox" hidden></div></div>
+          </main>
+        </div>
+      </div>`,
+      20000,
+    );
+  },
+  60_000,
+);
+
+async function runComposerFocusFixture(init: typeof initComposerFocus) {
+  const result = document.getElementById("result")!;
+  const main = document.querySelector('[role="main"]')!;
+  const link2 = document.getElementById("link-2") as HTMLAnchorElement;
+  const link3 = document.getElementById("link-3") as HTMLAnchorElement;
+  const link4 = document.getElementById("link-4") as HTMLAnchorElement;
+  const link5 = document.getElementById("link-5") as HTMLAnchorElement;
+  const shellHost = document.getElementById("shell-host")!;
+  const wrap = document.getElementById("composer-wrap") as HTMLElement;
+  const composer = document.getElementById("composer") as HTMLElement;
+  const heading = document.getElementById("heading") as HTMLElement;
+  const settle = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  try {
+    let rafCount = 0;
+    const baseRaf = window.requestAnimationFrame;
+    window.requestAnimationFrame = (cb) => {
+      rafCount += 1;
+      return baseRaf(cb);
+    };
+    init();
+
+    // Case 1: composer revealed via removing `hidden` at 1.9 s.
+    link2.addEventListener("click", (event) => {
+      event.preventDefault();
+      link2.focus();
+      history.pushState(null, "", "/messages/t/2/");
+      main.querySelector('[role="log"]')?.remove();
+      const nextLog = document.createElement("div");
+      nextLog.setAttribute("role", "log");
+      main.prepend(nextLog);
+    });
+    rafCount = 0;
+    link2.click();
+    await settle(1_900);
+    assert(`waiting 1.9s ran only ${rafCount} rAFs (no per-frame polling)`, rafCount < 15);
+    assert("hidden composer not focused yet", document.activeElement !== composer);
+    composer.hidden = false;
+    await settle(120);
+    assert("composer focused after hidden removed at 1.9s", document.activeElement === composer);
+
+    // Case 2: ancestor wrapper revealed via style.display at 1.9 s + heading steal recovery.
+    wrap.style.display = "none";
+    link3.addEventListener("click", (event) => {
+      event.preventDefault();
+      link3.focus();
+      history.pushState(null, "", "/messages/t/3/");
+      main.querySelector('[role="log"]')?.remove();
+      const nextLog = document.createElement("div");
+      nextLog.setAttribute("role", "log");
+      main.prepend(nextLog);
+    });
+    rafCount = 0;
+    link3.click();
+    await settle(1_900);
+    assert(`ancestor wait 1.9s ran only ${rafCount} rAFs`, rafCount < 15);
+    wrap.style.display = "block";
+    await settle(120);
+    assert(
+      "composer focused after ancestor style revealed at 1.9s",
+      document.activeElement === composer,
+    );
+
+    // Messenger moving focus to heading during the settle window returns focus to composer.
+    heading.focus();
+    await settle(120);
+    assert("focus returned from heading to composer", document.activeElement === composer);
+
+    // Case 3: composer mounted with `inert` (non-zero rect) becomes focusable at 1.9 s.
+    composer.blur();
+    composer.inert = true;
+    link4.addEventListener("click", (event) => {
+      event.preventDefault();
+      link4.focus();
+      history.pushState(null, "", "/messages/t/4/");
+      main.querySelector('[role="log"]')?.remove();
+      const nextLog = document.createElement("div");
+      nextLog.setAttribute("role", "log");
+      main.prepend(nextLog);
+    });
+    rafCount = 0;
+    link4.click();
+    await settle(1_900);
+    assert(`inert wait 1.9s ran only ${rafCount} rAFs`, rafCount < 15);
+    assert("inert composer not focused yet", document.activeElement !== composer);
+    composer.inert = false;
+    await settle(120);
+    assert("composer focused after inert removed at 1.9s", document.activeElement === composer);
+
+    // Case 4 (S6): navigating Back during the settle window must not steal
+    // focus from the destination thread's heading.
+    history.back();
+    await settle(80);
+    assert("Back left thread 4", location.pathname === "/messages/t/3/");
+    heading.focus();
+    await settle(120);
+    assert(
+      "Back during settle leaves destination heading focused",
+      document.activeElement === heading,
+    );
+
+    // Case 5 (S3): replacing a wrapper ancestor above <main> at 1.9 s still
+    // focuses the replacement composer without per-frame rAF polling.
+    link5.addEventListener("click", (event) => {
+      event.preventDefault();
+      link5.focus();
+      history.pushState(null, "", "/messages/t/5/");
+    });
+    rafCount = 0;
+    link5.click();
+    await settle(1_900);
+    assert(`wrapper-replacement wait 1.9s ran only ${rafCount} rAFs`, rafCount < 15);
+    const nextShell = document.createElement("div");
+    nextShell.id = "app-shell-2";
+    nextShell.innerHTML =
+      '<main role="main"><h2 tabindex="-1">Chat 5</h2><div role="log"></div><div id="composer-5" contenteditable="true" role="textbox"></div></main>';
+    shellHost.replaceChildren(nextShell);
+    await settle(120);
+    assert(
+      "composer focused after replacing ancestor above <main> at 1.9s",
+      document.activeElement === document.getElementById("composer-5"),
+    );
+
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);

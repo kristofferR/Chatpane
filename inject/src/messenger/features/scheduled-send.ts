@@ -1,12 +1,15 @@
 import { formatLocale, language, t, tn } from "../../i18n";
 import { diag, toast } from "../bridge";
+import { onRouteChange, whenMessengerReady } from "../lib/messenger-surface";
 import {
+  COMPOSER_SELECTOR,
   composerControls,
   composerRegion,
   composerText,
   findComposer,
   findSendButton,
   hasComposerMedia,
+  hasComposerText,
   replaceComposerText,
 } from "../lib/scheduled-composer";
 import {
@@ -26,30 +29,31 @@ import {
 } from "../lib/scheduled-send";
 import { accountScopedStorageKey, threadIdFromHref } from "../lib/threads";
 import { componentButton, EMOJI_BUTTONS, isShown } from "./conversation-actions";
+import { registerAddedNodeSweep } from "./download-anchors";
 import { rateLimitRemainingMs } from "./rate-limit";
 import { scheduledSendConnectionReady } from "./realtime-health";
 
+const COMPOSER_INPUT_SCOPE =
+  '[role="main"] [role="region"], [role="main"] form, [role="main"] [contenteditable="true"][role="textbox"]';
+const MEDIA_OR_CONTROL_SEL =
+  'img, video, [contenteditable="false"], button, [role="button"], input, [role="progressbar"]';
+const REGION_VISIBILITY_ATTRS = ["style", "hidden", "aria-hidden", "class"];
 const account = () => accountScopedStorageKey("schedule", document.cookie)?.split(":")[1] ?? null;
 const thread = () => {
   const id = threadIdFromHref(location.pathname);
   return id ? `/t/${id}/` : null;
 };
 const loadedThread = thread();
+let trackedThread = loadedThread;
 let routeChanged = false;
-const pushState = history.pushState.bind(history);
-history.pushState = (...args: Parameters<History["pushState"]>) => {
-  const previous = thread();
-  pushState(...args);
-  if (thread() !== previous) routeChanged = true;
-};
-const replaceState = history.replaceState.bind(history);
-history.replaceState = (...args: Parameters<History["replaceState"]>) => {
-  const previous = thread();
-  replaceState(...args);
-  if (thread() !== previous) routeChanged = true;
-};
-window.addEventListener("popstate", () => {
-  routeChanged = true;
+const routeListeners = new Set<() => void>();
+onRouteChange((kind) => {
+  const current = thread();
+  if (kind === "popstate" || current !== trackedThread) {
+    trackedThread = current;
+    routeChanged = true;
+    for (const listener of routeListeners) listener();
+  }
 });
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
 const ready = () =>
@@ -234,6 +238,10 @@ const menuRow = (name: IconName, label: string, run: () => void, ...trailing: No
 type Page = "main" | "custom" | "list";
 
 export function initScheduledSend() {
+  whenMessengerReady(startScheduledSend);
+}
+
+function startScheduledSend() {
   let rows: ScheduledMessage[] = [];
   let owner: string | null = null;
   let polling = false;
@@ -248,13 +256,19 @@ export function initScheduledSend() {
   let button: HTMLButtonElement | null = null;
   let emoji: HTMLElement | null = null;
   let cachedBox: HTMLElement | null = null;
+  let observedRegion: HTMLElement | null = null;
+  let mountedThread: string | null = null;
   let framePending = false;
+  let needsColorSync = true;
   let canDeliver = false;
 
   const close = (focus = false) => {
     panel?.remove();
     panel = null;
     editing = null;
+    sourceBox = null;
+    sourceText = "";
+    panelThread = null;
     button?.setAttribute("aria-expanded", "false");
     if (focus) button?.focus();
   };
@@ -266,10 +280,14 @@ export function initScheduledSend() {
     const response = await chatpaneScheduledSend({ ...operation, account: current });
     if (account() !== current) throw new Error(t("page.schedule.account_changed"));
     if (response.error) throw new Error(response.error);
+    const prevOwner = owner;
+    const prevCount = rows.length;
     owner = current;
     rows = response.items;
     canDeliver = response.can_deliver;
-    ensureButton();
+    if (prevOwner !== current || prevCount !== rows.length || (panel && rows.length === 0)) {
+      ensureButton();
+    }
     return response;
   };
   const failed = (error: unknown) => {
@@ -690,10 +708,18 @@ export function initScheduledSend() {
     try {
       await request({ op: "list" });
     } catch (error) {
+      sourceBox = null;
+      sourceText = "";
+      panelThread = null;
       failed(error);
       return;
     }
-    if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) return;
+    if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) {
+      sourceBox = null;
+      sourceText = "";
+      panelThread = null;
+      return;
+    }
     panel = element("div", "chatpane-schedule-panel");
     panel.id = "chatpane-schedule-panel";
     panel.setAttribute("role", "dialog");
@@ -704,23 +730,137 @@ export function initScheduledSend() {
     // With nothing to schedule, the clock only leads to the saved messages.
     show(hasDraft() ? "main" : "list");
   };
+  const isOwnNode = (node: Node) =>
+    node === button ||
+    node === panel ||
+    (node instanceof Element && !!node.closest(".chatpane-schedule-panel"));
+  const hasMediaOrControl = (node: Node): boolean => {
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const el = node as Element;
+    return el.matches(MEDIA_OR_CONTROL_SEL) || !!el.querySelector(MEDIA_OR_CONTROL_SEL);
+  };
+  const isMountedNonEmptyComposer = (): boolean =>
+    !!cachedBox?.isConnected &&
+    !!button?.isConnected &&
+    !!emoji?.isConnected &&
+    !!observedRegion?.isConnected &&
+    observedRegion.contains(button) &&
+    observedRegion.contains(emoji) &&
+    !panel &&
+    mountedThread === thread() &&
+    hasComposerText(cachedBox) &&
+    !cachedBox.querySelector('img, video, [contenteditable="false"]');
+  const isTextOnlyComposerMutation = (record: MutationRecord): boolean => {
+    if (!cachedBox?.contains(record.target)) return false;
+    if (record.type === "characterData") return true;
+    if (record.type !== "childList") return false;
+    for (const node of record.addedNodes) if (hasMediaOrControl(node)) return false;
+    for (const node of record.removedNodes) if (hasMediaOrControl(node)) return false;
+    return true;
+  };
+  const regionObserver = new MutationObserver((records) => {
+    let sawTextOnly = false;
+    for (const r of records) {
+      if (isOwnNode(r.target)) continue;
+      if (r.type === "childList" && observedRegion && r.target === observedRegion.parentElement) {
+        if (observedRegion.isConnected && cachedBox?.isConnected) continue;
+        scheduleMount();
+        return;
+      }
+      if (
+        r.type === "childList" &&
+        r.addedNodes.length + r.removedNodes.length > 0 &&
+        [...r.addedNodes, ...r.removedNodes].every((n) => n === button || n === panel)
+      ) {
+        continue;
+      }
+      if (isTextOnlyComposerMutation(r)) {
+        sawTextOnly = true;
+        continue;
+      }
+      scheduleMount();
+      return;
+    }
+    // Skip layout/mount checks when typing only replaces text nodes inside an
+    // already-mounted, still-nonempty composer.
+    if (sawTextOnly && !isMountedNonEmptyComposer()) {
+      scheduleMount();
+    }
+  });
+  const watchRegion = (region: HTMLElement | null) => {
+    if (region === observedRegion) return;
+    regionObserver.disconnect();
+    observedRegion = region;
+    if (!region) return;
+    regionObserver.observe(region, {
+      childList: true,
+      subtree: true,
+      characterData: true,
+      attributes: true,
+      attributeFilter: ["aria-label", "aria-disabled", "src", ...REGION_VISIBILITY_ATTRS],
+    });
+    // Watch visibility attributes on region's ancestors (non-subtree) so parent
+    // class/style toggles that reveal attachments or re-show a hidden composer
+    // still trigger ensureButton(). Combine childList with visibility attrs on
+    // the immediate parent so a second observe() call does not replace it.
+    for (
+      let ancestor = region.parentElement;
+      ancestor && ancestor !== document.documentElement;
+      ancestor = ancestor.parentElement
+    ) {
+      regionObserver.observe(ancestor, {
+        ...(ancestor === region.parentElement ? { childList: true } : {}),
+        attributes: true,
+        attributeFilter: REGION_VISIBILITY_ATTRS,
+      });
+      if (ancestor.matches('[role="main"]') || ancestor === document.body) break;
+    }
+  };
   function ensureButton() {
-    const box = cachedBox?.isConnected && isShown(cachedBox) ? cachedBox : findComposer();
-    cachedBox = box;
-    const region = box && composerRegion(box);
-    if (owner && owner !== account()) {
+    if (emoji && !emoji.isConnected) emoji = null;
+    if (cachedBox && !cachedBox.isConnected) cachedBox = null;
+    if (observedRegion && !observedRegion.isConnected) watchRegion(null);
+    const currentAccount = account();
+    if (owner && owner !== currentAccount) {
       rows = [];
       owner = null;
       close();
+      if (currentAccount && location.pathname.startsWith("/messages")) void poll();
     }
-    if (panel && (thread() !== panelThread || !box || hasComposerMedia(box))) close();
-    if (
-      !box ||
-      !region ||
-      !thread() ||
-      hasComposerMedia(box) ||
-      (!composerText(box).trim() && !rows.length && !panel)
-    ) {
+    const currentThread = thread();
+    if (!currentThread) {
+      mountedThread = null;
+      watchRegion(null);
+      if (panel) close();
+      button?.remove();
+      return;
+    }
+    const box = cachedBox && isShown(cachedBox) ? cachedBox : findComposer();
+    cachedBox = box;
+    const region = box && composerRegion(box);
+    if (region) {
+      watchRegion(region);
+    } else if (!observedRegion?.isConnected) {
+      // Keep watching a mounted-but-hidden composer region so re-showing it
+      // restores the button without needing a document-wide observer.
+      const hiddenBox = document.querySelector<HTMLElement>(COMPOSER_SELECTOR);
+      const hiddenRegion = hiddenBox && composerRegion(hiddenBox);
+      watchRegion(hiddenRegion);
+    }
+    if (!box || !region) {
+      mountedThread = null;
+      if (panel) close();
+      button?.remove();
+      return;
+    }
+    if (panel && (currentThread !== panelThread || hasComposerMedia(box))) close();
+    if (!hasComposerText(box) && !rows.length && !panel) {
+      mountedThread = null;
+      button?.remove();
+      return;
+    }
+    if (hasComposerMedia(box)) {
+      mountedThread = null;
       button?.remove();
       return;
     }
@@ -737,9 +877,12 @@ export function initScheduledSend() {
               !!candidate.querySelector("svg"),
           ));
     if (!nextEmoji) {
+      emoji = null;
+      mountedThread = null;
       button?.remove();
       return;
     }
+    const emojiChanged = emoji !== nextEmoji;
     emoji = nextEmoji;
     // Find the common composer row; insert beside the emoji's wrapper, never
     // into the contenteditable or Messenger's own button.
@@ -748,6 +891,7 @@ export function initScheduledSend() {
       before = before.parentElement;
     const parent = before.parentElement;
     if (!parent || parent === region) {
+      mountedThread = null;
       button?.remove();
       return;
     }
@@ -769,13 +913,17 @@ export function initScheduledSend() {
       button.innerHTML =
         '<svg viewBox="2 2 20 20" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 4h2v5.4l3.5 2-.9 1.8L11 12.6Z"/></svg>';
     }
-    if (button.parentElement !== parent || button.nextElementSibling !== before)
-      parent.insertBefore(button, before);
+    const inserted = button.parentElement !== parent || button.nextElementSibling !== before;
+    if (inserted) parent.insertBefore(button, before);
+    mountedThread = currentThread;
     button.dataset.queued = String(rows.length > 0);
     button.title = rows.length
       ? tn("page.schedule.button_saved", rows.length)
       : t("page.schedule.schedule_send");
-    syncColors();
+    if (inserted || emojiChanged || needsColorSync) {
+      needsColorSync = false;
+      syncColors();
+    }
   }
   const poll = async () => {
     if (polling || busy || !account() || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false)
@@ -824,7 +972,8 @@ export function initScheduledSend() {
       polling = false;
     }
   };
-  const scheduleMount = () => {
+  const scheduleMount = (refreshColors = false) => {
+    if (refreshColors) needsColorSync = true;
     if (framePending) return;
     framePending = true;
     requestAnimationFrame(() => {
@@ -832,28 +981,35 @@ export function initScheduledSend() {
       ensureButton();
     });
   };
+  const onComposerInput = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (
+      !(
+        cachedBox?.contains(target) ||
+        observedRegion?.contains(target) ||
+        target.closest(COMPOSER_INPUT_SCOPE)
+      )
+    )
+      return;
+    if (event.type === "input" && cachedBox?.contains(target) && isMountedNonEmptyComposer())
+      return;
+    scheduleMount();
+  };
   const start = () => {
     ensureButton();
-    new MutationObserver((records) => {
-      if (
-        records.every(
-          (r) =>
-            (r.target instanceof Element &&
-              (r.target.closest(".chatpane-schedule-panel") || r.target === button)) ||
-            (r.type === "childList" &&
-              [...r.addedNodes, ...r.removedNodes].every((n) => n === button)),
-        )
-      )
-        return;
+    registerAddedNodeSweep(() => {
+      if (observedRegion?.isConnected && cachedBox?.isConnected) return;
+      if (!thread()) return;
       scheduleMount();
-    }).observe(document.body, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      attributeFilter: ["style", "class", "src", "aria-label", "aria-disabled"],
     });
-    document.addEventListener("change", scheduleMount, true);
-    document.addEventListener("input", scheduleMount, true);
+    routeListeners.add(() => {
+      scheduleMount();
+      const current = account();
+      if (current && current !== owner && location.pathname.startsWith("/messages")) void poll();
+    });
+    document.addEventListener("change", onComposerInput, true);
+    document.addEventListener("input", onComposerInput, true);
     document.addEventListener(
       "keydown",
       (event) => {
@@ -882,15 +1038,25 @@ export function initScheduledSend() {
       void poll();
     });
     document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        if (cachedBox && !cachedBox.isConnected) cachedBox = null;
+        if (emoji && !emoji.isConnected) emoji = null;
+        if (observedRegion && !observedRegion.isConnected) watchRegion(null);
+        return;
+      }
+      if (!observedRegion?.isConnected || !cachedBox?.isConnected) scheduleMount();
       void poll();
     });
-    window.addEventListener("chatpane:settings", scheduleMount);
-    new MutationObserver(scheduleMount).observe(document.documentElement, {
+    window.addEventListener("chatpane:settings", () => scheduleMount(true));
+    new MutationObserver(() => {
+      if (button?.isConnected || panel) scheduleMount(true);
+    }).observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "style"],
     });
+    // Delivery poll stays decoupled from composer mounting so steady-state
+    // polling never forces extra composer DOM/layout scans.
     setInterval(() => {
-      scheduleMount();
       void poll();
     }, 5_000);
     void poll();

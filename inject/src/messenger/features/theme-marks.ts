@@ -6,9 +6,10 @@
 // themes.rs then sets html[data-chatpane-theme-hooks]. Default and the palette
 // themes cost nothing.
 //
-// A pass runs once a second, and after clicks (a picker opening, a chat
-// switching). Typing turns like into send, so the message box is marked again
+// A pass runs once a second while the theme mentions them and the window is
+// shown, and after clicks (a picker opening, a chat switching). Typing turns like into send, so the message box is marked again
 // on input. A mark that no longer fits is taken off in the same pass.
+import { whenMessengerReady } from "../lib/messenger-surface";
 import {
   applyMarks,
   composerMarks,
@@ -23,16 +24,30 @@ import {
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const LIST_ATTR = "data-chatpane-list";
 const PASS_MS = 1_000;
+/** On document when the marked chat list changes, for list-row-marks. */
+export const LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
 
 export function initThemeMarks() {
+  whenMessengerReady(startThemeMarks);
+}
+
+function startThemeMarks() {
   const root = document.documentElement;
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
+
+  let markedList: Element | null = null;
+  const listMarked = (list: Element | null) => {
+    if (list === markedList) return;
+    markedList = list;
+    document.dispatchEvent(new Event(LIST_CHANGED_EVENT));
+  };
 
   const clear = () => {
     for (const element of document.querySelectorAll(`[${UI_ATTR}]`))
       element.removeAttribute(UI_ATTR);
     for (const element of document.querySelectorAll(`[${LIST_ATTR}]`))
       element.removeAttribute(LIST_ATTR);
+    listMarked(null);
   };
 
   const pass = () => {
@@ -45,6 +60,7 @@ export function initThemeMarks() {
       if (element !== list) element.removeAttribute(LIST_ATTR);
     }
     if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
+    listMarked(list);
     if (list) listHeaderMarks(list, marks);
 
     // The message box has its own region (a new chat has no messages yet).
@@ -71,7 +87,21 @@ export function initThemeMarks() {
     applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
   };
 
-  setInterval(pass, PASS_MS);
+  // No timer at all unless a theme uses the marks and the window is shown.
+  let timer = 0;
+  const syncTimer = () => {
+    const run = hooked() && !document.hidden;
+    if (run && !timer) timer = window.setInterval(pass, PASS_MS);
+    else if (!run && timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+  };
+  syncTimer();
+  document.addEventListener("visibilitychange", () => {
+    syncTimer();
+    if (timer) pass();
+  });
   document.addEventListener(
     "click",
     () => {
@@ -101,7 +131,11 @@ export function initThemeMarks() {
   );
 
   // The theme changes without a reload: mark at once, or take every mark off.
-  new MutationObserver(() => (hooked() ? pass() : clear())).observe(root, {
+  new MutationObserver(() => {
+    syncTimer();
+    if (hooked()) pass();
+    else clear();
+  }).observe(root, {
     attributes: true,
     attributeFilter: [HOOKS_ATTR],
   });
