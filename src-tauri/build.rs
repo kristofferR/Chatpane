@@ -53,7 +53,28 @@ const COMMANDS: &[&str] = &[
     "copy_image",
 ];
 
+/// Deflate every `locales/<code>.json` into `OUT_DIR/locales/`. The binary
+/// embeds these (`i18n.rs`) and inflates only the languages a launch uses.
+fn deflate_locales() {
+    println!("cargo:rerun-if-changed=locales");
+    let out =
+        std::path::Path::new(&std::env::var_os("OUT_DIR").expect("OUT_DIR is set")).join("locales");
+    std::fs::create_dir_all(&out).expect("create OUT_DIR/locales");
+    for entry in std::fs::read_dir("locales").expect("read locales/") {
+        let path = entry.expect("read locales/ entry").path();
+        if path.extension().is_none_or(|extension| extension != "json") {
+            continue;
+        }
+        let json = std::fs::read(&path).expect("read a locale");
+        let name = path.file_name().expect("locale file name");
+        let deflated = miniz_oxide::deflate::compress_to_vec(&json, 10);
+        std::fs::write(out.join(name).with_extension("json.deflate"), deflated)
+            .expect("write a deflated locale");
+    }
+}
+
 fn main() {
+    deflate_locales();
     println!("cargo:rerun-if-env-changed=CHATPANE_BUILD_REVISION");
     let revision = std::env::var("CHATPANE_BUILD_REVISION").unwrap_or_else(|_| "local".into());
     assert!(
