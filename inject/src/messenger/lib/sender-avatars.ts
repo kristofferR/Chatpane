@@ -69,6 +69,11 @@ const GROUP_THREAD_LIMIT = 200;
 // one namesake would quietly re-arm the wrong-face bug.
 const AMBIGUOUS_LIMIT = 200;
 
+type StorageBackend = Pick<Storage, "getItem" | "setItem">;
+// Tracks stores with deferred microtask writes so a synchronous reload against
+// the same storage flushes them before reading, without keeping stores alive.
+const pendingByStorage = new WeakMap<StorageBackend, Set<SenderAvatarStore>>();
+
 /**
  * Thread + sender name → avatar URL, most recently updated last, plus the
  * threads known to be groups (only a group preview names a sender at all).
@@ -80,11 +85,19 @@ export class SenderAvatarStore {
   private readonly entries = new Map<string, SenderAvatarEntry>();
   private readonly ambiguous = new Set<string>();
   private readonly groupThreads = new Set<string>();
+  private dirty = false;
+  private flushScheduled = false;
 
   constructor(
-    private readonly storage: Pick<Storage, "getItem" | "setItem"> | null = null,
+    private readonly storage: StorageBackend | null = null,
     private readonly limit = SENDER_AVATAR_LIMIT,
   ) {
+    if (this.storage) {
+      const pending = pendingByStorage.get(this.storage);
+      if (pending) {
+        for (const store of [...pending]) store.flush();
+      }
+    }
     try {
       const raw = this.storage?.getItem(SENDER_AVATAR_STORAGE_KEY);
       const parsed: unknown = raw ? JSON.parse(raw) : null;
@@ -136,7 +149,7 @@ export class SenderAvatarStore {
       }
     } catch (_) {}
     // Never trust storage to respect the bound it was written under.
-    if (this.trim()) this.persist();
+    if (this.trim()) this.persistNow();
   }
 
   private trim(): boolean {
@@ -156,7 +169,7 @@ export class SenderAvatarStore {
     return trimmed;
   }
 
-  private persist(): void {
+  private persistNow(): void {
     try {
       this.storage?.setItem(
         SENDER_AVATAR_STORAGE_KEY,
@@ -174,6 +187,38 @@ export class SenderAvatarStore {
         }),
       );
     } catch (_) {}
+  }
+
+  /** Coalesce a burst of harvest updates into one storage serialization. */
+  private persist(): void {
+    if (!this.storage) return;
+    this.dirty = true;
+    let pending = pendingByStorage.get(this.storage);
+    if (!pending) {
+      pending = new Set();
+      pendingByStorage.set(this.storage, pending);
+    }
+    pending.add(this);
+    if (this.flushScheduled) return;
+    this.flushScheduled = true;
+    queueMicrotask(() => {
+      this.flushScheduled = false;
+      this.flush();
+    });
+  }
+
+  /** Write any pending changes to storage immediately. */
+  flush(): void {
+    if (!this.dirty) return;
+    this.dirty = false;
+    if (this.storage) {
+      const pending = pendingByStorage.get(this.storage);
+      if (pending) {
+        pending.delete(this);
+        if (pending.size === 0) pendingByStorage.delete(this.storage);
+      }
+    }
+    this.persistNow();
   }
 
   /**

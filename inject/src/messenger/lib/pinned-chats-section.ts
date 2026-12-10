@@ -52,6 +52,7 @@ interface ReactRuntime {
   useMemo<T>(create: () => T, deps: unknown[]): T;
   useEffect(effect: () => void, deps?: unknown[]): void;
   useRef<T>(value: T): { current: T };
+  memo?<P>(component: (props: P) => unknown, areEqual?: (prev: P, next: P) => boolean): unknown;
   Suspense: unknown;
   Component: unknown;
 }
@@ -280,9 +281,13 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
 
   /** Tells the store which of this list's chats are pinned on the phone,
    * the latest active first, as Messenger's apps order them. */
-  function PhonePins(props: Props) {
-    const list = props.list as Props;
+  function PhonePinsInner(props: Props) {
+    const parentThreadKey = props.parentThreadKey;
+    const parentKey = props.parentKey as string;
     const db = readStore();
+    // Key the subscription by the primitive string `parentKey`: Messenger's I64
+    // values are fresh objects across renders, which would otherwise re-run the
+    // full threads-table filter on every chat-list re-render.
     const found = rows.useArray?.(
       () =>
         threads
@@ -290,25 +295,33 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
           .filter(
             (thread) =>
               !!(isPhonePinned as (tags: unknown) => unknown)(thread.threadTags) &&
-              int64.equal(thread.parentThreadKey, list.parentThreadKey) &&
+              int64.equal(thread.parentThreadKey, parentThreadKey) &&
               complete(thread),
           ),
-      [db, list.parentThreadKey],
+      [db, parentKey],
       "ChatpanePinnedChats.phone",
     );
-    const ids = Array.isArray(found)
-      ? (found as Props[])
-          .map((thread) => ({
-            id: String(int64.to_string(thread.threadKey)),
-            active: Number(int64.to_string(thread.lastActivityTimestampMs)) || 0,
-          }))
-          .sort((a, b) => b.active - a.active)
-          .map((thread) => thread.id)
-          .join(",")
-      : "";
+    const ids = useMemo(
+      () =>
+        Array.isArray(found)
+          ? (found as Props[])
+              .map((thread) => ({
+                id: String(int64.to_string(thread.threadKey)),
+                active: Number(int64.to_string(thread.lastActivityTimestampMs)) || 0,
+              }))
+              .sort((a, b) => b.active - a.active)
+              .map((thread) => thread.id)
+              .join(",")
+          : "",
+      [found],
+    );
     useEffect(() => store.setSynced(ids ? ids.split(",") : []), [ids]);
     return null;
   }
+  const PhonePins =
+    typeof react.memo === "function"
+      ? react.memo<Props>(PhonePinsInner, (prev, next) => prev.parentKey === next.parentKey)
+      : PhonePinsInner;
   const readsPhonePins = typeof isPhonePinned === "function" && !!rows.useArray;
 
   function ChatpanePinnedChats(props: Props) {
@@ -316,6 +329,8 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
     const pins = useSyncExternalStore(store.subscribe, store.getSnapshot);
     const broken = useSyncExternalStore(subscribeFailure, hasFailed);
     if (!shown || broken || (pins.length === 0 && !readsPhonePins)) return null;
+    const parentKey =
+      props.parentThreadKey == null ? "" : String(int64.to_string(props.parentThreadKey));
     return h(
       Boundary,
       null,
@@ -326,7 +341,13 @@ function createParts(load: Load, store: PinnedChatsStore, hooks: PinnedSectionHo
           h(Suspense, { key: pin.id, fallback: null }, h(PinnedRow, { pin, list: props })),
         ),
       ),
-      readsPhonePins ? h(Suspense, { fallback: null }, h(PhonePins, { list: props })) : null,
+      readsPhonePins
+        ? h(
+            Suspense,
+            { fallback: null },
+            h(PhonePins, { parentKey, parentThreadKey: props.parentThreadKey }),
+          )
+        : null,
     );
   }
 

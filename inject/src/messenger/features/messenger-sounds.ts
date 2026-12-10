@@ -87,7 +87,38 @@ export function messageSoundJustPlayed(thread: string | null, messageId = ""): b
   messageSound = null;
   return true;
 }
+const MAX_SOUND_BUFFERS = 16;
+// Close the AudioContext after a minute of silence so idle sessions don't keep
+// an audio graph alive; during active chatting it stays warm and suspended.
+const CONTEXT_IDLE_CLOSE_MS = 60_000;
+const ROTATING_CDN_PARAMS = new Set(["oe", "oh", "ccb", "efg", "ext", "hash"]);
+
+/**
+ * Stable cache key for decoded sound buffers: strip Facebook's rotating CDN
+ * auth query parameters so re-signed URLs for the same sound reuse one buffer.
+ */
+export function soundCacheKey(src: string): string {
+  try {
+    const base = typeof location !== "undefined" ? location.href : "https://www.facebook.com/";
+    const url = new URL(src, base);
+    if (url.protocol !== "http:" && url.protocol !== "https:") return src;
+    const kept: [string, string][] = [];
+    url.searchParams.forEach((value, name) => {
+      const lower = name.toLowerCase();
+      if (ROTATING_CDN_PARAMS.has(lower) || lower.startsWith("_nc_")) return;
+      kept.push([name, value]);
+    });
+    kept.sort((a, b) => (a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0])));
+    url.search = "";
+    for (const [name, value] of kept) url.searchParams.append(name, value);
+    return url.href;
+  } catch (_) {
+    return src;
+  }
+}
+
 let context: AudioContext | null = null;
+let idleCloseTimer: ReturnType<typeof setTimeout> | undefined;
 let sounding = 0;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const sources = new WeakMap<HTMLMediaElement, Set<AudioBufferSourceNode>>();
@@ -105,32 +136,62 @@ const unquiet = (element: HTMLMediaElement) => {
   if (quieted.delete(element)) element.muted = false;
 };
 
-function decoded(audio: AudioContext, src: string): Promise<AudioBuffer> {
-  let buffer = buffers.get(src);
-  if (!buffer) {
-    buffer = fetch(src)
-      .then((response) =>
-        response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`)),
-      )
-      .then((data) => audio.decodeAudioData(data));
-    buffers.set(src, buffer);
-    buffer.catch(() => buffers.delete(src));
+const cancelIdleClose = () => {
+  if (idleCloseTimer !== undefined) {
+    clearTimeout(idleCloseTimer);
+    idleCloseTimer = undefined;
   }
+};
+
+const scheduleIdleClose = (audio: AudioContext) => {
+  cancelIdleClose();
+  idleCloseTimer = setTimeout(() => {
+    idleCloseTimer = undefined;
+    if (sounding === 0 && context === audio) {
+      context = null;
+      audio.close().catch(() => {});
+    }
+  }, CONTEXT_IDLE_CLOSE_MS);
+};
+
+function decoded(audio: AudioContext, src: string): Promise<AudioBuffer> {
+  const key = soundCacheKey(src);
+  const existing = buffers.get(key);
+  if (existing) {
+    // Refresh recency for LRU eviction.
+    buffers.delete(key);
+    buffers.set(key, existing);
+    return existing;
+  }
+  const buffer = fetch(src)
+    .then((response) =>
+      response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`)),
+    )
+    .then((data) => audio.decodeAudioData(data));
+  buffers.set(key, buffer);
+  while (buffers.size > MAX_SOUND_BUFFERS) {
+    buffers.delete(buffers.keys().next().value!);
+  }
+  buffer.catch(() => {
+    if (buffers.get(key) === buffer) buffers.delete(key);
+  });
   return buffer;
 }
 
 /**
  * Plays the element's sound through Web Audio. Resolves once it has started
  * (or a pause cancelled it); rejects when Web Audio can't play it. The
- * context sleeps between sounds, so it holds no audio route while idle
- * (#232); Chatpane's Web Audio idle gate also tracks it.
+ * context sleeps between sounds and closes after an idle grace period, so it
+ * holds no audio route while idle (#232); Chatpane's Web Audio idle gate also
+ * tracks it.
  */
 async function playThroughWebAudio(element: HTMLMediaElement): Promise<void> {
   const pausesAtStart = pausesOf(element);
   const src = element.currentSrc || element.src;
   const Context = window.AudioContext;
   if (!src || typeof Context !== "function") throw new Error("no Web Audio");
-  context ??= new Context();
+  cancelIdleClose();
+  if (!context || context.state === "closed") context = new Context();
   const audio = context;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const awake = Promise.race([
@@ -139,9 +200,21 @@ async function playThroughWebAudio(element: HTMLMediaElement): Promise<void> {
       timer = setTimeout(resolve, RESUME_WAIT_MS);
     }),
   ]).finally(() => clearTimeout(timer));
-  const [data] = await Promise.all([decoded(audio, src), awake]);
-  if (pausesOf(element) !== pausesAtStart) return;
-  if (audio.state !== "running") throw new Error(`audio ${audio.state}`);
+  let data: AudioBuffer;
+  try {
+    [data] = await Promise.all([decoded(audio, src), awake]);
+  } catch (error) {
+    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
+    throw error;
+  }
+  if (pausesOf(element) !== pausesAtStart) {
+    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
+    return;
+  }
+  if (audio.state !== "running") {
+    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
+    throw new Error(`audio ${audio.state}`);
+  }
   const source = audio.createBufferSource();
   const gain = audio.createGain();
   source.buffer = data;
@@ -151,12 +224,29 @@ async function playThroughWebAudio(element: HTMLMediaElement): Promise<void> {
   if (!playing) sources.set(element, (playing = new Set()));
   playing.add(source);
   sounding += 1;
-  source.onended = () => {
+  let finished = false;
+  const finish = () => {
+    if (finished) return;
+    finished = true;
     playing.delete(source);
-    sounding -= 1;
-    if (sounding === 0) audio.suspend().catch(() => {});
+    if (playing.size === 0) sources.delete(element);
+    try {
+      source.disconnect();
+      gain.disconnect();
+    } catch (_) {}
+    sounding = Math.max(0, sounding - 1);
+    if (sounding === 0) {
+      audio.suspend().catch(() => {});
+      scheduleIdleClose(audio);
+    }
   };
-  source.start();
+  source.onended = finish;
+  try {
+    source.start();
+  } catch (error) {
+    finish();
+    throw error;
+  }
 }
 
 let playbackInstalled = false;

@@ -581,12 +581,140 @@ function checkMark() {
   return check;
 }
 
-// Catalog themes' screenshots as data URLs, by `<mode>:<id>`, fetched as
-// their cards scroll into view; null when a theme has none. A miniature
-// stands in until then.
-const shots = new Map<string, string | null>();
+// Catalog themes' screenshots as revocable Blob URLs, by `<mode>:<id>`,
+// fetched as their cards scroll into view and LRU-bounded so browsing large
+// catalogs does not pin unbounded base64/PNG memory. Themes with no screenshot
+// are remembered separately so misses neither re-fetch nor evict real shots.
+const MAX_SHOT_CACHE = 24;
+const MAX_MISSING_SHOTS = 200;
+const shots = new Map<string, string>();
+const missingShots = new Set<string>();
+const shotModeGeneration: Record<"light" | "dark", number> = { light: 0, dark: 0 };
+let shotsUnloading = false;
+let lastPreviewDark = pageIsDark();
 const shotsWanted: string[] = [];
 const shotsLoading = new Set<string>();
+
+function revokeBlobUrl(url: string | undefined) {
+  if (!url?.startsWith("blob:")) return;
+  try {
+    URL.revokeObjectURL(url);
+  } catch (_) {}
+}
+
+function dataUrlToBlobUrl(dataUrl: string): string {
+  if (!dataUrl.startsWith("data:") || typeof URL.createObjectURL !== "function") return dataUrl;
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return dataUrl;
+  const header = dataUrl.slice(5, comma);
+  const payload = dataUrl.slice(comma + 1);
+  const parts = header.split(";");
+  const mime = parts[0] || "application/octet-stream";
+  try {
+    let bytes: Uint8Array<ArrayBuffer>;
+    if (parts.includes("base64")) {
+      const binary = atob(payload);
+      bytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+    } else {
+      const decoded = decodeURIComponent(payload);
+      bytes = new Uint8Array(decoded.length);
+      for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
+    }
+    return URL.createObjectURL(new Blob([bytes], { type: mime }));
+  } catch (_) {
+    return dataUrl;
+  }
+}
+
+function getShot(key: string): string | null | undefined {
+  const existing = shots.get(key);
+  if (existing !== undefined) {
+    // Refresh recency so visible/recent previews stay pinned in the LRU cache.
+    shots.delete(key);
+    shots.set(key, existing);
+    return existing;
+  }
+  return missingShots.has(key) ? null : undefined;
+}
+
+function setShot(key: string, raw: string | null): string | null {
+  if (!raw) {
+    revokeBlobUrl(shots.get(key));
+    shots.delete(key);
+    missingShots.delete(key);
+    missingShots.add(key);
+    while (missingShots.size > MAX_MISSING_SHOTS) {
+      missingShots.delete(missingShots.values().next().value!);
+    }
+    return null;
+  }
+  const url = dataUrlToBlobUrl(raw);
+  revokeBlobUrl(shots.get(key));
+  shots.delete(key);
+  missingShots.delete(key);
+  shots.set(key, url);
+  while (shots.size > MAX_SHOT_CACHE) {
+    const oldestKey = shots.keys().next().value!;
+    const oldestUrl = shots.get(oldestKey);
+    shots.delete(oldestKey);
+    revokeBlobUrl(oldestUrl);
+  }
+  return url;
+}
+
+function shotShown(key: string) {
+  return document.querySelector(`[data-shot="${CSS.escape(key)}"]`) !== null;
+}
+
+function clearShots(modePrefix?: "light" | "dark") {
+  if (modePrefix) {
+    shotModeGeneration[modePrefix] += 1;
+    const prefix = `${modePrefix}:`;
+    for (const [key, url] of [...shots]) {
+      if (!key.startsWith(prefix)) continue;
+      shots.delete(key);
+      revokeBlobUrl(url);
+    }
+    for (const key of [...missingShots]) {
+      if (key.startsWith(prefix)) missingShots.delete(key);
+    }
+    for (let i = shotsWanted.length - 1; i >= 0; i -= 1) {
+      const key = shotsWanted[i]!;
+      // A preview still on screen (say an expanded opposite-mode one) keeps
+      // its place in the queue.
+      if (key.startsWith(prefix) && !shotShown(key)) shotsWanted.splice(i, 1);
+    }
+    return;
+  }
+  shotModeGeneration.light += 1;
+  shotModeGeneration.dark += 1;
+  for (const url of shots.values()) revokeBlobUrl(url);
+  shots.clear();
+  missingShots.clear();
+  shotsWanted.length = 0;
+}
+
+function syncPreviewMode() {
+  const dark = pageIsDark();
+  if (dark !== lastPreviewDark) {
+    clearShots(lastPreviewDark ? "dark" : "light");
+    lastPreviewDark = dark;
+  }
+}
+
+window.addEventListener("pagehide", () => {
+  shotsUnloading = true;
+  clearShots();
+});
+window.addEventListener("beforeunload", () => {
+  shotsUnloading = true;
+  clearShots();
+});
+window.addEventListener("pageshow", () => {
+  shotsUnloading = false;
+});
+
 const shotObserver =
   "IntersectionObserver" in window
     ? new IntersectionObserver(
@@ -594,7 +722,8 @@ const shotObserver =
           for (const entry of entries) {
             if (!entry.isIntersecting) continue;
             shotObserver?.unobserve(entry.target);
-            wantShot((entry.target as HTMLElement).dataset.shot!);
+            const key = (entry.target as HTMLElement).dataset.shot;
+            if (key) wantShot(key);
           }
         },
         { rootMargin: "200px" },
@@ -602,7 +731,16 @@ const shotObserver =
     : null;
 
 function wantShot(key: string) {
-  if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
+  if (
+    !key ||
+    shotsUnloading ||
+    shots.has(key) ||
+    missingShots.has(key) ||
+    shotsLoading.has(key) ||
+    shotsWanted.includes(key)
+  ) {
+    return;
+  }
   shotsWanted.push(key);
   void loadShots();
 }
@@ -613,22 +751,30 @@ async function loadShots() {
     const key = shotsWanted.shift()!;
     shotsLoading.add(key);
     const [mode, ...id] = key.split(":");
+    const modeKey: "light" | "dark" = mode === "dark" ? "dark" : "light";
+    const generation = shotModeGeneration[modeKey];
+    let raw: string | null = null;
     try {
-      shots.set(
-        key,
-        await invoke("catalog_theme_preview", { id: id.join(":"), dark: mode === "dark" }),
-      );
+      raw = await invoke("catalog_theme_preview", { id: id.join(":"), dark: modeKey === "dark" });
     } catch (error) {
-      shots.set(key, null);
+      raw = null;
       console.error(error);
     }
     shotsLoading.delete(key);
-    const shot = shots.get(key);
+    if (generation !== shotModeGeneration[modeKey]) {
+      if (!shotsUnloading && shotShown(key)) {
+        wantShot(key);
+      }
+      continue;
+    }
+    const shot = setShot(key, raw);
     if (shot) {
       for (const box of document.querySelectorAll<HTMLElement>(
         `[data-shot="${CSS.escape(key)}"]`,
       )) {
+        shotObserver?.unobserve(box);
         box.querySelector(".mini")?.replaceWith(screenshot(shot));
+        box.removeAttribute("data-shot");
       }
     }
   }
@@ -654,7 +800,7 @@ function screenshot(src: string) {
 function themePreview(theme: ThemeInfo, dark: boolean, now = false) {
   const box = el("span", "preview");
   const key = `${previewMode(theme, dark)}:${theme.id}`;
-  const shot = shots.get(key);
+  const shot = getShot(key);
   if (shot) {
     box.append(screenshot(shot));
   } else {
@@ -833,9 +979,34 @@ function themeName(theme: ThemeInfo) {
   return name;
 }
 
+function tileRenderKey(theme: ThemeInfo, dark: boolean) {
+  const selected = (settings.color_theme || "default") === theme.id;
+  return [
+    previewMode(theme, dark),
+    dark ? "d" : "l",
+    selected ? "1" : "0",
+    downloading.has(theme.id) ? "1" : "0",
+    theme.available ? "1" : "0",
+    theme.downloaded ? "1" : "0",
+    settings.accent_color || "",
+    theme.name,
+    theme.author || "",
+    theme.mode || "",
+    theme.description || "",
+    theme.bytes ?? "",
+    theme.source.kind,
+    theme.translucent ? "1" : "0",
+    thirdParty(theme) || "",
+    JSON.stringify(theme.preview ?? null),
+    JSON.stringify(theme.palette ?? null),
+  ].join("\u0000");
+}
+
 // A theme's card: click to use it, with an expand button in its corner.
 function themeTile(theme: ThemeInfo, dark: boolean) {
   const tile = el("div", "theme-tile");
+  tile.dataset.themeId = theme.id;
+  tile.dataset.tileKey = tileRenderKey(theme, dark);
   const card = el("button", "theme-card");
   card.type = "button";
   card.setAttribute("role", "radio");
@@ -878,43 +1049,57 @@ function themeTile(theme: ThemeInfo, dark: boolean) {
 // A grid of theme cards is one radio group with one Tab stop: the arrow
 // keys move between cards (choosing one takes Enter or Space, since it
 // may download), and Tab goes on to that card's expand button.
+const rovingWired = new WeakSet<HTMLElement>();
 function rovingCards(grid: HTMLElement) {
-  const cards = [...grid.querySelectorAll<HTMLButtonElement>(".theme-card[role=radio]")];
-  if (!cards.length) return;
+  const getCards = () => [...grid.querySelectorAll<HTMLButtonElement>(".theme-card[role=radio]")];
   const activate = (card: HTMLButtonElement) => {
-    for (const other of cards) {
+    for (const other of getCards()) {
       other.tabIndex = other === card ? 0 : -1;
       other.parentElement!.querySelector<HTMLElement>(".expand")!.tabIndex =
         other === card ? 0 : -1;
     }
   };
-  activate(cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]!);
+  const cards = getCards();
+  if (cards.length) {
+    const focused = cards.find(
+      (card) =>
+        card === document.activeElement || card.parentElement?.contains(document.activeElement),
+    );
+    activate(
+      focused ?? cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]!,
+    );
+  }
+  if (rovingWired.has(grid)) return;
+  rovingWired.add(grid);
   grid.addEventListener("focusin", (event) => {
     const card = (event.target as HTMLElement)
       .closest(".theme-tile")
       ?.querySelector<HTMLButtonElement>(".theme-card");
-    if (card && cards.includes(card)) activate(card);
+    if (card && grid.contains(card)) activate(card);
   });
   grid.onkeydown = (event) => {
-    const at = cards.indexOf(event.target as HTMLButtonElement);
+    const liveCards = getCards();
+    const at = liveCards.indexOf(event.target as HTMLButtonElement);
     if (at < 0) return;
     const [next, previous] =
       I18N.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
     let target: HTMLButtonElement | undefined;
-    if (event.key === next) target = cards[at + 1];
-    else if (event.key === previous) target = cards[at - 1];
-    else if (event.key === "Home") target = cards[0];
-    else if (event.key === "End") target = cards.at(-1);
+    if (event.key === next) target = liveCards[at + 1];
+    else if (event.key === previous) target = liveCards[at - 1];
+    else if (event.key === "Home") target = liveCards[0];
+    else if (event.key === "End") target = liveCards.at(-1);
     else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       // The nearest card in the row below or above.
       const tile = (card: HTMLButtonElement) => card.parentElement!;
-      const here = tile(cards[at]!);
-      const rows = [...new Set(cards.map((card) => tile(card).offsetTop))].sort((a, b) => a - b);
+      const here = tile(liveCards[at]!);
+      const rows = [...new Set(liveCards.map((card) => tile(card).offsetTop))].sort(
+        (a, b) => a - b,
+      );
       const row = rows[rows.indexOf(here.offsetTop) + (event.key === "ArrowDown" ? 1 : -1)];
       if (row === undefined) return;
       const distance = (card: HTMLButtonElement) =>
         Math.abs(tile(card).offsetLeft - here.offsetLeft);
-      target = cards
+      target = liveCards
         .filter((card) => tile(card).offsetTop === row)
         .sort((a, b) => distance(a) - distance(b))[0];
     } else return;
@@ -929,6 +1114,61 @@ function themeGrid(list: readonly ThemeInfo[], dark: boolean, label: string) {
   grid.setAttribute("aria-label", label);
   for (const theme of list) grid.append(themeTile(theme, dark));
   return grid;
+}
+
+// Reconcile a theme grid in place by theme id so search/filter updates reuse
+// unchanged cards and avoid tearing down or re-decoding their preview images.
+function reconcileThemeGrid(
+  grid: HTMLElement,
+  list: readonly ThemeInfo[],
+  dark: boolean,
+  label: string,
+) {
+  grid.className = "theme-grid";
+  grid.setAttribute("role", "radiogroup");
+  grid.setAttribute("aria-label", label);
+  const existingById = new Map<string, HTMLElement>();
+  for (const child of [...grid.children]) {
+    const tile = child as HTMLElement;
+    const id = tile.dataset.themeId;
+    if (id) existingById.set(id, tile);
+    else {
+      forgetPreviews(tile);
+      tile.remove();
+    }
+  }
+  const desired: HTMLElement[] = [];
+  for (const theme of list) {
+    const key = tileRenderKey(theme, dark);
+    const existing = existingById.get(theme.id);
+    if (existing && existing.dataset.tileKey === key) {
+      existingById.delete(theme.id);
+      const waiting = existing.querySelector<HTMLElement>("[data-shot]");
+      if (waiting?.dataset.shot) {
+        const shot = getShot(waiting.dataset.shot);
+        if (shot) {
+          shotObserver?.unobserve(waiting);
+          waiting.querySelector(".mini")?.replaceWith(screenshot(shot));
+          waiting.removeAttribute("data-shot");
+        }
+      }
+      desired.push(existing);
+    } else {
+      desired.push(themeTile(theme, dark));
+    }
+  }
+  for (const stale of existingById.values()) {
+    forgetPreviews(stale);
+    stale.remove();
+  }
+  let cursor = grid.firstElementChild;
+  for (const tile of desired) {
+    if (tile === cursor) {
+      cursor = cursor.nextElementSibling;
+    } else {
+      grid.insertBefore(tile, cursor);
+    }
+  }
 }
 
 function themeNoticeBox() {
@@ -997,7 +1237,9 @@ interface Sheet {
   grid: HTMLElement;
   empty: HTMLElement;
 }
+const SEARCH_DEBOUNCE_MS = 120;
 let sheet: Sheet | null = null;
+let sheetSearchTimer: ReturnType<typeof setTimeout> | undefined;
 
 const FILTER_LABELS: Record<Filter, string> = {
   all: t("settings.appearance.theme.browse.all"),
@@ -1047,7 +1289,11 @@ function openSheet() {
   search.value = browseState.query;
   search.oninput = () => {
     browseState.query = search.value;
-    renderSheet();
+    clearTimeout(sheetSearchTimer);
+    sheetSearchTimer = setTimeout(() => {
+      sheetSearchTimer = undefined;
+      renderSheet();
+    }, SEARCH_DEBOUNCE_MS);
   };
   const sort = el("select");
   sort.setAttribute("aria-label", t("settings.appearance.theme.browse.sort"));
@@ -1079,7 +1325,7 @@ function openSheet() {
   const notices = el("div");
   const empty = el("p", "sheet-empty");
   empty.setAttribute("role", "status");
-  const grid = el("div");
+  const grid = el("div", "theme-grid");
   body.append(notices, grid, empty);
   inner.append(
     head,
@@ -1102,6 +1348,8 @@ function openSheet() {
   const close = showDialog(
     dialog,
     () => {
+      clearTimeout(sheetSearchTimer);
+      sheetSearchTimer = undefined;
       forgetPreviews(dialog);
       sheet = null;
     },
@@ -1201,6 +1449,8 @@ function sourcesMenu(box: HTMLElement) {
 
 function renderSheet() {
   if (!sheet) return;
+  clearTimeout(sheetSearchTimer);
+  sheetSearchTimer = undefined;
   const current = sheet;
   const { total, counts, shown } = browse(themes ?? [], browseState, LOCALE);
   current.search.placeholder = tn("settings.appearance.theme.browse.search", total);
@@ -1220,11 +1470,13 @@ function renderSheet() {
     const notice = themeNoticeBox();
     if (notice) notices.push(notice);
     current.notices.replaceChildren(...notices);
-    const grid = themeGrid(shown, pageIsDark(), t("settings.appearance.theme.browse.title"));
-    forgetPreviews(current.grid);
-    current.grid.replaceWith(grid);
-    current.grid = grid;
-    rovingCards(grid);
+    reconcileThemeGrid(
+      current.grid,
+      shown,
+      pageIsDark(),
+      t("settings.appearance.theme.browse.title"),
+    );
+    rovingCards(current.grid);
   });
   current.empty.hidden = shown.length > 0;
   current.empty.textContent = catalogsLoading
@@ -1329,7 +1581,9 @@ function openExpanded(theme: ThemeInfo, opener: HTMLElement) {
   dialog.append(inner);
   const close = showDialog(
     dialog,
-    () => {},
+    () => {
+      forgetPreviews(dialog);
+    },
     () =>
       opener.isConnected
         ? opener
@@ -2077,7 +2331,7 @@ async function refreshUnsentKept() {
     console.error(error);
     unsentKept = null;
   }
-  if (unsentKeptRowShown) showUnsentKept(unsentKeptRowShown);
+  if (unsentKeptRowShown?.isConnected) showUnsentKept(unsentKeptRowShown);
 }
 
 function showUnsentKept(row: HTMLDivElement) {
@@ -2655,7 +2909,8 @@ function isCustomRow(key: RowKey): key is CustomRowKey {
 function renderBody() {
   const root = byId("rows");
   forgetPreviews(root);
-  root.innerHTML = "";
+  unsentKeptRowShown = null;
+  root.replaceChildren();
   const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0]!;
   for (const entry of tab.cards) {
     if (typeof entry === "string") {
@@ -2673,6 +2928,7 @@ function renderBody() {
 }
 
 function render() {
+  syncPreviewMode();
   renderTabs();
   keepFocus(byId("rows"), renderBody);
   renderSheet();
@@ -2737,7 +2993,9 @@ listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error
 // The theme cards and the switch follow light or dark, which follows the OS
 // while Theme is System.
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
-  if (settings.theme === "system" && activeTab === "appearance") render();
+  if (settings.theme !== "system") return;
+  syncPreviewMode();
+  if (activeTab === "appearance") render();
 });
 
 const updateButton = byId("check") as HTMLButtonElement;
