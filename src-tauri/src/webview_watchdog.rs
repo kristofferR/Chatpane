@@ -20,6 +20,7 @@ use crate::render_recovery::{
 };
 use crate::renderer_memory::RendererMemory;
 use crate::url_rules::{is_messenger_content_url, is_messenger_web_url};
+use crate::webview_memory::IdleTrim;
 
 const HEARTBEAT_EVENT: &str = "chatpane:webview-heartbeat";
 
@@ -36,6 +37,9 @@ fn hold_failures(window: &WebviewWindow) -> bool {
         .hold_failures
 }
 const PING_INTERVAL: Duration = Duration::from_secs(5);
+/// A hidden window that is healthy and answered its last ping is pinged this
+/// often instead: every native eval wakes its renderer.
+const HIDDEN_PING_INTERVAL: Duration = Duration::from_secs(20);
 const PING_RESPONSE_GRACE: Duration = Duration::from_millis(250);
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(20);
 const RESUME_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -495,6 +499,11 @@ struct WatchdogState {
     error_clear_since: Option<Duration>,
     render: RenderRecovery,
     memory: RendererMemory,
+    idle_trim: IdleTrim,
+    last_ping_at: Option<Duration>,
+    /// Extra time the heartbeat deadline allows while pings are relaxed, so a
+    /// slower cadence never reads as a stall. Cleared by the next heartbeat.
+    ping_slack: Duration,
     #[cfg(target_os = "linux")]
     memory_window_generation: u64,
 }
@@ -517,6 +526,7 @@ impl WatchdogState {
             self.error_clear_since = None;
         }
         self.last_heartbeat_at = Some(now);
+        self.ping_slack = Duration::ZERO;
         self.unresponsive_reload_attempted = false;
         self.system_resumed_at = None;
         self.navigation_started_at = None;
@@ -608,7 +618,7 @@ impl WatchdogState {
             return WatchdogAction::None;
         };
         let stalled_for = now.saturating_sub(last_heartbeat_at);
-        if stalled_for >= HEARTBEAT_TIMEOUT {
+        if stalled_for >= HEARTBEAT_TIMEOUT + self.ping_slack {
             return if self.protected && stalled_for < PROTECTED_HEARTBEAT_TIMEOUT {
                 WatchdogAction::Protected
             } else {
@@ -643,6 +653,46 @@ impl WatchdogState {
         self.navigation_started_at = Some(now);
         self.render.pause(now);
         self.memory.pause();
+        self.idle_trim.pause();
+    }
+
+    /// How often to ping: relaxed only while the window is hidden, its page
+    /// healthy and settled, and its last ping answered. Anything else, a
+    /// missed answer included, goes straight back to the normal cadence.
+    fn ping_interval(&self, now: Duration, visible: bool) -> Duration {
+        let answered = matches!(
+            (self.last_ping_at, self.last_heartbeat_at),
+            (Some(ping), Some(heartbeat)) if heartbeat >= ping
+        );
+        let settled = !visible
+            && answered
+            && self.idle_trim.healthy()
+            && self.system_resumed_at.is_none()
+            && self.missing_content_since.is_none()
+            && self.realtime_bad_since.is_none()
+            && !self.error_reload_pending
+            && self.action(now) == WatchdogAction::None;
+        if settled {
+            HIDDEN_PING_INTERVAL
+        } else {
+            PING_INTERVAL
+        }
+    }
+
+    /// Whether this tick pings the page. A ping counts as sent.
+    fn ping_due(&mut self, now: Duration, visible: bool) -> bool {
+        let interval = self.ping_interval(now, visible);
+        // A relaxed cadence, skipped tick or not, stretches the heartbeat
+        // deadline by the pings it leaves out, until the page answers.
+        self.ping_slack = self.ping_slack.max(interval.saturating_sub(PING_INTERVAL));
+        // Ticks drift by the response grace; half a tick absorbs that.
+        let due = self
+            .last_ping_at
+            .is_none_or(|at| now.saturating_sub(at) >= interval.saturating_sub(PING_INTERVAL / 2));
+        if due {
+            self.last_ping_at = Some(now);
+        }
+        due
     }
 
     fn unresponsive_action(&self) -> WatchdogAction {
@@ -666,6 +716,7 @@ impl WatchdogState {
     fn system_resumed(&mut self, now: Duration) {
         self.render.pause(now);
         self.memory.pause();
+        self.idle_trim.pause();
         // Pre-sleep ages say nothing about the newly woken renderer. Give it a
         // fresh heartbeat window, then fall back to a reload if it cannot
         // answer. Recovery attempt budgets remain intact across sleep.
@@ -703,7 +754,9 @@ impl WatchdogState {
 
     fn disarm(&mut self) {
         self.memory.pause();
+        self.idle_trim.pause();
         self.last_heartbeat_at = None;
+        self.ping_slack = Duration::ZERO;
         self.system_resumed_at = None;
         self.navigation_started_at = None;
         self.unresponsive_reload_attempted = false;
@@ -839,19 +892,27 @@ impl WebviewWatchdog {
             let healthy = payload.realtime == Some(RealtimeSignal::Ok) && !cooling_down;
             memory_sampling_available(&listener_window, &mut state);
             match &payload.render {
-                Some(render) if render.content_page => state.memory.heartbeat(
-                    started_at.elapsed(),
-                    render.document_epoch_ms,
-                    healthy
+                Some(render) if render.content_page => {
+                    // Settled enough to measure, trim or ping less often.
+                    let idle_healthy = healthy
                         && payload.content_present == Some(true)
                         && (render.state == RenderSignal::Ok
                             || (!native_window.visible
                                 && !render.visible
                                 && render.state == RenderSignal::Pending))
                         && !payload.protected
-                        && payload.rate_limit_ms.unwrap_or(0) == 0,
-                ),
-                _ => state.memory.pause(),
+                        && payload.rate_limit_ms.unwrap_or(0) == 0;
+                    state.memory.heartbeat(
+                        started_at.elapsed(),
+                        render.document_epoch_ms,
+                        idle_healthy,
+                    );
+                    state.idle_trim.heartbeat(idle_healthy);
+                }
+                _ => {
+                    state.memory.pause();
+                    state.idle_trim.pause();
+                }
             }
             let reload_recovered = !state.error_reload_pending;
             drop(state);
@@ -902,14 +963,29 @@ impl WebviewWatchdog {
         });
 
         let alive = Arc::new(AtomicBool::new(true));
+        #[cfg(target_os = "windows")]
+        {
+            register_windows_memory_target(
+                watchdog_id,
+                window.clone(),
+                Arc::clone(&self.state),
+                Arc::clone(&alive),
+                started_at,
+            );
+            reconcile_windows_memory_targets_inner(window.app_handle(), None, false);
+        }
         let window_alive = Arc::clone(&alive);
         let focus_state = Arc::clone(&self.state);
+        #[cfg(target_os = "windows")]
+        let focus_window = window.clone();
         let destroyed_label = window.label().to_owned();
         window.on_window_event(move |event| {
             if matches!(event, WindowEvent::Destroyed) {
                 #[cfg(target_os = "linux")]
                 MEMORY_WINDOW_GENERATION.fetch_add(1, Ordering::Relaxed);
                 window_alive.store(false, Ordering::Release);
+                #[cfg(target_os = "windows")]
+                unregister_windows_memory_target(watchdog_id);
                 #[cfg(target_os = "macos")]
                 set_window_protected(watchdog_id, false);
                 REALTIME_RECREATE_BUDGET
@@ -918,10 +994,42 @@ impl WebviewWatchdog {
                     .window_destroyed(&destroyed_label, watchdog_id);
             }
             if matches!(event, WindowEvent::Focused(_)) {
-                let mut state = focus_state.lock().unwrap();
-                state.render.pause(started_at.elapsed());
-                if matches!(event, WindowEvent::Focused(true)) {
-                    state.memory.focused();
+                #[cfg(target_os = "windows")]
+                let focused = matches!(event, WindowEvent::Focused(true));
+                #[cfg(target_os = "windows")]
+                let restore_own = {
+                    let mut state = focus_state.lock().unwrap();
+                    let now = started_at.elapsed();
+                    state.render.pause(now);
+                    if focused {
+                        state.memory.focused();
+                        state.idle_trim.focused();
+                        state.idle_trim.wants_low_target(now, false) == Some(false)
+                    } else {
+                        false
+                    }
+                };
+                #[cfg(not(target_os = "windows"))]
+                {
+                    let mut state = focus_state.lock().unwrap();
+                    state.render.pause(started_at.elapsed());
+                    if matches!(event, WindowEvent::Focused(true)) {
+                        state.memory.focused();
+                        state.idle_trim.focused();
+                    }
+                }
+                // Already on the UI thread: reconcile this window and any
+                // hidden sibling views synchronously after dropping the mutex
+                // so no queued LOW request can overtake focus and a newly
+                // focused sibling restores already-LOW views to NORMAL.
+                #[cfg(target_os = "windows")]
+                if focused && (restore_own || has_sibling_messenger_or_popup_window(&focus_window))
+                {
+                    reconcile_windows_memory_targets_inner(
+                        focus_window.app_handle(),
+                        Some(watchdog_id),
+                        true,
+                    );
                 }
             }
         });
@@ -968,32 +1076,68 @@ impl WebviewWatchdog {
                 // Native eval wakes a throttled renderer. The event response proves
                 // the page actually executed it; a successful eval call alone only
                 // proves that WebKit accepted the request.
-                let _ =
-                    watchdog_window.eval(format!("window.__chatpaneHeartbeat?.({watchdog_id});"));
-                tokio::time::sleep(PING_RESPONSE_GRACE).await;
-                #[cfg(target_os = "macos")]
-                if crate::macos::power::is_system_sleeping()
-                    || crate::macos::power::resume_generation() != resume_generation
+                let visible = render_window_state(&watchdog_window).visible;
+                if state
+                    .lock()
+                    .unwrap()
+                    .ping_due(started_at.elapsed(), visible)
                 {
-                    continue;
+                    let _ = watchdog_window
+                        .eval(format!("window.__chatpaneHeartbeat?.({watchdog_id});"));
+                    tokio::time::sleep(PING_RESPONSE_GRACE).await;
+                    #[cfg(target_os = "macos")]
+                    if crate::macos::power::is_system_sleeping()
+                        || crate::macos::power::resume_generation() != resume_generation
+                    {
+                        continue;
+                    }
                 }
 
                 let native_window = render_window_state(&watchdog_window);
-                let action = {
+                #[cfg(target_os = "windows")]
+                let has_sibling = has_sibling_messenger_or_popup_window(&watchdog_window);
+                let (action, wants_trim, sync_memory_target) = {
                     let mut state = state.lock().unwrap();
+                    let now = started_at.elapsed();
+                    state.render.window_changed(now, native_window);
                     state
-                        .render
-                        .window_changed(started_at.elapsed(), native_window);
-                    state.memory.window(
-                        started_at.elapsed(),
-                        native_window.visible,
-                        native_window.focused,
-                    );
-                    state.action(started_at.elapsed())
+                        .memory
+                        .window(now, native_window.visible, native_window.focused);
+                    state
+                        .idle_trim
+                        .window(now, native_window.visible || native_window.focused);
+                    let action = state.action(now);
+                    #[cfg(any(target_os = "linux", target_os = "macos"))]
+                    let wants_trim =
+                        action == WatchdogAction::None && state.idle_trim.wants_trim(now);
+                    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                    let wants_trim = false;
+                    #[cfg(target_os = "windows")]
+                    let sync_memory_target =
+                        match state.idle_trim.wants_low_target(now, has_sibling) {
+                            Some(false) => true,
+                            Some(true) => action == WatchdogAction::None,
+                            None => false,
+                        };
+                    #[cfg(not(target_os = "windows"))]
+                    let sync_memory_target = false;
+                    (action, wants_trim, sync_memory_target)
                 };
+                #[cfg(target_os = "windows")]
+                if sync_memory_target {
+                    sync_windows_memory_target(&watchdog_window, &state, &alive, started_at);
+                }
+                #[cfg(not(target_os = "windows"))]
+                let _ = sync_memory_target;
                 match action {
                     WatchdogAction::None => {
                         held_reported = false;
+                        #[cfg(any(target_os = "linux", target_os = "macos"))]
+                        if wants_trim {
+                            schedule_idle_trim(&watchdog_window, &state, &alive, started_at);
+                        }
+                        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+                        let _ = wants_trim;
                         recycle_idle_renderer(&watchdog_window, &state, started_at, &label).await;
                     }
                     WatchdogAction::Protected => {
@@ -1372,7 +1516,9 @@ impl WebviewWatchdog {
     }
 }
 
-/// Linux's aggregate footprint is attributable only with one Messenger window.
+/// Linux's aggregate footprint is attributable only while the Messenger
+/// window is the app's only webview: Settings, a call or another window adds
+/// a web process of its own to the sum.
 fn memory_sampling_available(window: &WebviewWindow, state: &mut WatchdogState) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -1381,14 +1527,7 @@ fn memory_sampling_available(window: &WebviewWindow, state: &mut WatchdogState) 
             state.memory.pause();
             state.memory_window_generation = generation;
         }
-        if window
-            .app_handle()
-            .webview_windows()
-            .keys()
-            .filter(|label| label.as_str() != "settings")
-            .count()
-            != 1
-        {
+        if window.app_handle().webview_windows().len() != 1 {
             state.memory.pause();
             return false;
         }
@@ -1480,7 +1619,7 @@ async fn recycle_idle_renderer(
     started_at: Instant,
     label: &str,
 ) {
-    let document_epoch_ms = {
+    let (document_epoch_ms, current_baseline) = {
         let mut state = state.lock().unwrap();
         if !memory_sampling_available(window, &mut state)
             || !state.memory.wants_sample(started_at.elapsed())
@@ -1490,11 +1629,11 @@ async fn recycle_idle_renderer(
         let Some(epoch) = state.memory.document_epoch() else {
             return;
         };
-        epoch
+        (epoch, state.memory.baseline())
     };
     #[cfg(target_os = "macos")]
     let resume_generation = crate::macos::power::resume_generation();
-    let Some(footprint) = crate::renderer_memory::footprint(window).await else {
+    let Some(footprint) = crate::renderer_memory::footprint(window, current_baseline).await else {
         return;
     };
     let baseline = {
@@ -1578,6 +1717,198 @@ async fn recycle_idle_renderer(
     });
 }
 
+/// Re-check visibility on the UI thread (never holding the watchdog mutex
+/// across Tauri window getters) and drop the shared engine memory cache only
+/// while every window of the app is still hidden.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn schedule_idle_trim(
+    window: &WebviewWindow,
+    state: &Arc<Mutex<WatchdogState>>,
+    alive: &Arc<AtomicBool>,
+    started_at: Instant,
+) {
+    let window = window.clone();
+    let state = Arc::clone(state);
+    let alive = Arc::clone(alive);
+    let app = window.app_handle().clone();
+    let _ = app.run_on_main_thread(move || {
+        if !alive.load(Ordering::Acquire) {
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if crate::macos::power::is_system_sleeping() {
+            return;
+        }
+        let own = render_window_state(&window);
+        if own.visible || own.focused || !all_windows_hidden(&window) {
+            return;
+        }
+        let due = {
+            let mut state = state.lock().unwrap();
+            let now = started_at.elapsed();
+            state.idle_trim.window(now, false);
+            state.action(now) == WatchdogAction::None && state.idle_trim.trim_due(now)
+        };
+        if due {
+            crate::webview_memory::trim(&window);
+        }
+    });
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+struct WindowsMemoryTargetEntry {
+    watchdog_id: u64,
+    window: WebviewWindow,
+    state: Arc<Mutex<WatchdogState>>,
+    alive: Arc<AtomicBool>,
+    started_at: Instant,
+}
+
+#[cfg(target_os = "windows")]
+fn windows_memory_targets() -> &'static Mutex<Vec<WindowsMemoryTargetEntry>> {
+    static TARGETS: OnceLock<Mutex<Vec<WindowsMemoryTargetEntry>>> = OnceLock::new();
+    TARGETS.get_or_init(Default::default)
+}
+
+#[cfg(target_os = "windows")]
+fn register_windows_memory_target(
+    watchdog_id: u64,
+    window: WebviewWindow,
+    state: Arc<Mutex<WatchdogState>>,
+    alive: Arc<AtomicBool>,
+    started_at: Instant,
+) {
+    let mut targets = windows_memory_targets().lock().unwrap();
+    targets.retain(|entry| entry.alive.load(Ordering::Acquire));
+    targets.push(WindowsMemoryTargetEntry {
+        watchdog_id,
+        window,
+        state,
+        alive,
+        started_at,
+    });
+}
+
+#[cfg(target_os = "windows")]
+fn unregister_windows_memory_target(watchdog_id: u64) {
+    windows_memory_targets()
+        .lock()
+        .unwrap()
+        .retain(|entry| entry.watchdog_id != watchdog_id);
+}
+
+/// Reconcile every Messenger window's WebView2 memory target on the UI thread
+/// when a call or Facebook language popup opens or gains focus.
+#[cfg(target_os = "windows")]
+pub(crate) fn reconcile_windows_memory_targets(app: &tauri::AppHandle) {
+    reconcile_windows_memory_targets_inner(app, None, true);
+}
+
+#[cfg(target_os = "windows")]
+fn reconcile_windows_memory_targets_inner(
+    app: &tauri::AppHandle,
+    force_visible_watchdog_id: Option<u64>,
+    force_any_visible: bool,
+) {
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let entries = {
+            let mut targets = windows_memory_targets().lock().unwrap();
+            targets.retain(|entry| entry.alive.load(Ordering::Acquire));
+            targets.clone()
+        };
+        let siblings_hidden = !force_any_visible && all_messenger_windows_hidden_in_app(&handle);
+        for entry in entries {
+            if !entry.alive.load(Ordering::Acquire) {
+                continue;
+            }
+            let force_visible = force_visible_watchdog_id == Some(entry.watchdog_id);
+            let own = render_window_state(&entry.window);
+            let own_visible = force_visible || own.visible || own.focused;
+            let may_lower = !own_visible && siblings_hidden;
+            let transition = {
+                let mut state = entry.state.lock().unwrap();
+                let now = entry.started_at.elapsed();
+                state.idle_trim.window(now, own_visible);
+                let may_lower = may_lower && state.action(now) == WatchdogAction::None;
+                state.idle_trim.apply_low_target(now, may_lower)
+            };
+            if let Some(low) = transition {
+                crate::windows::webview2::set_low_memory_target(&entry.window, low);
+            }
+        }
+    });
+}
+
+/// Serialize visibility inspection, `IdleTrim::low_target` updates, and
+/// WebView2's `SetMemoryUsageTargetLevel` on the UI thread so a queued `LOW`
+/// transition from a worker tick can never overtake a focus or show.
+#[cfg(target_os = "windows")]
+fn sync_windows_memory_target(
+    window: &WebviewWindow,
+    state: &Arc<Mutex<WatchdogState>>,
+    alive: &Arc<AtomicBool>,
+    started_at: Instant,
+) {
+    let window = window.clone();
+    let state = Arc::clone(state);
+    let alive = Arc::clone(alive);
+    let app = window.app_handle().clone();
+    let _ = app.run_on_main_thread(move || {
+        if !alive.load(Ordering::Acquire) {
+            return;
+        }
+        let own = render_window_state(&window);
+        let own_visible = own.visible || own.focused;
+        let may_lower = !own_visible && all_messenger_windows_hidden_in_app(window.app_handle());
+        let transition = {
+            let mut state = state.lock().unwrap();
+            let now = started_at.elapsed();
+            state.idle_trim.window(now, own_visible);
+            let may_lower = may_lower && state.action(now) == WatchdogAction::None;
+            state.idle_trim.apply_low_target(now, may_lower)
+        };
+        if let Some(low) = transition {
+            crate::windows::webview2::set_low_memory_target(&window, low);
+        }
+    });
+}
+
+/// Whether every window of the app is hidden or minimized.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn all_windows_hidden(window: &WebviewWindow) -> bool {
+    window.app_handle().webview_windows().values().all(|w| {
+        let state = render_window_state(w);
+        !state.visible && !state.focused
+    })
+}
+
+/// Whether another Messenger or call/language popup window exists alongside
+/// `window`.
+#[cfg(target_os = "windows")]
+fn has_sibling_messenger_or_popup_window(window: &WebviewWindow) -> bool {
+    let own = window.label();
+    window
+        .app_handle()
+        .webview_windows()
+        .keys()
+        .any(|label| label != "settings" && label != own)
+}
+
+/// Whether every Messenger (and call/language popup) window is hidden or
+/// minimized.
+#[cfg(target_os = "windows")]
+fn all_messenger_windows_hidden_in_app(app: &tauri::AppHandle) -> bool {
+    app.webview_windows()
+        .iter()
+        .filter(|(label, _)| label.as_str() != "settings")
+        .all(|(_, w)| {
+            let state = render_window_state(w);
+            !state.visible && !state.focused
+        })
+}
+
 fn render_window_state(window: &WebviewWindow) -> RenderWindowState {
     RenderWindowState {
         visible: window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true),
@@ -1615,6 +1946,50 @@ mod tests {
         // Resume starts a fresh settling interval before measuring again.
         assert!(!state.memory.wants_sample(now));
         assert!(state.memory.wants_sample(now + Duration::from_secs(600)));
+    }
+
+    #[test]
+    fn hidden_healthy_windows_are_pinged_less_often_without_false_stalls() {
+        let secs = Duration::from_secs;
+        let mut state = WatchdogState::default();
+        assert!(state.ping_due(secs(0), false));
+        state.heartbeat(secs(0), false, Some(true), Some(RealtimeSignal::Ok));
+        state.idle_trim.heartbeat(true);
+        // Visible: every tick.
+        assert!(state.ping_due(secs(5), true));
+        state.heartbeat(secs(5), false, Some(true), Some(RealtimeSignal::Ok));
+        // Hidden and settled: one ping in four ticks.
+        assert!(!state.ping_due(secs(10), false));
+        assert!(!state.ping_due(secs(15), false));
+        assert!(!state.ping_due(secs(20), false));
+        assert!(state.ping_due(secs(25), false));
+        assert_eq!(state.action(secs(25)), WatchdogAction::None);
+
+        // A relaxed ping goes unanswered: the deadline counts from where a
+        // normal cadence would have started missing, and pings speed up.
+        assert!(state.ping_due(secs(30), false));
+        assert!(state.ping_due(secs(35), false));
+        assert_eq!(state.action(secs(39)), WatchdogAction::None);
+        assert_eq!(state.action(secs(40)), WatchdogAction::Reload);
+
+        // An answer restores the normal deadline.
+        state.heartbeat(secs(40), false, Some(true), Some(RealtimeSignal::Ok));
+        assert_eq!(state.action(secs(59)), WatchdogAction::None);
+        assert_eq!(state.action(secs(60)), WatchdogAction::Reload);
+    }
+
+    #[test]
+    fn unhealthy_or_protected_hidden_windows_keep_the_normal_cadence() {
+        let secs = Duration::from_secs;
+        let mut state = WatchdogState::default();
+        assert!(state.ping_due(secs(0), false));
+        state.heartbeat(secs(0), false, Some(true), Some(RealtimeSignal::Stale));
+        state.idle_trim.heartbeat(false);
+        assert!(state.ping_due(secs(5), false));
+        state.heartbeat(secs(5), true, Some(true), Some(RealtimeSignal::Ok));
+        state.idle_trim.heartbeat(true);
+        state.navigation_started(secs(5));
+        assert!(state.ping_due(secs(10), false));
     }
 
     #[test]

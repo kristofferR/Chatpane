@@ -285,6 +285,8 @@ fn open_popup(
                 crate::linux::enable_calls(&window);
                 crate::linux::close_on_page_request(&window);
             }
+            #[cfg(target_os = "windows")]
+            watch_windows_popup_memory_target(&window);
             log::info!("opened {label} for a page");
             NewWindowResponse::Create { window }
         }
@@ -293,6 +295,20 @@ fn open_popup(
             NewWindowResponse::Deny
         }
     }
+}
+
+/// Windows: opening or focusing a call or Facebook language popup shares
+/// Messenger's WebView2 environment, so reconcile already-`LOW` hidden
+/// Messenger views back to `NORMAL` right away.
+#[cfg(target_os = "windows")]
+fn watch_windows_popup_memory_target(window: &WebviewWindow) {
+    let app = window.app_handle().clone();
+    crate::webview_watchdog::reconcile_windows_memory_targets(&app);
+    window.on_window_event(move |event| {
+        if matches!(event, WindowEvent::Focused(true)) {
+            crate::webview_watchdog::reconcile_windows_memory_targets(&app);
+        }
+    });
 }
 
 /// Which encrypted engine Messenger windows run on macOS. Chatpane normally
@@ -361,6 +377,8 @@ pub(crate) async fn open_facebook_language(app: tauri::AppHandle) {
     if let Some(window) = app.get_webview_window(FACEBOOK_LANGUAGE_LABEL) {
         let _ = window.unminimize();
         let _ = window.set_focus();
+        #[cfg(target_os = "windows")]
+        crate::webview_watchdog::reconcile_windows_memory_targets(&app);
         return;
     }
     let (theme, always_on_top) = {
@@ -371,6 +389,7 @@ pub(crate) async fn open_facebook_language(app: tauri::AppHandle) {
     let url = FACEBOOK_LANGUAGE_URL
         .parse()
         .expect("language settings URL parses");
+    crate::webview_memory::configure_network_process(&app);
     let built = facebook_page_window(&app, FACEBOOK_LANGUAGE_LABEL, WebviewUrl::External(url))
         .inner_size(960.0, 760.0)
         .theme(theme)
@@ -384,7 +403,18 @@ pub(crate) async fn open_facebook_language(app: tauri::AppHandle) {
             #[cfg(not(target_os = "macos"))]
             let _ = window.remove_menu();
             #[cfg(target_os = "linux")]
-            end_web_process_on_close(&window);
+            {
+                end_web_process_on_close(&window);
+                // A one-off page: no back/forward snapshots to keep.
+                let _ = window.with_webview(|webview| {
+                    use webkit2gtk::{SettingsExt, WebViewExt};
+                    if let Some(settings) = WebViewExt::settings(&webview.inner()) {
+                        settings.set_enable_page_cache(false);
+                    }
+                });
+            }
+            #[cfg(target_os = "windows")]
+            watch_windows_popup_memory_target(&window);
             window.on_window_event(move |event| {
                 if matches!(event, WindowEvent::Destroyed) {
                     // Messenger waits out a draft, a send or a call before
@@ -602,6 +632,7 @@ fn build_app_window_with_render_budget(
             .messenger_loaded
             .store(false, std::sync::atomic::Ordering::Release);
     }
+    crate::webview_memory::configure_network_process(app);
     let watchdog = WebviewWatchdog::new(render_budget);
     let watchdog_id = watchdog.id();
     let page_load_watchdog = watchdog.clone();
@@ -648,30 +679,8 @@ fn build_app_window_with_render_budget(
                 crate::macos::title_bar::clear_strip_controls(window.label());
             }
             tauri::webview::PageLoadEvent::Finished => {
-                if !is_messenger_web_url(payload.url()) {
-                    page_load_watchdog.disarm();
-                }
                 if is_messenger_web_url(payload.url()) {
                     crate::actions::messenger_page_finished(&window);
-                    // Re-assert the zoom in case the engine keys it per origin
-                    // (the first load hops from the bundled page to Facebook).
-                    let zoom = window.state::<AppState>().settings.lock().unwrap().zoom;
-                    apply_page_zoom(&window, zoom);
-                }
-                #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
-                if window.label() == "main" && is_messenger_web_url(payload.url()) {
-                    crate::notifications::resume_pending_page_replies(&window);
-                }
-                // A share handed over while the page was still loading (cold
-                // start) is re-delivered once the page can receive it.
-                #[cfg(target_os = "macos")]
-                if window.label() != "settings" && is_messenger_web_url(payload.url()) {
-                    crate::macos::share_intake::deliver_pending(
-                        window.app_handle(),
-                        Some(window.clone()),
-                    );
-                }
-                if is_messenger_web_url(payload.url()) {
                     let settings = window
                         .app_handle()
                         .state::<AppState>()
@@ -679,9 +688,25 @@ fn build_app_window_with_render_budget(
                         .lock()
                         .unwrap()
                         .clone();
+                    // Re-assert the zoom in case the engine keys it per origin
+                    // (the first load hops from the bundled page to Facebook).
+                    apply_page_zoom(&window, settings.zoom);
+                    #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
+                    if window.label() == "main" {
+                        crate::notifications::resume_pending_page_replies(&window);
+                    }
+                    // A share handed over while the page was still loading
+                    // (cold start) is re-delivered once the page can receive it.
+                    #[cfg(target_os = "macos")]
+                    crate::macos::share_intake::deliver_pending(
+                        window.app_handle(),
+                        Some(window.clone()),
+                    );
                     crate::themes::apply_appearance(&window, &settings);
                     // The init script's settings snapshot may predate a drag.
                     crate::pane_widths::push(&window, settings.pane_widths);
+                } else {
+                    page_load_watchdog.disarm();
                 }
                 apply_custom_css(&window, payload.url());
                 // The loading and connectivity pages, after a backdrop change.
@@ -1382,7 +1407,7 @@ pub(crate) fn recreate_messenger_window(
 /// process holds over 100 MB, so outside Windows it is released after that.
 /// (Windows keeps it: rebuilding WebView2 leaks handles, see below.)
 #[cfg(not(target_os = "windows"))]
-const SETTINGS_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(3 * 60);
+const SETTINGS_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(45);
 
 /// Bumped on every Settings open and close, so a release only happens while
 /// the close that scheduled it is the latest.
@@ -1410,10 +1435,16 @@ fn release_settings_later(window: WebviewWindow) {
 pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
     if let Some(w) = app.get_webview_window("settings") {
         SETTINGS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-        let _ = w.show();
-        let _ = w.set_focus();
+        #[cfg(target_os = "windows")]
+        crate::windows::webview2::show_settings(&w);
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
         return;
     }
+    crate::webview_memory::configure_network_process(app);
     // Match the Messenger windows' topmost state so the dialog isn't trapped
     // behind them when Always on Top is enabled.
     let (aot, theme, background) = {
@@ -1516,6 +1547,8 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
                     let _ = close_window.hide();
                     #[cfg(not(target_os = "windows"))]
                     release_settings_later(close_window.clone());
+                    #[cfg(target_os = "windows")]
+                    crate::windows::webview2::suspend_closed_settings(&close_window);
                 }
             });
             #[cfg(target_os = "macos")]
@@ -1527,9 +1560,32 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
             #[cfg(not(target_os = "macos"))]
             let _ = window.remove_menu();
             #[cfg(target_os = "linux")]
-            crate::linux_tiling::watch(&window);
+            {
+                crate::linux_tiling::watch(&window);
+                harden_settings_webview(&window);
+            }
         }
         Err(error) => log::error!("failed to create Settings window: {error}"),
+    }
+}
+
+/// Settings is a local form: it plays no media (the sound preview goes
+/// through Chatpane) and draws no WebGL, and keeps no back/forward snapshots.
+/// Leaving those engines off keeps its web process smaller.
+#[cfg(target_os = "linux")]
+fn harden_settings_webview(window: &WebviewWindow) {
+    let result = window.with_webview(|webview| {
+        use webkit2gtk::{SettingsExt, WebViewExt};
+        if let Some(settings) = WebViewExt::settings(&webview.inner()) {
+            settings.set_enable_webgl(false);
+            settings.set_enable_webaudio(false);
+            settings.set_enable_media(false);
+            settings.set_enable_mediasource(false);
+            settings.set_enable_page_cache(false);
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("failed to configure the Settings webview: {error}");
     }
 }
 
@@ -1569,6 +1625,11 @@ fn init_script(
   // A window Messenger opened (a call). On macOS it shares its opener's
   // scripts, but Chatpane's features and bridges belong to its own windows.
   if (window.opener) return;
+  // Debug builds' MCP responder (empty otherwise), defined once for both
+  // kinds of page below.
+  function chatpaneMcpBridge() {{
+{INJECT_MCP_BRIDGE}
+  }}
   // Chatpane's own text, for the features below and the bundled pages.
   {i18n_script}
   var chatpaneInjectable =
@@ -1583,9 +1644,7 @@ fn init_script(
     // Keep normal feature injection off Chatpane's trusted local pages. Debug
     // builds still need their MCP responder there so the connectivity screen
     // can be exercised when Messenger itself is unreachable.
-    if (chatpaneHost === 'tauri.localhost') {{
-{INJECT_MCP_BRIDGE}
-    }}
+    if (chatpaneHost === 'tauri.localhost') chatpaneMcpBridge();
     return;
   }}
 
@@ -1983,6 +2042,8 @@ fn init_script(
     s.setAttribute('data-chatpane', '');
     s.textContent = css;
     document.head.appendChild(s);
+    // The style element holds the text now; drop this copy.
+    css = '';
     return true;
   }}
   var chatpaneStarted = false;
@@ -1999,7 +2060,7 @@ fn init_script(
     }}
 {INJECT_JS}
 {INJECT_PANEL}
-{INJECT_MCP_BRIDGE}
+    chatpaneMcpBridge();
     return true;
   }}
   if (!startChatpane()) {{
@@ -2442,21 +2503,27 @@ mod tests {
     #[test]
     fn mcp_init_script_can_inspect_the_local_connectivity_screen() {
         let script = init_script(&Settings::default(), 42, "test-reveal-token", true);
+        let helper = script.find("function chatpaneMcpBridge() {").unwrap();
+        let bridge_body = script.find("tauri-mcp guest bridge").unwrap();
         let local_branch = script
-            .find("if (chatpaneHost === 'tauri.localhost')")
+            .find("if (chatpaneHost === 'tauri.localhost') chatpaneMcpBridge();")
             .unwrap();
-        let first_bridge = script.find("tauri-mcp guest bridge").unwrap();
         let injectable_return = script
             .find("    return;\n  }\n\n  window.__CHATPANE_HEARTBEAT_ID__")
             .unwrap();
+        let messenger_call = script
+            .rfind("chatpaneMcpBridge();")
+            .expect("Messenger path invokes MCP bridge");
 
-        assert!(local_branch < first_bridge);
-        assert!(first_bridge < injectable_return);
+        assert!(helper < bridge_body);
+        assert!(bridge_body < local_branch);
+        assert!(local_branch < injectable_return);
+        assert!(injectable_return < messenger_call);
         assert_eq!(
             script
                 .matches("if (window.__CHATPANE_MCP_BRIDGE__) return;")
                 .count(),
-            2
+            1
         );
     }
 }

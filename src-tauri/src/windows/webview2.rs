@@ -132,6 +132,128 @@ pub(crate) fn enable_app_region(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Ask WebView2 to keep a hidden window's memory low, or back to normal when
+/// it shows. Scripts keep running at the low target, unlike a suspended
+/// webview, so Messenger still syncs and notifies.
+#[cfg(target_os = "windows")]
+pub(crate) fn set_low_memory_target(window: &tauri::WebviewWindow, low: bool) {
+    let result = window.with_webview(move |webview| {
+        // SAFETY: wry hands over the live controller on the main thread.
+        if let Err(error) = unsafe { memory_target(&webview.controller(), low) } {
+            log::warn!("could not set WebView2's memory target: {error}");
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to set its memory target: {error}");
+    }
+}
+
+/// Settings stays loaded once closed, since rebuilding WebView2 leaks handles
+/// (window.rs). Hidden, it does nothing, so suspend it until it reopens.
+#[cfg(target_os = "windows")]
+pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows::core::Interface;
+    let result = window.with_webview(|webview| {
+        let controller = webview.controller();
+        // SAFETY: wry hands over the live controller on the main thread.
+        // WebView2 suspends only a webview its host has made invisible. Each
+        // step stands alone, since an older runtime lacks the later ones.
+        unsafe {
+            if let Err(error) = controller.SetIsVisible(false) {
+                log::warn!("could not hide the closed Settings webview: {error}");
+                return;
+            }
+            let _ = memory_target(&controller, true);
+            let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let suspended = controller
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_3>())
+                .and_then(|core| core.TrySuspend(&handler));
+            if let Err(error) = suspended {
+                log::warn!("could not suspend the closed Settings window: {error}");
+            }
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to suspend Settings: {error}");
+    }
+}
+
+/// Undo [`suspend_closed_settings`], show the Settings window, and focus it
+/// inside one UI-thread turn so a `CloseRequested` event cannot interleave
+/// between resuming the WebView2 controller and showing the native window.
+#[cfg(target_os = "windows")]
+pub(crate) fn show_settings(window: &tauri::WebviewWindow) {
+    let target = window.clone();
+    let result = window.run_on_main_thread(move || {
+        // Already on the UI thread: `with_webview`, `show`, and `set_focus`
+        // all execute synchronously inline without queuing another dispatch.
+        resume_settings_on_main_thread(&target);
+        let _ = target.show();
+        let _ = target.set_focus();
+    });
+    if let Err(error) = result {
+        log::warn!("could not schedule reopening Settings: {error}");
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn resume_settings_on_main_thread(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::Interface;
+    let result = window.with_webview(|webview| {
+        let controller = webview.controller();
+        // SAFETY: wry hands over the live controller on the main thread.
+        // Showing the webview resumes it too; Resume covers a runtime where
+        // it does not.
+        unsafe {
+            if let Ok(core) = controller
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_3>())
+            {
+                let _ = core.Resume();
+            }
+            let _ = memory_target(&controller, false);
+            if let Err(error) = controller.SetIsVisible(true) {
+                log::warn!("could not show the Settings webview again: {error}");
+            }
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to resume Settings: {error}");
+    }
+}
+
+/// Needs WebView2 1.0.2210 or newer; older runtimes keep the normal target.
+///
+/// # Safety
+/// Call on the main thread that owns `controller`.
+#[cfg(target_os = "windows")]
+unsafe fn memory_target(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    low: bool,
+) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows::core::Interface;
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: the caller is on the controller's main thread.
+    unsafe {
+        controller
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(level)
+    }
+}
+
 /// Resume Facebook's SharedWorkers when an in-place reload restarts them.
 ///
 /// WebView2 keeps its own DevTools client attached to each SharedWorker. A
