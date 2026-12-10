@@ -66,6 +66,7 @@ import { initUnreadBadge } from "./features/unread-badge";
 import { initUnsentMessages } from "./features/unsent-messages";
 import { initViewerControls } from "./features/viewer-controls";
 import { initZoom } from "./features/zoom";
+import { whenMessengerReady } from "./lib/messenger-surface";
 import { migratePageStorage } from "./lib/storage-migration";
 
 function initFeature(name: string, init: () => void) {
@@ -75,6 +76,11 @@ function initFeature(name: string, init: () => void) {
     const detail = error instanceof Error ? `${error.name}: ${error.message}` : String(error);
     diag(`init.${name}`, detail.slice(0, 500));
   }
+}
+
+/** Defer Messenger-only observers and UI hooks off login/checkpoint pages. */
+function initMessengerFeature(name: string, init: () => void) {
+  whenMessengerReady(() => initFeature(name, init));
 }
 
 function main() {
@@ -93,17 +99,17 @@ function main() {
   initFeature("emoji-images", initEmojiImageLoading);
   initFeature("composer-keys", initComposerKeys);
   initFeature("image-paste", initImagePaste);
-  initFeature("composer-focus", initComposerFocus);
+  initMessengerFeature("composer-focus", initComposerFocus);
   initFeature("selection", initSelection);
   initFeature("shortcuts", initShortcuts);
   initFeature("zoom", initZoom);
   initFeature("selector-health", initSelectorHealth);
-  initFeature("settings-button", initSettingsButton);
+  initMessengerFeature("settings-button", initSettingsButton);
   initFeature("function-keys", initFunctionKeys);
   initFeature("shortcut-registry", initShortcutRegistry);
   initFeature("link-handling", initLinkHandling);
   initFeature("context-menu", initContextMenu);
-  initFeature("download-anchors", initDownloadAnchors);
+  initMessengerFeature("download-anchors", initDownloadAnchors);
   initFeature("spellcheck", initSpellcheck);
   initFeature("telemetry", initTelemetryBlocking);
   initFeature("media-autoplay", initMediaAutoplay);
@@ -127,23 +133,23 @@ function main() {
   initFeature("quick-mute", initQuickMute);
   initFeature("read-ahead", initReadAhead);
   initFeature("notification-actions", initNotificationActions);
-  initFeature("scheduled-send", initScheduledSend);
+  initMessengerFeature("scheduled-send", initScheduledSend);
   initFeature("hide-names", initHideNames);
   initFeature("pane-resize", initPaneResize);
   // After pane-resize: it marks the row the chat's details sit in.
-  initFeature("theme-marks", initThemeMarks);
-  initFeature("message-marks", initMessageMarks);
-  initFeature("list-row-marks", initListRowMarks);
-  initFeature("system-emoji", initSystemEmoji);
+  initMessengerFeature("theme-marks", initThemeMarks);
+  initMessengerFeature("message-marks", initMessageMarks);
+  initMessengerFeature("list-row-marks", initListRowMarks);
+  initMessengerFeature("system-emoji", initSystemEmoji);
   initFeature("media-permissions", initMediaPermissionWarning);
-  initFeature("linux-call-notice", initLinuxCallNotice);
+  initMessengerFeature("linux-call-notice", initLinuxCallNotice);
   initFeature("cookie-consent", initCookieAutoDecline);
   initFeature("login-tidy", initLoginTidy);
   initFeature("passkey-login-notice", initPasskeyLoginNotice);
   initFeature("media-viewer", initMediaViewer);
   // After the media viewer: a double-click on a photo or video stays its.
   initFeature("message-reply", initMessageReply);
-  initFeature("viewer-controls", initViewerControls);
+  initMessengerFeature("viewer-controls", initViewerControls);
   initFeature("fullscreen", initFullscreenPolyfill);
 }
 

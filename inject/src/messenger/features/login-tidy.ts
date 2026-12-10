@@ -132,7 +132,24 @@ function showLoaderUntilLoginRenders() {
   requestAnimationFrame(whenRendered);
 }
 
+function hasPendingLoginRedirect(): boolean {
+  try {
+    return !!sessionStorage.getItem(LOGIN_REDIRECT);
+  } catch {
+    return false;
+  }
+}
+
 export function initLoginTidy() {
+  // Already signed in on /messages with no pending post-login redirect guard:
+  // skip the boot-time documentElement observer, timers, and listeners.
+  if (
+    /(?:^|;\s*)c_user=[^;]+/.test(document.cookie) &&
+    /^\/messages(?:\/|$)/i.test(location.pathname) &&
+    !hasPendingLoginRedirect()
+  ) {
+    return;
+  }
   showLoaderUntilLoginRenders();
   let scheduled = false;
   let tidyObserver: MutationObserver | null = null;

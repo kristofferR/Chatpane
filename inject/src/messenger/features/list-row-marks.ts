@@ -5,8 +5,8 @@
 // the chat's last activity as a CSS string ("9:41", "Yesterday", "Tuesday",
 // "12/3/26").
 //
-// One MutationObserver on the list theme-marks found ([data-chatpane-list]),
-// batched per frame. Rows that change (a new message, read elsewhere, a row
+// One MutationObserver on the list theme-marks found ([data-chatpane-list],
+// announced by its LIST_CHANGED_EVENT), batched per frame. Rows that change (a new message, read elsewhere, a row
 // scrolled into view) are read from Messenger's database together, shortly
 // after; nothing runs while the list is still. A row's marks follow its
 // link, so a row Facebook reuses for another chat gets that chat's.
@@ -20,7 +20,9 @@ import {
   untilMidnight,
   watchThreads,
 } from "../lib/list-row-marks";
+import { whenMessengerReady } from "../lib/messenger-surface";
 import { accountId, threadIdFromHref } from "../lib/threads";
+import { LIST_CHANGED_EVENT } from "./theme-marks";
 
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const LIST_ATTR = "data-chatpane-list";
@@ -36,6 +38,10 @@ const RETRIES = 3;
 const KEEP = 500;
 
 export function initListRowMarks() {
+  whenMessengerReady(startListRowMarks);
+}
+
+function startListRowMarks() {
   const root = document.documentElement;
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
   // By chat; null for one Messenger's database doesn't hold (asked again
@@ -163,6 +169,14 @@ export function initListRowMarks() {
   };
 
   const observer = new MutationObserver((records) => {
+    // Hidden, no frame runs to drain the rows: read every row again on return
+    // instead of collecting them.
+    if (document.hidden) {
+      touched.clear();
+      fresh = true;
+      schedule();
+      return;
+    }
     for (const record of records) {
       const target = record.target instanceof Element ? record.target : record.target.parentElement;
       const row = target?.closest(ROW);
@@ -215,9 +229,8 @@ export function initListRowMarks() {
   };
 
   // A theme turning the marks on or off, and theme-marks marking a new list.
-  new MutationObserver(() => (hooked() ? watch() : clear())).observe(root, {
-    subtree: true,
-    attributes: true,
-    attributeFilter: [HOOKS_ATTR, LIST_ATTR],
-  });
+  const sync = () => (hooked() ? watch() : clear());
+  new MutationObserver(sync).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR] });
+  document.addEventListener(LIST_CHANGED_EVENT, sync);
+  if (hooked()) watch();
 }

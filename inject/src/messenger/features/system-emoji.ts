@@ -2,25 +2,35 @@
 // Facebook usually renders emoji as CDN sprites with the Unicode glyph in
 // alt/aria-label. When enabled, hide those sprites and insert a native text
 // glyph next to each one so the OS emoji font is used instead.
+
+import { connectedRoots } from "../lib/dom-roots";
 import {
   EMOJI_SOURCE_RE,
   emojiGlyph,
   isReactionMenuShape,
   SYSTEM_EMOJI_GLYPH_ATTR,
 } from "../lib/emoji";
+import { whenMessengerReady } from "../lib/messenger-surface";
 
 const SOURCE_ATTR = "data-chatpane-emoji-sprite";
 const GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
 const REACTION_ATTR = "data-chatpane-reaction-emoji";
 const CANDIDATE_SEL = "img[alt], [aria-label]";
+const MENU = '[role="menu"]';
+const MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
+/** Queued elements kept while no frame drains them, before one full rescan. */
+const QUEUE_CAP = 50;
 const INTERACTIVE_SEL =
   'button, a[href], input, textarea, select, [role="button"], [role="link"], [contenteditable="true"]';
 
 export function initSystemEmoji() {
+  whenMessengerReady(startSystemEmoji);
+}
+
+function startSystemEmoji() {
   const html = document.documentElement;
   let observer: MutationObserver | null = null;
   let pending = false;
-  const queuedRoots = new Set<Element>();
 
   const on = () => window.__CHATPANE_SETTINGS__?.system_emoji === true;
 
@@ -73,6 +83,13 @@ export function initSystemEmoji() {
     root.querySelectorAll?.(CANDIDATE_SEL).forEach(ensureGlyph);
   }
 
+  /** An element and its own children: where a changed child list or attribute shows. */
+  function scanShallow(target: Element) {
+    if (!on() || !target.isConnected) return;
+    ensureGlyph(target);
+    for (const child of target.children) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
+  }
+
   function sweepOrphanGlyphs() {
     for (const glyph of document.querySelectorAll(`[${GLYPH_ATTR}]`)) {
       const source = glyph.previousElementSibling;
@@ -88,7 +105,7 @@ export function initSystemEmoji() {
 
   function markReactionGlyphs() {
     const reactions = new Set<Element>();
-    for (const menu of document.querySelectorAll('[role="menu"]')) {
+    for (const menu of document.querySelectorAll(MENU)) {
       const children = [...menu.children].map((child) => ({
         glyphs: child.querySelectorAll(`[${GLYPH_ATTR}]`).length,
         role: child.getAttribute("role"),
@@ -102,40 +119,106 @@ export function initSystemEmoji() {
     reactions.forEach((glyph) => glyph.setAttribute(REACTION_ATTR, ""));
   }
 
+  const touchesMenu = (root: Element) =>
+    root.closest(MENU_OR_DIALOG) !== null || root.querySelector(MENU) !== null;
+
+  // Subtrees to scan whole (added nodes), elements to scan with their
+  // children only (changed child lists and attributes), and the passes only
+  // some changes need: the orphan sweep after removals, the reaction marks
+  // after menu changes.
+  const queuedRoots = new Set<Element>();
+  const queuedTargets = new Set<Element>();
+  let sweepNeeded = false;
+  let menusChanged = false;
+
+  function drain() {
+    pending = false;
+    const roots = connectedRoots(queuedRoots);
+    const targets = [...queuedTargets].filter(
+      (target) => !roots.some((root) => root.contains(target)),
+    );
+    queuedRoots.clear();
+    queuedTargets.clear();
+    let menus = menusChanged;
+    for (const root of roots) {
+      scan(root);
+      if (!menus && touchesMenu(root)) menus = true;
+    }
+    for (const target of targets) {
+      scanShallow(target);
+      if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
+    }
+    if (sweepNeeded) sweepOrphanGlyphs();
+    if (menus) markReactionGlyphs();
+    sweepNeeded = false;
+    menusChanged = false;
+    // What this pass changed (glyphs placed, moved or removed) is no change
+    // of Facebook's to rescan.
+    observer?.takeRecords();
+  }
+
+  function flush() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(drain);
+  }
+
+  // While the window is hidden, rAF never fires to drain the queues but
+  // mutations keep arriving: past a cap, collapse to one full-document
+  // rescan instead of retaining every mutated (often since-detached) node.
+  function collapseIfFull() {
+    if (queuedRoots.size + queuedTargets.size <= QUEUE_CAP) return;
+    queuedRoots.clear();
+    queuedTargets.clear();
+    queuedRoots.add(document.documentElement);
+    sweepNeeded = true;
+    menusChanged = true;
+  }
+
   function schedule(root: Element = document.documentElement) {
     if (!on()) return;
     queuedRoots.add(root);
-    // While the window is hidden, rAF never fires to drain the queue but
-    // mutations keep arriving — without a cap the Set would retain every
-    // mutated (often since-detached) node until the window is shown again.
-    // Past the cap, collapse to one full-document rescan on the next drain.
-    if (queuedRoots.size > 50) {
-      queuedRoots.clear();
-      queuedRoots.add(document.documentElement);
+    if (root === document.documentElement) {
+      sweepNeeded = true;
+      menusChanged = true;
     }
-    if (pending) return;
-    pending = true;
-    requestAnimationFrame(() => {
-      pending = false;
-      const roots = [...queuedRoots];
-      queuedRoots.clear();
-      roots.forEach(scan);
-      sweepOrphanGlyphs();
-      markReactionGlyphs();
-    });
+    collapseIfFull();
+    flush();
   }
+
+  const isGlyph = (node: Node) => node instanceof Element && node.hasAttribute(GLYPH_ATTR);
 
   function start() {
     if (observer) return;
     observer = new MutationObserver((muts) => {
+      if (!on()) return;
       for (const m of muts) {
+        const target = m.target as Element;
         if (m.type === "attributes") {
-          schedule(m.target as Element);
-        } else {
-          schedule(m.target as Element);
-          for (const n of m.addedNodes) schedule(n as Element);
+          if (isGlyph(target)) continue;
+          if (m.attributeName === "role") menusChanged = true;
+          queuedTargets.add(target);
+          continue;
         }
+        let changed = false;
+        for (const n of m.removedNodes) {
+          // Text can neither hold a sprite nor separate one from its glyph.
+          if (n.nodeType !== 1 || isGlyph(n)) continue;
+          changed = true;
+          sweepNeeded = true;
+          if (n instanceof Element && (n.matches(MENU) || n.querySelector(MENU)))
+            menusChanged = true;
+        }
+        for (const n of m.addedNodes) {
+          if (n.nodeType !== 1 || isGlyph(n)) continue;
+          changed = true;
+          queuedRoots.add(n as Element);
+        }
+        // A glyph removed by someone else is put back by its source's scan.
+        if (changed || [...m.removedNodes].some(isGlyph)) queuedTargets.add(target);
       }
+      collapseIfFull();
+      if (queuedRoots.size || queuedTargets.size || sweepNeeded || menusChanged) flush();
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -150,6 +233,9 @@ export function initSystemEmoji() {
     observer = null;
     pending = false;
     queuedRoots.clear();
+    queuedTargets.clear();
+    sweepNeeded = false;
+    menusChanged = false;
     document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach((el) => el.remove());
     document.querySelectorAll(`[${SOURCE_ATTR}]`).forEach((el) => {
       clearGlyph(el);

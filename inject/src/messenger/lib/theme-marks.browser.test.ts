@@ -119,6 +119,14 @@ async function runFixture(initThemeMarks: () => void) {
   window.requestAnimationFrame = (callback) =>
     window.setTimeout(() => callback(performance.now()), 16);
   const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
+  let intervals = 0;
+  let listChanges = 0;
+  const nativeSetInterval = window.setInterval.bind(window);
+  window.setInterval = ((...args: Parameters<typeof nativeSetInterval>) => {
+    intervals++;
+    return nativeSetInterval(...args);
+  }) as typeof window.setInterval;
+  document.addEventListener("chatpane:theme-list-changed", () => listChanges++);
   try {
     initThemeMarks();
     await tick();
@@ -127,9 +135,12 @@ async function runFixture(initThemeMarks: () => void) {
       document.querySelectorAll("[data-chatpane-ui]").length,
       0,
     );
+    assert("no theme uses the marks: no timer", intervals, 0);
 
     document.documentElement.setAttribute("data-chatpane-theme-hooks", "");
     await tick();
+    assert("marks on: one timer", intervals, 1);
+    assert("marked list announced", listChanges, 1);
     assert("list", document.getElementById("list")!.hasAttribute("data-chatpane-list"), true);
     assert("list-header", ui("list-header"), "list-header");
     assert("list-menu", ui("list-menu"), "list-menu");
@@ -249,6 +260,7 @@ async function runFixture(initThemeMarks: () => void) {
       document.querySelectorAll("[data-chatpane-ui], [data-chatpane-list]").length,
       0,
     );
+    assert("unmarked list announced", listChanges, 2);
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${error instanceof Error ? error.message : String(error)}`;

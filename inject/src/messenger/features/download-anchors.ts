@@ -11,6 +11,7 @@
 import { toastDownloadAccessDenied, toastDownloadFailure, toastDownloadSaved } from "../bridge";
 import { connectedRoots } from "../lib/dom-roots";
 import { watchDeniedDownloads } from "../lib/download-completion";
+import { isMessengerSurfaceReady, whenMessengerReady } from "../lib/messenger-surface";
 import { downloadSrc } from "./context-menu";
 
 const stripDlTarget = (a: Node | null) => {
@@ -36,6 +37,7 @@ const sweepDlAnchors = (root: Element) => {
 const addedNodeSweeps: ((root: Element) => void)[] = [];
 const queuedSweepRoots = new Set<Element>();
 let sweepTimer = 0;
+let sweepsStarted = false;
 const runSweeps = () => {
   sweepTimer = 0;
   const roots = connectedRoots(queuedSweepRoots);
@@ -50,7 +52,7 @@ const sweepObserver = new MutationObserver((muts) => {
     if (m.type === "attributes") stripDlTarget(m.target);
     else for (const n of m.addedNodes) if (n.nodeType === 1) queuedSweepRoots.add(n as Element);
   }
-  if (!sweepTimer && queuedSweepRoots.size) sweepTimer = setTimeout(runSweeps, 50);
+  if (!sweepTimer && queuedSweepRoots.size) sweepTimer = window.setTimeout(runSweeps, 50);
 });
 const observeSweeps = () =>
   sweepObserver.observe(document.documentElement, {
@@ -60,27 +62,44 @@ const observeSweeps = () =>
     attributeFilter: ["target", "download"],
   });
 
+const ensureSweepObserver = () => {
+  if (sweepsStarted) return;
+  sweepsStarted = true;
+  const deferred = !isMessengerSurfaceReady();
+  whenMessengerReady(() => {
+    if (!document.hidden) {
+      observeSweeps();
+      if (deferred) {
+        for (const fn of addedNodeSweeps) fn(document.documentElement);
+      }
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        sweepObserver.disconnect();
+        clearTimeout(sweepTimer);
+        sweepTimer = 0;
+        queuedSweepRoots.clear();
+      } else {
+        observeSweeps();
+        for (const fn of addedNodeSweeps) fn(document.documentElement);
+      }
+    });
+  });
+};
+
 /** Run `fn` over every batch of freshly added DOM roots (shared observer). */
 export function registerAddedNodeSweep(fn: (root: Element) => void) {
   addedNodeSweeps.push(fn);
+  ensureSweepObserver();
 }
 
 export function initDownloadAnchors() {
+  whenMessengerReady(startDownloadAnchors);
+}
+
+function startDownloadAnchors() {
   sweepDlAnchors(document.documentElement);
   watchDeniedDownloads(window, chatpaneVerifyResult, toastDownloadAccessDenied);
-
-  if (!document.hidden) observeSweeps();
-  document.addEventListener("visibilitychange", () => {
-    if (document.hidden) {
-      sweepObserver.disconnect();
-      clearTimeout(sweepTimer);
-      sweepTimer = 0;
-      queuedSweepRoots.clear();
-    } else {
-      observeSweeps();
-      for (const fn of addedNodeSweeps) fn(document.documentElement);
-    }
-  });
   registerAddedNodeSweep(sweepDlAnchors);
 
   document.addEventListener(
