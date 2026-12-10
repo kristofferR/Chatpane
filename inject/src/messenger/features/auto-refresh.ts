@@ -86,13 +86,17 @@ export function initAutoRefresh() {
   const realtimeRecovery = new RealtimeRecoveryTracker(Date.now());
   const onFacebookErrorPage = () => {
     try {
+      if (hasFacebookReloadDialog() || messengerErrorBlockShown()) return true;
+      // Facebook's bare error page; count the page's elements only when it
+      // has both of that page's landmarks.
+      const hasBackLink = !!document.getElementById("back");
+      const hasIconImage = document.getElementById("icon") instanceof HTMLImageElement;
       return (
-        hasFacebookReloadDialog() ||
-        // Messenger's own "Couldn't load chats" screen.
-        messengerErrorBlockShown() ||
+        hasBackLink &&
+        hasIconImage &&
         looksLikeFacebookErrorPage({
-          hasBackLink: !!document.getElementById("back"),
-          hasIconImage: document.getElementById("icon") instanceof HTMLImageElement,
+          hasBackLink,
+          hasIconImage,
           elementCount: document.getElementsByTagName("*").length,
         })
       );
@@ -106,6 +110,32 @@ export function initAutoRefresh() {
     if (onFacebookErrorPage()) return "error";
     return realtimeRecovery.status(Date.now());
   };
+  const visibleOnScreen = (el: HTMLElement) => {
+    const rect = el.getBoundingClientRect();
+    if (
+      rect.width <= 1 ||
+      rect.height <= 1 ||
+      rect.bottom <= 0 ||
+      rect.right <= 0 ||
+      rect.top >= innerHeight ||
+      rect.left >= innerWidth
+    ) {
+      return false;
+    }
+    for (let current: HTMLElement | null = el; current; current = current.parentElement) {
+      const style = getComputedStyle(current);
+      if (
+        style.display === "none" ||
+        style.visibility === "hidden" ||
+        style.visibility === "collapse" ||
+        style.contentVisibility === "hidden" ||
+        Number(style.opacity) <= 0
+      ) {
+        return false;
+      }
+    }
+    return true;
+  };
   const messengerContentPresent = () => {
     // The renderer can stay JavaScript-responsive after Facebook's app root has
     // disappeared, leaving only Messenger's background colour behind. Avoid
@@ -113,38 +143,16 @@ export function initAutoRefresh() {
     // any visible page control is enough to prove this is not that blank state.
     // Error/login/checkpoint UI also has controls, so it remains user-driven.
     if (!isMessengerContentPath(location.pathname)) return true;
+    // Messenger's own panes settle it in the common case, before the sweep
+    // over every control on the page.
+    for (const el of document.querySelectorAll<HTMLElement>('[role="main"], [role="navigation"]')) {
+      if (visibleOnScreen(el)) return true;
+    }
     const candidates = document.querySelectorAll<HTMLElement>(
       'a[href], button, input, textarea, [contenteditable="true"], [role="navigation"], [role="main"]',
     );
     for (const el of candidates) {
-      const rect = el.getBoundingClientRect();
-      if (
-        rect.width <= 1 ||
-        rect.height <= 1 ||
-        rect.bottom <= 0 ||
-        rect.right <= 0 ||
-        rect.top >= innerHeight ||
-        rect.left >= innerWidth
-      ) {
-        continue;
-      }
-      let current: HTMLElement | null = el;
-      let hidden = false;
-      while (current) {
-        const style = getComputedStyle(current);
-        if (
-          style.display === "none" ||
-          style.visibility === "hidden" ||
-          style.visibility === "collapse" ||
-          style.contentVisibility === "hidden" ||
-          Number(style.opacity) <= 0
-        ) {
-          hidden = true;
-          break;
-        }
-        current = current.parentElement;
-      }
-      if (!hidden) return true;
+      if (visibleOnScreen(el)) return true;
     }
     return false;
   };
@@ -204,7 +212,22 @@ export function initAutoRefresh() {
   const emitProtectionChange = () => {
     if (heartbeatProtection() !== lastHeartbeatProtection) emitHeartbeat();
   };
-  window.addEventListener("input", emitProtectionChange, true);
+  // Typing changes protection only through a draft (an editable composer) or
+  // an attachment (a file input); other fields skip the draft scan.
+  window.addEventListener(
+    "input",
+    (event) => {
+      const target = event.target;
+      if (
+        target instanceof Element &&
+        (target.closest('[contenteditable="true"]') ||
+          (target instanceof HTMLInputElement && target.type === "file"))
+      ) {
+        emitProtectionChange();
+      }
+    },
+    true,
+  );
   window.addEventListener("chatpane:protection-change", emitProtectionChange);
   // Report the error screen at once rather than at the next heartbeat.
   window.addEventListener(ERROR_BLOCK_EVENT, () => emitHeartbeat());
@@ -368,8 +391,17 @@ export function initAutoRefresh() {
     sampleSyncProcessing(processingActive());
     if (!systemSleeping && navigator.onLine && rateLimitRemainingMs() <= 0) realtime.check();
   };
+  // When native pinged recently, its heartbeat already went out; the timer
+  // below skips its own rather than doubling the reports.
+  let lastNativePingAt = Number.NEGATIVE_INFINITY;
+  const NATIVE_PING_FRESH_MS = 4_000;
+  const emitTimerHeartbeat = () => {
+    if (Date.now() - lastNativePingAt < NATIVE_PING_FRESH_MS) return;
+    emitHeartbeat();
+  };
   window.__chatpaneHeartbeat = (expectedId) => {
     if (expectedId !== heartbeatId) return;
+    lastNativePingAt = Date.now();
     // Native pings continue when hidden-page timers are throttled.
     noteLifecycle();
     emitHeartbeat();
@@ -447,7 +479,7 @@ export function initAutoRefresh() {
     lastHealthTickAt = tickAt;
     sampleSyncProcessing(processingActive());
     if (systemSleeping || rateLimitRemainingMs() > 0) {
-      emitHeartbeat();
+      emitTimerHeartbeat();
       return;
     }
     if (waitingForRateLimit && !window.__CHATPANE_SETTINGS__?.hold_failures) {
@@ -470,6 +502,6 @@ export function initAutoRefresh() {
       }
       schedule(0, "worker-replaced");
     }
-    emitHeartbeat();
+    emitTimerHeartbeat();
   }, 5_000);
 }

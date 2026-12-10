@@ -9,8 +9,13 @@
 // gradient, so the flash comes back rather than bare bubbles. Adapted from
 // fMess (github.com/toanbku/fmess, MIT; notice in lib/typing-block.ts).
 import { chatGradientCss, collectBubbleClasses, GRADIENT_VAR } from "../lib/chat-gradient";
+import { onLayoutChange } from "../lib/layout-watch";
 
-const CHECK_MS = 1_000;
+// Layout changes (a chat opening) start a check. Facebook adds the bubble rule
+// to its sheets as bubbles render, which nothing announces, so the sheets are
+// read again every second while a gradient chat is open, and rarely otherwise.
+const GRADIENT_CHAT_MS = 1_000;
+const IDLE_MS = 10_000;
 /** On <html> once bubbles paint the gradient: translucent themes clear the
  * message rows only then (messenger.css). */
 const READY_ATTR = "data-chatpane-bubble-gradients";
@@ -38,14 +43,30 @@ export function initChatGradient() {
   };
 
   let applied = 0;
-  window.setInterval(() => {
-    if (document.hidden) return;
-    if (!document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`)) return;
+  let host: Element | null = null;
+  const gradientChatOpen = () => {
+    if (!host?.isConnected) {
+      host = document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`);
+    }
+    return host !== null;
+  };
+  const check = () => {
+    if (document.hidden || !gradientChatOpen()) return;
     readSheets();
     if (!classes.size || classes.size === applied) return;
     applied = classes.size;
     style.textContent = chatGradientCss([...classes]);
     if (!style.isConnected) document.documentElement.append(style);
     document.documentElement.setAttribute(READY_ATTR, "");
-  }, CHECK_MS);
+  };
+  onLayoutChange(() => {
+    // The chat may have changed under a host that is still connected.
+    host = null;
+    check();
+  });
+  const tick = () => {
+    check();
+    window.setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
+  };
+  window.setTimeout(tick, GRADIENT_CHAT_MS);
 }

@@ -23,6 +23,7 @@ export class UnreadListReadiness {
   private signature = "";
   private since = 0;
   private observations = 0;
+  private settling = false;
 
   observe(
     rows: readonly (MutedUnreadObservation & { hasTitle: boolean })[],
@@ -35,10 +36,33 @@ export class UnreadListReadiness {
       this.observations = 0;
     }
     this.observations++;
-    if (rows.length === 0 || rows.some((row) => !row.hasTitle)) return false;
-    if (rows.every((row) => row.hydrated)) return true;
+    if (rows.length === 0 || rows.some((row) => !row.hasTitle)) {
+      this.settling = false;
+      return false;
+    }
+    if (rows.every((row) => row.hydrated)) {
+      this.settling = false;
+      return true;
+    }
     // Title-only rows must settle before their read styling can clear a badge.
-    return now - this.since >= 20_000 && this.observations >= 3;
+    const ready = now - this.since >= 20_000 && this.observations >= 3;
+    this.settling = !ready;
+    return ready;
+  }
+
+  /**
+   * Milliseconds until the next settling confirmation pass is useful for
+   * title-only rows, or null once settled or when no list is ready to settle.
+   */
+  nextSettleDelay(now = Date.now()): number | null {
+    if (!this.settling) return null;
+    const elapsed = Math.max(0, now - this.since);
+    const remaining = 20_000 - elapsed;
+    if (remaining <= 0) return 1_000;
+    if (this.observations < 2) {
+      return Math.max(1_000, elapsed < 10_000 ? 10_000 - elapsed : remaining);
+    }
+    return Math.max(1_000, remaining);
   }
 }
 
@@ -99,6 +123,36 @@ export class MutedUnreadStore {
 
   get size(): number {
     return this.ids.size;
+  }
+
+  /** Whether any persisted muted-unread id is awaiting read/unmute confirmation. */
+  get hasPendingClear(): boolean {
+    return this.clearCandidates.size > 0;
+  }
+
+  /**
+   * Milliseconds until the next confirmation pass for a pending clear on a
+   * mounted row, or null when nothing mounted is pending. Spreads the three
+   * required observations across the 20 s confirmation window so an idle list
+   * confirms and stops polling.
+   */
+  nextClearCheckDelay(now = Date.now(), mountedIds?: ReadonlySet<string>): number | null {
+    if (this.clearCandidates.size === 0) return null;
+    let soonest = Number.POSITIVE_INFINITY;
+    const midpoint = Math.ceil(MUTED_UNREAD_CLEAR_CONFIRM_MS / 2);
+    for (const [id, candidate] of this.clearCandidates) {
+      if (mountedIds && !mountedIds.has(id)) continue;
+      const elapsed = Math.max(0, now - candidate.since);
+      const remaining = MUTED_UNREAD_CLEAR_CONFIRM_MS - elapsed;
+      if (remaining <= 0) {
+        soonest = Math.min(soonest, 1_000);
+      } else if (candidate.observations < MUTED_UNREAD_CLEAR_MIN_OBSERVATIONS - 1) {
+        soonest = Math.min(soonest, elapsed < midpoint ? midpoint - elapsed : remaining);
+      } else {
+        soonest = Math.min(soonest, remaining);
+      }
+    }
+    return Number.isFinite(soonest) ? Math.max(1_000, soonest) : null;
   }
 
   reconcile(observed: Iterable<MutedUnreadObservation>, observedAt = Date.now()): void {

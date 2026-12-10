@@ -16,6 +16,7 @@
 //   on Linux. The chat list starts at the top.
 import { t } from "../../i18n";
 import { diag } from "../bridge";
+import { onLayoutChange } from "../lib/layout-watch";
 import { listColumn } from "../lib/list-column";
 import { stripControlRects } from "../lib/strip-controls";
 
@@ -36,10 +37,9 @@ const KIND_ATTR = "data-chatpane-title-bar";
 // theme may put buttons there (older versions don't mark it).
 const STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
 const COLUMN_ATTR = "data-chatpane-list-column";
-const LIST_SELECTOR =
-  ':is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]))';
 const STRIP_ID = "chatpane-title-strip";
 const CONTROLS_ID = "chatpane-window-controls";
+const FALLBACK_INTERVAL_MS = 10_000;
 
 let state: TitleBarState | null = null;
 
@@ -193,18 +193,83 @@ function placeStrip() {
   }
 }
 
+let markedColumn: Element | null = null;
+let headerObserver: MutationObserver | null = null;
+let observedHeader: Element | null = null;
+
+function observeListHeader(column: Element | null) {
+  const header =
+    state && state.inset > 0 && !state.controls ? (column?.firstElementChild ?? null) : null;
+  if (header === observedHeader && (!header || header.isConnected)) return;
+  headerObserver?.disconnect();
+  observedHeader = header;
+  if (!header) return;
+  headerObserver ??= new MutationObserver(reportStripControlsSoon);
+  headerObserver.observe(header, { childList: true, subtree: true });
+}
+
 /** macOS: mark the chat list's column, which keeps the strip free (messenger.css). */
 function markListColumn() {
-  const wanted = state && state.inset > 0 && !state.controls;
-  const navigation = wanted ? document.querySelector<HTMLElement>(LIST_SELECTOR) : null;
+  const wanted = !!state && state.inset > 0 && !state.controls;
+  const main = wanted ? document.querySelector('[role="main"]') : null;
+  const navigation =
+    main?.parentElement?.querySelector<HTMLElement>(':scope > [role="navigation"]') ?? null;
   const column =
     navigation &&
     listColumn<Element>(navigation, (node) =>
       [...node.children].filter((child) => !/(^|\s)chatpane-/.test(child.className)),
     );
-  for (const marked of document.querySelectorAll(`[${COLUMN_ATTR}]`))
-    if (marked !== column) marked.removeAttribute(COLUMN_ATTR);
-  if (column && !column.hasAttribute(COLUMN_ATTR)) column.setAttribute(COLUMN_ATTR, "");
+  if (markedColumn && (markedColumn !== column || !markedColumn.isConnected)) {
+    markedColumn.removeAttribute(COLUMN_ATTR);
+    markedColumn = null;
+  }
+  if (column !== markedColumn) {
+    for (const marked of document.querySelectorAll(`[${COLUMN_ATTR}]`)) {
+      if (marked !== column) marked.removeAttribute(COLUMN_ATTR);
+    }
+    if (column && !column.hasAttribute(COLUMN_ATTR)) column.setAttribute(COLUMN_ATTR, "");
+    markedColumn = column ?? null;
+  }
+  observeListHeader(markedColumn);
+}
+
+// Messenger replaces its layout as it loads and navigates: keep the strip
+// attached and over the chat, or the list's column marked. Driven by layout
+// changes (lib/layout-watch.ts), with a slow safety net while visible.
+let fallbackTimer: ReturnType<typeof setInterval> | undefined;
+function syncFallbackTimer() {
+  const needsFallback = !document.hidden && !!state && state.inset > 0;
+  if (!needsFallback) {
+    if (fallbackTimer !== undefined) {
+      clearInterval(fallbackTimer);
+      fallbackTimer = undefined;
+    }
+    return;
+  }
+  if (fallbackTimer !== undefined) return;
+  fallbackTimer = setInterval(syncLayout, FALLBACK_INTERVAL_MS);
+}
+
+function syncLayout() {
+  if (document.hidden || !state || state.inset <= 0) return;
+  if (!state.controls) {
+    markListColumn();
+    reportStripControls();
+    return;
+  }
+  if (!document.getElementById(STRIP_ID)?.isConnected) apply(state);
+  else if (!observedMain?.isConnected || document.querySelector('[role="main"]') !== observedMain) {
+    placeStrip();
+  }
+}
+
+let layoutTimer: ReturnType<typeof setTimeout> | undefined;
+function scheduleSyncLayout(delay = 150) {
+  if (layoutTimer !== undefined) return;
+  layoutTimer = setTimeout(() => {
+    layoutTimer = undefined;
+    syncLayout();
+  }, delay);
 }
 
 function apply(next: TitleBarState) {
@@ -219,6 +284,7 @@ function apply(next: TitleBarState) {
 
   markListColumn();
   reportStripControls();
+  syncFallbackTimer();
 
   const drawn = next.inset > 0 ? next.controls : null;
   let controls = document.getElementById(CONTROLS_ID);
@@ -226,6 +292,8 @@ function apply(next: TitleBarState) {
   if (!drawn) {
     controls?.remove();
     strip?.remove();
+    stripObserver?.disconnect();
+    observedMain = null;
     return;
   }
   if (!controls) controls = buildControls();
@@ -278,23 +346,23 @@ export function initTitleBar() {
     document.addEventListener(
       "pointermove",
       (event) => {
-        if (state && event.clientY < state.inset + 48) reportStripControlsSoon();
+        if (state && state.inset > 0 && event.clientY < state.inset + 48) {
+          reportStripControlsSoon();
+        }
       },
       { passive: true },
     );
-  }
-  // Messenger replaces its layout as it loads and navigates: keep the strip
-  // attached and over the chat, or the list's column marked. A query a
-  // second, skipped while hidden.
-  setInterval(() => {
-    if (document.hidden || !state || state.inset <= 0) return;
-    if (!state.controls) {
-      markListColumn();
-      return reportStripControls();
+    if (root) {
+      new MutationObserver(() => scheduleSyncLayout(100)).observe(root, {
+        attributes: true,
+        attributeFilter: ["class", "data-chatpane-media", "data-chatpane-chats"],
+      });
     }
-    if (!document.getElementById(STRIP_ID)?.isConnected) apply(state);
-    else if (document.querySelector('[role="main"]') !== observedMain) placeStrip();
-  }, 1000);
+  }
+  onLayoutChange(syncLayout);
+  window.addEventListener("chatpane:settings", () => scheduleSyncLayout(100));
+  document.addEventListener("visibilitychange", syncFallbackTimer);
+  syncFallbackTimer();
 }
 
 // Unknown until the first report, which always goes out: a new page may

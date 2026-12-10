@@ -2,6 +2,8 @@ import { formatLocale, t } from "../../i18n";
 
 export const SEND_GRACE_MS = 120_000;
 export const MAX_SCHEDULED_CHARS = 2_000;
+export const SCHEDULE_POLL_DUE_RETRY_MS = 5_000;
+export const SCHEDULE_POLL_MAX_SLEEP_MS = 60_000;
 
 export interface ScheduledMessage {
   id: string;
@@ -52,6 +54,51 @@ export function nextDueMessage(
   return items
     .filter((item) => item.status === "scheduled" && sendWindow(item.due, now) === "due")
     .sort((a, b) => a.due - b.due)[0];
+}
+
+/**
+ * Milliseconds until `scheduled-send` should next wake and re-check the native
+ * queue, or `null` when synced with nothing pending so no idle timer runs.
+ */
+export function nextScheduledPollDelay(
+  items: readonly ScheduledMessage[],
+  now: number,
+  options: { synced: boolean; retryDelayMs?: number; canDeliver?: boolean; hidden?: boolean },
+): number | null {
+  if (!options.synced) {
+    return Math.min(
+      SCHEDULE_POLL_MAX_SLEEP_MS,
+      Math.max(SCHEDULE_POLL_DUE_RETRY_MS, options.retryDelayMs ?? SCHEDULE_POLL_DUE_RETRY_MS),
+    );
+  }
+  if (items.length === 0) return null;
+  let soonest: number | null = null;
+  const consider = (delay: number) => {
+    const clamped = Math.min(SCHEDULE_POLL_MAX_SLEEP_MS, Math.max(50, delay));
+    if (soonest === null || clamped < soonest) soonest = clamped;
+  };
+  for (const item of items) {
+    if (item.status === "scheduled") {
+      if (options.canDeliver === false) {
+        const untilExpire = item.due + SEND_GRACE_MS + 1_000 - now;
+        consider(untilExpire <= 0 ? SCHEDULE_POLL_DUE_RETRY_MS : untilExpire);
+      } else if (now >= item.due) {
+        consider(SCHEDULE_POLL_DUE_RETRY_MS);
+      } else {
+        consider(item.due - now);
+      }
+      continue;
+    }
+    if (item.status === "sending" || item.status === "draft") {
+      const untilExpire = item.due + SEND_GRACE_MS + 1_000 - now;
+      consider(untilExpire <= 0 ? SCHEDULE_POLL_DUE_RETRY_MS : Math.min(untilExpire, 15_000));
+      continue;
+    }
+    if (!item.toast_seen && !options.hidden) {
+      consider(SCHEDULE_POLL_DUE_RETRY_MS);
+    }
+  }
+  return soonest;
 }
 
 export interface SchedulePreset {

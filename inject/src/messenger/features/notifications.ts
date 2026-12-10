@@ -4,13 +4,13 @@
 
 import { t } from "../../i18n";
 import { diag, invoke } from "../bridge";
-import { noteExplicitAction } from "../lib/composer-focus";
 import {
-  conversationNodeText,
-  conversationTextParts,
-  hasCandidateTextChild,
-  isUnreadConversationText,
-} from "../lib/conversation-row";
+  type ChatListChange,
+  type ChatListRowEntry,
+  sharedChatListCache,
+} from "../lib/chat-list-cache";
+import { noteExplicitAction } from "../lib/composer-focus";
+import { conversationTextParts } from "../lib/conversation-row";
 import { EMOJI_SOURCE_RE } from "../lib/emoji";
 import { pageRequire } from "../lib/facebook-loader";
 import { reactionLabel } from "../lib/message-menu";
@@ -18,7 +18,7 @@ import {
   ignoresMutedConversations,
   mutedThreads,
   notificationsGloballyMuted,
-  observeConversationMute,
+  observeConversationMuteSignal,
   observeDatabaseMute,
   suppressMutedDelivery,
   suppressNotificationDelivery,
@@ -72,7 +72,6 @@ import { readThreadIsGroup, suppressGroupChat, ThreadKindCache } from "../lib/th
 import { readNewestMessage, readThreadStates } from "../lib/thread-state";
 import { accountId, accountScopedStorageKey, threadIdFromHref, threadPathId } from "../lib/threads";
 import { unreadCountFromTitle } from "../lib/unread";
-import { chatRows } from "./conversation-actions";
 import { messageSoundJustPlayed } from "./messenger-sounds";
 import { watchReactions } from "./reaction-notifications";
 
@@ -85,6 +84,7 @@ interface ChatpaneNotificationInstance {
 const FALLBACK_DELAY_MS = 2500;
 const PAGE_NOTIFICATION_MATCH_MS = 3000;
 const FALLBACK_POLL_VISIBLE_MS = 10_000;
+const FALLBACK_POLL_VISIBLE_ATTACHED_MS = 30_000;
 const FALLBACK_POLL_HIDDEN_MS = 60_000;
 // Keep an unresolved page signal through one hidden-window poll so a
 // virtualized or delayed row can still supply its route and mute state.
@@ -116,6 +116,8 @@ export function initNotificationBridge() {
         if (settled) return;
         settled = true;
         clearTimeout(timer);
+        img.onload = null;
+        img.onerror = null;
         resolve(value);
       };
       const timer = setTimeout(() => done(null), 2500);
@@ -140,8 +142,9 @@ export function initNotificationBridge() {
       // thread's avatar. Fail closed to a text-only notification instead of
       // presenting that arbitrary member as the whole group.
       if (requested.length > 1 && faces.length !== requested.length) return "";
+      let canvas: HTMLCanvasElement | null = null;
       try {
-        const canvas = document.createElement("canvas");
+        canvas = document.createElement("canvas");
         canvas.width = AVATAR_SIZE;
         canvas.height = AVATAR_SIZE;
         const context = canvas.getContext("2d")!;
@@ -186,6 +189,11 @@ export function initNotificationBridge() {
         return canvas.toDataURL("image/png");
       } catch (_) {
         return "";
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
     });
   };
@@ -304,6 +312,7 @@ export function initNotificationBridge() {
         silent: messageSoundJustPlayed(threadIdFromHref(threadPath), messageId),
       },
     })?.catch?.(() => {
+      notifyHandlers.delete(id);
       deliveryHandlers.delete(id);
       diag("notify.emit", "chatpane:notify emit failed");
     });
@@ -1069,9 +1078,32 @@ export function initNotificationBridge() {
       harvestSenderAvatars(Date.now());
     }, delay);
   };
+  const HARVEST_ADDED_SEL = 'img, [role="article"], [role="complementary"], [role="main"]';
+  const hasHarvestRelevantAddition = (records: MutationRecord[]) => {
+    for (let index = 0; index < records.length; index++) {
+      const added = records[index]!.addedNodes;
+      for (let nodeIndex = 0; nodeIndex < added.length; nodeIndex++) {
+        const node = added[nodeIndex];
+        if (!(node instanceof Element)) continue;
+        if (
+          node.tagName === "IMG" ||
+          node.matches(HARVEST_ADDED_SEL) ||
+          node.querySelector(HARVEST_ADDED_SEL) !== null
+        ) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
   let harvestRoots: Element[] = [];
   let harvestAttached = false;
-  const harvestObserver = new MutationObserver(() => scheduleHarvest());
+  const harvestObserver = new MutationObserver((records) => {
+    if (!harvestAttached || harvestRoots.some((root) => !root.isConnected)) {
+      attachHarvestObserver();
+    }
+    if (hasHarvestRelevantAddition(records)) scheduleHarvest();
+  });
   const attachHarvestObserver = () => {
     // Both harvested surfaces, whichever of them React has mounted.
     const roots = [...document.querySelectorAll<HTMLElement>(HARVEST_SEL)];
@@ -1097,26 +1129,11 @@ export function initNotificationBridge() {
     }
   };
 
-  const conversationFromLink = (link: HTMLAnchorElement) => {
-    const id = threadIdFromHref(link?.getAttribute("href"));
-    if (!id) return null;
-    const row = link.closest('[role="row"]') || link;
-    const surfaces = [...row.querySelectorAll<HTMLElement>("span")].map((el) => {
-      const rect = el.getBoundingClientRect();
-      return {
-        node: el,
-        text: conversationNodeText(el),
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        ariaHidden: el.getAttribute("aria-hidden") === "true",
-        inAbbreviation: !!el.closest("abbr"),
-        // An emoji sprite (and the System emoji glyph beside it) is part of
-        // this span's own text, not a nested text surface of its own.
-        hasTextChild: hasCandidateTextChild(el),
-      };
-    });
+  const chatList = sharedChatListCache();
+
+  const conversationFromEntry = (entry: ChatListRowEntry) => {
+    const id = entry.id;
+    const { candidates: surfaces, unread } = entry.scrape();
     let displayBody = "";
     const text = conversationTextParts(surfaces, (body) => {
       displayBody = body.slice(0, 240);
@@ -1124,17 +1141,8 @@ export function initNotificationBridge() {
     });
     // The same predicate the text extraction uses: a sprite counted here would
     // become the notification icon, or read as a group's member composite.
-    const images = [...row.querySelectorAll<HTMLImageElement>("img[src]")].filter(
-      (candidate) => !EMOJI_SOURCE_RE.test(candidate.currentSrc || candidate.src),
-    );
-    let unread = false;
-    for (const span of row.querySelectorAll<HTMLElement>("span")) {
-      if (isUnreadConversationText(getComputedStyle(span).fontWeight, conversationNodeText(span))) {
-        unread = true;
-        break;
-      }
-    }
-    const muted = observeConversationMute(id, row);
+    const icons = entry.icons();
+    const muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
     return {
       key: id,
       threadPath: `/t/${id}/`,
@@ -1149,25 +1157,25 @@ export function initNotificationBridge() {
       // the thread with whichever member happened to sort first. They are all
       // kept so they can be drawn together, which is a valid picture of the
       // group even though none of them is a picture of it alone.
-      icons: images.map((candidate) => candidate.currentSrc || candidate.src).filter(Boolean),
+      icons,
       // A photo-less group draws its members side by side; one with a photo is
       // only known as a group once its thread has been read.
-      isGroup: images.length > 1 || senderAvatars.isGroupThread(id),
+      isGroup: icons.length > 1 || senderAvatars.isGroupThread(id),
       unread,
       muted,
     };
   };
 
-  type Conversation = NonNullable<ReturnType<typeof conversationFromLink>>;
+  type Conversation = ReturnType<typeof conversationFromEntry>;
 
   // Row-first page matching needs the same current-list uniqueness proof as
   // the opposite event ordering. Keep this callable empty until the scraper
   // above has initialized; an unusually early page Notification then remains
   // unresolved rather than guessing.
   currentPageRouteCandidates = () =>
-    chatRows()
-      .map(conversationFromLink)
-      .filter((conversation): conversation is Conversation => conversation !== null)
+    chatList
+      .snapshot()
+      .rows.map(conversationFromEntry)
       .map((conversation) => ({
         ...conversation,
         body: conversation.draft ? "" : conversation.body,
@@ -1611,13 +1619,11 @@ export function initNotificationBridge() {
     scanRunning = true;
     try {
       harvestSenderAvatars(Date.now());
-      const links = chatRows();
+      const snapshot = chatList.snapshot();
       // A grid can exist briefly before its rows hydrate. Do not prime an empty
       // list or the first real render would look like a burst of new messages.
-      if (!links.length) return;
-      const observed = links
-        .map(conversationFromLink)
-        .filter((conversation): conversation is Conversation => conversation !== null);
+      if (!snapshot.rows.length) return;
+      const observed = snapshot.rows.map(conversationFromEntry);
       for (const conversation of observed) rememberRowTitle(conversation.key, conversation.title);
       const conversations = observed.filter(
         (conversation) => conversation.unread && !conversation.draft,
@@ -2075,57 +2081,21 @@ export function initNotificationBridge() {
     }
   };
 
-  let scanScheduled = false;
-  const scheduleScan = (records: MutationRecord[] = []) => {
-    const changedKeys = new Set<string>();
-    const mutatedRows = new Set<string>();
-    const inspect = (node: Node) => {
-      const element = node instanceof Element ? node : node.parentElement;
-      if (!element) return;
-      const links = new Set<HTMLAnchorElement>();
-      const closest = element.closest<HTMLAnchorElement>('a[href*="/t/"]');
-      if (closest) links.add(closest);
-      for (const link of element.querySelectorAll<HTMLAnchorElement>('a[href*="/t/"]')) {
-        links.add(link);
-      }
-      for (const link of links) {
-        const key = threadIdFromHref(link.getAttribute("href"));
-        if (key) changedKeys.add(key);
-      }
-    };
-    const inspectMutatedRow = (node: Node) => {
-      const element = node instanceof Element ? node : node.parentElement;
-      if (!element) return;
-      const link = element.closest<HTMLAnchorElement>('a[href*="/t/"]');
-      if (link) {
-        const key = threadIdFromHref(link.getAttribute("href"));
-        if (key) mutatedRows.add(key);
-        return;
-      }
-      // A row wrapper can own the changed node without the anchor being an
-      // ancestor. Never expand a grid target into all of its visible rows.
-      const row = element.closest('[role="row"]');
-      if (!row) return;
-      const links = row.querySelectorAll<HTMLAnchorElement>('a[href*="/t/"]');
-      if (links.length !== 1) return;
-      const key = threadIdFromHref(links[0]!.getAttribute("href"));
-      if (key) mutatedRows.add(key);
-    };
-    for (const record of records) {
-      inspect(record.target);
-      inspectMutatedRow(record.target);
-      for (const node of record.addedNodes) {
-        inspect(node);
-        inspectMutatedRow(node);
-      }
-    }
+  const recordRowChanges = (change: ChatListChange) => {
     const changedAt = Date.now();
-    unreadArrivals.markRowsChanged(changedKeys, changedAt);
-    for (const key of mutatedRows) {
+    if (change.changedKeys.size > 0) {
+      unreadArrivals.markRowsChanged(change.changedKeys, changedAt);
+    }
+    for (const key of change.mutatedRows) {
       rowMutationAt.delete(key);
       rowMutationAt.set(key, changedAt);
     }
     while (rowMutationAt.size > 300) rowMutationAt.delete(rowMutationAt.keys().next().value!);
+  };
+
+  let scanScheduled = false;
+  const scheduleScan = (change?: ChatListChange) => {
+    if (change) recordRowChanges(change);
     if (scanScheduled) return;
     scanScheduled = true;
     setTimeout(() => {
@@ -2134,54 +2104,50 @@ export function initNotificationBridge() {
     }, 120);
   };
 
-  let observedGrid: Element | null = null;
-  const gridObserver = new MutationObserver(scheduleScan);
-  const attachScanner = () => {
-    const grid = document.querySelector('[role="navigation"] [role="grid"]');
-    if (grid === observedGrid && grid?.isConnected) return true;
-    gridObserver.disconnect();
-    observedGrid = grid;
-    if (!grid) return false;
-    gridObserver.observe(grid, {
-      childList: true,
-      subtree: true,
-      characterData: true,
-      attributes: true,
-      attributeFilter: ["class", "src", "alt", "style", "aria-label"],
-    });
-    scanUnreadConversations();
-    return true;
+  let pollTimer: number | undefined;
+  let currentPollMs = 0;
+  let gridAttached = chatList.snapshot().gridAttached;
+  const desiredPollMs = () =>
+    document.hidden
+      ? FALLBACK_POLL_HIDDEN_MS
+      : gridAttached
+        ? FALLBACK_POLL_VISIBLE_ATTACHED_MS
+        : FALLBACK_POLL_VISIBLE_MS;
+  const syncPollInterval = () => {
+    const nextMs = desiredPollMs();
+    if (pollTimer !== undefined && nextMs === currentPollMs) return;
+    clearInterval(pollTimer);
+    currentPollMs = nextMs;
+    pollTimer = setInterval(poll, nextMs);
   };
 
-  if (!attachScanner()) {
-    const waitForGrid = new MutationObserver(() => {
-      if (attachScanner()) waitForGrid.disconnect();
-    });
-    waitForGrid.observe(document.documentElement, { childList: true, subtree: true });
-  }
+  chatList.subscribe((change) => {
+    gridAttached = change.gridAttached;
+    syncPollInterval();
+    if (change.gridReplaced && change.gridAttached) {
+      recordRowChanges(change);
+      scanUnreadConversations();
+    } else if (change.gridAttached) {
+      scheduleScan(change);
+    }
+  });
 
-  // Mutations drive the fast path. This slow safety poll also re-attaches when
-  // React replaces the grid element, and backs off while Chatpane is hidden.
-  let pollTimer: number | undefined;
+  // Mutations drive the fast path via the shared chat-list observer. This slow
+  // safety poll backs off while attached and while Chatpane is hidden.
   const poll = () => {
-    attachScanner();
+    gridAttached = chatList.reconcile(false);
+    syncPollInterval();
     attachHarvestObserver();
     scanUnreadConversations();
   };
-  const startPoll = () => {
-    clearInterval(pollTimer);
-    pollTimer = setInterval(
-      poll,
-      document.hidden ? FALLBACK_POLL_HIDDEN_MS : FALLBACK_POLL_VISIBLE_MS,
-    );
-  };
+  if (gridAttached) scanUnreadConversations();
   document.addEventListener("visibilitychange", () => {
-    startPoll();
+    syncPollInterval();
     attachHarvestObserver();
     if (!document.hidden) poll();
   });
   attachHarvestObserver();
-  startPoll();
+  syncPollInterval();
 
   // Someone else's reaction to one of your messages, presented like a message
   // from them: their name and face, the group as subtitle, and what they did.

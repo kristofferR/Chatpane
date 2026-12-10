@@ -57,6 +57,18 @@ describe("UnreadListReadiness", () => {
     expect(readiness.observe([unread], 40_000)).toBe(true);
     expect(readiness.observe([{ ...unread, id: "2" }], 45_000)).toBe(false);
   });
+
+  test("schedules bounded settling checks only while title-only rows are settling", () => {
+    const readiness = new UnreadListReadiness();
+    expect(readiness.observe([{ ...named, hydrated: true }], 0)).toBe(true);
+    expect(readiness.nextSettleDelay(0)).toBeNull();
+    expect(readiness.observe([named], 1_000)).toBe(false);
+    expect(readiness.nextSettleDelay(1_000)).toBe(10_000);
+    expect(readiness.observe([named], 11_000)).toBe(false);
+    expect(readiness.nextSettleDelay(11_000)).toBe(10_000);
+    expect(readiness.observe([named], 21_000)).toBe(true);
+    expect(readiness.nextSettleDelay(21_000)).toBeNull();
+  });
 });
 
 describe("didMutedFilterPolicyChange", () => {
@@ -202,11 +214,16 @@ describe("MutedUnreadStore", () => {
       { id: "456", unread: true, muted: false, hydrated: true },
     ];
     current.reconcile(observations, 1_000);
+    expect(current.hasPendingClear).toBe(true);
+    expect(current.nextClearCheckDelay(1_000)).toBe(10_000);
     current.reconcile(observations, 1_000 + MUTED_UNREAD_CLEAR_CONFIRM_MS - 1);
     expect(new MutedUnreadStore(storage).size).toBe(2);
+    expect(current.hasPendingClear).toBe(true);
     current.reconcile(observations, 1_000 + MUTED_UNREAD_CLEAR_CONFIRM_MS);
 
     expect(new MutedUnreadStore(storage).size).toBe(0);
+    expect(current.hasPendingClear).toBe(false);
+    expect(current.nextClearCheckDelay(1_000 + MUTED_UNREAD_CLEAR_CONFIRM_MS)).toBeNull();
   });
 
   test("does not retire persisted evidence from an unhydrated reload scan", () => {

@@ -15,6 +15,9 @@ import {
   localScheduleTime,
   MAX_SCHEDULED_CHARS,
   nextDueMessage,
+  nextScheduledPollDelay,
+  SCHEDULE_POLL_DUE_RETRY_MS,
+  SCHEDULE_POLL_MAX_SLEEP_MS,
   type ScheduledMessage,
   type ScheduleRequest,
   type ScheduleResponse,
@@ -36,20 +39,35 @@ const thread = () => {
 };
 const loadedThread = thread();
 let routeChanged = false;
+const routeListeners = new Set<() => void>();
+const notifyRouteListeners = () => {
+  for (const listener of routeListeners) {
+    try {
+      listener();
+    } catch (_) {}
+  }
+};
 const pushState = history.pushState.bind(history);
 history.pushState = (...args: Parameters<History["pushState"]>) => {
   const previous = thread();
   pushState(...args);
-  if (thread() !== previous) routeChanged = true;
+  if (thread() !== previous) {
+    routeChanged = true;
+    notifyRouteListeners();
+  }
 };
 const replaceState = history.replaceState.bind(history);
 history.replaceState = (...args: Parameters<History["replaceState"]>) => {
   const previous = thread();
   replaceState(...args);
-  if (thread() !== previous) routeChanged = true;
+  if (thread() !== previous) {
+    routeChanged = true;
+    notifyRouteListeners();
+  }
 };
 window.addEventListener("popstate", () => {
   routeChanged = true;
+  notifyRouteListeners();
 });
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
 const ready = () =>
@@ -236,6 +254,12 @@ type Page = "main" | "custom" | "list";
 export function initScheduledSend() {
   let rows: ScheduledMessage[] = [];
   let owner: string | null = null;
+  let syncedAccount: string | null = null;
+  let consecutivePollFailures = 0;
+  let retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollQueued = false;
+  let syncSeq = 0;
   let polling = false;
   let busy = false;
   let panel: HTMLDivElement | null = null;
@@ -250,6 +274,50 @@ export function initScheduledSend() {
   let cachedBox: HTMLElement | null = null;
   let framePending = false;
   let canDeliver = false;
+  let started = false;
+
+  const SYNC_CHANNEL_NAME = "chatpane:scheduled-send-sync";
+  const SYNC_STORAGE_KEY = "__chatpane_scheduled_send_sync__";
+  let syncChannel: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel === "function") {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    }
+  } catch (_) {
+    syncChannel = null;
+  }
+  const notifySiblingWindows = (currentAccount: string) => {
+    const stamp = `${currentAccount}:${Date.now()}:${++syncSeq}`;
+    try {
+      syncChannel?.postMessage(stamp);
+    } catch (_) {}
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, stamp);
+    } catch (_) {}
+  };
+
+  const clearPollTimer = () => {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+  const scheduleNextPoll = () => {
+    clearPollTimer();
+    const current = account();
+    if (!current || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) return;
+    const delay = nextScheduledPollDelay(rows, Date.now(), {
+      synced: syncedAccount === current,
+      retryDelayMs,
+      canDeliver,
+      hidden: document.hidden,
+    });
+    if (delay === null) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void poll();
+    }, delay);
+  };
 
   const close = (focus = false) => {
     panel?.remove();
@@ -267,9 +335,14 @@ export function initScheduledSend() {
     if (account() !== current) throw new Error(t("page.schedule.account_changed"));
     if (response.error) throw new Error(response.error);
     owner = current;
+    syncedAccount = current;
+    consecutivePollFailures = 0;
+    retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
     rows = response.items;
     canDeliver = response.can_deliver;
+    if (operation.op !== "list") notifySiblingWindows(current);
     ensureButton();
+    scheduleNextPoll();
     return response;
   };
   const failed = (error: unknown) => {
@@ -448,6 +521,12 @@ export function initScheduledSend() {
       failed(error);
     } finally {
       busy = false;
+      if (pollQueued) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const hasDraft = () => sourceText.trim() !== "";
@@ -708,10 +787,21 @@ export function initScheduledSend() {
     const box = cachedBox?.isConnected && isShown(cachedBox) ? cachedBox : findComposer();
     cachedBox = box;
     const region = box && composerRegion(box);
-    if (owner && owner !== account()) {
+    const current = account();
+    if (owner && owner !== current) {
       rows = [];
       owner = null;
       close();
+    }
+    if (
+      started &&
+      current &&
+      syncedAccount !== current &&
+      !polling &&
+      !busy &&
+      pollTimer === undefined
+    ) {
+      void poll();
     }
     if (panel && (thread() !== panelThread || !box || hasComposerMedia(box))) close();
     if (
@@ -778,8 +868,20 @@ export function initScheduledSend() {
     syncColors();
   }
   const poll = async () => {
-    if (polling || busy || !account() || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false)
+    if (window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) {
+      clearPollTimer();
       return;
+    }
+    const current = account();
+    if (!current) {
+      clearPollTimer();
+      return;
+    }
+    if (busy || polling) {
+      pollQueued = true;
+      return;
+    }
+    clearPollTimer();
     polling = true;
     try {
       await request({ op: "list" });
@@ -819,9 +921,21 @@ export function initScheduledSend() {
         if (!finished) break;
       }
     } catch {
+      syncedAccount = null;
+      consecutivePollFailures++;
+      retryDelayMs = Math.min(
+        SCHEDULE_POLL_MAX_SLEEP_MS,
+        SCHEDULE_POLL_DUE_RETRY_MS * 2 ** (consecutivePollFailures - 1),
+      );
       diag("scheduled-send.poll", "schedule check failed");
     } finally {
       polling = false;
+      if (pollQueued && !busy) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const scheduleMount = () => {
@@ -881,18 +995,31 @@ export function initScheduledSend() {
     window.addEventListener("online", () => {
       void poll();
     });
+    window.addEventListener("focus", () => {
+      void poll();
+    });
     document.addEventListener("visibilitychange", () => {
       void poll();
+    });
+    window.addEventListener("storage", (event) => {
+      if (event.key === SYNC_STORAGE_KEY) void poll();
+    });
+    syncChannel?.addEventListener("message", () => {
+      void poll();
+    });
+    routeListeners.add(() => {
+      scheduleMount();
+      if (rows.length > 0 || syncedAccount !== account()) void poll();
+    });
+    window.addEventListener("chatpane:protection-change", () => {
+      if (nextDueMessage(rows, Date.now())) void poll();
     });
     window.addEventListener("chatpane:settings", scheduleMount);
     new MutationObserver(scheduleMount).observe(document.documentElement, {
       attributes: true,
       attributeFilter: ["class", "style"],
     });
-    setInterval(() => {
-      scheduleMount();
-      void poll();
-    }, 5_000);
+    started = true;
     void poll();
   };
   if (document.readyState === "loading")

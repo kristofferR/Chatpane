@@ -53,6 +53,24 @@ describe("readThreadStates", () => {
     );
   });
 
+  test("exposes muteUntil only for finite future mutes", async () => {
+    const h = harness({
+      "1": { unread: true, muteExpireTimeMs: NOW + 15_000 },
+      "2": { unread: true, muteExpireTimeMs: -1 },
+      "3": { unread: true, muteExpireTimeMs: NOW - 1 },
+      "4": { unread: true, muteExpireTimeMs: BigInt("9223372036854775807") },
+    });
+    const states = await readThreadStates(["1", "2", "3", "4"], h.load, NOW);
+    expect(states).toEqual(
+      new Map([
+        ["1", { unread: true, muted: true, muteUntil: NOW + 15_000 }],
+        ["2", { unread: true, muted: true }],
+        ["3", { unread: true, muted: false }],
+        ["4", { unread: true, muted: true }],
+      ]),
+    );
+  });
+
   test("is null when Messenger's modules are missing, changed or never ready", async () => {
     expect(await readThreadStates(["1"], undefined, NOW)).toBeNull();
     expect(
