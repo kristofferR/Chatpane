@@ -6,7 +6,11 @@ import { noteExplicitAction } from "../lib/composer-focus";
 import { pageRequire } from "../lib/facebook-loader";
 import { isRenderedBy, moduleExport } from "../lib/react-fiber";
 import { threadRestoreStep } from "../lib/thread-restore";
-import { advanceThreadViewed, initialThreadViewedState } from "../lib/thread-viewed";
+import {
+  advanceThreadViewed,
+  initialThreadViewedState,
+  THREAD_VIEW_RECHECK_MS,
+} from "../lib/thread-viewed";
 import { threadIdFromHref, threadPathId } from "../lib/threads";
 
 const RESTORED_THREAD_KEY = "chatpane-restored-thread";
@@ -56,22 +60,35 @@ function restoreRecycledThread(id: string) {
   const startedAt = Date.now();
   let cancelled = false;
   let lastThread = threadIdFromHref(location.pathname);
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   const markDone = () => {
     try {
       sessionStorage.setItem(RESTORED_THREAD_KEY, id);
     } catch (_) {}
   };
-  cancelThreadRestore = () => {
-    cancelled = true;
-    markDone();
-  };
   const onUserInput = (event: Event) => {
     if (event.isTrusted) cancelThreadRestore();
+  };
+  const cleanup = () => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    for (const type of ["pointerdown", "keydown"]) {
+      window.removeEventListener(type, onUserInput, true);
+    }
+  };
+  cancelThreadRestore = () => {
+    if (cancelled) return;
+    cancelled = true;
+    cleanup();
+    markDone();
   };
   for (const type of ["pointerdown", "keydown"]) {
     window.addEventListener(type, onUserInput, true);
   }
   const attempt = () => {
+    retryTimer = undefined;
     if (cancelled) return;
     // Facebook's own landing moves from its home to a thread; leaving a thread
     // for any page we did not request came from the user.
@@ -95,16 +112,18 @@ function restoreRecycledThread(id: string) {
       waitedMs: Date.now() - startedAt,
     });
     if (step === "done") {
+      cleanup();
       if (!done) markDone();
       return;
     }
     if (step === "load") {
+      cleanup();
       markDone();
       location.href = `https://www.facebook.com/messages/t/${id}/`;
       return;
     }
     if (step === "click") row?.click();
-    setTimeout(attempt, 500);
+    retryTimer = setTimeout(attempt, 500);
   };
   attempt();
 }
@@ -138,17 +157,23 @@ export function initThreadNav() {
 
   // Notification Center has no dependable Messenger read-receipt signal. A
   // visible, focused thread is the narrow native heuristic: report path only,
-  // once per continuous view, and report again when focus returns.
+  // driven by History API + focus/visibility changes, with a single recheck
+  // timer armed only while actively viewing a thread (zero background wakeups).
   let viewed = initialThreadViewedState();
+  let recheckTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearRecheck = () => {
+    if (recheckTimer !== undefined) {
+      clearTimeout(recheckTimer);
+      recheckTimer = undefined;
+    }
+  };
   const reportViewedThread = () => {
+    clearRecheck();
     const id = threadIdFromHref(location.pathname);
     const path = id ? `/t/${id}/` : null;
-    const next = advanceThreadViewed(
-      viewed,
-      path,
-      document.hasFocus() && !document.hidden,
-      performance.now(),
-    );
+    const visible = document.hasFocus() && !document.hidden;
+    const now = performance.now();
+    const next = advanceThreadViewed(viewed, path, visible, now);
     viewed = next.state;
     if (next.emit) {
       invoke("plugin:event|emit", {
@@ -156,8 +181,20 @@ export function initThreadNav() {
         payload: { thread_path: next.emit },
       })?.catch?.(() => diag("thread-viewed.emit", "thread view emit failed"));
     }
+    if (visible && path !== null && viewed.lastReportedAt !== null) {
+      const delay = Math.max(1, Math.ceil(viewed.lastReportedAt + THREAD_VIEW_RECHECK_MS - now));
+      recheckTimer = setTimeout(reportViewedThread, delay);
+    }
   };
-  setInterval(reportViewedThread, 1_000);
+  for (const method of ["pushState", "replaceState"] as const) {
+    const original = history[method];
+    history[method] = function (this: History, ...args: Parameters<History["pushState"]>) {
+      const result = original.apply(this, args);
+      reportViewedThread();
+      return result;
+    };
+  }
+  window.addEventListener("popstate", reportViewedThread);
   document.addEventListener("visibilitychange", reportViewedThread);
   window.addEventListener("focus", reportViewedThread);
   window.addEventListener("blur", reportViewedThread);

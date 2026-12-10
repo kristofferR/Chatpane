@@ -20,9 +20,26 @@ import { firstShown } from "./conversation-actions";
 const POLL_MS = 250;
 const DELIVERY_BUDGET_MS = 12_000;
 const MAX_REPLY_CHARS = 2_000;
+const INSERTED_REPLY_LIMIT = 64;
+const INSERTED_REPLY_TTL_MS = 5 * 60_000;
 const COMPOSER_SELECTOR =
   '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
-const insertedReplies = new Map<number, { path: string; text: string }>();
+const insertedReplies = new Map<number, { path: string; text: string; at: number }>();
+
+const pruneInsertedReplies = (now = Date.now()) => {
+  for (const [key, entry] of insertedReplies) {
+    if (now - entry.at > INSERTED_REPLY_TTL_MS) insertedReplies.delete(key);
+  }
+  while (insertedReplies.size > INSERTED_REPLY_LIMIT) {
+    insertedReplies.delete(insertedReplies.keys().next().value!);
+  }
+};
+
+const recordInsertedReply = (id: number, path: string, text: string, now = Date.now()) => {
+  insertedReplies.delete(id);
+  insertedReplies.set(id, { path, text, at: now });
+  pruneInsertedReplies(now);
+};
 interface ReplyAttempt {
   attempt: number;
   cancelled: boolean;
@@ -124,7 +141,7 @@ async function deliver(
             diag("quick-reply.insert", "composer rejected insertText");
             return false;
           }
-          insertedReplies.set(id, { path, text });
+          recordInsertedReply(id, path, text);
           // Lexical shows the text a moment later while the window isn't
           // focused, as when replying from a notification. Checking at once
           // read an empty composer and gave the reply up.
@@ -165,6 +182,7 @@ async function preserveDraft(path: string, text: string, id: number): Promise<bo
     if (currentThreadId() === wantedThread && box) {
       box.focus();
       if (!text) return true;
+      pruneInsertedReplies();
       const inserted = insertedReplies.get(id);
       const current = composerText(box);
       if (
@@ -200,6 +218,7 @@ async function preserveDraft(path: string, text: string, id: number): Promise<bo
     }
     await pause();
   }
+  insertedReplies.delete(id);
   diag("quick-reply.draft", "fallback composer did not become ready");
   return false;
 }

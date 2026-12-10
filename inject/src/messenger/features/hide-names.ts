@@ -64,6 +64,7 @@ export function initHideNames() {
       loadingNames.add(id);
       readConversationNotificationNames(id, pageRequire())
         .then((info) => {
+          if (!namesHidden()) return;
           const names = info
             ? info.participants.flatMap((person) => [
                 person.name,
@@ -77,6 +78,7 @@ export function initHideNames() {
           if (names && String(names) !== String(known?.names)) schedule();
         })
         .catch(() => {
+          if (!namesHidden()) return;
           chatNames.delete(id);
           chatNames.set(id, { names: null, at: Date.now(), row });
         })
@@ -89,11 +91,15 @@ export function initHideNames() {
     return (el?.textContent || "").replace(/\s+/g, " ").trim();
   }
 
-  function visible(el: Element | null | undefined) {
+  function visibleRect(el: Element | null | undefined): DOMRect | null {
     const r = el?.getBoundingClientRect();
-    if (!r || r.width <= 0 || r.height <= 0) return false;
+    if (!r || r.width <= 0 || r.height <= 0) return null;
     const cs = getComputedStyle(el!);
-    return cs.display !== "none" && cs.visibility !== "hidden";
+    return cs.display !== "none" && cs.visibility !== "hidden" ? r : null;
+  }
+
+  function visible(el: Element | null | undefined) {
+    return visibleRect(el) !== null;
   }
 
   /** A picture by what it renders: an image element, or any background
@@ -142,6 +148,23 @@ export function initHideNames() {
     a.endContainer === b.endContainer &&
     a.endOffset === b.endOffset;
 
+  // Removing an ancestor collapses a live Range onto the surviving parent element,
+  // so check `!range.collapsed` as well as `isConnected` to detect detached ranges.
+  const rangeAlive = (range: Range) =>
+    !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected;
+
+  function pruneDetachedRanges() {
+    if (!appliedRanges.length) return;
+    const live = appliedRanges.filter(rangeAlive);
+    if (live.length === appliedRanges.length) return;
+    appliedRanges = live;
+    const highlights = globalThis.CSS?.highlights;
+    if (highlights) {
+      if (live.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...live));
+      else highlights.delete(PREFIX_HIGHLIGHT);
+    }
+  }
+
   function applyMarkers() {
     document.querySelectorAll(MARKER_ATTRS.map((attr) => `[${attr}]`).join(", ")).forEach((el) => {
       const attrs = wanted.get(el);
@@ -154,55 +177,57 @@ export function initHideNames() {
         if (!el.hasAttribute(attr)) el.setAttribute(attr, "");
       });
     });
+    const nextRanges = wantedRanges.filter(rangeAlive);
     const highlights = globalThis.CSS?.highlights;
     const unchanged =
-      wantedRanges.length === appliedRanges.length &&
-      wantedRanges.every((range, i) => sameRange(range, appliedRanges[i]!));
+      nextRanges.length === appliedRanges.length &&
+      nextRanges.every((range, i) => sameRange(range, appliedRanges[i]!));
     if (highlights && !unchanged) {
-      if (wantedRanges.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...wantedRanges));
+      if (nextRanges.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...nextRanges));
       else highlights.delete(PREFIX_HIGHLIGHT);
     }
-    appliedRanges = wantedRanges;
+    appliedRanges = nextRanges;
+    // Release scan-scoped references immediately so detached DOM nodes can GC.
+    wanted.clear();
+    wantedRanges = [];
   }
 
   function clearMarkers() {
-    wanted = new Map();
+    wanted.clear();
     wantedRanges = [];
     applyMarkers();
   }
 
-  function textSurfaces(root: Element) {
-    const out: Element[] = [];
+  interface MeasuredSurface {
+    el: Element;
+    rect: DOMRect;
+  }
+
+  function textSurfaces(root: Element): MeasuredSurface[] {
+    const out: MeasuredSurface[] = [];
     root.querySelectorAll?.(TEXT_SURFACE_SEL).forEach((el) => {
-      if (!visible(el) || el.closest?.('[contenteditable="true"]')) return;
+      const rect = visibleRect(el);
+      if (!rect || el.closest?.('[contenteditable="true"]')) return;
       if (!textValue(el)) return;
-      out.push(el);
+      out.push({ el, rect });
     });
-    return out.sort((a, b) => {
-      const ar = a.getBoundingClientRect();
-      const br = b.getBoundingClientRect();
-      return ar.y - br.y || ar.x - br.x || ar.height - br.height;
-    });
+    return out.sort(
+      (a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x || a.rect.height - b.rect.height,
+    );
   }
 
-  function area(el: Element) {
-    const r = el.getBoundingClientRect();
-    return r.width * r.height;
+  function deepestSurfaces(items: MeasuredSurface[]) {
+    return items.filter(
+      (item) => !items.some((other) => other.el !== item.el && item.el.contains(other.el)),
+    );
   }
 
-  function deepest(elements: Element[]) {
-    return elements.filter((el) => !elements.some((other) => other !== el && el.contains(other)));
-  }
-
-  function markDeepest(elements: Element[]) {
+  function markDeepest(items: MeasuredSurface[]) {
     let count = 0;
-    deepest(elements)
-      .sort((a, b) => {
-        const ar = a.getBoundingClientRect();
-        const br = b.getBoundingClientRect();
-        return ar.x - br.x || area(a) - area(b);
-      })
-      .forEach((el) => {
+    deepestSurfaces(items)
+      .map(({ el, rect }) => ({ el, x: rect.x, area: rect.width * rect.height }))
+      .sort((a, b) => a.x - b.x || a.area - b.area)
+      .forEach(({ el }) => {
         if (isMetaText(textValue(el))) return;
         mark(el);
         count += 1;
@@ -214,24 +239,30 @@ export function initHideNames() {
    * @mentions in a preview line. A prefix with an element of its own is
    * blurred; names inside the message's text node get a highlight range,
    * which leaves React's text alone. */
-  function markPreviewNames(el: Element, names: readonly string[] | null) {
+  function markPreviewNames(el: Element, elRect: DOMRect, names: readonly string[] | null) {
     const identity = names ? null : previewIdentity(textValue(el));
     let prefixDone = !identity;
     if (identity) {
-      const candidate = [el, ...textSurfaces(el)]
-        .filter((candidate) => {
-          // An element that also holds the message's emoji or image is not
-          // just the name; blurring it would hide content.
-          if (candidate.querySelector(VISUAL_SEL)) return false;
-          const candidateText = textValue(candidate);
-          return (
-            candidateText === identity.prefix ||
-            (identity.colon && candidateText === `${identity.prefix}:`)
-          );
-        })
-        .sort((a, b) => area(a) - area(b))[0];
-      if (candidate) {
-        mark(candidate);
+      let best: Element | null = null;
+      let bestArea = Number.POSITIVE_INFINITY;
+      for (const { el: candidate, rect } of [{ el, rect: elRect }, ...textSurfaces(el)]) {
+        // An element that also holds the message's emoji or image is not
+        // just the name; blurring it would hide content.
+        if (candidate.querySelector(VISUAL_SEL)) continue;
+        const candidateText = textValue(candidate);
+        if (
+          candidateText !== identity.prefix &&
+          !(identity.colon && candidateText === `${identity.prefix}:`)
+        )
+          continue;
+        const candidateArea = rect.width * rect.height;
+        if (candidateArea < bestArea) {
+          best = candidate;
+          bestArea = candidateArea;
+        }
+      }
+      if (best) {
+        mark(best);
         prefixDone = true;
       }
     }
@@ -276,15 +307,16 @@ export function initHideNames() {
     const seen = new Set<string>();
     for (const row of document.querySelectorAll(THREAD_ROW_SEL)) {
       const href = row.getAttribute("href") || "";
-      if (!href || seen.has(href) || !visible(row)) continue;
+      if (!href || seen.has(href)) continue;
+      const rr = visibleRect(row);
+      if (!rr) continue;
       seen.add(href);
       const id = namesHidden() ? threadIdFromHref(href) : null;
       const names = id ? namesFor(id, textValue(row)) : null;
 
-      const rr = row.getBoundingClientRect();
       row.querySelectorAll(VISUAL_SEL).forEach((el) => {
-        if (!visible(el)) return;
-        const r = el.getBoundingClientRect();
+        const r = visibleRect(el);
+        if (!r) return;
         const leftAvatar = r.left < rr.left + 80 && r.width >= 20 && r.height >= 20;
         const rightReceipt =
           r.right > rr.right - 56 &&
@@ -295,21 +327,23 @@ export function initHideNames() {
         if (leftAvatar || rightReceipt) markAvatar(el);
       });
 
-      const surfaces = textSurfaces(row).filter((el) => {
+      const surfaces = textSurfaces(row).filter(({ el, rect }) => {
         if (el.getAttribute("aria-hidden") === "true") return false;
         if (el.closest("abbr")) return false;
-        const r = el.getBoundingClientRect();
-        return r.left > rr.left + 56;
+        return rect.left > rr.left + 56;
       });
       if (!surfaces.length) continue;
 
-      const firstLineY = Math.min(...surfaces.map((el) => el.getBoundingClientRect().top));
-      const firstLine: Element[] = [];
-      surfaces.forEach((el) => {
-        const r = el.getBoundingClientRect();
-        if (Math.abs(r.top - firstLineY) < 4 && r.height <= 24) firstLine.push(el);
-        else if (r.top > firstLineY + 8 && r.height <= 24) markPreviewNames(el, names);
-      });
+      let firstLineY = Number.POSITIVE_INFINITY;
+      for (const { rect } of surfaces) {
+        if (rect.top < firstLineY) firstLineY = rect.top;
+      }
+      const firstLine: MeasuredSurface[] = [];
+      for (const surface of surfaces) {
+        const { el, rect } = surface;
+        if (Math.abs(rect.top - firstLineY) < 4 && rect.height <= 24) firstLine.push(surface);
+        else if (rect.top > firstLineY + 8 && rect.height <= 24) markPreviewNames(el, rect, names);
+      }
       markDeepest(firstLine);
     }
   }
@@ -494,12 +528,16 @@ export function initHideNames() {
   // A timeout queued before stop() may still fire — scan() no-ops via on().
   const SCAN_MIN_GAP_MS = 150;
   let lastScanAt = 0;
+  let pendingTimer: ReturnType<typeof setTimeout> | undefined;
+  let pendingRaf: number | undefined;
   function schedule() {
     if (suppressMutations || !on() || pending) return;
     pending = true;
     const wait = Math.max(0, SCAN_MIN_GAP_MS - (performance.now() - lastScanAt));
-    setTimeout(() => {
-      requestAnimationFrame(() => {
+    pendingTimer = setTimeout(() => {
+      pendingTimer = undefined;
+      pendingRaf = requestAnimationFrame(() => {
+        pendingRaf = undefined;
         pending = false;
         lastScanAt = performance.now();
         scan();
@@ -507,9 +545,16 @@ export function initHideNames() {
     }, wait);
   }
 
+  const onVisibilityChange = () => {
+    pruneDetachedRanges();
+  };
+
   function start() {
     if (observer) return;
     observer = new MutationObserver((records) => {
+      if (records.some((record) => record.removedNodes.length > 0)) {
+        pruneDetachedRanges();
+      }
       // Text changes matter only in conversation rows, where a preview is
       // rewritten in place and a highlight range would not follow a new
       // sender's name. Messenger rewrites other text constantly, and
@@ -531,19 +576,31 @@ export function initHideNames() {
       attributeFilter: ["aria-label", "href", "role", "src", "style"],
     });
     window.addEventListener("resize", schedule);
+    document.addEventListener("visibilitychange", onVisibilityChange);
   }
 
   function stop() {
     observer?.disconnect();
     observer = null;
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer);
+      pendingTimer = undefined;
+    }
+    if (pendingRaf !== undefined) {
+      cancelAnimationFrame(pendingRaf);
+      pendingRaf = undefined;
+    }
     pending = false;
+    chatNames.clear();
     clearMarkers();
     window.removeEventListener("resize", schedule);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
   }
 
   const apply = () => {
     html.toggleAttribute("data-chatpane-hide-names", namesHidden());
     html.toggleAttribute("data-chatpane-hide-avatars", avatarsHidden());
+    if (!namesHidden()) chatNames.clear();
     if (on()) {
       start();
       schedule();

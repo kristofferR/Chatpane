@@ -12,7 +12,6 @@
 // active call, or a short grace after any of those. Everything goes through the
 // original methods captured here, so the page's own suspend()/resume() stay
 // distinguishable and are respected.
-import { LiveMediaTrackCounter } from "../lib/media-tracks";
 import {
   isTrustedWebAudioFrameOrigin,
   type WebAudioDiagnostic,
@@ -22,6 +21,7 @@ import {
 interface Entry {
   gate: WebAudioIdleGate;
   timer: number | undefined;
+  cleanups: Array<() => void>;
 }
 
 type AudioContextCtor = typeof AudioContext;
@@ -39,29 +39,112 @@ export function initWebAudioIdle(report: Reporter) {
   const originalSuspend = proto.suspend;
   const originalClose = proto.close;
   const entries = new WeakMap<BaseAudioContext, Entry>();
-  // Strong refs so an in-call change can reach every live context; Messenger
-  // creates one. Removed on close().
-  const live = new Set<AudioContext>();
+  // Weak refs where supported so dropped contexts can be collected even if the
+  // page forgets to call close(); closed contexts are pruned on transition and scan.
+  type LiveRef = WeakRef<AudioContext> | AudioContext;
+  const live = new Set<LiveRef>();
+  const liveRefs = new WeakMap<AudioContext, LiveRef>();
   const now = () => performance.now();
   // Aggregate counters — one diag line a minute instead of per-event spam.
   let suspends = 0;
   let resumes = 0;
-  window.setInterval(() => {
-    if (suspends || resumes) {
-      report({
-        type: "stats",
-        suspends,
-        pageResumes: resumes,
-        states: [...live].map((context) => context.state),
-      });
-      suspends = 0;
-      resumes = 0;
+  let statsTimer: number | undefined;
+
+  const derefContext = (ref: LiveRef): AudioContext | undefined =>
+    typeof WeakRef === "function" && ref instanceof WeakRef ? ref.deref() : (ref as AudioContext);
+
+  const stopStatsTimerIfEmpty = () => {
+    if (live.size === 0 && statsTimer !== undefined) {
+      window.clearInterval(statsTimer);
+      statsTimer = undefined;
     }
-  }, 60_000);
+  };
+
+  const untrack = (ctx: AudioContext) => {
+    const entry = entries.get(ctx);
+    if (entry) {
+      entry.gate.pageClosedContext();
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+      for (const cleanup of entry.cleanups.splice(0)) {
+        try {
+          cleanup();
+        } catch (_) {}
+      }
+    }
+    const ref = liveRefs.get(ctx);
+    if (ref) {
+      live.delete(ref);
+      liveRefs.delete(ctx);
+    }
+    stopStatsTimerIfEmpty();
+  };
+
+  const liveContexts = (): AudioContext[] => {
+    const active: AudioContext[] = [];
+    for (const ref of [...live]) {
+      const ctx = derefContext(ref);
+      if (!ctx || ctx.state === "closed") {
+        live.delete(ref);
+        if (ctx) untrack(ctx);
+        continue;
+      }
+      active.push(ctx);
+    }
+    stopStatsTimerIfEmpty();
+    return active;
+  };
+
+  const isClosedWindow = (win: Window) => {
+    try {
+      return win.closed === true;
+    } catch (_) {
+      return true;
+    }
+  };
+  const isDirectChild = (source: MessageEventSource | null) => {
+    for (let index = 0; index < window.frames.length; index += 1) {
+      if (window.frames[index] === source) return true;
+    }
+    return false;
+  };
+  const childOrigins = new Map<Window, string>();
+  const pruneChildOrigins = () => {
+    for (const child of [...childOrigins.keys()]) {
+      if (isClosedWindow(child) || !isDirectChild(child)) {
+        childOrigins.delete(child);
+      }
+    }
+  };
+
+  // Start the 60s stats timer lazily so audio-less subframes create zero timers.
+  const ensureStatsTimer = () => {
+    if (statsTimer !== undefined || live.size === 0) return;
+    statsTimer = window.setInterval(() => {
+      const contexts = liveContexts();
+      pruneChildOrigins();
+      if (suspends || resumes) {
+        report({
+          type: "stats",
+          suspends,
+          pageResumes: resumes,
+          states: contexts.map((context) => context.state),
+        });
+        suspends = 0;
+        resumes = 0;
+      }
+      stopStatsTimerIfEmpty();
+    }, 60_000);
+  };
 
   const sync = (ctx: AudioContext) => {
     const entry = entries.get(ctx);
     if (!entry) return;
+    if (ctx.state === "closed") {
+      entry.gate.pageClosedContext();
+      untrack(ctx);
+      return;
+    }
     clearTimeout(entry.timer);
     entry.timer = undefined;
     const { gate } = entry;
@@ -93,16 +176,24 @@ export function initWebAudioIdle(report: Reporter) {
   };
 
   const track = (ctx: AudioContext) => {
-    if (entries.has(ctx)) return;
-    entries.set(ctx, { gate: new WebAudioIdleGate(now()), timer: undefined });
-    live.add(ctx);
+    if (entries.has(ctx) || ctx.state === "closed") return;
+    const gate = new WebAudioIdleGate(now());
+    const onStateChange = () => sync(ctx);
+    const cleanups: Array<() => void> = [
+      () => ctx.removeEventListener("statechange", onStateChange),
+    ];
+    entries.set(ctx, { gate, timer: undefined, cleanups });
+    const ref: LiveRef = typeof WeakRef === "function" ? new WeakRef(ctx) : ctx;
+    live.add(ref);
+    liveRefs.set(ctx, ref);
+    ensureStatsTimer();
     // WebKit can start a context without the page calling resume() (autoplay
     // policy, or a gesture-driven internal start), and that transition is the
     // moment it registers a route-eligible audio session. Without this listener
     // the gate would never re-evaluate and the context would stay running.
-    ctx.addEventListener("statechange", () => sync(ctx));
+    ctx.addEventListener("statechange", onStateChange);
     // A context created mid-call must not be gated until the call ends.
-    entries.get(ctx)?.gate.setInCall(window.__chatpaneInCall === true);
+    gate.setInCall(window.__chatpaneInCall === true);
     sync(ctx);
   };
 
@@ -166,9 +257,7 @@ export function initWebAudioIdle(report: Reporter) {
     const entry = entries.get(this);
     if (entry) {
       entry.gate.pageClosedContext();
-      clearTimeout(entry.timer);
-      entry.timer = undefined;
-      live.delete(this);
+      untrack(this);
     }
     return originalClose.call(this);
   };
@@ -191,15 +280,18 @@ export function initWebAudioIdle(report: Reporter) {
       }
     };
   };
-  wrapStart(AudioScheduledSourceNode);
+  if (typeof AudioScheduledSourceNode === "function") wrapStart(AudioScheduledSourceNode);
   // AudioBufferSourceNode.start(when, offset, duration) shadows the base one.
-  wrapStart(AudioBufferSourceNode);
+  if (typeof AudioBufferSourceNode === "function") wrapStart(AudioBufferSourceNode);
 
   // A media element routed through the graph holds while it plays.
   const holdWhilePlaying = (ctx: BaseAudioContext, element: HTMLMediaElement) => {
+    const entry = entries.get(ctx);
+    if (!entry?.gate.active()) return;
+    let targetCtx: BaseAudioContext | null = ctx;
     let release: (() => void) | undefined;
     const playing = () => {
-      if (!release) release = hold(ctx);
+      if (targetCtx && !release) release = hold(targetCtx);
     };
     const stopped = () => {
       release?.();
@@ -210,32 +302,116 @@ export function initWebAudioIdle(report: Reporter) {
     element.addEventListener("pause", stopped);
     element.addEventListener("ended", stopped);
     element.addEventListener("emptied", stopped);
+    entry.cleanups.push(() => {
+      targetCtx = null;
+      stopped();
+      element.removeEventListener("playing", playing);
+      element.removeEventListener("play", playing);
+      element.removeEventListener("pause", stopped);
+      element.removeEventListener("ended", stopped);
+      element.removeEventListener("emptied", stopped);
+    });
     if (!element.paused && !element.ended) playing();
     else touch(ctx);
   };
 
+  // stop() fires no `ended`, so wrap it. Several contexts can share a track:
+  // one wrapper per track notifies every watcher, and the track's own stop
+  // returns once the last watcher leaves.
+  type StopTracker = {
+    original: PropertyDescriptor | undefined;
+    watchers: Set<() => void>;
+    wrapped: () => void;
+  };
+  const stopTrackers = new WeakMap<MediaStreamTrack, StopTracker>();
+  const watchStop = (track: MediaStreamTrack, watcher: () => void) => {
+    let tracker = stopTrackers.get(track);
+    if (!tracker) {
+      const originalStop = track.stop;
+      const watchers = new Set<() => void>();
+      const wrapped = () => {
+        try {
+          originalStop.call(track);
+        } finally {
+          for (const notify of [...watchers]) notify();
+        }
+      };
+      tracker = { original: Object.getOwnPropertyDescriptor(track, "stop"), watchers, wrapped };
+      stopTrackers.set(track, tracker);
+      track.stop = wrapped;
+    }
+    const current = tracker;
+    current.watchers.add(watcher);
+    return () => {
+      current.watchers.delete(watcher);
+      if (current.watchers.size > 0) return;
+      stopTrackers.delete(track);
+      // Leave a stop() the page installed after ours alone.
+      if (track.stop !== current.wrapped) return;
+      if (current.original) Object.defineProperty(track, "stop", current.original);
+      else delete (track as { stop?: unknown }).stop;
+    };
+  };
+
   // A MediaStream input holds while the stream carries a live audio track.
   const holdWhileLive = (ctx: BaseAudioContext, stream: MediaStream) => {
+    const entry = entries.get(ctx);
+    if (!entry?.gate.active()) return;
+    let targetCtx: BaseAudioContext | null = ctx;
+    let targetStream: MediaStream | null = stream;
     let release: (() => void) | undefined;
     const reevaluate = () => {
-      const live = stream.getAudioTracks().some((track) => track.readyState === "live");
-      if (live) {
-        if (!release) release = hold(ctx);
+      if (!targetCtx || !targetStream) return;
+      const hasLive = targetStream.getAudioTracks().some((track) => track.readyState === "live");
+      if (hasLive) {
+        if (!release) release = hold(targetCtx);
       } else {
         release?.();
         release = undefined;
       }
     };
-    // stop() fires no `ended`; the counter wraps it and listens for `ended`,
-    // so it is the event source for track lifetime. Membership changes
-    // (addtrack/removetrack) re-evaluate directly against the stream.
-    const counter = new LiveMediaTrackCounter<MediaStreamTrack>(() => reevaluate());
-    for (const track of stream.getAudioTracks()) counter.add(track);
-    stream.addEventListener("addtrack", (event) => {
-      if (event.track.kind === "audio") counter.add(event.track);
+    // Watch each audio track's `ended` and stop(), until the track ends or
+    // leaves the stream, or the context closes.
+    const watchedTracks = new Map<MediaStreamTrack, () => void>();
+    const watchTrack = (track: MediaStreamTrack) => {
+      if (watchedTracks.has(track) || track.readyState === "ended") return;
+      let active = true;
+      const detach = () => {
+        if (!active) return;
+        active = false;
+        watchedTracks.delete(track);
+        track.removeEventListener("ended", onEnded);
+        unwatchStop();
+      };
+      const onEnded = () => {
+        detach();
+        reevaluate();
+      };
+      const unwatchStop = watchStop(track, onEnded);
+      watchedTracks.set(track, detach);
+      track.addEventListener("ended", onEnded, { once: true });
+    };
+    const onAddTrack = (event: MediaStreamTrackEvent) => {
+      if (event.track.kind === "audio") watchTrack(event.track);
       reevaluate();
+    };
+    const onRemoveTrack = (event: MediaStreamTrackEvent) => {
+      watchedTracks.get(event.track)?.();
+      reevaluate();
+    };
+    for (const track of stream.getAudioTracks()) watchTrack(track);
+    stream.addEventListener("addtrack", onAddTrack);
+    stream.addEventListener("removetrack", onRemoveTrack);
+    entry.cleanups.push(() => {
+      targetCtx = null;
+      targetStream = null;
+      release?.();
+      release = undefined;
+      stream.removeEventListener("addtrack", onAddTrack);
+      stream.removeEventListener("removetrack", onRemoveTrack);
+      for (const detach of [...watchedTracks.values()]) detach();
+      watchedTracks.clear();
     });
-    stream.addEventListener("removetrack", () => reevaluate());
     reevaluate();
     touch(ctx);
   };
@@ -287,42 +463,41 @@ export function initWebAudioIdle(report: Reporter) {
   );
   wrapNodeConstructor<typeof AudioWorkletNode>("AudioWorkletNode", (ctx) => touch(ctx));
   const originalCreateMediaStreamDestination = proto.createMediaStreamDestination;
-  proto.createMediaStreamDestination = function (this: AudioContext) {
-    touch(this);
-    return originalCreateMediaStreamDestination.call(this);
-  };
-  const baseProto = BaseAudioContext.prototype;
-  const originalCreateScriptProcessor = baseProto.createScriptProcessor;
-  baseProto.createScriptProcessor = function (
-    this: BaseAudioContext,
-    ...args: Parameters<typeof originalCreateScriptProcessor>
-  ) {
-    touch(this);
-    return originalCreateScriptProcessor.apply(this, args);
-  };
+  if (typeof originalCreateMediaStreamDestination === "function") {
+    proto.createMediaStreamDestination = function (this: AudioContext) {
+      touch(this);
+      return originalCreateMediaStreamDestination.call(this);
+    };
+  }
+  if (typeof BaseAudioContext === "function") {
+    const baseProto = BaseAudioContext.prototype;
+    const originalCreateScriptProcessor = baseProto.createScriptProcessor;
+    if (typeof originalCreateScriptProcessor === "function") {
+      baseProto.createScriptProcessor = function (
+        this: BaseAudioContext,
+        ...args: Parameters<typeof originalCreateScriptProcessor>
+      ) {
+        touch(this);
+        return originalCreateScriptProcessor.apply(this, args);
+      };
+    }
+  }
 
   /* ---- calls ---- */
   const applyCallState = (inCall: boolean) => {
-    for (const ctx of live) {
+    for (const ctx of liveContexts()) {
       gateOf(ctx)?.setInCall(inCall);
       sync(ctx);
     }
   };
-  const isDirectChild = (source: MessageEventSource | null) => {
-    for (let index = 0; index < window.frames.length; index += 1) {
-      if (window.frames[index] === source) return true;
-    }
-    return false;
-  };
-  const childOrigins = new Map<Window, string>();
   const postCallState = (target: Window, targetOrigin: string, inCall: boolean) => {
     try {
       target.postMessage({ type: CALL_STATE_MESSAGE, inCall }, targetOrigin);
     } catch (_) {}
   };
   const postCallStateToChildren = (inCall: boolean) => {
-    for (const [child, origin] of childOrigins) {
-      if (isDirectChild(child)) postCallState(child, origin, inCall);
+    for (const [child, origin] of [...childOrigins]) {
+      if (!isClosedWindow(child) && isDirectChild(child)) postCallState(child, origin, inCall);
       else childOrigins.delete(child);
     }
   };
@@ -340,6 +515,7 @@ export function initWebAudioIdle(report: Reporter) {
       childOrigins.get(event.source as Window) === event.origin
     ) {
       childOrigins.delete(event.source as Window);
+      pruneChildOrigins();
       return;
     }
     if (
@@ -347,9 +523,12 @@ export function initWebAudioIdle(report: Reporter) {
       isDirectChild(event.source) &&
       isTrustedWebAudioFrameOrigin(event.origin)
     ) {
+      pruneChildOrigins();
       const child = event.source as Window;
-      childOrigins.set(child, event.origin);
-      postCallState(child, event.origin, window.__chatpaneInCall === true);
+      if (!isClosedWindow(child)) {
+        childOrigins.set(child, event.origin);
+        postCallState(child, event.origin, window.__chatpaneInCall === true);
+      }
       return;
     }
     if (

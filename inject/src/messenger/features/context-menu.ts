@@ -94,6 +94,7 @@ const nativeObjectEntries = Object.entries;
 const nativeReflectApply = Reflect.apply;
 const nativeSetStyleProperty = CSSStyleDeclaration.prototype.setProperty;
 const nativeSetTimeout = window.setTimeout;
+const nativeClearTimeout = window.clearTimeout;
 // Same reason: the menu's isolation depends on these being the real ones.
 const nativeAttachShadow = Element.prototype.attachShadow;
 const nativeAppendChild = Node.prototype.appendChild;
@@ -200,23 +201,72 @@ type NativeActionHandler = [action: string, run: () => void];
 // The opaque actions never leave this closure. The native side signs a selected
 // action before evaluating its event, so page code can neither forge a choice
 // nor swap it for another menu row.
+const KEYBOARD_MENU_TTL_MS = 1_000;
 let nativeActionHandlers: NativeActionHandler[] = [];
+let nativeMenuGeneration = 0;
+let consumedMenuGeneration = 0;
+let nativeDismissArmed = false;
+
+const onNativeDismissInput = (event: Event) => {
+  if (event.isTrusted) clearNativeActionHandlers();
+};
+const onNativeDismissVisibility = () => {
+  if (document.hidden) clearNativeActionHandlers();
+};
+
+const disarmNativeDismiss = () => {
+  if (!nativeDismissArmed) return;
+  nativeDismissArmed = false;
+  nativeReflectApply(nativeRemoveEventListener, document, [
+    "pointerdown",
+    onNativeDismissInput,
+    true,
+  ]);
+  nativeReflectApply(nativeRemoveEventListener, document, ["keydown", onNativeDismissInput, true]);
+  nativeReflectApply(nativeRemoveEventListener, document, [
+    "visibilitychange",
+    onNativeDismissVisibility,
+    true,
+  ]);
+};
+
+const armNativeDismiss = () => {
+  disarmNativeDismiss();
+  nativeDismissArmed = true;
+  nativeReflectApply(nativeAddEventListener, document, ["pointerdown", onNativeDismissInput, true]);
+  nativeReflectApply(nativeAddEventListener, document, ["keydown", onNativeDismissInput, true]);
+  nativeReflectApply(nativeAddEventListener, document, [
+    "visibilitychange",
+    onNativeDismissVisibility,
+    true,
+  ]);
+};
 
 const clearNativeActionHandlers = () => {
   nativeActionHandlers = [];
+  disarmNativeDismiss();
 };
 
-async function runNativeAction(event: Event) {
+const invalidateNativeMenu = () => {
+  nativeMenuGeneration += 1;
+  clearNativeActionHandlers();
+};
+
+export async function runNativeAction(event: Event) {
   const detail = (event as CustomEvent<unknown>).detail;
   if (!detail || typeof detail !== "object") return;
   const { action, signature } = detail as { action?: unknown; signature?: unknown };
   if (typeof action !== "string" || !chatpaneVerifyResult) return;
-  if (!(await chatpaneVerifyResult("chatpane:context-action", { action }, signature))) return;
-
+  const generation = nativeMenuGeneration;
   const handlers = nativeActionHandlers;
+  if (!handlers.length) return;
+  if (!(await chatpaneVerifyResult("chatpane:context-action", { action }, signature))) return;
+  if (generation !== nativeMenuGeneration || generation === consumedMenuGeneration) return;
+
   for (let index = 0; index < handlers.length; index += 1) {
     const handler = handlers[index];
     if (!handler || handler[0] !== action) continue;
+    consumedMenuGeneration = generation;
     clearNativeActionHandlers();
     handler[1]();
     return;
@@ -231,14 +281,16 @@ type NativeContextMenuItem = {
   checked?: true;
 };
 
-function showNativeContextMenu(
+export function showNativeContextMenu(
   items: ContextMenuItem[],
   position: [number, number] | null,
 ): Promise<void> {
   const nativeItems: NativeContextMenuItem[] = [];
   // Replacing a menu makes any still-open native rows stale. Keep handlers
-  // until native selection or replacement instead of expiring a live menu.
-  clearNativeActionHandlers();
+  // alive while the native menu may still be open (never expire on a timer),
+  // and clear them on action execution, replacement, page input, or hiding.
+  invalidateNativeMenu();
+  const generation = nativeMenuGeneration;
   for (let index = 0; index < items.length; index += 1) {
     const item = items[index];
     if (!item) continue;
@@ -253,9 +305,15 @@ function showNativeContextMenu(
     if (item[3]?.checked) nativeItem.checked = true;
     appendOwn(nativeItems, nativeItem);
   }
-  if (!nativeShowContextMenu)
+  if (!nativeShowContextMenu) {
+    clearNativeActionHandlers();
     return NativePromise.reject(new Error("native context menu unavailable"));
+  }
+  armNativeDismiss();
   return nativeShowContextMenu(nativeItems, position ?? undefined).catch((error: unknown) => {
+    // A late failure from a replaced menu must neither clear the newer menu's
+    // handlers nor make the caller render its in-page fallback.
+    if (generation !== nativeMenuGeneration) return;
     clearNativeActionHandlers();
     throw error;
   });
@@ -289,19 +347,34 @@ async function mediaBlob(src: string, maxSize: number): Promise<Blob> {
 }
 
 /** `blob` as a PNG, the one image type every clipboard takes (WebView2 refuses JPEG). */
-async function pngBlob(blob: Blob): Promise<Blob> {
+export async function pngBlob(blob: Blob): Promise<Blob> {
   const bitmap = await createImageBitmap(blob);
   const canvas = document.createElement("canvas");
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-  bitmap.close();
-  return new Promise((resolve, reject) =>
-    canvas.toBlob(
-      (png) => (png ? resolve(png) : reject(new Error("image conversion failed"))),
-      "image/png",
-    ),
-  );
+  try {
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+  } catch (error) {
+    canvas.width = 0;
+    canvas.height = 0;
+    throw error;
+  } finally {
+    bitmap.close();
+  }
+  return new Promise((resolve, reject) => {
+    try {
+      canvas.toBlob((png) => {
+        canvas.width = 0;
+        canvas.height = 0;
+        if (png) resolve(png);
+        else reject(new Error("image conversion failed"));
+      }, "image/png");
+    } catch (error) {
+      canvas.width = 0;
+      canvas.height = 0;
+      reject(error);
+    }
+  });
 }
 
 const copyAddress = (text: string) =>
@@ -393,11 +466,15 @@ let ctxMenuReturnFocus: HTMLElement | null = null;
 // click inside the menu (which retargets to the host, the rows being in a
 // closed root) is left for the row handler, which closes the menu itself.
 const closeMenuFromClick = (event: Event) => {
-  if (ctxMenu && eventTargetOf(event) === ctxMenu) return;
+  if (!ctxMenu || eventTargetOf(event) === ctxMenu) return;
   closeMenu();
 };
-const closeMenuFromScroll = () => closeMenu();
-const closeMenu = (restoreFocus = false) => {
+const closeMenuFromScroll = () => {
+  if (!ctxMenu) return;
+  closeMenu();
+};
+export const closeMenu = (restoreFocus = false) => {
+  invalidateNativeMenu();
   if (ctxMenu) nativeReflectApply(nativeRemove, ctxMenu, []);
   ctxMenu = null;
   nativeReflectApply(nativeRemoveEventListener, document, ["click", closeMenuFromClick, true]);
@@ -688,6 +765,7 @@ export function initContextMenu() {
       } catch {
         // The authenticated native result says presentation failed. Continue
         // into the hardened page-rendered menu so the click is not swallowed.
+        if (request !== menuRequest) return;
       }
     }
 
@@ -959,6 +1037,15 @@ export function initContextMenu() {
   // Shift+F10, so a focused message opens its menu from the key itself.
   // Platforms that do send one get that duplicate suppressed.
   let keyboardMenu: { target: Element; at: number } | null = null;
+  let keyboardMenuTimer: ReturnType<typeof setTimeout> | undefined;
+  const clearKeyboardMenu = () => {
+    keyboardMenu = null;
+    if (keyboardMenuTimer !== undefined) {
+      nativeReflectApply(nativeClearTimeout, window, [keyboardMenuTimer]);
+      keyboardMenuTimer = undefined;
+    }
+  };
+  nativeReflectApply(nativeAddEventListener, window, ["blur", clearKeyboardMenu, true]);
   nativeReflectApply(nativeAddEventListener, window, [
     "keydown",
     (event: KeyboardEvent) => {
@@ -975,7 +1062,12 @@ export function initContextMenu() {
       if (selection && !selection.isCollapsed && selection.containsNode(message, true)) return;
       nativeReflectApply(nativePreventDefault, event, []);
       nativeReflectApply(nativeStopPropagation, event, []);
+      clearKeyboardMenu();
       keyboardMenu = { target: focused, at: Date.now() };
+      keyboardMenuTimer = nativeReflectApply(nativeSetTimeout, window, [
+        clearKeyboardMenu,
+        KEYBOARD_MENU_TTL_MS,
+      ]) as ReturnType<typeof setTimeout>;
       void openContextMenu(focused, { x: -1, y: -1 }, true, () => {});
     },
     true,
@@ -997,8 +1089,9 @@ export function initContextMenu() {
       // Remote page code must not be able to create Chatpane's native-action menu.
       if (!e.isTrusted) return;
       const target = eventTargetOf(e) as Element;
-      const duplicate = keyboardMenu?.target === target && Date.now() - keyboardMenu.at < 1000;
-      keyboardMenu = null;
+      const duplicate =
+        keyboardMenu?.target === target && Date.now() - keyboardMenu.at < KEYBOARD_MENU_TTL_MS;
+      clearKeyboardMenu();
       if (duplicate) {
         nativeReflectApply(nativePreventDefault, e, []);
         return;
