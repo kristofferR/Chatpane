@@ -34,6 +34,7 @@ export type RealtimeHealthMonitor = {
 
 const WORKER_HEARTBEAT_TIMEOUT_MS = 8_000;
 const WORKER_FAILURE_LIMIT = 3;
+const ACCOUNT_KEY_TTL_MS = 60_000;
 
 let verifiedConnection: () => boolean = () => false;
 /** Fail closed when Messenger cannot prove its encrypted transport is ready. */
@@ -122,9 +123,75 @@ const workerSetupState = (): "ready" | "failed" | "starting" | "unknown" => {
 export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): RealtimeHealthMonitor {
   const nativeSetTimeout = setTimeout.bind(globalThis);
   const nativeClearTimeout = clearTimeout.bind(globalThis);
-  const watchdog = new RealtimeHealthWatchdog<WebSocket>();
+  const now = performance.now.bind(performance);
+  let watchdog = new RealtimeHealthWatchdog<WebSocket>();
+  let socketAccountKey: string | null | undefined;
   const workerFailures = new ConsecutiveFailureThreshold(WORKER_FAILURE_LIMIT);
-  const accountKey = () => accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+
+  const syncSocketAccount = (key: string | null) => {
+    if (socketAccountKey === undefined) {
+      socketAccountKey = key;
+      return;
+    }
+    if (key === socketAccountKey) return;
+    socketAccountKey = key;
+    watchdog = new RealtimeHealthWatchdog<WebSocket>();
+    callbacks.onUnknown("socket");
+  };
+
+  // Reading document.cookie crosses a synchronous WebKit IPC boundary on every
+  // heartbeat. Cache the parsed account key and refresh only when missing, on
+  // visibility/navigation/worker/cookie changes, or at most once per minute.
+  let cachedAccountKey: string | null = null;
+  let cachedAccountAt = Number.NEGATIVE_INFINITY;
+  let cachedAccountHref = location.href;
+  let cachedAccountWorkerId: unknown = workerId();
+  let cachedAccountWorkerState: WorkerConnectionState | undefined = workerConnectionState();
+  let accountDirty = true;
+
+  const invalidateAccountKey = () => {
+    accountDirty = true;
+  };
+  document.addEventListener?.("visibilitychange", invalidateAccountKey);
+  window.addEventListener?.("popstate", invalidateAccountKey);
+  window.addEventListener?.("hashchange", invalidateAccountKey);
+  (
+    window as unknown as {
+      cookieStore?: { addEventListener?: (type: string, listener: () => void) => void };
+    }
+  ).cookieStore?.addEventListener?.("change", invalidateAccountKey);
+
+  const accountKey = (forceRefresh = false) => {
+    const currentNow = now();
+    const currentHref = location.href;
+    const currentWorkerId = workerId();
+    const currentWorkerState = workerConnectionState();
+    const workerOrNavChanged =
+      currentHref !== cachedAccountHref ||
+      currentWorkerId !== cachedAccountWorkerId ||
+      currentWorkerState !== cachedAccountWorkerState;
+    const expired =
+      !Number.isFinite(cachedAccountAt) ||
+      currentNow < cachedAccountAt ||
+      currentNow - cachedAccountAt >= ACCOUNT_KEY_TTL_MS;
+    if (
+      forceRefresh ||
+      accountDirty ||
+      cachedAccountKey === null ||
+      workerOrNavChanged ||
+      expired
+    ) {
+      cachedAccountHref = currentHref;
+      cachedAccountWorkerId = currentWorkerId;
+      cachedAccountWorkerState = currentWorkerState;
+      cachedAccountKey = accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+      cachedAccountAt = currentNow;
+      accountDirty = false;
+      syncSocketAccount(cachedAccountKey);
+    }
+    return cachedAccountKey;
+  };
+
   const rememberedConnection = (key: string | null) => {
     try {
       return !!key && localStorage.getItem(key) === "1";
@@ -141,12 +208,11 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
   let workerDisconnected = false;
   let setupStartedAt: number | undefined;
   let verificationStartedAt: number | undefined;
-  let verified: { at: number; stillCurrent: () => boolean } | undefined;
+  let verified: { at: number; stillCurrent: (revalidate?: boolean) => boolean } | undefined;
   let stateRouteUnavailableFor: (() => boolean) | undefined;
   let probeIdentity:
     | { account: string | null; id: unknown; state: WorkerConnectionState | undefined }
     | undefined;
-  const now = performance.now.bind(performance);
   let workerExpected = connectionRemembered;
   let workerScope = {
     key: connectionKey,
@@ -229,8 +295,8 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
       return;
     }
     const sendAndReceive = bridge.sendAndReceive.bind(bridge);
-    const stillCurrent = () =>
-      account === accountKey() && state === workerConnectionState() && id === workerId();
+    const stillCurrent = (revalidate = false) =>
+      account === accountKey(revalidate) && state === workerConnectionState() && id === workerId();
     const observation = stateRouteUnavailableFor?.()
       ? undefined
       : observeWorkerConnection(state, now);
@@ -337,7 +403,16 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
       verified?.stillCurrent() === true &&
       now() - verified.at < REALTIME_CONNECT_GRACE_MS;
     // Only fresh worker delivery can establish this account's history.
+    // Revalidate document.cookie once before writing localStorage so a same-document
+    // account switch without cookieStore events cannot persist under the old key.
     if (freshConnected && connectionKey && !connectionRemembered) {
+      const confirmedKey = accountKey(true);
+      if (confirmedKey !== connectionKey || verified?.stillCurrent(false) !== true) {
+        verified = undefined;
+        callbacks.onUnknown("worker");
+        callbacks.onUnknown("worker-connection");
+        return;
+      }
       try {
         localStorage.setItem(connectionKey, "1");
         connectionRemembered = true;
@@ -386,19 +461,29 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
         const rawUrl = args[0];
         if (!isMessengerRealtimeUrl(String(rawUrl || ""), location.href)) return socket;
 
-        watchdog.created(socket, Date.now());
+        syncSocketAccount(accountKey(true));
+        const socketWatchdog = watchdog;
+        socketWatchdog.created(socket, Date.now());
         socket.addEventListener("open", () => {
-          watchdog.opened(socket, Date.now());
+          if (socketWatchdog !== watchdog) return;
+          socketWatchdog.opened(socket, Date.now());
           callbacks.onHealthy("socket");
         });
         socket.addEventListener("message", () => {
-          watchdog.received(socket, Date.now());
+          if (socketWatchdog !== watchdog) return;
+          socketWatchdog.received(socket, Date.now());
           callbacks.onHealthy("socket");
         });
-        const failed = () => nativeSetTimeout(checkSockets, 1000);
+        const failed = () => {
+          if (socketWatchdog !== watchdog) return;
+          nativeSetTimeout(() => {
+            if (socketWatchdog === watchdog) checkSockets();
+          }, 1000);
+        };
         socket.addEventListener("error", failed);
         socket.addEventListener("close", () => {
-          watchdog.closed(socket, Date.now());
+          socketWatchdog.closed(socket, Date.now());
+          if (socketWatchdog !== watchdog) return;
           failed();
         });
         return socket;
@@ -413,11 +498,26 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
     diag("sync.monitor", "could not observe Messenger realtime WebSockets");
   }
 
-  verifiedConnection = () =>
-    verified?.stillCurrent() === true &&
-    now() - verified.at < REALTIME_CONNECT_GRACE_MS &&
-    workerIsConnected() === true &&
-    workerSetupState() === "ready";
+  // Always revalidate document.cookie before trusting a cached worker or socket
+  // verdict for send/recovery decisions so a same-document account switch
+  // without cookieStore events cannot reuse the previous account's state.
+  verifiedConnection = () => {
+    accountKey(true);
+    if (
+      verified?.stillCurrent(false) === true &&
+      now() - verified.at < REALTIME_CONNECT_GRACE_MS &&
+      workerIsConnected() === true &&
+      workerSetupState() === "ready"
+    ) {
+      return true;
+    }
+    if (verified && !verified.stillCurrent(false)) {
+      verified = undefined;
+      callbacks.onUnknown("worker");
+      callbacks.onUnknown("worker-connection");
+    }
+    return false;
+  };
   return {
     check,
     isVerifiedHealthy: verifiedConnection,
