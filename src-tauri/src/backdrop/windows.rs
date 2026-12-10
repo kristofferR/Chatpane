@@ -118,7 +118,7 @@ pub(super) fn init(app: &tauri::AppHandle) {
         system.log();
     }
     *TRANSPARENCY_OFF.lock().unwrap() = system.transparency_off();
-    crate::windows::watch_personalize("backdrop-transparency-watch", system_changed);
+    crate::windows::watch_personalize(system_changed);
     watch_energy_saver();
 }
 

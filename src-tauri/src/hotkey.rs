@@ -1,13 +1,19 @@
 //! The global summon hotkey: registration/unregistration to match the Global
 //! Hotkey setting, and the startup reconcile.
+//!
+//! `global-hotkey`'s manager is constructed lazily so the default disabled
+//! state (and Wayland sessions served by the portal) never spawn its X11
+//! polling thread or allocate native hotkey handles.
 
 use crate::i18n::tf;
 use crate::settings::{Settings, save_settings};
 use crate::tray::toggle_main;
+use global_hotkey::hotkey::{CMD_OR_CTRL, Code, HotKey, Modifiers};
+use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 #[cfg(target_os = "linux")]
+use std::sync::Mutex;
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, Ordering};
-#[cfg(target_os = "linux")]
-use std::sync::{Mutex, OnceLock};
 #[cfg(target_os = "linux")]
 use tauri::Manager;
 
@@ -15,6 +21,14 @@ use tauri::Manager;
 /// Ctrl on Windows/Linux). No recorder UI yet, so the combination isn't
 /// configurable — see issue #52.
 const SUMMON_SHORTCUT: &str = "CmdOrCtrl+Shift+M";
+
+fn summon_hotkey() -> HotKey {
+    HotKey::new(Some(CMD_OR_CTRL | Modifiers::SHIFT), Code::KeyM)
+}
+
+/// Whether the direct `global-hotkey` backend currently holds the summon
+/// shortcut.
+static NATIVE_REGISTERED: AtomicBool = AtomicBool::new(false);
 
 #[cfg(target_os = "linux")]
 static STARTUP_RECONCILING: AtomicBool = AtomicBool::new(false);
@@ -25,38 +39,138 @@ fn sync_lock() -> &'static Mutex<()> {
     SYNC_LOCK.get_or_init(|| Mutex::new(()))
 }
 
-fn plugin_sync(app: &tauri::AppHandle, want: bool) -> Result<(), String> {
-    use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
-    let shortcuts = app.global_shortcut();
-    let registered = shortcuts.is_registered(SUMMON_SHORTCUT);
-    if want && !registered {
-        shortcuts
-            .on_shortcut(SUMMON_SHORTCUT, |app, _shortcut, event| {
-                if event.state() == ShortcutState::Pressed {
-                    toggle_main(app);
+fn enable_error(error: impl std::fmt::Display) -> String {
+    tf(
+        "hotkey.error.enable",
+        &[("shortcut", &SUMMON_SHORTCUT), ("error", &error)],
+    )
+}
+
+fn disable_error(error: impl std::fmt::Display) -> String {
+    tf(
+        "hotkey.error.disable",
+        &[("shortcut", &SUMMON_SHORTCUT), ("error", &error)],
+    )
+}
+
+fn install_event_handler(app: &tauri::AppHandle, shortcut_id: u32) {
+    static INSTALLED: OnceLock<()> = OnceLock::new();
+    INSTALLED.get_or_init(|| {
+        let app = app.clone();
+        GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
+            if event.id != shortcut_id
+                || event.state != HotKeyState::Pressed
+                || !NATIVE_REGISTERED.load(Ordering::Acquire)
+            {
+                return;
+            }
+            #[cfg(target_os = "linux")]
+            {
+                let activation_app = app.clone();
+                if let Err(error) = app.run_on_main_thread(move || toggle_main(&activation_app)) {
+                    log::warn!("failed to dispatch Global Hotkey activation: {error}");
                 }
-            })
-            .map_err(|e| {
-                tf(
-                    "hotkey.error.enable",
-                    &[("shortcut", &SUMMON_SHORTCUT), ("error", &e)],
-                )
-            })?;
-    } else if !want && registered {
-        shortcuts.unregister(SUMMON_SHORTCUT).map_err(|e| {
-            tf(
-                "hotkey.error.disable",
-                &[("shortcut", &SUMMON_SHORTCUT), ("error", &e)],
-            )
-        })?;
+            }
+            #[cfg(not(target_os = "linux"))]
+            {
+                toggle_main(&app);
+            }
+        }));
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn native_sync(app: &tauri::AppHandle, want: bool) -> Result<(), String> {
+    static MANAGER: OnceLock<Mutex<Option<GlobalHotKeyManager>>> = OnceLock::new();
+    let hotkey = summon_hotkey();
+    let mut slot = MANAGER.get_or_init(|| Mutex::new(None)).lock().unwrap();
+    if want {
+        if slot.is_some() {
+            return Ok(());
+        }
+        install_event_handler(app, hotkey.id());
+        let manager = GlobalHotKeyManager::new().map_err(enable_error)?;
+        // Dropping `manager` on register failure sends DropThread so the X11
+        // polling thread exits instead of staying alive unused.
+        manager.register(hotkey).map_err(enable_error)?;
+        *slot = Some(manager);
+        NATIVE_REGISTERED.store(true, Ordering::Release);
+    } else if let Some(manager) = slot.as_ref() {
+        manager.unregister(hotkey).map_err(disable_error)?;
+        NATIVE_REGISTERED.store(false, Ordering::Release);
+        // Dropping the manager shuts down its X11 polling thread.
+        *slot = None;
     }
     Ok(())
 }
 
+#[cfg(not(target_os = "linux"))]
+fn on_main_thread(
+    app: &tauri::AppHandle,
+    f: impl FnOnce() -> Result<(), String> + Send + 'static,
+) -> Result<(), String> {
+    let (tx, rx) = std::sync::mpsc::sync_channel(1);
+    app.run_on_main_thread(move || {
+        let _ = tx.send(f());
+    })
+    .map_err(|error| error.to_string())?;
+    rx.recv().map_err(|error| error.to_string())?
+}
+
+/// On macOS (Carbon HIToolbox) and Windows (a Win32 message-loop HWND),
+/// `GlobalHotKeyManager` must be created, called, and dropped on the app's main
+/// thread. Keeping it in a main-thread `thread_local!` guarantees that without
+/// cross-thread locks or unsafe `Send`/`Sync` wrappers.
+#[cfg(not(target_os = "linux"))]
+fn native_sync(app: &tauri::AppHandle, want: bool) -> Result<(), String> {
+    use std::cell::RefCell;
+
+    thread_local! {
+        static MANAGER: RefCell<Option<GlobalHotKeyManager>> = const { RefCell::new(None) };
+    }
+
+    let hotkey = summon_hotkey();
+    if want {
+        install_event_handler(app, hotkey.id());
+    }
+    let result = on_main_thread(app, move || {
+        MANAGER.with(|slot| {
+            let mut slot = slot.borrow_mut();
+            if want {
+                if slot.is_some() {
+                    return Ok(());
+                }
+                let manager = GlobalHotKeyManager::new().map_err(|error| error.to_string())?;
+                manager
+                    .register(hotkey)
+                    .map_err(|error| error.to_string())?;
+                *slot = Some(manager);
+                NATIVE_REGISTERED.store(true, Ordering::Release);
+                Ok(())
+            } else {
+                let Some(manager) = slot.as_ref() else {
+                    return Ok(());
+                };
+                manager
+                    .unregister(hotkey)
+                    .map_err(|error| error.to_string())?;
+                NATIVE_REGISTERED.store(false, Ordering::Release);
+                *slot = None;
+                Ok(())
+            }
+        })
+    });
+
+    if want {
+        result.map_err(enable_error)
+    } else {
+        result.map_err(disable_error)
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn hotkey_is_active(app: &tauri::AppHandle) -> bool {
-    use tauri_plugin_global_shortcut::GlobalShortcutExt;
-    crate::hotkey_portal::is_active() || app.global_shortcut().is_registered(SUMMON_SHORTCUT)
+fn hotkey_is_active() -> bool {
+    crate::hotkey_portal::is_active() || NATIVE_REGISTERED.load(Ordering::Acquire)
 }
 
 #[cfg(any(test, target_os = "linux"))]
@@ -80,12 +194,12 @@ pub(crate) fn sync_global_hotkey(app: &tauri::AppHandle, want: bool) -> Result<(
                 Ok(()) => {
                     // A previous portal failure may have left the fallback
                     // registered. Keep exactly one toggle source active.
-                    if let Err(error) = plugin_sync(app, false) {
+                    if let Err(error) = native_sync(app, false) {
                         log::warn!("failed to clear fallback hotkey after portal enable: {error}");
                     }
                     Ok(())
                 }
-                Err(portal_error) if portal_error.allows_fallback() => plugin_sync(app, true)
+                Err(portal_error) if portal_error.allows_fallback() => native_sync(app, true)
                     .map_err(|plugin_error| {
                         combined_enable_error(&portal_error.to_string(), &plugin_error)
                     }),
@@ -93,7 +207,7 @@ pub(crate) fn sync_global_hotkey(app: &tauri::AppHandle, want: bool) -> Result<(
             }
         } else {
             let portal_result = crate::hotkey_portal::disable();
-            let plugin_result = plugin_sync(app, false);
+            let plugin_result = native_sync(app, false);
             match (portal_result, plugin_result) {
                 (Ok(()), Ok(())) => Ok(()),
                 (Err(portal_error), Ok(())) => Err(portal_error),
@@ -107,7 +221,7 @@ pub(crate) fn sync_global_hotkey(app: &tauri::AppHandle, want: bool) -> Result<(
 
     #[cfg(not(target_os = "linux"))]
     {
-        plugin_sync(app, want)
+        native_sync(app, want)
     }
 }
 
@@ -116,7 +230,7 @@ pub(crate) fn sync_global_hotkey(app: &tauri::AppHandle, want: bool) -> Result<(
 pub(crate) fn apply_global_hotkey(app: &tauri::AppHandle, want: bool) {
     #[cfg(target_os = "linux")]
     {
-        if STARTUP_RECONCILING.load(Ordering::Acquire) || hotkey_is_active(app) == want {
+        if STARTUP_RECONCILING.load(Ordering::Acquire) || hotkey_is_active() == want {
             return;
         }
         let app = app.clone();
@@ -129,6 +243,9 @@ pub(crate) fn apply_global_hotkey(app: &tauri::AppHandle, want: bool) {
 
     #[cfg(not(target_os = "linux"))]
     {
+        if NATIVE_REGISTERED.load(Ordering::Acquire) == want {
+            return;
+        }
         if let Err(error) = sync_global_hotkey(app, want) {
             log::warn!("{error}");
         }
@@ -194,5 +311,11 @@ mod tests {
             combined_enable_error("portal unavailable", "shortcut already taken"),
             "portal unavailable\nFallback failed: shortcut already taken"
         );
+    }
+
+    #[test]
+    fn summon_hotkey_matches_shortcut_string() {
+        let parsed: HotKey = SUMMON_SHORTCUT.parse().unwrap();
+        assert_eq!(summon_hotkey(), parsed);
     }
 }

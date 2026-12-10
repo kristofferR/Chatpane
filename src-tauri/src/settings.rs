@@ -987,18 +987,137 @@ pub(crate) fn sync_autostart(app: &tauri::AppHandle, want: bool) -> Result<(), S
         .map_err(|e| crate::i18n::tf("autostart.error.update_failed", &[("error", &e)]))
 }
 
+/// Fields that change the theme, accent or font the pages show.
+const APPEARANCE_FIELDS: &[&str] = &[
+    "theme",
+    "color_theme",
+    "accent_color",
+    "message_font",
+    "translucent_window",
+    "window_effect",
+];
+/// Fields behind each window's topmost state, theme and background.
+const WINDOW_CHROME_FIELDS: &[&str] = &[
+    "always_on_top",
+    "theme",
+    "color_theme",
+    "translucent_window",
+    "window_effect",
+];
+/// Fields that decide the window backdrop.
+const BACKDROP_FIELDS: &[&str] = &[
+    "theme",
+    "color_theme",
+    "translucent_window",
+    "window_effect",
+];
+/// Fields that pick the app icon (the older style and variant fields are
+/// migrated into these on load).
+const APP_ICON_FIELDS: &[&str] = &["theme", "app_icon", "app_icon_dark"];
+/// Fields no menu shows, which change often (zooming, dragging a pane).
+const MENU_UNRELATED_FIELDS: &[&str] = &["zoom", "pane_widths", "usage"];
+
+/// Which settings differ from the ones applied before.
+struct SettingsChange {
+    /// The first apply, or the same settings again: a caller restoring
+    /// runtime state (such as the end of a theme preview) wants it all.
+    everything: bool,
+    changed: Vec<String>,
+}
+
+impl SettingsChange {
+    fn all() -> Self {
+        Self {
+            everything: true,
+            changed: Vec::new(),
+        }
+    }
+
+    fn between(previous: Option<&serde_json::Value>, next: &serde_json::Value) -> Self {
+        let changed: Vec<String> = match (previous, next) {
+            (Some(serde_json::Value::Object(previous)), serde_json::Value::Object(next)) => next
+                .iter()
+                .filter(|(field, value)| previous.get(*field) != Some(*value))
+                .map(|(field, _)| field.clone())
+                .chain(
+                    previous
+                        .keys()
+                        .filter(|field| !next.contains_key(*field))
+                        .cloned(),
+                )
+                .collect(),
+            _ => Vec::new(),
+        };
+        Self {
+            everything: previous.is_none() || changed.is_empty(),
+            changed,
+        }
+    }
+
+    fn any(&self, fields: &[&str]) -> bool {
+        self.everything
+            || self
+                .changed
+                .iter()
+                .any(|field| fields.contains(&field.as_str()))
+    }
+
+    fn any_except(&self, fields: &[&str]) -> bool {
+        self.everything
+            || self
+                .changed
+                .iter()
+                .any(|field| !fields.contains(&field.as_str()))
+    }
+}
+
+/// Remember `s` as applied, and say what changed since the last apply.
+/// When `force` is true, record `s` and still redo every field group (used
+/// when ending a theme preview so an intervening snapshot edit such as a pane
+/// resize cannot suppress the appearance refresh).
+fn record_applied(s: &Settings, force: bool) -> SettingsChange {
+    static LAST_APPLIED: Mutex<Option<serde_json::Value>> = Mutex::new(None);
+    let Ok(next) = serde_json::to_value(s) else {
+        return SettingsChange::all();
+    };
+    let previous = LAST_APPLIED.lock().unwrap().replace(next.clone());
+    if force {
+        SettingsChange::all()
+    } else {
+        SettingsChange::between(previous.as_ref(), &next)
+    }
+}
+
 /// Apply the settings that have an immediate runtime effect (window topmost
 /// state, native menu visibility, the injected-prefs refresh, the global
-/// hotkey, and the tray).
+/// hotkey, and the tray). Work tied to particular fields runs only when they
+/// changed since the previous apply; the first apply, and applying the same
+/// settings again, redo everything.
 /// Autostart and store-time hotkey changes are handled separately so failures
 /// can be returned to Settings; everything else here is best-effort. On Linux
 /// the hotkey helper coalesces already-matched or startup-pending state before
 /// dispatching portal work off-main.
 pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
+    apply_settings_inner(app, s, false);
+}
+
+/// Re-apply every runtime setting regardless of what changed since the last
+/// apply (for example when turning off a diagnostics theme preview after a
+/// pane resize updated the saved snapshot in place).
+#[cfg(all(feature = "mcp", debug_assertions))]
+pub(crate) fn reapply_all_settings(app: &tauri::AppHandle, s: &Settings) {
+    apply_settings_inner(app, s, true);
+}
+
+fn apply_settings_inner(app: &tauri::AppHandle, s: &Settings, force: bool) {
+    let change = record_applied(s, force);
+    let appearance = change.any(APPEARANCE_FIELDS);
     crate::menu::sync_setting_checks(app, s);
     crate::title_bar::settings_changed(s);
     #[cfg(target_os = "macos")]
-    crate::title_bar::set_tall(app, crate::themes::selected_theme_tall_title_bar(app, s));
+    if appearance {
+        crate::title_bar::set_tall(app, crate::themes::selected_theme_tall_title_bar(app, s));
+    }
     // Action titles are fixed per macOS category registration.
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))]
     let reaction_changed =
@@ -1011,22 +1130,42 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
     let settings_json = serde_json::to_string(s).ok();
     let theme = theme_for(s);
     #[cfg(target_os = "linux")]
-    crate::linux::apply_gtk_theme_name(app, theme);
+    if change.any(&["theme"]) {
+        crate::linux::apply_gtk_theme_name(app, theme);
+    }
+    let chrome = change.any(WINDOW_CHROME_FIELDS);
+    #[cfg(not(target_os = "macos"))]
+    let menu_bar = change.any(&["hide_menu_bar"]);
+    let zoom = change.any(&["zoom"]);
     for (label, window) in app.webview_windows() {
-        // Apply to every window (incl. the Settings dialog) so toggling Always
-        // on Top from the dialog doesn't leave the dialog stuck behind the
-        // now-topmost Messenger windows.
-        let _ = window.set_always_on_top(s.always_on_top);
-        // Webview color-scheme (and the window chrome on Windows/Linux).
-        let _ = window.set_theme(theme);
-        // The (transparent on macOS) webview lets the window background show
-        // through the title bar, so keep that background in step with the theme.
-        crate::window::paint_background(&window, s);
+        if chrome {
+            // Apply to every window (incl. the Settings dialog) so toggling
+            // Always on Top from the dialog doesn't leave the dialog stuck
+            // behind the now-topmost Messenger windows.
+            let _ = window.set_always_on_top(s.always_on_top);
+            // Webview color-scheme (and the window chrome on Windows/Linux).
+            let _ = window.set_theme(theme);
+            // The (transparent on macOS) webview lets the window background
+            // show through the title bar, so keep that background in step
+            // with the theme.
+            crate::window::paint_background(&window, s);
+        }
+        // Native menu visibility and page zoom do not require injected page
+        // scripts, so call and Facebook language popups follow them too.
         if label != "settings" {
             #[cfg(not(target_os = "macos"))]
-            crate::title_bar::sync_menu(&window);
-            apply_page_zoom(&window, s.zoom);
-            crate::themes::apply_appearance(&window, s);
+            if menu_bar {
+                crate::title_bar::sync_menu(&window);
+            }
+            if zoom {
+                apply_page_zoom(&window, s.zoom);
+            }
+        }
+        // Only Messenger windows run Chatpane's page scripts and appearance CSS.
+        if crate::window::is_messenger_window_label(&label) {
+            if appearance {
+                crate::themes::apply_appearance(&window, s);
+            }
             // Push the new prefs to the running page so JS-side settings
             // (spell-check) refresh without a reload.
             if let Some(ref json) = settings_json {
@@ -1035,6 +1174,12 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
                      try {{ localStorage.setItem('__chatpane_settings', JSON.stringify(window.__CHATPANE_SETTINGS__)); }} catch (e) {{}} \
                      window.dispatchEvent(new Event('chatpane:settings'));"
                 ));
+            }
+            // A non-appearance change skips apply_appearance, so restore any
+            // active diagnostics theme preview override after pushing prefs.
+            #[cfg(all(feature = "mcp", debug_assertions))]
+            if !appearance {
+                crate::themes::preview::page_loaded(&window, s);
             }
         }
     }
@@ -1061,6 +1206,8 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
     } else {
         None
     };
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let tray_style = built_tray.is_some() || change.any(&["tray_icon_style"]);
     let removed_tray = {
         let mut tray = state.tray.lock().unwrap();
         match (want_tray, tray.is_some()) {
@@ -1087,7 +1234,7 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
         drop(removed_tray);
     }
     #[cfg(target_os = "linux")]
-    {
+    if tray_style {
         let tray = state.tray.lock().unwrap();
         if let Some(tray) = tray.as_ref() {
             let dark_panel = state.linux_panel_dark.load(Ordering::Acquire);
@@ -1095,7 +1242,7 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
         }
     }
     #[cfg(target_os = "macos")]
-    {
+    if tray_style {
         // Clone-out for the same reason as above: the style setter dispatches
         // to the main thread.
         let tray = state.tray.lock().unwrap().clone();
@@ -1109,7 +1256,9 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
     #[cfg(any(target_os = "macos", target_os = "windows"))]
     let tray_available = state.tray.lock().unwrap().is_some();
 
-    crate::app_icon::apply_app_icon(app, s);
+    if change.any(APP_ICON_FIELDS) {
+        crate::app_icon::apply_app_icon(app, s);
+    }
 
     crate::refresh_unread_indicators(
         app,
@@ -1156,16 +1305,81 @@ pub(crate) fn apply_settings(app: &tauri::AppHandle, s: &Settings) {
 
     // Keep the recent-conversations menus in step with the settings — most
     // importantly, flipping Hide Names & Avatars on must clear them at once.
-    let handle = app.clone();
-    let _ = app.run_on_main_thread(move || rebuild_recent_menus(&handle));
+    if change.any_except(MENU_UNRELATED_FIELDS) {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || rebuild_recent_menus(&handle));
+    }
 
     // The switch, the theme, its light/dark mode or the effect may have changed.
-    crate::backdrop::sync(app);
+    if change.any(BACKDROP_FIELDS) {
+        crate::backdrop::sync(app);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apply_settings_redoes_only_what_changed() {
+        let before = Settings::default();
+        let value = |s: &Settings| serde_json::to_value(s).unwrap();
+
+        let first = SettingsChange::between(None, &value(&before));
+        assert!(first.any(&["zoom"]) && first.any(APPEARANCE_FIELDS));
+        // The same settings again restore everything (a theme preview ends).
+        let again = SettingsChange::between(Some(&value(&before)), &value(&before));
+        assert!(again.any(APPEARANCE_FIELDS) && again.any_except(MENU_UNRELATED_FIELDS));
+
+        let mut zoomed = before.clone();
+        zoomed.zoom += 10;
+        let zoom = SettingsChange::between(Some(&value(&before)), &value(&zoomed));
+        assert!(zoom.any(&["zoom"]));
+        assert!(!zoom.any(APPEARANCE_FIELDS));
+        assert!(!zoom.any(APP_ICON_FIELDS));
+        assert!(!zoom.any(BACKDROP_FIELDS));
+        assert!(!zoom.any_except(MENU_UNRELATED_FIELDS));
+
+        let mut accent = before.clone();
+        accent.accent_color = "#ff0000".into();
+        let accent = SettingsChange::between(Some(&value(&before)), &value(&accent));
+        assert!(accent.any(APPEARANCE_FIELDS));
+        assert!(!accent.any(WINDOW_CHROME_FIELDS));
+        assert!(accent.any_except(MENU_UNRELATED_FIELDS));
+
+        // A pane resize edits the snapshot without calling apply_settings, so
+        // an ordinary diff skips appearance; an explicit forced refresh does not.
+        let mut resized = before.clone();
+        resized.pane_widths.list = Some(320);
+        let resize_diff = SettingsChange::between(Some(&value(&before)), &value(&resized));
+        assert!(!resize_diff.any(APPEARANCE_FIELDS));
+        assert!(!resize_diff.any(WINDOW_CHROME_FIELDS));
+        assert!(!resize_diff.any(BACKDROP_FIELDS));
+        let forced = SettingsChange::all();
+        assert!(forced.any(APPEARANCE_FIELDS));
+        assert!(forced.any(WINDOW_CHROME_FIELDS));
+        assert!(forced.any(BACKDROP_FIELDS));
+    }
+
+    #[test]
+    fn apply_settings_field_groups_name_real_settings() {
+        let serde_json::Value::Object(fields) = serde_json::to_value(Settings::default()).unwrap()
+        else {
+            panic!("settings serialise as an object");
+        };
+        for field in [
+            APPEARANCE_FIELDS,
+            WINDOW_CHROME_FIELDS,
+            BACKDROP_FIELDS,
+            APP_ICON_FIELDS,
+            MENU_UNRELATED_FIELDS,
+            &["zoom", "hide_menu_bar", "tray_icon_style"],
+        ]
+        .concat()
+        {
+            assert!(fields.contains_key(field), "no setting named {field}");
+        }
+    }
 
     // -----------------------------------------------------------------------
     // Settings::default  (new fields added in this PR)

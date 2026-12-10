@@ -1427,7 +1427,7 @@ pub(crate) mod preview {
     /// Facebook's light/dark class (force-theme.ts), in memory only. A forced
     /// backdrop replaces the real one after the appearance script. Runs again
     /// on every page load while either is previewed.
-    pub(super) fn page_loaded(window: &WebviewWindow, s: &Settings) {
+    pub(crate) fn page_loaded(window: &WebviewWindow, s: &Settings) {
         if let Some(dark) = dark() {
             let (theme, mode) = if dark {
                 (tauri::Theme::Dark, "dark")
@@ -1512,7 +1512,7 @@ pub(crate) mod preview {
                         }
                     }
                     let settings = handle.state::<AppState>().settings.lock().unwrap().clone();
-                    crate::settings::apply_settings(&handle, &settings);
+                    crate::settings::reapply_all_settings(&handle, &settings);
                     // `set_theme(None)` leaves WebKitGTK in the previewed mode;
                     // an explicit theme makes it follow the desktop again, as
                     // linux.rs does on a desktop change.

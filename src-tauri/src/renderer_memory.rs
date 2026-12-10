@@ -52,6 +52,10 @@ impl RendererMemory {
         self.document_epoch_ms
     }
 
+    pub(crate) fn baseline(&self) -> Option<u64> {
+        self.baseline
+    }
+
     pub(crate) fn heartbeat(&mut self, now: Duration, document_epoch_ms: u64, healthy: bool) {
         if self.document_epoch_ms != Some(document_epoch_ms) {
             self.document_epoch_ms = Some(document_epoch_ms);
@@ -126,24 +130,33 @@ impl RendererMemory {
             return None;
         }
         self.last_sample_at = Some(now);
-        let baseline = *self.baseline.get_or_insert(footprint);
+        // A later sample can be smaller than the first, after a cache trim or
+        // once the page has released its startup work: follow it down.
+        let baseline = *self.baseline.insert(
+            self.baseline
+                .map_or(footprint, |baseline| baseline.min(footprint)),
+        );
         (self.ready(now) && warrants_replacement(baseline, footprint, self.hidden_idle(now)))
             .then_some(baseline)
     }
 }
 
 /// Bytes the Messenger renderer holds in RAM and swap or compression.
-pub(crate) async fn footprint(window: &WebviewWindow) -> Option<u64> {
+/// On Linux, `baseline` tells the sampler when a candidate measurement would
+/// set or lower the baseline and therefore must be verified against a full
+/// `/proc` `PPid` scan.
+pub(crate) async fn footprint(window: &WebviewWindow, baseline: Option<u64>) -> Option<u64> {
     #[cfg(target_os = "linux")]
     {
         let _ = window;
-        tauri::async_runtime::spawn_blocking(linux::web_processes_footprint)
+        tauri::async_runtime::spawn_blocking(move || linux::web_processes_footprint(baseline))
             .await
             .ok()
             .flatten()
     }
     #[cfg(target_os = "macos")]
     {
+        let _ = baseline;
         let (sender, receiver) = tokio::sync::oneshot::channel();
         window
             .with_webview(move |webview| {
@@ -154,7 +167,7 @@ pub(crate) async fn footprint(window: &WebviewWindow) -> Option<u64> {
     }
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
-        let _ = window;
+        let _ = (window, baseline);
         None
     }
 }
@@ -184,61 +197,210 @@ pub(crate) fn restart_in_place(window: &WebviewWindow) {
 
 #[cfg(any(target_os = "linux", test))]
 mod linux {
-    /// Name, parent PID, and resident plus swapped bytes from `/proc/<pid>/status`.
+    use std::collections::HashSet;
+
+    /// How far below Chatpane a web process may sit: bubblewrap puts up to
+    /// three processes in between.
+    const MAX_DEPTH: usize = 4;
+
+    fn parse_field<'a>(status: &'a str, key: &str) -> Option<&'a str> {
+        status.lines().find_map(|line| {
+            line.strip_prefix(key)
+                .and_then(|rest| rest.strip_prefix(':'))
+                .map(str::trim)
+        })
+    }
+
+    fn parse_ppid(status: &str) -> Option<u32> {
+        parse_field(status, "PPid")?.parse().ok()
+    }
+
+    /// Name, parent PID, and the private bytes in RAM and swap, from
+    /// `/proc/<pid>/status`. `RssAnon` leaves out the shared libraries every
+    /// process maps, which would otherwise blur growth against the baseline;
+    /// kernels before 4.5 only report `VmRSS`.
     pub(super) fn parse_status(status: &str) -> Option<(&str, u32, u64)> {
-        let field = |key: &str| {
-            status.lines().find_map(|line| {
-                line.strip_prefix(key)
-                    .and_then(|rest| rest.strip_prefix(':'))
-                    .map(str::trim)
-            })
-        };
         let kib = |key: &str| {
-            field(key)
+            parse_field(status, key)
                 .and_then(|value| value.strip_suffix("kB"))
                 .and_then(|value| value.trim().parse::<u64>().ok())
         };
-        let resident = kib("VmRSS")?;
+        let resident = kib("RssAnon").or_else(|| kib("VmRSS"))?;
         Some((
-            field("Name")?,
-            field("PPid")?.parse().ok()?,
+            parse_field(status, "Name")?,
+            parse_ppid(status)?,
             (resident + kib("VmSwap").unwrap_or(0)) * 1024,
         ))
     }
 
-    /// WebKitGTK exposes no web-process ID, so count every WebKit web process
-    /// under Chatpane, including a split-out SharedWorker; bubblewrap may sit
-    /// in between. The caller samples only while one Messenger window exists.
-    #[cfg(target_os = "linux")]
-    pub(super) fn web_processes_footprint() -> Option<u64> {
-        let status = |pid: u32| std::fs::read_to_string(format!("/proc/{pid}/status")).ok();
-        let chatpane = std::process::id();
-        let descends_from_chatpane = |mut parent: u32| {
-            for _ in 0..4 {
-                if parent == chatpane {
-                    return true;
-                }
-                let Some(next) = status(parent)
-                    .as_deref()
-                    .and_then(parse_status)
-                    .map(|(_, parent, _)| parent)
-                else {
-                    return false;
-                };
-                parent = next;
-            }
-            false
+    /// The PIDs in a `/proc/<pid>/task/<tid>/children` file.
+    pub(super) fn parse_children(children: &str) -> impl Iterator<Item = u32> + '_ {
+        children
+            .split_ascii_whitespace()
+            .filter_map(|pid| pid.parse().ok())
+    }
+
+    /// Outcome of walking `/proc/<pid>/task/*/children`.
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(super) enum ChildrenWalk {
+        /// Every task's `children` file and every visited child's `status`
+        /// were read cleanly.
+        Complete(Option<u64>),
+        /// A `children` file or child `status` could not be read (e.g. a
+        /// kernel without `CONFIG_PROC_CHILDREN`, sandbox permissions, or a
+        /// concurrent process exit). Fall back to the full `/proc` `PPid` scan.
+        Incomplete,
+    }
+
+    /// Walk Chatpane's process tree via `task/*/children` up to [`MAX_DEPTH`].
+    pub(super) fn walk_children(
+        root: u32,
+        mut read_children: impl FnMut(u32) -> Result<Vec<u32>, ()>,
+        mut read_status: impl FnMut(u32) -> Option<String>,
+    ) -> ChildrenWalk {
+        let Ok(mut level) = read_children(root) else {
+            return ChildrenWalk::Incomplete;
         };
-        std::fs::read_dir("/proc")
+        let mut seen = HashSet::from([root]);
+        let mut total = None;
+        for depth in 0..MAX_DEPTH {
+            let mut next = Vec::new();
+            for pid in level {
+                if !seen.insert(pid) {
+                    continue;
+                }
+                let Some(status) = read_status(pid) else {
+                    return ChildrenWalk::Incomplete;
+                };
+                match parse_status(&status) {
+                    Some(("WebKitWebProces", _, bytes)) => {
+                        *total.get_or_insert(0) += bytes;
+                    }
+                    _ if depth + 1 < MAX_DEPTH => {
+                        let Ok(children) = read_children(pid) else {
+                            return ChildrenWalk::Incomplete;
+                        };
+                        next.extend(children);
+                    }
+                    _ => {}
+                }
+            }
+            if next.is_empty() {
+                break;
+            }
+            level = next;
+        }
+        ChildrenWalk::Complete(total)
+    }
+
+    fn descends_from_root(
+        root: u32,
+        mut parent: u32,
+        read_status: &mut impl FnMut(u32) -> Option<String>,
+    ) -> bool {
+        for _ in 0..MAX_DEPTH {
+            if parent == root {
+                return true;
+            }
+            if parent == 0 {
+                return false;
+            }
+            let Some(next) = read_status(parent).as_deref().and_then(parse_ppid) else {
+                return false;
+            };
+            parent = next;
+        }
+        false
+    }
+
+    /// Fallback and verification walk over all `/proc` PIDs using `PPid`.
+    pub(super) fn footprint_from_proc_scan(
+        root: u32,
+        pids: &[u32],
+        mut read_status: impl FnMut(u32) -> Option<String>,
+    ) -> Option<u64> {
+        let mut total = None;
+        for &pid in pids {
+            let Some(status) = read_status(pid) else {
+                continue;
+            };
+            let Some((name, parent, bytes)) = parse_status(&status) else {
+                continue;
+            };
+            if name == "WebKitWebProces" && descends_from_root(root, parent, &mut read_status) {
+                *total.get_or_insert(0) += bytes;
+            }
+        }
+        total
+    }
+
+    /// Use the fast `children` walk on steady/growing samples, falling back to
+    /// the full `/proc` `PPid` scan when `children` fails or finds nothing,
+    /// when establishing an initial baseline, or before accepting a smaller
+    /// sample that would ratchet the baseline down (guarding against Linux's
+    /// documented concurrent child-exit race in `task/*/children`).
+    pub(super) fn resolve_footprint(
+        baseline: Option<u64>,
+        children_walk: impl FnOnce() -> ChildrenWalk,
+        proc_scan: impl FnOnce() -> Option<u64>,
+    ) -> Option<u64> {
+        let Some(current_baseline) = baseline else {
+            return proc_scan();
+        };
+        match children_walk() {
+            ChildrenWalk::Complete(Some(bytes)) if bytes >= current_baseline => Some(bytes),
+            ChildrenWalk::Complete(Some(_))
+            | ChildrenWalk::Complete(None)
+            | ChildrenWalk::Incomplete => proc_scan(),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn read_task_children(pid: u32) -> Result<Vec<u32>, ()> {
+        let tasks = std::fs::read_dir(format!("/proc/{pid}/task")).map_err(|_| ())?;
+        let mut found = Vec::new();
+        let mut saw_task = false;
+        for entry in tasks {
+            let task = entry.map_err(|_| ())?;
+            saw_task = true;
+            let list = std::fs::read_to_string(task.path().join("children")).map_err(|_| ())?;
+            found.extend(parse_children(&list));
+        }
+        if !saw_task {
+            return Err(());
+        }
+        Ok(found)
+    }
+
+    #[cfg(target_os = "linux")]
+    fn web_processes_footprint_via_proc(chatpane: u32) -> Option<u64> {
+        let pids: Vec<u32> = std::fs::read_dir("/proc")
             .ok()?
             .flatten()
             .filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok())
-            .filter_map(|pid| {
-                let status = status(pid)?;
-                let (name, parent, bytes) = parse_status(&status)?;
-                (name == "WebKitWebProces" && descends_from_chatpane(parent)).then_some(bytes)
-            })
-            .reduce(|total, bytes| total + bytes)
+            .collect();
+        footprint_from_proc_scan(chatpane, &pids, |pid| {
+            std::fs::read_to_string(format!("/proc/{pid}/status")).ok()
+        })
+    }
+
+    /// WebKitGTK exposes no web-process ID, so count every WebKit web process
+    /// under Chatpane, including a split-out SharedWorker. Walks Chatpane's
+    /// own process tree instead of every process on the system, with `/proc`
+    /// `PPid` fallback and lower-baseline verification. The caller samples
+    /// only while one Messenger window exists.
+    #[cfg(target_os = "linux")]
+    pub(super) fn web_processes_footprint(baseline: Option<u64>) -> Option<u64> {
+        let chatpane = std::process::id();
+        resolve_footprint(
+            baseline,
+            || {
+                walk_children(chatpane, read_task_children, |pid| {
+                    std::fs::read_to_string(format!("/proc/{pid}/status")).ok()
+                })
+            },
+            || web_processes_footprint_via_proc(chatpane),
+        )
     }
 }
 
@@ -393,13 +555,147 @@ mod tests {
     }
 
     #[test]
-    fn linux_status_counts_resident_and_swapped_memory() {
-        let status =
-            "Name:\tWebKitWebProces\nPPid:\t42\nVmRSS:\t  937712 kB\nVmSwap:\t  490208 kB\n";
+    fn later_smaller_samples_lower_the_baseline() {
+        let mut memory = settled_hidden_renderer(900 * MIB);
+        assert_eq!(memory.sampled(at(16), 1, 700 * MIB), None);
+        assert_eq!(memory.baseline, Some(700 * MIB));
+        assert_eq!(memory.sampled(at(17), 1, 800 * MIB), None);
+        assert_eq!(memory.baseline, Some(700 * MIB));
+        assert_eq!(memory.sampled(at(18), 1, 956 * MIB), Some(700 * MIB));
+    }
+
+    #[test]
+    fn linux_status_counts_private_and_swapped_memory() {
+        let status = "Name:\tWebKitWebProces\nPPid:\t42\nVmRSS:\t  937712 kB\n\
+                      RssAnon:\t  612000 kB\nRssFile:\t  300000 kB\nVmSwap:\t  490208 kB\n";
         assert_eq!(
             linux::parse_status(status),
+            Some(("WebKitWebProces", 42, (612_000 + 490_208) * 1024))
+        );
+        // Kernels without RssAnon fall back to the whole resident size.
+        let old = "Name:\tWebKitWebProces\nPPid:\t42\nVmRSS:\t  937712 kB\nVmSwap:\t  490208 kB\n";
+        assert_eq!(
+            linux::parse_status(old),
             Some(("WebKitWebProces", 42, (937_712 + 490_208) * 1024))
         );
         assert_eq!(linux::parse_status("Name:\tkthreadd\nPPid:\t2\n"), None);
+    }
+
+    #[test]
+    fn linux_children_lists_parse_pids() {
+        assert_eq!(
+            linux::parse_children("4021 4022 \n").collect::<Vec<_>>(),
+            [4021, 4022]
+        );
+        assert_eq!(linux::parse_children("").count(), 0);
+    }
+
+    #[test]
+    fn linux_children_walk_sums_descendants_and_falls_back_on_missing_children() {
+        let status_for = |pid: u32| -> Option<String> {
+            match pid {
+                10 => Some("Name:\tchatpane\nPPid:\t1\nRssAnon:\t50000 kB\n".into()),
+                20 => Some("Name:\tbwrap\nPPid:\t10\nRssAnon:\t1024 kB\n".into()),
+                30 => Some(
+                    "Name:\tWebKitWebProces\nPPid:\t20\nRssAnon:\t600000 kB\nVmSwap:\t100000 kB\n"
+                        .into(),
+                ),
+                31 => Some("Name:\tWebKitWebProces\nPPid:\t10\nRssAnon:\t200000 kB\n".into()),
+                99 => Some("Name:\tWebKitWebProces\nPPid:\t1\nRssAnon:\t999000 kB\n".into()),
+                _ => None,
+            }
+        };
+        let expected = (600_000 + 100_000 + 200_000) * 1024;
+
+        // Happy path through bubblewrap plus a direct SharedWorker sibling.
+        let walk = linux::walk_children(
+            10,
+            |pid| match pid {
+                10 => Ok(vec![20, 31]),
+                20 => Ok(vec![30]),
+                _ => Ok(vec![]),
+            },
+            status_for,
+        );
+        assert_eq!(walk, linux::ChildrenWalk::Complete(Some(expected)));
+
+        // Kernels without CONFIG_PROC_CHILDREN return Err from reading `children`:
+        // walk reports Incomplete and resolve_footprint falls back to /proc PPid scan.
+        let pids = [10, 20, 30, 31, 99];
+        let fallback = linux::resolve_footprint(
+            Some(800 * MIB),
+            || linux::walk_children(10, |_| Err(()), status_for),
+            || linux::footprint_from_proc_scan(10, &pids, status_for),
+        );
+        assert_eq!(fallback, Some(expected));
+
+        // A child that exits mid-walk also triggers the PPid fallback instead
+        // of silently dropping its branch.
+        let vanished = linux::walk_children(
+            10,
+            |pid| match pid {
+                10 => Ok(vec![20, 404]),
+                20 => Ok(vec![30]),
+                _ => Ok(vec![]),
+            },
+            status_for,
+        );
+        assert_eq!(vanished, linux::ChildrenWalk::Incomplete);
+    }
+
+    #[test]
+    fn linux_lower_baseline_is_verified_against_proc_scan() {
+        // Steady or growing sample above baseline uses children directly without
+        // scanning /proc.
+        let mut scanned = false;
+        let steady = linux::resolve_footprint(
+            Some(800 * MIB),
+            || linux::ChildrenWalk::Complete(Some(850 * MIB)),
+            || {
+                scanned = true;
+                Some(850 * MIB)
+            },
+        );
+        assert_eq!(steady, Some(850 * MIB));
+        assert!(!scanned);
+
+        // A transient `children` race omitting a sibling returns a lower sum:
+        // verify with the full /proc PPid scan so the baseline cannot drop.
+        let mut verified = false;
+        let raced = linux::resolve_footprint(
+            Some(800 * MIB),
+            || linux::ChildrenWalk::Complete(Some(600 * MIB)),
+            || {
+                verified = true;
+                Some(800 * MIB)
+            },
+        );
+        assert!(verified);
+        assert_eq!(raced, Some(800 * MIB));
+
+        // A genuine memory drop confirmed by /proc scan is accepted and lowers
+        // the baseline.
+        let mut memory = settled_hidden_renderer(800 * MIB);
+        let dropped = linux::resolve_footprint(
+            memory.baseline(),
+            || linux::ChildrenWalk::Complete(Some(600 * MIB)),
+            || Some(600 * MIB),
+        );
+        assert_eq!(dropped, Some(600 * MIB));
+        assert_eq!(memory.sampled(at(16), 1, dropped.unwrap()), None);
+        assert_eq!(memory.baseline(), Some(600 * MIB));
+
+        // Initial baseline (None) always uses the authoritative /proc scan.
+        let mut initial_scanned = false;
+        let initial = linux::resolve_footprint(
+            None,
+            || panic!("initial baseline should not rely on unverified children walk"),
+            || {
+                initial_scanned = true;
+                Some(800 * MIB)
+            },
+        );
+        assert!(initial_scanned);
+        assert_eq!(initial, Some(800 * MIB));
     }
 }
