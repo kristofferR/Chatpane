@@ -8,6 +8,7 @@
 // (https://github.com/toanbku/fmess, MIT, src-tauri/src/inject/08-panes.js).
 
 import { invoke } from "../bridge";
+import { onLayoutChange } from "../lib/layout-watch";
 import {
   dragBounds,
   dragWidth,
@@ -235,14 +236,112 @@ export function initPaneResize() {
   };
 
   // Finding the chat row reads computed styles, so it is looked for once per
-  // chat (per message log) and again after a click or resize, not every tick.
+  // chat (per message log), and again when that log resizes without a row:
+  // the details pane opening beside it is what makes the row findable.
   let searchedLog: Element | null = null;
   let sidesStale = true;
+  let observedMain: Element | null = null;
+  let observedLog: Element | null = null;
+  let observedLogAncestors: Element | null = null;
+  let mainWatchMode: "none" | "await-log" | "ancestors" = "none";
+  let syncTimer: ReturnType<typeof setTimeout> | undefined;
+  const syncSoon = (delay = 50) => {
+    if (syncTimer !== undefined) return;
+    syncTimer = setTimeout(() => {
+      syncTimer = undefined;
+      sync();
+    }, delay);
+  };
+  const logObserver = new ResizeObserver(() => {
+    if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
+    sidesStale = true;
+    syncSoon();
+  });
+  // While `[role="log"]` has not mounted inside an already-sized `[role="main"]`,
+  // watch `[role="main"]` for its insertion. Once attached, switch to direct
+  // childList observation on the log's ancestor chain inside `[role="main"]`
+  // (no `subtree: true`) so message churn inside the log never wakes this
+  // observer while log replacement or details-pane toggling still triggers sync.
+  const mainLogObserver = new MutationObserver((records) => {
+    if (mainWatchMode === "await-log") {
+      for (let index = 0; index < records.length; index++) {
+        const record = records[index]!;
+        if (record.type === "attributes") {
+          if (record.target instanceof Element && record.target.matches('[role="log"]')) {
+            sidesStale = true;
+            syncSoon();
+            return;
+          }
+          continue;
+        }
+        const added = record.addedNodes;
+        for (let nodeIndex = 0; nodeIndex < added.length; nodeIndex++) {
+          const node = added[nodeIndex];
+          if (
+            node instanceof Element &&
+            (node.matches('[role="log"]') || node.querySelector('[role="log"]') !== null)
+          ) {
+            sidesStale = true;
+            syncSoon();
+            return;
+          }
+        }
+      }
+      return;
+    }
+    if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
+    sidesStale = true;
+    syncSoon();
+  });
+  const watchMainForLog = (main: Element | null, log: Element | null) => {
+    const nextMode: typeof mainWatchMode = !main ? "none" : log ? "ancestors" : "await-log";
+    if (
+      main === observedMain &&
+      log === observedLogAncestors &&
+      nextMode === mainWatchMode &&
+      (!main || main.isConnected) &&
+      (!log || log.isConnected)
+    ) {
+      return;
+    }
+    mainLogObserver.disconnect();
+    observedMain = main;
+    observedLogAncestors = log;
+    mainWatchMode = nextMode;
+    if (!main) return;
+    if (nextMode === "await-log") {
+      mainLogObserver.observe(main, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role"],
+      });
+      return;
+    }
+    if (log) {
+      for (let el = log.parentElement; el; el = el.parentElement) {
+        mainLogObserver.observe(el, { childList: true });
+        if (el === main) break;
+      }
+    }
+  };
+  const observeLog = (main: Element | null, log: Element | null) => {
+    const connectedLog = log?.isConnected ? log : null;
+    if (connectedLog !== observedLog) {
+      if (observedLog) logObserver.unobserve(observedLog);
+      observedLog = connectedLog;
+      if (connectedLog) logObserver.observe(connectedLog);
+    }
+    watchMainForLog(main?.isConnected ? main : null, connectedLog);
+  };
   const sync = () => {
+    // Don't pin a chat's log once Messenger has dropped it.
+    if (searchedLog && !searchedLog.isConnected) searchedLog = null;
     if (document.hidden || !attachStyles()) return;
     if (!isMessengerContentPath(location.pathname)) {
       edges.list.remove();
       edges.details.remove();
+      observeLog(null, null);
       return;
     }
     const main = document.querySelector('[role="main"]');
@@ -256,6 +355,7 @@ export function initPaneResize() {
       sidesStale = true;
     }
     const log = main?.querySelector('[role="log"]') ?? null;
+    observeLog(main, log);
     let row = chatRow();
     if (main && log && !row?.contains(log) && log !== searchedLog) {
       searchedLog = log;
@@ -284,16 +384,12 @@ export function initPaneResize() {
     placeEdge("details", details, row?.firstElementChild ?? null);
   };
 
-  setInterval(sync, 1000);
-  document.addEventListener(
-    "click",
-    () => {
-      searchedLog = null;
-      setTimeout(sync, 50);
-      setTimeout(sync, 400);
-    },
-    { capture: true, passive: true },
-  );
+  // Route changes, the chat pane mounting or resizing, and the window resizing
+  // (lib/layout-watch.ts); the message log's own size covers the details pane.
+  onLayoutChange(() => {
+    sidesStale = true;
+    sync();
+  });
   window.addEventListener(
     "resize",
     () => {
@@ -302,5 +398,4 @@ export function initPaneResize() {
     },
     { passive: true },
   );
-  document.addEventListener("visibilitychange", sync);
 }

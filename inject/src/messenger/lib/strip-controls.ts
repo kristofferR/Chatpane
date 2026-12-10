@@ -47,7 +47,16 @@ export function stripControlRects<T extends Control<T>>(
   const rects: Rect[] = [];
   for (const element of elements) {
     const r = element.getBoundingClientRect();
-    if (r.width <= 0 || r.height <= 0 || r.top >= inset || r.bottom <= 0) continue;
+    if (
+      r.width <= 0 ||
+      r.height <= 0 ||
+      r.top >= inset ||
+      r.bottom <= 0 ||
+      r.right <= 0 ||
+      r.left >= width
+    ) {
+      continue;
+    }
     const left = Math.max(0, Math.floor(r.left));
     const right = Math.min(width, Math.ceil(r.right));
     const top = Math.max(0, Math.floor(r.top));

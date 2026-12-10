@@ -1,4 +1,5 @@
 import { EMOJI_SOURCE_RE, emojiGlyph, SYSTEM_EMOJI_GLYPH_ATTR } from "./emoji";
+import { SEPARATOR_RE } from "./threads";
 
 /** The DOM surface conversationNodeText walks (a Node in production). */
 export interface ConversationTextNode {
@@ -17,31 +18,70 @@ export interface ConversationTextNode {
  * preview would read as an unhydrated row and never notify at all.
  */
 export function conversationNodeText(node: ConversationTextNode | null | undefined): string {
+  return nodeText(node);
+}
+
+/** conversationNodeText, memoized per element across one row's nested spans. */
+function nodeText(
+  node: ConversationTextNode | null | undefined,
+  cache?: Map<ConversationTextNode, string>,
+): string {
   if (!node) return "";
   if (node.nodeType === 3) return node.nodeValue || "";
   if (node.nodeType !== 1) return "";
+  const cached = cache?.get(node);
+  if (cached !== undefined) return cached;
   // Skip Chatpane's own System emoji glyphs: the sprite they sit next to
   // contributes the same character below, so counting both would double it.
-  if (node.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) return "";
+  if (node.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) {
+    cache?.set(node, "");
+    return "";
+  }
   if ((node.tagName || "").toUpperCase() === "IMG") {
     // A sprite URL is the reliable signal, but features/emoji-images.ts defers
     // `src` on off-screen emoji, so a bare-emoji alt counts on its own too.
     const source = node.getAttribute?.("src") || "";
-    return !source || EMOJI_SOURCE_RE.test(source) ? emojiGlyph(node.getAttribute?.("alt")) : "";
+    const result =
+      !source || EMOJI_SOURCE_RE.test(source) ? emojiGlyph(node.getAttribute?.("alt")) : "";
+    cache?.set(node, result);
+    return result;
   }
   let text = "";
-  for (const child of Array.from(node.childNodes || [])) text += conversationNodeText(child);
+  const children = node.childNodes;
+  if (children) {
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      if (child) text += nodeText(child, cache);
+    }
+  }
   // Emoji drawn as a background image carry their glyph only on aria-label.
-  return text || emojiGlyph(node.getAttribute?.("aria-label"));
+  const result = text || emojiGlyph(node.getAttribute?.("aria-label"));
+  cache?.set(node, result);
+  return result;
 }
 
-/** Plain text of a node, the way `textContent` reads it (sprites excluded). */
-function plainNodeText(node: ConversationTextNode): string {
-  if (node.nodeType === 3) return node.nodeValue || "";
-  if (node.nodeType !== 1) return "";
-  let text = "";
-  for (const child of Array.from(node.childNodes || [])) text += plainNodeText(child);
-  return text;
+/** Whether a node contains any non-whitespace plain text (sprites excluded). */
+function hasPlainNodeText(
+  node: ConversationTextNode,
+  cache?: Map<ConversationTextNode, boolean>,
+): boolean {
+  if (node.nodeType === 3) return !!node.nodeValue && node.nodeValue.trim().length > 0;
+  if (node.nodeType !== 1) return false;
+  const cached = cache?.get(node);
+  if (cached !== undefined) return cached;
+  const children = node.childNodes;
+  let found = false;
+  if (children) {
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      if (child && hasPlainNodeText(child, cache)) {
+        found = true;
+        break;
+      }
+    }
+  }
+  cache?.set(node, found);
+  return found;
 }
 
 /**
@@ -52,10 +92,20 @@ function plainNodeText(node: ConversationTextNode): string {
  * candidate itself, so nothing else would report that text).
  */
 export function hasCandidateTextChild(node: ConversationTextNode): boolean {
-  for (const child of Array.from(node.childNodes || [])) {
-    if (child.nodeType !== 1) continue;
+  return candidateTextChild(node);
+}
+
+function candidateTextChild(
+  node: ConversationTextNode,
+  plainTextCache?: Map<ConversationTextNode, boolean>,
+): boolean {
+  const children = node.childNodes;
+  if (!children) return false;
+  for (let index = 0; index < children.length; index++) {
+    const child = children[index];
+    if (child?.nodeType !== 1) continue;
     if (child.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) continue;
-    if (plainNodeText(child).trim()) return true;
+    if (hasPlainNodeText(child, plainTextCache)) return true;
   }
   return false;
 }
@@ -134,4 +184,66 @@ export function conversationTextParts(
 export function isUnreadConversationText(fontWeight: string | number, text: string): boolean {
   const weight = typeof fontWeight === "number" ? fontWeight : Number.parseInt(fontWeight, 10) || 0;
   return weight >= 600 && text.trim().length > 1;
+}
+
+export interface ScrapedConversationRow {
+  candidates: ConversationTextCandidate[];
+  unread: boolean;
+  /** First non-separator span text (with emoji restored), matching chatRowName. */
+  name: string;
+}
+
+/**
+ * A conversation row's text surfaces, display name, and whether it reads as
+ * unread, in one pass over its spans. Returns only the candidates
+ * conversationTextParts keeps, and measures only those: nested text is memoized
+ * across the row's spans, and a span's font weight is read only when it has
+ * text enough to count as unread.
+ */
+export function scrapeConversationRow(row: Element): ScrapedConversationRow {
+  const spans = row.querySelectorAll<HTMLElement>("span");
+  const textCache = new Map<ConversationTextNode, string>();
+  const plainTextCache = new Map<ConversationTextNode, boolean>();
+  const candidates: ConversationTextCandidate[] = [];
+  let unread = false;
+  let name = "";
+  for (let index = 0; index < spans.length; index++) {
+    const span = spans[index]!;
+    const text = nodeText(span, textCache);
+    const trimmed = text.trim();
+    const trimmedLength = trimmed.length;
+    if (!name && trimmedLength > 0) {
+      const collapsed = trimmed.replace(/\s+/g, " ");
+      if (!SEPARATOR_RE.test(collapsed)) name = [...collapsed].slice(0, 60).join("");
+    }
+    if (
+      !unread &&
+      trimmedLength > 1 &&
+      isUnreadConversationText(getComputedStyle(span).fontWeight, text)
+    ) {
+      unread = true;
+    }
+    if (
+      trimmedLength === 0 ||
+      span.getAttribute("aria-hidden") === "true" ||
+      span.closest("abbr") !== null ||
+      candidateTextChild(span, plainTextCache)
+    ) {
+      continue;
+    }
+    const rect = span.getBoundingClientRect();
+    if (rect.width <= 1 || rect.height <= 1) continue;
+    candidates.push({
+      node: span,
+      text,
+      x: rect.x,
+      y: rect.y,
+      width: rect.width,
+      height: rect.height,
+      ariaHidden: false,
+      inAbbreviation: false,
+      hasTextChild: false,
+    });
+  }
+  return { candidates, unread, name };
 }

@@ -123,30 +123,38 @@ const svgShapeHash = (svg: Element): number => {
   return hash >>> 0;
 };
 
+const INTERACTIVE_ANCESTOR_SEL =
+  'button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="switch"]';
+
 export function hasMutedRowIcon(root: ParentNode): boolean {
   if (!(root instanceof Element)) return false;
-  const rootRect = root.getBoundingClientRect();
-  for (const svg of root.querySelectorAll("svg")) {
+  let rootRect: DOMRect | null = null;
+  for (const svg of root.querySelectorAll('svg[aria-hidden="true"]')) {
+    const viewBox = svg.getAttribute("viewBox") || "";
+    if (viewBox !== "0 0 16 16" && viewBox.replace(/\s+/g, " ").trim() !== "0 0 16 16") continue;
+    if (svg.closest(INTERACTIVE_ANCESTOR_SEL)) continue;
+    const paths = svg.querySelectorAll("path");
+    if (paths.length !== 1) continue;
+    const rawPath = paths[0]?.getAttribute("d");
+    const pathPrefixMatched =
+      typeof rawPath === "string" &&
+      (rawPath.startsWith(MUTED_ROW_ICON_PATH_PREFIX) ||
+        rawPath.replace(/\s+/g, " ").trim().startsWith(MUTED_ROW_ICON_PATH_PREFIX));
+    const shapeHash = pathPrefixMatched ? 0 : svgShapeHash(svg);
+    if (!pathPrefixMatched && shapeHash !== MUTED_ROW_ICON_SHAPE) continue;
+    rootRect ??= root.getBoundingClientRect();
     const rect = svg.getBoundingClientRect();
     if (
       isMutedRowIconShape({
         width: rect.width,
         height: rect.height,
         rightGap: rootRect.right - rect.right,
-        interactive: !!svg.closest(
-          'button, [role="button"], [role="menuitem"], [role="menuitemcheckbox"], [role="switch"]',
-        ),
-        ariaHidden: svg.getAttribute("aria-hidden") === "true",
-        viewBox: svg.getAttribute("viewBox") || "",
-        pathCount: svg.querySelectorAll("path").length,
-        shapeHash: svgShapeHash(svg),
-        pathPrefixMatched:
-          svg
-            .querySelector("path[d]")
-            ?.getAttribute("d")
-            ?.replace(/\s+/g, " ")
-            .trim()
-            .startsWith(MUTED_ROW_ICON_PATH_PREFIX) === true,
+        interactive: false,
+        ariaHidden: true,
+        viewBox,
+        pathCount: 1,
+        shapeHash,
+        pathPrefixMatched,
       })
     ) {
       return true;
@@ -199,6 +207,21 @@ export class MutedThreadStore {
     return this.states.get(id) === true;
   }
 
+  /**
+   * Milliseconds until the next mute-icon absence confirmation for a currently
+   * mounted row, or null when no mounted row is awaiting confirmation.
+   */
+  nextAbsenceCheckDelay(mountedIds: ReadonlySet<string>, now = Date.now()): number | null {
+    if (this.rowAbsences.size === 0 || mountedIds.size === 0) return null;
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const [id, absence] of this.rowAbsences) {
+      if (!mountedIds.has(id)) continue;
+      const remaining = MUTE_ABSENCE_CONFIRM_MS - Math.max(0, now - absence.since);
+      soonest = Math.min(soonest, remaining <= 0 ? 50 : remaining + 50);
+    }
+    return Number.isFinite(soonest) ? soonest : null;
+  }
+
   invalidateMute(id: string): void {
     if (id) this.observe(id, false);
   }
@@ -216,7 +239,12 @@ export const mutedThreads = new MutedThreadStore();
 
 /** A mounted chat row: its muted icon, or that icon's lasting absence. */
 export function observeConversationMute(id: string, root: ParentNode): boolean {
-  mutedThreads.observeMountedRow(id, hasMutedRowIcon(root) ? true : undefined);
+  return observeConversationMuteSignal(id, hasMutedRowIcon(root));
+}
+
+/** Update muted-thread state from a pre-measured row icon check. */
+export function observeConversationMuteSignal(id: string, hasIcon: boolean): boolean {
+  mutedThreads.observeMountedRow(id, hasIcon ? true : undefined);
   return mutedThreads.isMuted(id);
 }
 

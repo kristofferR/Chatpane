@@ -169,6 +169,26 @@ async function runFixtures(gradient: () => void, panes: () => void) {
       assert("list shown alone has no edge", getComputedStyle(edge).display === "none");
       main.removeAttribute("aria-hidden");
     }
+
+    // S5: A [role="log"] that mounts late inside an already-sized [role="main"]
+    // still attaches the details resize handle (without resizing [role="main"]).
+    main.innerHTML = `<div style="width:1000px;height:400px">Loading thread...</div>`;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert(
+      "details edge absent while log is unmounted",
+      !main.querySelector('.chatpane-pane-edge[data-pane="details"]'),
+    );
+    main.innerHTML = `<div style="display:flex;flex-direction:row;width:1000px;height:400px">
+      <div style="width:700px"><div role="log"></div></div>
+      <aside id="late-details" style="min-width:300px"></aside>
+    </div>`;
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    const lateDetails = document.getElementById("late-details")!;
+    assert(
+      "late-mounted log attaches details resize handle",
+      lateDetails.querySelector('.chatpane-pane-edge[data-pane="details"]') !== null,
+    );
+
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${String(error)}`;

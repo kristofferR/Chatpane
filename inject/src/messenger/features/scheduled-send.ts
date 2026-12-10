@@ -18,6 +18,9 @@ import {
   localScheduleTime,
   MAX_SCHEDULED_CHARS,
   nextDueMessage,
+  nextScheduledPollDelay,
+  SCHEDULE_POLL_DUE_RETRY_MS,
+  SCHEDULE_POLL_MAX_SLEEP_MS,
   type ScheduledMessage,
   type ScheduleRequest,
   type ScheduleResponse,
@@ -52,7 +55,11 @@ onRouteChange((kind) => {
   if (kind === "popstate" || current !== trackedThread) {
     trackedThread = current;
     routeChanged = true;
-    for (const listener of routeListeners) listener();
+    for (const listener of routeListeners) {
+      try {
+        listener();
+      } catch (_) {}
+    }
   }
 });
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
@@ -244,6 +251,12 @@ export function initScheduledSend() {
 function startScheduledSend() {
   let rows: ScheduledMessage[] = [];
   let owner: string | null = null;
+  let syncedAccount: string | null = null;
+  let consecutivePollFailures = 0;
+  let retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollQueued = false;
+  let syncSeq = 0;
   let polling = false;
   let busy = false;
   let panel: HTMLDivElement | null = null;
@@ -261,6 +274,50 @@ function startScheduledSend() {
   let framePending = false;
   let needsColorSync = true;
   let canDeliver = false;
+  let started = false;
+
+  const SYNC_CHANNEL_NAME = "chatpane:scheduled-send-sync";
+  const SYNC_STORAGE_KEY = "__chatpane_scheduled_send_sync__";
+  let syncChannel: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel === "function") {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    }
+  } catch (_) {
+    syncChannel = null;
+  }
+  const notifySiblingWindows = (currentAccount: string) => {
+    const stamp = `${currentAccount}:${Date.now()}:${++syncSeq}`;
+    try {
+      syncChannel?.postMessage(stamp);
+    } catch (_) {}
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, stamp);
+    } catch (_) {}
+  };
+
+  const clearPollTimer = () => {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+  const scheduleNextPoll = () => {
+    clearPollTimer();
+    const current = account();
+    if (!current || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) return;
+    const delay = nextScheduledPollDelay(rows, Date.now(), {
+      synced: syncedAccount === current,
+      retryDelayMs,
+      canDeliver,
+      hidden: document.hidden,
+    });
+    if (delay === null) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void poll();
+    }, delay);
+  };
 
   const close = (focus = false) => {
     panel?.remove();
@@ -283,11 +340,16 @@ function startScheduledSend() {
     const prevOwner = owner;
     const prevCount = rows.length;
     owner = current;
+    syncedAccount = current;
+    consecutivePollFailures = 0;
+    retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
     rows = response.items;
     canDeliver = response.can_deliver;
+    if (operation.op !== "list") notifySiblingWindows(current);
     if (prevOwner !== current || prevCount !== rows.length || (panel && rows.length === 0)) {
       ensureButton();
     }
+    scheduleNextPoll();
     return response;
   };
   const failed = (error: unknown) => {
@@ -466,6 +528,12 @@ function startScheduledSend() {
       failed(error);
     } finally {
       busy = false;
+      if (pollQueued) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const hasDraft = () => sourceText.trim() !== "";
@@ -827,6 +895,16 @@ function startScheduledSend() {
       close();
       if (currentAccount && location.pathname.startsWith("/messages")) void poll();
     }
+    if (
+      started &&
+      currentAccount &&
+      syncedAccount !== currentAccount &&
+      !polling &&
+      !busy &&
+      pollTimer === undefined
+    ) {
+      void poll();
+    }
     const currentThread = thread();
     if (!currentThread) {
       mountedThread = null;
@@ -926,8 +1004,20 @@ function startScheduledSend() {
     }
   }
   const poll = async () => {
-    if (polling || busy || !account() || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false)
+    if (window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) {
+      clearPollTimer();
       return;
+    }
+    const current = account();
+    if (!current) {
+      clearPollTimer();
+      return;
+    }
+    if (busy || polling) {
+      pollQueued = true;
+      return;
+    }
+    clearPollTimer();
     polling = true;
     try {
       await request({ op: "list" });
@@ -967,9 +1057,21 @@ function startScheduledSend() {
         if (!finished) break;
       }
     } catch {
+      syncedAccount = null;
+      consecutivePollFailures++;
+      retryDelayMs = Math.min(
+        SCHEDULE_POLL_MAX_SLEEP_MS,
+        SCHEDULE_POLL_DUE_RETRY_MS * 2 ** (consecutivePollFailures - 1),
+      );
       diag("scheduled-send.poll", "schedule check failed");
     } finally {
       polling = false;
+      if (pollQueued && !busy) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const scheduleMount = (refreshColors = false) => {
@@ -1037,6 +1139,9 @@ function startScheduledSend() {
     window.addEventListener("online", () => {
       void poll();
     });
+    window.addEventListener("focus", () => {
+      void poll();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         if (cachedBox && !cachedBox.isConnected) cachedBox = null;
@@ -1047,6 +1152,19 @@ function startScheduledSend() {
       if (!observedRegion?.isConnected || !cachedBox?.isConnected) scheduleMount();
       void poll();
     });
+    window.addEventListener("storage", (event) => {
+      if (event.key === SYNC_STORAGE_KEY) void poll();
+    });
+    syncChannel?.addEventListener("message", () => {
+      void poll();
+    });
+    routeListeners.add(() => {
+      scheduleMount();
+      if (rows.length > 0 || syncedAccount !== account()) void poll();
+    });
+    window.addEventListener("chatpane:protection-change", () => {
+      if (nextDueMessage(rows, Date.now())) void poll();
+    });
     window.addEventListener("chatpane:settings", () => scheduleMount(true));
     new MutationObserver(() => {
       if (button?.isConnected || panel) scheduleMount(true);
@@ -1054,11 +1172,7 @@ function startScheduledSend() {
       attributes: true,
       attributeFilter: ["class", "style"],
     });
-    // Delivery poll stays decoupled from composer mounting so steady-state
-    // polling never forces extra composer DOM/layout scans.
-    setInterval(() => {
-      void poll();
-    }, 5_000);
+    started = true;
     void poll();
   };
   if (document.readyState === "loading")

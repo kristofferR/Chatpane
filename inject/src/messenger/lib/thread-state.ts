@@ -13,6 +13,24 @@ import { pageId } from "./page-notifications";
 export interface ThreadState {
   unread: boolean;
   muted: boolean;
+  /** Epoch ms when a finite future mute expires; omitted for unmuted or forever-muted chats. */
+  muteUntil?: number;
+}
+
+function parseMuteExpiry(raw: unknown, i64ToString?: (value: unknown) => unknown): bigint | null {
+  try {
+    if (typeof raw === "bigint") return raw;
+    if (typeof raw === "number" && Number.isFinite(raw)) return BigInt(Math.trunc(raw));
+    if (typeof raw === "string" && /^-?\d+$/.test(raw)) return BigInt(raw);
+    if (raw != null && i64ToString) {
+      const text = i64ToString(raw);
+      if (typeof text !== "string" || !/^-?\d+$/.test(text)) return null;
+      return BigInt(text);
+    }
+    return null;
+  } catch {
+    return null;
+  }
 }
 
 /** True/false for a readable mute expiry; null when the value is not understood. */
@@ -21,19 +39,8 @@ export function muteIsActive(
   now: number,
   i64ToString?: (value: unknown) => unknown,
 ): boolean | null {
-  let value: bigint;
-  try {
-    if (typeof raw === "bigint") value = raw;
-    else if (typeof raw === "number" && Number.isFinite(raw)) value = BigInt(Math.trunc(raw));
-    else if (typeof raw === "string" && /^-?\d+$/.test(raw)) value = BigInt(raw);
-    else if (raw != null && i64ToString) {
-      const text = i64ToString(raw);
-      if (typeof text !== "string" || !/^-?\d+$/.test(text)) return null;
-      value = BigInt(text);
-    } else return null;
-  } catch {
-    return null;
-  }
+  const value = parseMuteExpiry(raw, i64ToString);
+  if (value === null) return null;
   return value === -1n || value > BigInt(Math.floor(now));
 }
 
@@ -59,18 +66,24 @@ export function readThreadStates(
         throw new Error("Messenger thread APIs changed");
       }
       const states = new Map<string, ThreadState>();
+      const nowBig = BigInt(Math.floor(now));
+      const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
       for (const id of ids) {
         if (!/^\d+$/.test(id)) continue;
         const thread = await db.tables.threads.get(i64.of_string(id));
         if (!thread || typeof thread !== "object") continue;
         const unread = isThreadUnreadForViewer(thread);
-        const muted = muteIsActive(
+        const expiry = parseMuteExpiry(
           (thread as { muteExpireTimeMs?: unknown }).muteExpireTimeMs,
-          now,
           i64.to_string?.bind(i64),
         );
-        if (typeof unread !== "boolean" || muted === null) continue;
-        states.set(id, { unread, muted });
+        if (typeof unread !== "boolean" || expiry === null) continue;
+        const muted = expiry === -1n || expiry > nowBig;
+        const state: ThreadState = { unread, muted };
+        if (expiry > nowBig && expiry <= maxSafe) {
+          state.muteUntil = Number(expiry);
+        }
+        states.set(id, state);
       }
       return states;
     },
