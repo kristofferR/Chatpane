@@ -1,11 +1,10 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "settings",
-  "description": "The trusted local settings window. It calls Chatpane's own commands (get/set settings, themes and the theme store, sounds, check for and explicitly install updates or open package-manager instructions, its window controls) and reads the app version. The notification plugin's startup script asks whether notifications are permitted in every window, so allow that query here too.",
+  "description": "The trusted local settings window. It calls Chatpane's own commands (get/set settings, themes and the theme store, sounds, check for and explicitly install updates or open package-manager instructions, its window controls) and reads the app version.",
   "windows": ["settings"],
   "permissions": [
     "core:default",
-    "notification:allow-is-permission-granted",
     "allow-window-control",
     "allow-get-settings",
     "allow-backdrop-status",

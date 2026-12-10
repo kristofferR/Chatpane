@@ -276,73 +276,165 @@ pub(crate) fn unity_app_uri(desktop_id: Option<&str>) -> String {
     format!("application://{desktop_file}")
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug)]
 enum LauncherUpdate {
     Set(i64),
     Clear(std::sync::mpsc::SyncSender<()>),
 }
 
+/// Coalesced burst of queued Unity LauncherEntry updates: only the latest count
+/// needs emitting, while a quit-time `Clear` is terminal (keeping the count at
+/// `0` even if a late `Set` arrives behind it) and every queued `Clear`
+/// acknowledgement wakes once the batch finishes.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug)]
+struct LauncherBatch {
+    count: i64,
+    cleared: bool,
+    acks: Vec<std::sync::mpsc::SyncSender<()>>,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl LauncherBatch {
+    fn from_first(first: LauncherUpdate) -> Self {
+        let mut batch = Self {
+            count: 0,
+            cleared: false,
+            acks: Vec::new(),
+        };
+        batch.push(first);
+        batch
+    }
+
+    fn push(&mut self, update: LauncherUpdate) {
+        match update {
+            LauncherUpdate::Set(count) => {
+                if !self.cleared {
+                    self.count = count.max(0);
+                }
+            }
+            LauncherUpdate::Clear(ack) => {
+                self.cleared = true;
+                self.count = 0;
+                self.acks.push(ack);
+            }
+        }
+    }
+
+    fn acknowledge(self) {
+        for ack in self.acks {
+            let _ = ack.send(());
+        }
+    }
+}
+
+/// Tracks quit-time `Clear` finality and rate-limits error warnings until an
+/// emit succeeds again. Every coalesced batch before `Clear` still emits even
+/// if the count matches a prior batch, so forced refreshes after a dock or
+/// session-bus restart are never dropped.
+#[cfg(any(target_os = "linux", test))]
+#[derive(Debug, Default)]
+struct LauncherWorkerState {
+    cleared: bool,
+    error_logged: bool,
+}
+
+#[cfg(any(target_os = "linux", test))]
+impl LauncherWorkerState {
+    fn next_emit_count(&mut self, batch: &LauncherBatch) -> Option<i64> {
+        if batch.cleared {
+            self.cleared = true;
+            Some(0)
+        } else if self.cleared {
+            None
+        } else {
+            Some(batch.count)
+        }
+    }
+
+    fn record_success(&mut self) {
+        self.error_logged = false;
+    }
+
+    fn record_error(&mut self) -> bool {
+        let should_log = !self.error_logged;
+        self.error_logged = true;
+        should_log
+    }
+}
+
 #[cfg(target_os = "linux")]
-fn launcher_sender() -> &'static std::sync::mpsc::Sender<LauncherUpdate> {
-    static SENDER: std::sync::OnceLock<std::sync::mpsc::Sender<LauncherUpdate>> =
+fn launcher_sender() -> &'static tokio::sync::mpsc::UnboundedSender<LauncherUpdate> {
+    static SENDER: std::sync::OnceLock<tokio::sync::mpsc::UnboundedSender<LauncherUpdate>> =
         std::sync::OnceLock::new();
     SENDER.get_or_init(|| {
-        let (sender, receiver) = std::sync::mpsc::channel();
-        std::thread::Builder::new()
-            .name("chatpane-unity-badge".into())
-            .spawn(move || launcher_worker(receiver))
-            .expect("Unity badge worker starts");
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        tauri::async_runtime::spawn(launcher_worker(receiver));
         sender
     })
 }
 
 #[cfg(target_os = "linux")]
-fn launcher_worker(receiver: std::sync::mpsc::Receiver<LauncherUpdate>) {
-    let mut connection = None;
-    let mut error_logged = false;
-    while let Ok(update) = receiver.recv() {
-        let (count, acknowledgement) = match update {
-            LauncherUpdate::Set(count) => (count, None),
-            LauncherUpdate::Clear(sender) => (0, Some(sender)),
-        };
-        if let Err(error) = emit_launcher_update(&mut connection, count) {
-            if !error_logged {
-                log::warn!("failed to update Linux launcher badge: {error}");
-                error_logged = true;
+async fn launcher_worker(mut receiver: tokio::sync::mpsc::UnboundedReceiver<LauncherUpdate>) {
+    let mut state = LauncherWorkerState::default();
+    while let Some(first) = receiver.recv().await {
+        let mut batch = LauncherBatch::from_first(first);
+        while let Ok(next) = receiver.try_recv() {
+            batch.push(next);
+        }
+        if let Some(count) = state.next_emit_count(&batch) {
+            if let Err(error) = emit_launcher_update(count).await {
+                if state.record_error() {
+                    log::warn!("failed to update Linux launcher badge: {error}");
+                }
+            } else {
+                state.record_success();
             }
-        } else {
-            error_logged = false;
         }
-        if let Some(sender) = acknowledgement {
-            let _ = sender.send(());
-        }
+        batch.acknowledge();
     }
 }
 
 #[cfg(target_os = "linux")]
-fn emit_launcher_update(
-    connection: &mut Option<zbus::blocking::Connection>,
+async fn emit_launcher_update_once(
+    connection: &zbus::Connection,
     count: i64,
 ) -> Result<(), zbus::Error> {
-    if connection.is_none() {
-        *connection = Some(zbus::blocking::Connection::session()?);
-    }
     let mut properties = std::collections::HashMap::new();
     properties.insert("count", zbus::zvariant::Value::from(count.max(0)));
     properties.insert("count-visible", zbus::zvariant::Value::from(count > 0));
     let desktop_id = crate::install_environment::linux_desktop_id();
     let app_uri = unity_app_uri(Some(&desktop_id));
-    let result = connection.as_ref().unwrap().emit_signal(
-        None::<&str>,
-        "/com/canonical/Unity/LauncherEntry",
-        "com.canonical.Unity.LauncherEntry",
-        "Update",
-        &(app_uri, properties),
-    );
-    if result.is_err() {
-        *connection = None;
+    connection
+        .emit_signal(
+            None::<&str>,
+            "/com/canonical/Unity/LauncherEntry",
+            "com.canonical.Unity.LauncherEntry",
+            "Update",
+            &(app_uri, properties),
+        )
+        .await
+}
+
+#[cfg(target_os = "linux")]
+async fn emit_launcher_update(count: i64) -> Result<(), zbus::Error> {
+    let session = crate::linux::session_connection().await?;
+    match emit_launcher_update_once(&session.connection, count).await {
+        Ok(()) => Ok(()),
+        Err(error) if crate::linux::is_dbus_transport_error(&error) => {
+            crate::linux::reset_session_connection(session.generation).await;
+            let fresh = crate::linux::session_connection().await?;
+            let result = emit_launcher_update_once(&fresh.connection, count).await;
+            if let Err(retry_error) = &result
+                && crate::linux::is_dbus_transport_error(retry_error)
+            {
+                crate::linux::reset_session_connection(fresh.generation).await;
+            }
+            result
+        }
+        Err(error) => Err(error),
     }
-    result
 }
 
 #[cfg(target_os = "linux")]
@@ -498,5 +590,72 @@ mod tests {
             unity_app_uri(Some("chatpane_chatpane.desktop")),
             "application://chatpane_chatpane.desktop"
         );
+    }
+
+    #[test]
+    fn launcher_batch_coalesces_burst_updates_and_clamps_negatives() {
+        let mut batch = LauncherBatch::from_first(LauncherUpdate::Set(1));
+        batch.push(LauncherUpdate::Set(4));
+        batch.push(LauncherUpdate::Set(9));
+        assert_eq!(batch.count, 9);
+
+        batch.push(LauncherUpdate::Set(-5));
+        assert_eq!(batch.count, 0);
+    }
+
+    #[test]
+    fn launcher_batch_coalesces_clear_and_acknowledges_every_waiter() {
+        let (tx1, rx1) = std::sync::mpsc::sync_channel(1);
+        let (tx2, rx2) = std::sync::mpsc::sync_channel(1);
+        let mut batch = LauncherBatch::from_first(LauncherUpdate::Set(5));
+        batch.push(LauncherUpdate::Clear(tx1));
+        batch.push(LauncherUpdate::Clear(tx2));
+        assert_eq!(batch.count, 0);
+        batch.acknowledge();
+        assert!(rx1.try_recv().is_ok());
+        assert!(rx2.try_recv().is_ok());
+    }
+
+    #[test]
+    fn launcher_clear_is_terminal_within_a_batch_and_across_later_sets() {
+        let mut state = LauncherWorkerState::default();
+        // Same-count refreshes before Clear still emit (e.g. after dock restart).
+        let first = LauncherBatch::from_first(LauncherUpdate::Set(3));
+        let repeat = LauncherBatch::from_first(LauncherUpdate::Set(3));
+        assert_eq!(state.next_emit_count(&first), Some(3));
+        assert_eq!(state.next_emit_count(&repeat), Some(3));
+
+        // A late Set queued behind Clear in the same batch must not overwrite 0.
+        let (tx1, rx1) = std::sync::mpsc::sync_channel(1);
+        let mut clear_batch = LauncherBatch::from_first(LauncherUpdate::Set(5));
+        clear_batch.push(LauncherUpdate::Clear(tx1));
+        clear_batch.push(LauncherUpdate::Set(9));
+        assert_eq!(clear_batch.count, 0);
+        assert!(clear_batch.cleared);
+        assert_eq!(state.next_emit_count(&clear_batch), Some(0));
+        clear_batch.acknowledge();
+        assert!(rx1.try_recv().is_ok());
+
+        // Late Set batches after quit-time Clear are ignored.
+        let late_set = LauncherBatch::from_first(LauncherUpdate::Set(4));
+        assert_eq!(state.next_emit_count(&late_set), None);
+
+        // Additional Clear still emits 0 and acknowledges its waiter.
+        let (tx2, rx2) = std::sync::mpsc::sync_channel(1);
+        let second_clear = LauncherBatch::from_first(LauncherUpdate::Clear(tx2));
+        assert_eq!(state.next_emit_count(&second_clear), Some(0));
+        second_clear.acknowledge();
+        assert!(rx2.try_recv().is_ok());
+    }
+
+    #[test]
+    fn launcher_error_latch_logs_once_until_recovery() {
+        let mut state = LauncherWorkerState::default();
+        assert!(state.record_error());
+        assert!(!state.record_error());
+
+        state.record_success();
+        assert!(state.record_error());
+        assert!(!state.record_error());
     }
 }

@@ -35,7 +35,6 @@ miniz_oxide = "0.9"
 tauri-plugin-updater = { version = "2.14", default-features = false, features = ["rustls-tls", "system-proxy"] }
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
-tauri-plugin-notification = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-window-state = "2"
@@ -47,14 +46,8 @@ log = "0.4"
 # anywhere. Constructed lazily in `hotkey.rs` so the X11 polling thread never
 # starts while the setting is off or the Wayland portal handles it.
 global-hotkey = "0.8"
-# New-message notifications are built natively (not via the notification plugin)
-# so the sender's avatar survives: the plugin drops images on desktop, whereas
-# notify-rust attaches them (a thumbnail on macOS, the icon on Linux/Windows).
-# notify-rust is already in the tree via tauri-plugin-notification, so it adds no
-# build cost. `base64` decodes the avatar the page hands us as a PNG data URL.
-# Held at 4.18: 4.19 moves to zbus 6 while ksni and Tauri's Linux plugins are
-# on zbus 5, so it would compile a second zbus stack. Move them together.
-notify-rust = "~4.18"
+# Decodes avatars and media thumbnails the page hands us as PNG data URLs,
+# plus Messenger's WAV notification sound.
 base64 = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -108,7 +101,7 @@ window-vibrancy = "0.8.1"
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
 # supplies the `block_on` for the synchronous point-in-time read. ashpd 0.14
-# and zbus 6 wait with notify-rust (see above) for one zbus stack.
+# and zbus 6 wait with ksni and Tauri's Linux plugins for one zbus stack.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "settings"] }
 async-io = "2"
@@ -130,7 +123,7 @@ webkit2gtk = { version = "2.0.2", features = ["v2_34"] }
 gstreamer = "0.21"
 # Tauri's AppIndicator tray backend cannot emit click events or expose a real
 # tooltip on Linux. KSNI implements the StatusNotifierItem protocol directly.
-ksni = { version = "0.3.6", default-features = false, features = ["async-io", "blocking"] }
+ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
 # KDE targets its non-standard NotificationReplied signal to the exact D-Bus
 # connection that sent Notify. Keep that connection so Linux inline replies can
 # be received and routed back to Messenger.
@@ -171,9 +164,6 @@ objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSDateF
 # attachment), add the request, and route presentation/click through a
 # UNUserNotificationCenterDelegate.
 objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationCenter", "UNNotificationSettings", "UNNotificationContent", "UNNotificationRequest", "UNNotificationAttachment", "UNNotificationSound", "UNNotificationAction", "UNNotificationCategory", "UNNotificationResponse", "UNNotification", "UNNotificationTrigger", "NSString_UserNotifications", "block2"] }
-# Still pulled in transitively via notify-rust (which Linux/Windows use), so it
-# adds no build cost; the macOS notification code no longer references it.
-mac-notification-sys = "0.6"
 # The Dock menu (recent conversations): Tauri exposes no Dock-menu API, so the
 # NSMenu is built with muda directly (the same crate Tauri's menus wrap — same
 # version, shared event handler) and served via an `applicationDockMenu:` hook.
@@ -203,8 +193,7 @@ tauri-plugin-deep-link = "2"
 # title bar (title_bar.rs). The version wry already uses, so no new build cost.
 webview2-com = "0.39"
 # Raw WinRT for the toast module (text input, toast tag/group, Action Center
-# history removal — none of which notify-rust's backend exposes). Already in the
-# tree transitively via tauri-winrt-notification, so it adds no new build cost.
+# history removal) and taskbar jump list.
 windows = { version = "0.62", features = [
     "Data_Xml_Dom",
     "Foundation",
