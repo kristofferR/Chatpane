@@ -8351,9 +8351,11 @@ ${button.innerHTML}`)
       diag("sound.unrequested", "paused a Messenger sound the system replayed");
       element2.pause();
     });
-    element2.addEventListener("ended", () => {
+    const clearStopped = () => {
       if (element2.paused) soundRequests.set(element2, null);
-    });
+    };
+    element2.addEventListener("pause", clearStopped);
+    element2.addEventListener("ended", clearStopped);
   }
   function installMessengerSoundPlayback() {
     if (playbackInstalled) return;

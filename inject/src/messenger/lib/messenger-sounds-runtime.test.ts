@@ -25,8 +25,8 @@ function createSoundHarness() {
   const diags: Array<{ key: string; msg: string }> = [];
 
   // Like a detached new Audio(), the element has no document in its event path.
-  const dispatch = (type: "play" | "ended", target: FakeMediaElement) => {
-    target.paused = type === "ended";
+  const dispatch = (type: "play" | "pause" | "ended", target: FakeMediaElement) => {
+    target.paused = type !== "play";
     target.dispatchEvent(new Event(type));
   };
 
@@ -150,6 +150,15 @@ describe("messenger sound playback guard runtime", () => {
     await soundPlayer.play("https://static.example/ring.mp3", { loop: true });
     expect(ringtone.playCalls).toBe(2);
     expect(ringtone.pauseCalls).toBe(2);
+
+    // Removing an element can pause it without calling the page's pause().
+    dispatch("pause", ringtone);
+    dispatch("play", ringtone);
+    expect(ringtone.pauseCalls).toBe(3);
+    await ringtone.play();
+    ringtone.dispatchEvent(new Event("pause"));
+    dispatch("play", ringtone);
+    expect(ringtone.pauseCalls).toBe(3);
   });
 
   test("a rejected play cannot authorize replay or cancel a newer request", async () => {

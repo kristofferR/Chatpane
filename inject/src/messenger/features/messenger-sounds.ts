@@ -178,10 +178,12 @@ function trackSound(element: HTMLAudioElement) {
     diag("sound.unrequested", "paused a Messenger sound the system replayed");
     element.pause();
   });
-  element.addEventListener("ended", () => {
-    // An earlier ended listener may already have restarted playback.
+  const clearStopped = () => {
+    // A queued pause or ended event can arrive after a new play request.
     if (element.paused) soundRequests.set(element, null);
-  });
+  };
+  element.addEventListener("pause", clearStopped);
+  element.addEventListener("ended", clearStopped);
 }
 
 /** Route SoundPlayer's one-shot sounds through Web Audio. Idempotent. */
