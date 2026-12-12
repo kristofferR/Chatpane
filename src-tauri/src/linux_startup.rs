@@ -94,6 +94,13 @@ pub(crate) fn configure() {
     ) {
         unsafe { std::env::set_var(key, value) };
     }
+    // WebKitGTK's JavaScriptCore checks bytes allocated since the last GC.
+    // Request collection after 32 MiB of churn so switching chats doesn't
+    // grow the allocation budget with the live heap. Live data can still
+    // exceed 32 MiB. An explicit 0 restores JSC's adaptive threshold.
+    if std::env::var_os("JSC_gcMaxHeapSize").is_none() {
+        unsafe { std::env::set_var("JSC_gcMaxHeapSize", "33554432") };
+    }
     // libsoup 3.6.6's HTTP/2 pool stalled on Messenger with all six connections
     // in CLOSE-WAIT, blocking worker startup too. HTTP/1.1 avoids that failure.
     // Keep an opt-out for testing newer system libraries; see docs/sync-recovery.md.
