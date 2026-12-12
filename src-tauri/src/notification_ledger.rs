@@ -132,11 +132,20 @@ impl NotificationLedger {
     /// Whatever it announced before then, even if a reply has replaced that
     /// preview, the read covered, so an identical future preview is news. A
     /// later delivery, from another window, stays.
+    #[cfg(test)]
     fn forget(&mut self, account: &str, thread: &str, since: u64) {
+        self.forget_many(account, &[(thread, since)]);
+    }
+
+    /// `forget` for several of an account's conversations, saved once.
+    fn forget_many(&mut self, account: &str, reads: &[(&str, u64)]) {
         let before = self.entries.len();
         self.entries.retain(|entry| {
             let handled = &entry.message;
-            !(handled.account == account && handled.thread == thread && entry.at < since)
+            handled.account != account
+                || !reads
+                    .iter()
+                    .any(|&(thread, since)| handled.thread == thread && entry.at < since)
         });
         if self.entries.len() != before {
             self.persist();
@@ -212,8 +221,10 @@ pub(crate) fn record(message: &HandledMessage) {
     ledger().lock().unwrap().record(message, now_ms());
 }
 
-pub(crate) fn forget(account: &str, thread: &str, since: u64) {
-    ledger().lock().unwrap().forget(account, thread, since);
+/// The conversations the page confirmed read in one report, as
+/// `(thread, since)`, with one save for all of them.
+pub(crate) fn forget_many(account: &str, reads: &[(&str, u64)]) {
+    ledger().lock().unwrap().forget_many(account, reads);
 }
 
 #[cfg(test)]
@@ -282,6 +293,29 @@ mod tests {
         ledger.record(&message("1", C, C), 300);
         ledger.forget("100", "1", 250);
         assert!(ledger.already_handled(&message("1", C, C), 0, 301));
+    }
+
+    #[test]
+    fn a_batch_of_reads_forgets_each_conversation_and_saves_once() {
+        let path = temp_path("batch");
+        let mut ledger = NotificationLedger::load(path.clone(), 0);
+        ledger.record(&message("1", A, B), 100);
+        ledger.record(&message("2", A, B), 100);
+        ledger.record(&message("3", A, B), 300);
+        std::fs::remove_file(&path).unwrap();
+
+        // Unchanged entries write nothing.
+        ledger.forget_many("100", &[("1", 50), ("9", 500)]);
+        assert!(!path.exists());
+
+        ledger.forget_many("100", &[("1", 200), ("2", 200), ("3", 200)]);
+        assert!(!ledger.already_handled(&message("1", A, B), 0, 400));
+        assert!(!ledger.already_handled(&message("2", A, B), 0, 400));
+        // Delivered after its read began.
+        assert!(ledger.already_handled(&message("3", A, B), 0, 400));
+        let saved = NotificationLedger::load(path.clone(), 400);
+        assert_eq!(saved.entries.len(), 1);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 
     #[test]

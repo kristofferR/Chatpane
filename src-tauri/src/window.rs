@@ -1618,6 +1618,7 @@ fn init_script(
     commands['chatpane:choose-download'] = 'choose_download';
     commands['chatpane:prepare-download'] = 'prepare_download';
     commands['chatpane:share-download'] = 'share_download';
+    commands['chatpane:export-conversation'] = 'export_conversation';
     commands['chatpane:copy-image'] = 'copy_image';
     function inertClone(value) {{
       if (value === null || typeof value !== 'object') return value;
@@ -2364,6 +2365,9 @@ mod tests {
             "var signed = { message: message, nonce: nonce, timestamp: timestamp, signature: signature };"
         ));
         assert!(script.contains("commands['chatpane:copy-image'] = 'copy_image';"));
+        assert!(
+            script.contains("commands['chatpane:export-conversation'] = 'export_conversation';")
+        );
         assert!(script.contains("event + '\\n' + timestamp + '\\n' + nonce + '\\n' + message"));
         assert!(!script.contains("authorization: authorization"));
         assert!(!script.contains("__chatpaneDispatchContextAction"));

@@ -252,6 +252,13 @@ struct LinuxUpdateEvidence {
     appimage_runtime: bool,
 }
 
+/// Whether `pacman -Qo` could find Chatpane: not for a genuine AppImage with
+/// no `/usr/bin/chatpane`, since it runs from its own temporary mount.
+#[cfg(any(target_os = "linux", test))]
+fn pacman_could_own_chatpane(system_chatpane_exists: bool, appimage_runtime: bool) -> bool {
+    system_chatpane_exists || !appimage_runtime
+}
+
 #[cfg(any(target_os = "linux", test))]
 fn linux_update_install_mode(
     evidence: LinuxUpdateEvidence,
@@ -297,15 +304,26 @@ fn detect_update_install_mode() -> UpdateInstallMode {
     }
     #[cfg(target_os = "linux")]
     {
+        // Ask only what can change the answer: a snap skips everything, and
+        // pacman and the AUR helpers run only when they could matter.
+        if is_snap() {
+            return UpdateInstallMode::snap();
+        }
+        let system_chatpane_exists = std::path::Path::new("/usr/bin/chatpane").is_file();
+        let appimage_runtime = is_genuine_appimage_runtime();
+        let pacman_owned = pacman_could_own_chatpane(system_chatpane_exists, appimage_runtime)
+            && pacman_owns_chatpane();
+        let has_paru = pacman_owned && command_available("paru");
+        let has_yay = pacman_owned && !has_paru && command_available("yay");
         linux_update_install_mode(
             LinuxUpdateEvidence {
-                snap: is_snap(),
-                pacman_owned: pacman_owns_chatpane(),
-                system_chatpane_exists: std::path::Path::new("/usr/bin/chatpane").is_file(),
-                appimage_runtime: is_genuine_appimage_runtime(),
+                snap: false,
+                pacman_owned,
+                system_chatpane_exists,
+                appimage_runtime,
             },
-            command_available("paru"),
-            command_available("yay"),
+            has_paru,
+            has_yay,
         )
     }
 
@@ -1275,8 +1293,8 @@ mod tests {
     use super::{
         LinuxUpdateEvidence, MESSENGER_DNS_MAX_ATTEMPTS, MessengerPreflightAttempt,
         MessengerPreflightDecision, UpdateInstallGuard, UpdateInstallKind,
-        classify_messenger_preflight_attempt, linux_update_install_mode, pacman_owns_chatpane_with,
-        should_surface_update,
+        classify_messenger_preflight_attempt, linux_update_install_mode, pacman_could_own_chatpane,
+        pacman_owns_chatpane_with, should_surface_update,
     };
     use crate::preflight::MessengerPreflightError;
     use std::io::ErrorKind;
@@ -1384,6 +1402,15 @@ mod tests {
         );
         assert_eq!(mode.kind, UpdateInstallKind::Manual);
         assert_eq!(mode.manual_url, Some(super::AUR_PACKAGE_URL));
+    }
+
+    #[test]
+    fn pacman_is_asked_unless_a_standalone_appimage_is_running() {
+        assert!(!pacman_could_own_chatpane(false, true));
+        // An AppImage next to a package install, and installs outside /usr/bin.
+        assert!(pacman_could_own_chatpane(true, true));
+        assert!(pacman_could_own_chatpane(false, false));
+        assert!(pacman_could_own_chatpane(true, false));
     }
 
     #[test]

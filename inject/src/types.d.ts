@@ -194,6 +194,8 @@ interface Window {
   __chatpaneOpenThread?: (href: string) => boolean;
   /** Temporarily resume encrypted-history indexing for conversation search. */
   __chatpaneWakeSearchIndex?: () => void;
+  /** Wake media-gallery restore if clicking this info button opens the details pane. */
+  __chatpaneWakeMediaRestore?: (infoButton: Element) => void;
   __CHATPANE_WORKER_OPTIMIZATION__?: {
     responsivenessWorkersStopped: number;
   };
