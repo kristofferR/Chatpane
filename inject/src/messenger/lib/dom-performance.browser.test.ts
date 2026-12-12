@@ -22,65 +22,17 @@ const chromium =
 test.skipIf(!chromium)(
   "chat churn avoids document sweeps while header and dialog replacements still work",
   async () => {
-    const directory = await mkdtemp(join(tmpdir(), "chatpane-dom-performance-"));
-    try {
-      const bundle = await build({
-        stdin: {
-          contents: `
-            import { initSettingsButton } from "../features/settings-button";
-            import { initSystemEmoji } from "../features/system-emoji";
-            import { initViewerControls } from "../features/viewer-controls";
-            import { connectedRoots } from "./dom-roots";
-            (${runFixtures.toString()})(initSettingsButton, initViewerControls, connectedRoots, initSystemEmoji);
-          `,
-          resolveDir: import.meta.dir,
-        },
-        bundle: true,
-        write: false,
-      });
-      const file = join(directory, "index.html");
-      await writeFile(
-        file,
-        `<!doctype html><html><body><main role="main"><div id="chat"></div></main><pre id="result">RUNNING</pre>
-          <script>
-          window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
-          ${bundle.outputFiles[0]!.text}
-          </script></body></html>`,
-      );
-      // Serve under /messages so the Settings button follows its real route guard.
-      const server = Bun.serve({
-        hostname: "127.0.0.1",
-        port: 0,
-        fetch: () => new Response(Bun.file(file)),
-      });
-      try {
-        const process = Bun.spawn(
-          [
-            chromium!,
-            "--headless",
-            "--disable-gpu",
-            "--no-sandbox",
-            "--no-first-run",
-            `--user-data-dir=${join(directory, "profile")}`,
-            "--virtual-time-budget=10000",
-            "--dump-dom",
-            new URL("/messages", server.url).href,
-          ],
-          { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-        );
-        const [output, errors, exit] = await Promise.all([
-          new Response(process.stdout).text(),
-          new Response(process.stderr).text(),
-          process.exited,
-        ]);
-        expect(exit, errors).toBe(0);
-        expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
-      } finally {
-        await server.stop(true);
-      }
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    await runBrowserHarness(
+      "dom-performance",
+      `
+        import { initSettingsButton } from "../features/settings-button";
+        import { initViewerControls } from "../features/viewer-controls";
+        import { connectedRoots } from "./dom-roots";
+        (${runFixtures.toString()})(initSettingsButton, initViewerControls, connectedRoots);
+      `,
+      "/messages",
+      '<main role="main"><div id="chat"></div></main>',
+    );
   },
   60_000,
 );
@@ -89,7 +41,6 @@ async function runFixtures(
   settings: typeof initSettingsButton,
   viewerControls: typeof initViewerControls,
   roots: typeof connectedRoots,
-  systemEmoji: typeof initSystemEmoji,
 ) {
   const result = document.getElementById("result")!;
   const chat = document.getElementById("chat")!;
@@ -211,6 +162,45 @@ async function runFixtures(
     const moved = roots(new Set([dialog, nested]));
     assert("moved descendant scanned at its current location", moved.length === 2);
 
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+// A viewer ResizeObserver can scan for dialogs after a later animation frame.
+// Measure emoji sweeps in a document with only the emoji observer installed.
+test.skipIf(!chromium)(
+  "system emoji repairs cloned and moved sprites without global scans on additions",
+  async () => {
+    await runBrowserHarness(
+      "system-emoji",
+      `
+        import { initSystemEmoji } from "../features/system-emoji";
+        (${runEmojiFixture.toString()})(initSystemEmoji);
+      `,
+      "/messages",
+      "",
+    );
+  },
+  60_000,
+);
+
+async function runEmojiFixture(systemEmoji: typeof initSystemEmoji) {
+  const result = document.getElementById("result")!;
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 100));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  try {
+    let documentSweeps = 0;
+    const query = document.querySelectorAll.bind(document);
+    Object.defineProperty(document, "querySelectorAll", {
+      value: (selector: string) => {
+        documentSweeps += 1;
+        return query(selector);
+      },
+    });
     // System emoji: a new sprite gets its glyph without a document-wide
     // sweep, and placing the glyph does not trigger another pass.
     const glyphs = "[data-chatpane-system-emoji-glyph]";
