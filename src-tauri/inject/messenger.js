@@ -7585,6 +7585,24 @@ ${button.innerHTML}`)
     schedule2();
   }
 
+  // inject/src/messenger/features/dom-memory-trim.ts
+  function initDomMemoryTrim() {
+    const sweep = () => {
+      if (!isMessengerContentPath(location.pathname) || !isMessengerSurfaceReady()) return;
+      for (const script of document.querySelectorAll(
+        'body > script[type="application/json"][data-sjs][data-processed="1"][data-content-len]:not([id], [src])'
+      )) {
+        script.remove();
+      }
+    };
+    const schedule2 = () => {
+      if (window.requestIdleCallback) window.requestIdleCallback(sweep, { timeout: 5e3 });
+      else setTimeout(sweep, 1e3);
+    };
+    if (document.readyState === "complete") schedule2();
+    else window.addEventListener("load", schedule2, { once: true });
+  }
+
   // inject/src/messenger/lib/dom-roots.ts
   function connectedRoots(roots) {
     return [...roots].filter((root) => {
@@ -22605,6 +22623,7 @@ ${text2}`)) {
     initFeature("facebook-modules", initFacebookModuleInterception);
     initFeature("typing-block", initTypingBlock);
     initFeature("emoji-images", initEmojiImageLoading);
+    initMessengerFeature("dom-memory-trim", initDomMemoryTrim);
     initFeature("composer-keys", initComposerKeys);
     initFeature("image-paste", initImagePaste);
     initMessengerFeature("composer-focus", initComposerFocus);

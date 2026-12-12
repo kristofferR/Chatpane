@@ -19,6 +19,7 @@ import { initComposerKeys } from "./features/composer-keys";
 import { initContextMenu } from "./features/context-menu";
 import { initConversationExport } from "./features/conversation-export";
 import { initCookieAutoDecline } from "./features/cookie-consent";
+import { initDomMemoryTrim } from "./features/dom-memory-trim";
 import { initDownloadAnchors } from "./features/download-anchors";
 import { initEmojiImageLoading } from "./features/emoji-images";
 import { initFacebookModuleInterception } from "./features/facebook-modules";
@@ -97,6 +98,7 @@ function main() {
   initFeature("typing-block", initTypingBlock);
   // Must run before Facebook assigns eager sources to its emoji images.
   initFeature("emoji-images", initEmojiImageLoading);
+  initMessengerFeature("dom-memory-trim", initDomMemoryTrim);
   initFeature("composer-keys", initComposerKeys);
   initFeature("image-paste", initImagePaste);
   initMessengerFeature("composer-focus", initComposerFocus);
