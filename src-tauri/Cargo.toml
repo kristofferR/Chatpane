@@ -45,7 +45,7 @@ log = "0.4"
 # Global summon hotkey (Settings → Global Hotkey): show/hide Chatpane from
 # anywhere. Constructed lazily in `hotkey.rs` so the X11 polling thread never
 # starts while the setting is off or the Wayland portal handles it.
-global-hotkey = "0.8"
+global-hotkey = "0.11"
 # Decodes avatars and media thumbnails the page hands us as PNG data URLs,
 # plus Messenger's WAV notification sound.
 base64 = "0.23"
