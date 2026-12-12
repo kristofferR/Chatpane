@@ -1883,3 +1883,82 @@ describe("groupPreviewSender", () => {
     expect(groupPreviewSender("")).toBe("");
   });
 });
+
+describe("O(L) prefix hashing parity and zero-draft fast path", () => {
+  // Independent BigInt + fresh TextEncoder reference matching the original O(L^2) hash.
+  const referenceHash = (value: string): string => {
+    let hash = 0xcbf29ce484222325n;
+    const prime = 0x100000001b3n;
+    for (const byte of new TextEncoder().encode(value)) {
+      hash ^= BigInt(byte);
+      hash = BigInt.asUintN(64, hash * prime);
+    }
+    return hash.toString(16).padStart(16, "0");
+  };
+  const referenceIdentity = (value: string, prefixLimit: number) => {
+    const normalized = value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    const prefixes: [number, string][] = [];
+    const last = Math.min(normalized.length - 1, prefixLimit);
+    for (let len = 40; len <= last; len++) {
+      prefixes.push([len, referenceHash(normalized.slice(0, len))]);
+    }
+    return { length: normalized.length, full: referenceHash(normalized), prefixes };
+  };
+
+  test("incremental O(L) opaque text identities match BigInt reference across ASCII, UTF-8, and split surrogate pairs", () => {
+    const cases: [string, string][] = [
+      // Long ASCII title (> 80 chars) and long group body (> 240 chars).
+      ["A".repeat(95), `Sender Name: ${"hello world ".repeat(25)}`],
+      // Multi-byte UTF-8 (Latin accents + CJK) across prefix boundaries.
+      [`Café 東京 ${"über ".repeat(20)}`, `Åse: ${"日本語テスト café ".repeat(25)}`],
+      // Emoji surrogate pairs straddling exact prefix boundaries (39/40, 79/80, 239/240).
+      [
+        `${"a".repeat(39)}😢${"b".repeat(38)}🎉${"c".repeat(15)}`,
+        `${"x".repeat(39)}😢${"y".repeat(198)}🚀${"z".repeat(20)}`,
+      ],
+      // Lone high and low surrogates mixed with valid pairs.
+      [
+        `${"m".repeat(39)}\ud83d${"n".repeat(45)}`,
+        `${"p".repeat(39)}\ude00${"q".repeat(10)}😢\ud83d`,
+      ],
+    ];
+    for (const [title, body] of cases) {
+      const storage = memoryStorage();
+      const store = new PageNotificationReceiptStore(storage, undefined, undefined, 1_000);
+      store.add(title, body, 1, 1_000);
+      const saved = JSON.parse(
+        storage.getItem("__chatpane_page_notification_receipts__") || "[]",
+      ) as Array<{
+        identity: {
+          title: { length: number; full: string; prefixes: [number, string][] };
+          body: { length: number; full: string; prefixes: [number, string][] };
+          sender: string | null;
+          message: { length: number; full: string; prefixes: [number, string][] };
+        };
+      }>;
+      const stored = saved[0]!.identity;
+      expect(stored.title).toEqual(referenceIdentity(title, 80));
+      expect(stored.body).toEqual(referenceIdentity(body, 240));
+      expect(notificationDedupeKey(title, body)).toBe(
+        referenceHash(
+          `${title.trim().replace(/\s+/g, " ").toLocaleLowerCase()}\0${body.trim().replace(/\s+/g, " ").toLocaleLowerCase()}`,
+        ),
+      );
+    }
+  });
+
+  test("retireDraftsWithDifferentPreview skips scanning rows when no draft receipts exist", () => {
+    const store = new PageNotificationReceiptStore(memoryStorage(), undefined, undefined, 1_000);
+    // Even with an ordinary (non-draft) receipt present, there are zero draft receipts.
+    store.add("Jane", "Regular message", 1, 1_000);
+    let iterations = 0;
+    const rows: Iterable<{ key: string; title: string; body: string }> = {
+      *[Symbol.iterator]() {
+        iterations += 1;
+        yield { key: "1", title: "Jane", body: "Regular message" };
+      },
+    };
+    expect(store.retireDraftsWithDifferentPreview(rows, 2_000)).toBeNull();
+    expect(iterations).toBe(0);
+  });
+});

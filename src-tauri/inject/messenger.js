@@ -789,10 +789,11 @@
       const timer = setTimeout(() => finish(""), Math.min(timeoutMs, 2500));
       image.onerror = () => finish("");
       image.onload = () => {
+        let canvas = null;
         try {
           const size = notificationThumbnailSize(image.naturalWidth, image.naturalHeight);
           if (!size) return finish("");
-          const canvas = document.createElement("canvas");
+          canvas = document.createElement("canvas");
           canvas.width = size.width;
           canvas.height = size.height;
           const context2 = canvas.getContext("2d");
@@ -801,6 +802,11 @@
           finish(canvas.toDataURL("image/png"));
         } catch {
           finish("");
+        } finally {
+          if (canvas) {
+            canvas.width = 0;
+            canvas.height = 0;
+          }
         }
       };
       image.src = source;
@@ -2403,7 +2409,7 @@ ${button.innerHTML}`)
   };
   function monitorRealtimeHealth(callbacks) {
     const nativeSetTimeout5 = setTimeout.bind(globalThis);
-    const nativeClearTimeout4 = clearTimeout.bind(globalThis);
+    const nativeClearTimeout5 = clearTimeout.bind(globalThis);
     const now = performance.now.bind(performance);
     let watchdog = new RealtimeHealthWatchdog();
     let socketAccountKey;
@@ -2576,7 +2582,7 @@ ${button.innerHTML}`)
       }).finally(() => {
         live = false;
         observation?.dispose();
-        nativeClearTimeout4(timeout);
+        nativeClearTimeout5(timeout);
         workerProbePending = false;
       });
     };
@@ -2885,7 +2891,7 @@ ${button.innerHTML}`)
   function createSilentRecovery(options) {
     const budget = new SilentRecoveryBudget();
     const nativeSetTimeout5 = setTimeout.bind(window);
-    const nativeClearTimeout4 = clearTimeout.bind(window);
+    const nativeClearTimeout5 = clearTimeout.bind(window);
     const now = performance.now.bind(performance);
     const nativeFetch = typeof window.fetch === "function" ? window.fetch.bind(window) : void 0;
     const stuckWorker = new StuckWorkerReload(
@@ -3021,7 +3027,7 @@ ${button.innerHTML}`)
         );
       };
       restartRunningDeadline = () => {
-        nativeClearTimeout4(timeout);
+        nativeClearTimeout5(timeout);
         timeout = nativeSetTimeout5(expire, SILENT_RECOVERY_TIMEOUT_MS);
       };
       restartRunningDeadline();
@@ -3029,7 +3035,7 @@ ${button.innerHTML}`)
         () => !runningTimedOut && !options.blocked(manual) && options.needsRecovery(),
         budget.attemptCount >= 2 || busySince !== void 0 && now() - busySince >= SILENT_RECOVERY_TIMEOUT_MS
       ).then((result) => {
-        nativeClearTimeout4(timeout);
+        nativeClearTimeout5(timeout);
         restartRunningDeadline = void 0;
         running = false;
         runningTimedOut = false;
@@ -3089,7 +3095,7 @@ ${button.innerHTML}`)
         }
         options.check();
       }).catch(() => {
-        nativeClearTimeout4(timeout);
+        nativeClearTimeout5(timeout);
         restartRunningDeadline = void 0;
         running = false;
         runningTimedOut = false;
@@ -5796,29 +5802,35 @@ ${button.innerHTML}`)
         )
       );
     }
-    function PhonePins(props) {
-      const list = props.list;
+    function PhonePinsInner(props) {
+      const parentThreadKey = props.parentThreadKey;
+      const parentKey = props.parentKey;
       const db = readStore();
       const found = rows.useArray?.(
         () => threads.fromTableAscending(db?.tables?.threads).filter(
-          (thread2) => !!isPhonePinned(thread2.threadTags) && int64.equal(thread2.parentThreadKey, list.parentThreadKey) && complete(thread2)
+          (thread2) => !!isPhonePinned(thread2.threadTags) && int64.equal(thread2.parentThreadKey, parentThreadKey) && complete(thread2)
         ),
-        [db, list.parentThreadKey],
+        [db, parentKey],
         "ChatpanePinnedChats.phone"
       );
-      const ids = Array.isArray(found) ? found.map((thread2) => ({
-        id: String(int64.to_string(thread2.threadKey)),
-        active: Number(int64.to_string(thread2.lastActivityTimestampMs)) || 0
-      })).sort((a, b) => b.active - a.active).map((thread2) => thread2.id).join(",") : "";
+      const ids = useMemo(
+        () => Array.isArray(found) ? found.map((thread2) => ({
+          id: String(int64.to_string(thread2.threadKey)),
+          active: Number(int64.to_string(thread2.lastActivityTimestampMs)) || 0
+        })).sort((a, b) => b.active - a.active).map((thread2) => thread2.id).join(",") : "",
+        [found]
+      );
       useEffect(() => store.setSynced(ids ? ids.split(",") : []), [ids]);
       return null;
     }
+    const PhonePins = typeof react2.memo === "function" ? react2.memo(PhonePinsInner, (prev, next) => prev.parentKey === next.parentKey) : PhonePinsInner;
     const readsPhonePins = typeof isPhonePinned === "function" && !!rows.useArray;
     function ChatpanePinnedChats(props) {
       const shown = useContext(ListView);
       const pins = useSyncExternalStore(store.subscribe, store.getSnapshot);
       const broken = useSyncExternalStore(subscribeFailure, hasFailed);
       if (!shown || broken || pins.length === 0 && !readsPhonePins) return null;
+      const parentKey = props.parentThreadKey == null ? "" : String(int64.to_string(props.parentThreadKey));
       return h(
         Boundary,
         null,
@@ -5829,7 +5841,11 @@ ${button.innerHTML}`)
             (pin) => h(Suspense, { key: pin.id, fallback: null }, h(PinnedRow, { pin, list: props }))
           )
         ),
-        readsPhonePins ? h(Suspense, { fallback: null }, h(PhonePins, { list: props })) : null
+        readsPhonePins ? h(
+          Suspense,
+          { fallback: null },
+          h(PhonePins, { parentKey, parentThreadKey: props.parentThreadKey })
+        ) : null
       );
     }
     function useChatpaneFilterPinnedThreads() {
@@ -6009,6 +6025,7 @@ ${button.innerHTML}`)
   var nativeReflectApply3 = Reflect.apply;
   var nativeSetStyleProperty = CSSStyleDeclaration.prototype.setProperty;
   var nativeSetTimeout4 = setTimeout;
+  var nativeClearTimeout4 = clearTimeout;
   var nativeAttachShadow = Element.prototype.attachShadow;
   var nativeAppendChild = Node.prototype.appendChild;
   var nativeContains = Node.prototype.contains;
@@ -6085,28 +6102,69 @@ ${button.innerHTML}`)
     }
     return token;
   }
+  var KEYBOARD_MENU_TTL_MS = 1e3;
   var nativeActionHandlers = [];
-  var clearNativeActionHandlers = () => {
+  var nativeMenuGeneration = 0;
+  var nativeDismissArmed = false;
+  var onNativeDismissInput = (event) => {
+    if (event.isTrusted) invalidateNativeMenu();
+  };
+  var onNativeDismissVisibility = () => {
+    if (document.hidden) invalidateNativeMenu();
+  };
+  var disarmNativeDismiss = () => {
+    if (!nativeDismissArmed) return;
+    nativeDismissArmed = false;
+    nativeReflectApply3(nativeRemoveEventListener2, document, [
+      "pointerdown",
+      onNativeDismissInput,
+      true
+    ]);
+    nativeReflectApply3(nativeRemoveEventListener2, document, ["keydown", onNativeDismissInput, true]);
+    nativeReflectApply3(nativeRemoveEventListener2, document, [
+      "visibilitychange",
+      onNativeDismissVisibility,
+      true
+    ]);
+  };
+  var armNativeDismiss = () => {
+    disarmNativeDismiss();
+    nativeDismissArmed = true;
+    nativeReflectApply3(nativeAddEventListener2, document, ["pointerdown", onNativeDismissInput, true]);
+    nativeReflectApply3(nativeAddEventListener2, document, ["keydown", onNativeDismissInput, true]);
+    nativeReflectApply3(nativeAddEventListener2, document, [
+      "visibilitychange",
+      onNativeDismissVisibility,
+      true
+    ]);
+  };
+  var invalidateNativeMenu = () => {
+    nativeMenuGeneration += 1;
     nativeActionHandlers = [];
+    disarmNativeDismiss();
   };
   async function runNativeAction(event) {
     const detail = event.detail;
     if (!detail || typeof detail !== "object") return;
     const { action: action2, signature } = detail;
     if (typeof action2 !== "string" || !chatpaneVerifyResult) return;
-    if (!await chatpaneVerifyResult("chatpane:context-action", { action: action2 }, signature)) return;
+    const generation2 = nativeMenuGeneration;
     const handlers = nativeActionHandlers;
+    if (!handlers.length) return;
+    if (!await chatpaneVerifyResult("chatpane:context-action", { action: action2 }, signature)) return;
+    if (generation2 !== nativeMenuGeneration) return;
     for (let index = 0; index < handlers.length; index += 1) {
       const handler = handlers[index];
       if (!handler || handler[0] !== action2) continue;
-      clearNativeActionHandlers();
+      invalidateNativeMenu();
       handler[1]();
       return;
     }
   }
   function showNativeContextMenu(items, position) {
     const nativeItems = [];
-    clearNativeActionHandlers();
+    invalidateNativeMenu();
+    const generation2 = nativeMenuGeneration;
     for (let index = 0; index < items.length; index += 1) {
       const item = items[index];
       if (!item) continue;
@@ -6121,10 +6179,14 @@ ${button.innerHTML}`)
       if (item[3]?.checked) nativeItem.checked = true;
       appendOwn(nativeItems, nativeItem);
     }
-    if (!nativeShowContextMenu)
+    if (!nativeShowContextMenu) {
+      invalidateNativeMenu();
       return NativePromise2.reject(new Error("native context menu unavailable"));
+    }
+    armNativeDismiss();
     return nativeShowContextMenu(nativeItems, position ?? void 0).catch((error) => {
-      clearNativeActionHandlers();
+      if (generation2 !== nativeMenuGeneration) return;
+      invalidateNativeMenu();
       throw error;
     });
   }
@@ -6151,16 +6213,31 @@ ${button.innerHTML}`)
   async function pngBlob(blob) {
     const bitmap = await createImageBitmap(blob);
     const canvas = document.createElement("canvas");
-    canvas.width = bitmap.width;
-    canvas.height = bitmap.height;
-    canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
-    bitmap.close();
-    return new Promise(
-      (resolve, reject) => canvas.toBlob(
-        (png) => png ? resolve(png) : reject(new Error("image conversion failed")),
-        "image/png"
-      )
-    );
+    try {
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      canvas.getContext("2d")?.drawImage(bitmap, 0, 0);
+    } catch (error) {
+      canvas.width = 0;
+      canvas.height = 0;
+      throw error;
+    } finally {
+      bitmap.close();
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob((png) => {
+          canvas.width = 0;
+          canvas.height = 0;
+          if (png) resolve(png);
+          else reject(new Error("image conversion failed"));
+        }, "image/png");
+      } catch (error) {
+        canvas.width = 0;
+        canvas.height = 0;
+        reject(error);
+      }
+    });
   }
   var copyAddress = (text2) => navigator.clipboard?.writeText(cleanSharedUrl(text2)).then(() => toast(t("shared.context.address_copied"))).catch(() => toast(t("shared.context.copy_failed")));
   var copyText = (text2) => navigator.clipboard?.writeText(text2).then(() => toast(t("shared.context.text_copied"))).catch(() => toast(t("shared.context.copy_failed")));
@@ -6226,11 +6303,15 @@ ${button.innerHTML}`)
   var ctxMenu = null;
   var ctxMenuReturnFocus = null;
   var closeMenuFromClick = (event) => {
-    if (ctxMenu && eventTargetOf(event) === ctxMenu) return;
+    if (!ctxMenu || eventTargetOf(event) === ctxMenu) return;
     closeMenu();
   };
-  var closeMenuFromScroll = () => closeMenu();
+  var closeMenuFromScroll = () => {
+    if (!ctxMenu) return;
+    closeMenu();
+  };
   var closeMenu = (restoreFocus = false) => {
+    invalidateNativeMenu();
     if (ctxMenu) nativeReflectApply3(nativeRemove, ctxMenu, []);
     ctxMenu = null;
     nativeReflectApply3(nativeRemoveEventListener2, document, ["click", closeMenuFromClick, true]);
@@ -6417,6 +6498,7 @@ ${button.innerHTML}`)
           );
           return;
         } catch {
+          if (request3 !== menuRequest) return;
         }
       }
       closeMenu();
@@ -6634,6 +6716,15 @@ ${button.innerHTML}`)
       ]);
     };
     let keyboardMenu = null;
+    let keyboardMenuTimer;
+    const clearKeyboardMenu = () => {
+      keyboardMenu = null;
+      if (keyboardMenuTimer !== void 0) {
+        nativeReflectApply3(nativeClearTimeout4, window, [keyboardMenuTimer]);
+        keyboardMenuTimer = void 0;
+      }
+    };
+    nativeReflectApply3(nativeAddEventListener2, window, ["blur", clearKeyboardMenu, true]);
     nativeReflectApply3(nativeAddEventListener2, window, [
       "keydown",
       (event) => {
@@ -6647,7 +6738,12 @@ ${button.innerHTML}`)
         if (selection && !selection.isCollapsed && selection.containsNode(message, true)) return;
         nativeReflectApply3(nativePreventDefault, event, []);
         nativeReflectApply3(nativeStopPropagation, event, []);
+        clearKeyboardMenu();
         keyboardMenu = { target: focused, at: Date.now() };
+        keyboardMenuTimer = nativeReflectApply3(nativeSetTimeout4, window, [
+          clearKeyboardMenu,
+          KEYBOARD_MENU_TTL_MS
+        ]);
         void openContextMenu(focused, { x: -1, y: -1 }, true, () => {
         });
       },
@@ -6667,8 +6763,8 @@ ${button.innerHTML}`)
       (e) => {
         if (!e.isTrusted) return;
         const target = eventTargetOf(e);
-        const duplicate = keyboardMenu?.target === target && Date.now() - keyboardMenu.at < 1e3;
-        keyboardMenu = null;
+        const duplicate = keyboardMenu?.target === target && Date.now() - keyboardMenu.at < KEYBOARD_MENU_TTL_MS;
+        clearKeyboardMenu();
         if (duplicate) {
           nativeReflectApply3(nativePreventDefault, e, []);
           return;
@@ -7227,6 +7323,7 @@ ${button.innerHTML}`)
   var COLLISION_WINDOW_MS = 5 * 6e4;
   var GROUP_THREAD_LIMIT = 200;
   var AMBIGUOUS_LIMIT = 200;
+  var pendingByStorage = /* @__PURE__ */ new WeakMap();
   var SenderAvatarStore = class {
     constructor(storage = null, limit = SENDER_AVATAR_LIMIT) {
       __publicField(this, "storage", storage);
@@ -7234,6 +7331,14 @@ ${button.innerHTML}`)
       __publicField(this, "entries", /* @__PURE__ */ new Map());
       __publicField(this, "ambiguous", /* @__PURE__ */ new Set());
       __publicField(this, "groupThreads", /* @__PURE__ */ new Set());
+      __publicField(this, "dirty", false);
+      __publicField(this, "flushScheduled", false);
+      if (this.storage) {
+        const pending = pendingByStorage.get(this.storage);
+        if (pending) {
+          for (const store of [...pending]) store.flush();
+        }
+      }
       try {
         const raw = this.storage?.getItem(SENDER_AVATAR_STORAGE_KEY);
         const parsed = raw ? JSON.parse(raw) : null;
@@ -7262,7 +7367,7 @@ ${button.innerHTML}`)
         }
       } catch (_) {
       }
-      if (this.trim()) this.persist();
+      if (this.trim()) this.persistNow();
     }
     trim() {
       let trimmed = false;
@@ -7280,7 +7385,7 @@ ${button.innerHTML}`)
       }
       return trimmed;
     }
-    persist() {
+    persistNow() {
       try {
         this.storage?.setItem(
           SENDER_AVATAR_STORAGE_KEY,
@@ -7299,6 +7404,36 @@ ${button.innerHTML}`)
         );
       } catch (_) {
       }
+    }
+    /** Coalesce a burst of harvest updates into one storage serialization. */
+    persist() {
+      if (!this.storage) return;
+      this.dirty = true;
+      let pending = pendingByStorage.get(this.storage);
+      if (!pending) {
+        pending = /* @__PURE__ */ new Set();
+        pendingByStorage.set(this.storage, pending);
+      }
+      pending.add(this);
+      if (this.flushScheduled) return;
+      this.flushScheduled = true;
+      queueMicrotask(() => {
+        this.flushScheduled = false;
+        this.flush();
+      });
+    }
+    /** Write any pending changes to storage immediately. */
+    flush() {
+      if (!this.dirty) return;
+      this.dirty = false;
+      if (this.storage) {
+        const pending = pendingByStorage.get(this.storage);
+        if (pending) {
+          pending.delete(this);
+          if (pending.size === 0) pendingByStorage.delete(this.storage);
+        }
+      }
+      this.persistNow();
     }
     /**
      * Record one name/avatar pairing; returns whether anything changed. `owner`
@@ -7636,17 +7771,35 @@ ${button.innerHTML}`)
       };
       const key = id("threadKey"), sender = id("senderId"), recipient = id("replyToUserId");
       useEffect(() => {
-        if (!key || typeof text2 !== "string" || !text2) return;
+        if (mode === "all") {
+          if (names !== null) setNames(null);
+          return;
+        }
+        if (!key || !sender && !recipient || typeof text2 !== "string" || !text2) return;
         let cancelled = false;
         readNames(key).then((info) => {
-          if (!cancelled) setNames({ key, info });
+          if (cancelled) return;
+          const slimInfo = info ? {
+            title: "",
+            isGroup: info.isGroup,
+            participants: info.participants.filter(
+              (person) => sender !== "" && person.id === sender || recipient !== "" && person.id === recipient
+            ).map(({ id: id2, name, firstName, nickname }) => ({
+              id: id2,
+              name,
+              firstName,
+              nickname,
+              avatar: ""
+            }))
+          } : null;
+          setNames({ key, info: slimInfo });
         }).catch(() => {
         });
         return () => {
           cancelled = true;
         };
-      }, [key, text2, mode]);
-      return typeof text2 === "string" && names?.key === key && names.info ? replyAttribution(text2, sender, recipient, names.info, mode) : text2;
+      }, [key, sender, recipient, text2, mode]);
+      return mode !== "all" && typeof text2 === "string" && names?.key === key && names.info ? replyAttribution(text2, sender, recipient, names.info, mode) : text2;
     };
     try {
       exports.default = hook;
@@ -8760,8 +8913,31 @@ ${button.innerHTML}`)
     messageSound = null;
     return true;
   }
+  var MAX_SOUND_BUFFERS = 16;
+  var CONTEXT_IDLE_CLOSE_MS = 6e4;
+  var ROTATING_CDN_PARAMS = /* @__PURE__ */ new Set(["oe", "oh", "ccb", "efg", "ext", "hash"]);
+  function soundCacheKey(src) {
+    try {
+      const base = typeof location !== "undefined" ? location.href : "https://www.facebook.com/";
+      const url = new URL(src, base);
+      if (url.protocol !== "http:" && url.protocol !== "https:") return src;
+      const kept = [];
+      url.searchParams.forEach((value, name) => {
+        const lower = name.toLowerCase();
+        if (ROTATING_CDN_PARAMS.has(lower) || lower.startsWith("_nc_")) return;
+        kept.push([name, value]);
+      });
+      kept.sort((a, b) => a[0] === b[0] ? a[1].localeCompare(b[1]) : a[0].localeCompare(b[0]));
+      url.search = "";
+      for (const [name, value] of kept) url.searchParams.append(name, value);
+      return url.href;
+    } catch (_) {
+      return src;
+    }
+  }
   var context = null;
-  var sounding = 0;
+  var idleCloseTimer;
+  var soundUsers = 0;
   var buffers = /* @__PURE__ */ new Map();
   var sources = /* @__PURE__ */ new WeakMap();
   var pauses = /* @__PURE__ */ new WeakMap();
@@ -8775,50 +8951,108 @@ ${button.innerHTML}`)
   var unquiet = (element2) => {
     if (quieted.delete(element2)) element2.muted = false;
   };
-  function decoded(audio, src) {
-    let buffer = buffers.get(src);
-    if (!buffer) {
-      buffer = fetch(src).then(
-        (response) => response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))
-      ).then((data) => audio.decodeAudioData(data));
-      buffers.set(src, buffer);
-      buffer.catch(() => buffers.delete(src));
+  var cancelIdleClose = () => {
+    if (idleCloseTimer !== void 0) {
+      clearTimeout(idleCloseTimer);
+      idleCloseTimer = void 0;
     }
+  };
+  var scheduleIdleClose = (audio) => {
+    cancelIdleClose();
+    idleCloseTimer = setTimeout(() => {
+      idleCloseTimer = void 0;
+      if (soundUsers === 0 && context === audio) {
+        context = null;
+        audio.close().catch(() => {
+        });
+      }
+    }, CONTEXT_IDLE_CLOSE_MS);
+  };
+  function decoded(audio, src) {
+    const key = soundCacheKey(src);
+    const existing = buffers.get(key);
+    if (existing) {
+      buffers.delete(key);
+      buffers.set(key, existing);
+      return existing;
+    }
+    const buffer = fetch(src).then(
+      (response) => response.ok ? response.arrayBuffer() : Promise.reject(new Error(`HTTP ${response.status}`))
+    ).then((data) => audio.decodeAudioData(data));
+    buffers.set(key, buffer);
+    while (buffers.size > MAX_SOUND_BUFFERS) {
+      buffers.delete(buffers.keys().next().value);
+    }
+    buffer.catch(() => {
+      if (buffers.get(key) === buffer) buffers.delete(key);
+    });
     return buffer;
+  }
+  async function resumeForSound(audio) {
+    let timer;
+    try {
+      return await Promise.race([
+        audio.resume().then(() => true),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), RESUME_WAIT_MS);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
   }
   async function playThroughWebAudio(element2) {
     const pausesAtStart = pausesOf(element2);
     const src = element2.currentSrc || element2.src;
     const Context = window.AudioContext;
     if (!src || typeof Context !== "function") throw new Error("no Web Audio");
-    context ?? (context = new Context());
+    cancelIdleClose();
+    if (!context || context.state === "closed") context = new Context();
     const audio = context;
-    let timer;
-    const awake = Promise.race([
-      audio.resume(),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, RESUME_WAIT_MS);
-      })
-    ]).finally(() => clearTimeout(timer));
-    const [data] = await Promise.all([decoded(audio, src), awake]);
-    if (pausesOf(element2) !== pausesAtStart) return;
-    if (audio.state !== "running") throw new Error(`audio ${audio.state}`);
-    const source = audio.createBufferSource();
-    const gain = audio.createGain();
-    source.buffer = data;
-    gain.gain.value = element2.muted && !quieted.has(element2) ? 0 : element2.volume;
-    source.connect(gain).connect(audio.destination);
-    let playing = sources.get(element2);
-    if (!playing) sources.set(element2, playing = /* @__PURE__ */ new Set());
-    playing.add(source);
-    sounding += 1;
-    source.onended = () => {
-      playing.delete(source);
-      sounding -= 1;
-      if (sounding === 0) audio.suspend().catch(() => {
-      });
+    soundUsers += 1;
+    let cleanup;
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      cleanup?.();
+      soundUsers -= 1;
+      if (soundUsers === 0 && context === audio) {
+        audio.suspend().catch(() => {
+        });
+        scheduleIdleClose(audio);
+      }
     };
-    source.start();
+    try {
+      const [resumed, data] = await Promise.all([resumeForSound(audio), decoded(audio, src)]);
+      if (resumed && audio.state === "suspended" && pausesOf(element2) === pausesAtStart) {
+        await resumeForSound(audio);
+      }
+      if (pausesOf(element2) !== pausesAtStart) return finish();
+      if (audio.state !== "running") throw new Error(`audio ${audio.state}`);
+      const source = audio.createBufferSource();
+      const gain = audio.createGain();
+      source.buffer = data;
+      gain.gain.value = element2.muted && !quieted.has(element2) ? 0 : element2.volume;
+      source.connect(gain).connect(audio.destination);
+      let playing = sources.get(element2);
+      if (!playing) sources.set(element2, playing = /* @__PURE__ */ new Set());
+      playing.add(source);
+      cleanup = () => {
+        playing.delete(source);
+        if (playing.size === 0) sources.delete(element2);
+        try {
+          source.disconnect();
+          gain.disconnect();
+        } catch (_) {
+        }
+      };
+      source.onended = finish;
+      source.start();
+    } catch (error) {
+      finish();
+      throw error;
+    }
   }
   var playbackInstalled = false;
   var soundRequests = /* @__PURE__ */ new WeakMap();
@@ -9887,16 +10121,20 @@ ${time}`;
       if (due && !loadingNames.has(id)) {
         loadingNames.add(id);
         readConversationNotificationNames(id, pageRequire()).then((info) => {
+          if (!namesHidden()) return;
           const names = info ? info.participants.flatMap((person) => [
             person.name,
             participantFirstName(person),
             person.nickname
           ]) : null;
+          const previous = chatNames.get(id)?.names;
           chatNames.delete(id);
           chatNames.set(id, { names, at: Date.now(), row });
           if (chatNames.size > NAMES_LIMIT) chatNames.delete(chatNames.keys().next().value);
-          if (names && String(names) !== String(known?.names)) schedule();
+          if (names && (names.length !== previous?.length || names.some((name, i) => name !== previous[i])))
+            schedule();
         }).catch(() => {
+          if (!namesHidden()) return;
           chatNames.delete(id);
           chatNames.set(id, { names: null, at: Date.now(), row });
         }).finally(() => loadingNames.delete(id));
@@ -9906,11 +10144,14 @@ ${time}`;
     function textValue(el) {
       return (el?.textContent || "").replace(/\s+/g, " ").trim();
     }
-    function visible(el) {
+    function visibleRect(el) {
       const r = el?.getBoundingClientRect();
-      if (!r || r.width <= 0 || r.height <= 0) return false;
+      if (!r || r.width <= 0 || r.height <= 0) return null;
       const cs = getComputedStyle(el);
-      return cs.display !== "none" && cs.visibility !== "hidden";
+      return cs.display !== "none" && cs.visibility !== "hidden" ? r : null;
+    }
+    function visible(el) {
+      return visibleRect(el) !== null;
     }
     function isPicture(el) {
       if (el.matches("img, svg, image")) return true;
@@ -9939,6 +10180,18 @@ ${time}`;
       attrs.add(attr);
     }
     const sameRange = (a, b) => a.startContainer === b.startContainer && a.startOffset === b.startOffset && a.endContainer === b.endContainer && a.endOffset === b.endOffset;
+    const rangeAlive = (range) => !range.collapsed && range.startContainer.isConnected && range.endContainer.isConnected;
+    function pruneDetachedRanges() {
+      if (!appliedRanges.length) return;
+      const live = appliedRanges.filter(rangeAlive);
+      if (live.length === appliedRanges.length) return;
+      appliedRanges = live;
+      const highlights = globalThis.CSS?.highlights;
+      if (highlights) {
+        if (live.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...live));
+        else highlights.delete(PREFIX_HIGHLIGHT);
+      }
+    }
     function applyMarkers() {
       document.querySelectorAll(MARKER_ATTRS.map((attr) => `[${attr}]`).join(", ")).forEach((el) => {
         const attrs = wanted.get(el);
@@ -9951,63 +10204,67 @@ ${time}`;
           if (!el.hasAttribute(attr)) el.setAttribute(attr, "");
         });
       });
+      const nextRanges = wantedRanges.filter(rangeAlive);
       const highlights = globalThis.CSS?.highlights;
-      const unchanged = wantedRanges.length === appliedRanges.length && wantedRanges.every((range, i) => sameRange(range, appliedRanges[i]));
+      const unchanged = nextRanges.length === appliedRanges.length && nextRanges.every((range, i) => sameRange(range, appliedRanges[i]));
       if (highlights && !unchanged) {
-        if (wantedRanges.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...wantedRanges));
+        if (nextRanges.length) highlights.set(PREFIX_HIGHLIGHT, new Highlight(...nextRanges));
         else highlights.delete(PREFIX_HIGHLIGHT);
       }
-      appliedRanges = wantedRanges;
+      appliedRanges = nextRanges;
+      wanted.clear();
+      wantedRanges = [];
     }
     function clearMarkers() {
-      wanted = /* @__PURE__ */ new Map();
+      wanted.clear();
       wantedRanges = [];
       applyMarkers();
     }
     function textSurfaces(root) {
       const out = [];
       root.querySelectorAll?.(TEXT_SURFACE_SEL).forEach((el) => {
-        if (!visible(el) || el.closest?.('[contenteditable="true"]')) return;
+        const rect = visibleRect(el);
+        if (!rect || el.closest?.('[contenteditable="true"]')) return;
         if (!textValue(el)) return;
-        out.push(el);
+        out.push({ el, rect });
       });
-      return out.sort((a, b) => {
-        const ar = a.getBoundingClientRect();
-        const br = b.getBoundingClientRect();
-        return ar.y - br.y || ar.x - br.x || ar.height - br.height;
-      });
+      return out.sort(
+        (a, b) => a.rect.y - b.rect.y || a.rect.x - b.rect.x || a.rect.height - b.rect.height
+      );
     }
-    function area(el) {
-      const r = el.getBoundingClientRect();
-      return r.width * r.height;
+    function deepestSurfaces(items) {
+      return items.filter(
+        (item) => !items.some((other) => other.el !== item.el && item.el.contains(other.el))
+      );
     }
-    function deepest(elements) {
-      return elements.filter((el) => !elements.some((other) => other !== el && el.contains(other)));
-    }
-    function markDeepest(elements) {
+    function markDeepest(items) {
       let count = 0;
-      deepest(elements).sort((a, b) => {
-        const ar = a.getBoundingClientRect();
-        const br = b.getBoundingClientRect();
-        return ar.x - br.x || area(a) - area(b);
-      }).forEach((el) => {
+      deepestSurfaces(items).map(({ el, rect }) => ({ el, x: rect.x, area: rect.width * rect.height })).sort((a, b) => a.x - b.x || a.area - b.area).forEach(({ el }) => {
         if (isMetaText(textValue(el))) return;
         mark(el);
         count += 1;
       });
       return count > 0;
     }
-    function markPreviewNames(el, names) {
+    function markPreviewNames(el, elRect, names) {
       const identity = names ? null : previewIdentity(textValue(el));
       let prefixDone = !identity;
       if (identity) {
-        const candidate = [el, ...textSurfaces(el)].filter((candidate2) => {
-          if (candidate2.querySelector(VISUAL_SEL)) return false;
-          const candidateText = textValue(candidate2);
-          return candidateText === identity.prefix || identity.colon && candidateText === `${identity.prefix}:`;
-        }).sort((a, b) => area(a) - area(b))[0];
-        if (candidate) {
-          mark(candidate);
+        let best = null;
+        let bestArea = Number.POSITIVE_INFINITY;
+        for (const { el: candidate, rect } of [{ el, rect: elRect }, ...textSurfaces(el)]) {
+          if (candidate.querySelector(VISUAL_SEL)) continue;
+          const candidateText = textValue(candidate);
+          if (candidateText !== identity.prefix && !(identity.colon && candidateText === `${identity.prefix}:`))
+            continue;
+          const candidateArea = rect.width * rect.height;
+          if (candidateArea < bestArea) {
+            best = candidate;
+            bestArea = candidateArea;
+          }
+        }
+        if (best) {
+          mark(best);
           prefixDone = true;
         }
       }
@@ -10047,32 +10304,35 @@ ${time}`;
       const seen = /* @__PURE__ */ new Set();
       for (const row of document.querySelectorAll(THREAD_ROW_SEL)) {
         const href = row.getAttribute("href") || "";
-        if (!href || seen.has(href) || !visible(row)) continue;
+        if (!href || seen.has(href)) continue;
+        const rr = visibleRect(row);
+        if (!rr) continue;
         seen.add(href);
         const id = namesHidden() ? threadIdFromHref(href) : null;
         const names = id ? namesFor(id, textValue(row)) : null;
-        const rr = row.getBoundingClientRect();
         row.querySelectorAll(VISUAL_SEL).forEach((el) => {
-          if (!visible(el)) return;
-          const r = el.getBoundingClientRect();
+          const r = visibleRect(el);
+          if (!r) return;
           const leftAvatar = r.left < rr.left + 80 && r.width >= 20 && r.height >= 20;
           const rightReceipt = r.right > rr.right - 56 && r.width >= 12 && r.width <= 34 && r.height >= 12 && r.height <= 34;
           if (leftAvatar || rightReceipt) markAvatar(el);
         });
-        const surfaces = textSurfaces(row).filter((el) => {
+        const surfaces = textSurfaces(row).filter(({ el, rect }) => {
           if (el.getAttribute("aria-hidden") === "true") return false;
           if (el.closest("abbr")) return false;
-          const r = el.getBoundingClientRect();
-          return r.left > rr.left + 56;
+          return rect.left > rr.left + 56;
         });
         if (!surfaces.length) continue;
-        const firstLineY = Math.min(...surfaces.map((el) => el.getBoundingClientRect().top));
+        let firstLineY = Number.POSITIVE_INFINITY;
+        for (const { rect } of surfaces) {
+          if (rect.top < firstLineY) firstLineY = rect.top;
+        }
         const firstLine = [];
-        surfaces.forEach((el) => {
-          const r = el.getBoundingClientRect();
-          if (Math.abs(r.top - firstLineY) < 4 && r.height <= 24) firstLine.push(el);
-          else if (r.top > firstLineY + 8 && r.height <= 24) markPreviewNames(el, names);
-        });
+        for (const surface of surfaces) {
+          const { el, rect } = surface;
+          if (Math.abs(rect.top - firstLineY) < 4 && rect.height <= 24) firstLine.push(surface);
+          else if (rect.top > firstLineY + 8 && rect.height <= 24) markPreviewNames(el, rect, names);
+        }
         markDeepest(firstLine);
       }
     }
@@ -10196,21 +10456,31 @@ ${time}`;
     }
     const SCAN_MIN_GAP_MS = 150;
     let lastScanAt = 0;
+    let pendingTimer;
+    let pendingRaf;
     function schedule() {
       if (suppressMutations || !on2() || pending) return;
       pending = true;
       const wait = Math.max(0, SCAN_MIN_GAP_MS - (performance.now() - lastScanAt));
-      setTimeout(() => {
-        requestAnimationFrame(() => {
+      pendingTimer = setTimeout(() => {
+        pendingTimer = void 0;
+        pendingRaf = requestAnimationFrame(() => {
+          pendingRaf = void 0;
           pending = false;
           lastScanAt = performance.now();
           scan();
         });
       }, wait);
     }
+    const onVisibilityChange = () => {
+      pruneDetachedRanges();
+    };
     function start() {
       if (observer) return;
       observer = new MutationObserver((records) => {
+        if (records.some((record4) => record4.removedNodes.length > 0)) {
+          pruneDetachedRanges();
+        }
         if (records.some(
           (record4) => record4.type !== "characterData" || record4.target.parentElement?.closest(THREAD_ROW_SEL)
         )) {
@@ -10225,17 +10495,29 @@ ${time}`;
         attributeFilter: ["aria-label", "href", "role", "src", "style"]
       });
       window.addEventListener("resize", schedule);
+      document.addEventListener("visibilitychange", onVisibilityChange);
     }
     function stop() {
       observer?.disconnect();
       observer = null;
+      if (pendingTimer !== void 0) {
+        clearTimeout(pendingTimer);
+        pendingTimer = void 0;
+      }
+      if (pendingRaf !== void 0) {
+        cancelAnimationFrame(pendingRaf);
+        pendingRaf = void 0;
+      }
       pending = false;
+      chatNames.clear();
       clearMarkers();
       window.removeEventListener("resize", schedule);
+      document.removeEventListener("visibilitychange", onVisibilityChange);
     }
     const apply2 = () => {
       html.toggleAttribute("data-chatpane-hide-names", namesHidden());
       html.toggleAttribute("data-chatpane-hide-avatars", avatarsHidden());
+      if (!namesHidden()) chatNames.clear();
       if (on2()) {
         start();
         schedule();
@@ -12842,14 +13124,24 @@ ${time}`;
     }
   };
   var normalizeNotificationText = (value) => value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+  var textEncoder = new TextEncoder();
+  var FNV_OFFSET_HI = 3421674724;
+  var FNV_OFFSET_LO = 2216829733;
+  var FNV_PRIME_LO = 435;
+  var fnv64Byte = (state3, byte) => {
+    const lo = (state3.lo ^ byte) >>> 0;
+    const prodLo = lo * FNV_PRIME_LO;
+    state3.hi = Math.imul(state3.hi, FNV_PRIME_LO) + (lo << 8 >>> 0) + Math.floor(prodLo / 4294967296) >>> 0;
+    state3.lo = prodLo >>> 0;
+  };
+  var fnv64Hex = (hi, lo) => hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
   var hashText = (value) => {
-    let hash = 0xcbf29ce484222325n;
-    const prime = 0x100000001b3n;
-    for (const byte of new TextEncoder().encode(value)) {
-      hash ^= BigInt(byte);
-      hash = BigInt.asUintN(64, hash * prime);
+    const state3 = { hi: FNV_OFFSET_HI, lo: FNV_OFFSET_LO };
+    const bytes = textEncoder.encode(value);
+    for (let i = 0; i < bytes.length; i++) {
+      fnv64Byte(state3, bytes[i]);
     }
-    return hash.toString(16).padStart(16, "0");
+    return fnv64Hex(state3.hi, state3.lo);
   };
   var matchesExactOrTruncated = (left, right) => {
     if (left === right) return true;
@@ -13116,13 +13408,53 @@ ${time}`;
     ...receipt.nativeDelivery === void 0 ? {} : { nativeDelivery: receipt.nativeDelivery },
     ...receipt.suppressedDraft ? { suppressedDraft: true } : {}
   });
+  var feedUtf8Replacement = (state3) => {
+    fnv64Byte(state3, 239);
+    fnv64Byte(state3, 191);
+    fnv64Byte(state3, 189);
+  };
   var opaqueTextIdentity = (value, prefixLimit) => {
     const prefixes = [];
     const lastPrefix = Math.min(value.length - 1, prefixLimit);
-    for (let length = MIN_TRUNCATED_MATCH_LENGTH; length <= lastPrefix; length++) {
-      prefixes.push([length, hashText(value.slice(0, length))]);
+    const state3 = { hi: FNV_OFFSET_HI, lo: FNV_OFFSET_LO };
+    for (let i = 0; i < value.length; i++) {
+      const unit = value.charCodeAt(i);
+      if (unit < 128) {
+        fnv64Byte(state3, unit);
+      } else if (unit < 2048) {
+        fnv64Byte(state3, 192 | unit >> 6);
+        fnv64Byte(state3, 128 | unit & 63);
+      } else if (unit >= 55296 && unit <= 56319) {
+        const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+        if (next >= 56320 && next <= 57343) {
+          const splitLength = i + 1;
+          if (splitLength >= MIN_TRUNCATED_MATCH_LENGTH && splitLength <= lastPrefix) {
+            const split = { hi: state3.hi, lo: state3.lo };
+            feedUtf8Replacement(split);
+            prefixes.push([splitLength, fnv64Hex(split.hi, split.lo)]);
+          }
+          const cp = 65536 + (unit - 55296 << 10) + (next - 56320);
+          fnv64Byte(state3, 240 | cp >> 18);
+          fnv64Byte(state3, 128 | cp >> 12 & 63);
+          fnv64Byte(state3, 128 | cp >> 6 & 63);
+          fnv64Byte(state3, 128 | cp & 63);
+          i++;
+        } else {
+          feedUtf8Replacement(state3);
+        }
+      } else if (unit >= 56320 && unit <= 57343) {
+        feedUtf8Replacement(state3);
+      } else {
+        fnv64Byte(state3, 224 | unit >> 12);
+        fnv64Byte(state3, 128 | unit >> 6 & 63);
+        fnv64Byte(state3, 128 | unit & 63);
+      }
+      const length = i + 1;
+      if (length >= MIN_TRUNCATED_MATCH_LENGTH && length <= lastPrefix) {
+        prefixes.push([length, fnv64Hex(state3.hi, state3.lo)]);
+      }
     }
-    return { length: value.length, full: hashText(value), prefixes };
+    return { length: value.length, full: fnv64Hex(state3.hi, state3.lo), prefixes };
   };
   var opaqueNotificationIdentity = (title, body) => {
     const normalizedTitle = normalizeNotificationText(title);
@@ -13370,9 +13702,18 @@ ${time}`;
     }
     retireDraftsWithDifferentPreview(rows, now = Date.now()) {
       this.prune(now);
+      const draftThreads = /* @__PURE__ */ new Set();
+      for (const receipt of this.receipts) {
+        if (receipt.draftThread) draftThreads.add(receipt.draftThread);
+      }
+      if (!draftThreads.size) {
+        this.draftMismatches.clear();
+        return null;
+      }
       const previews = /* @__PURE__ */ new Map();
       for (const row of rows) {
         const key = hashText(row.key);
+        if (!draftThreads.has(key)) continue;
         const identities = previews.get(key) ?? [];
         identities.push(opaqueNotificationIdentity(row.title, row.body));
         previews.set(key, identities);
@@ -13744,6 +14085,9 @@ ${time}`;
     constructor(stableMs) {
       __publicField(this, "stableMs", stableMs);
       __publicField(this, "streaks", /* @__PURE__ */ new Map());
+    }
+    clear() {
+      this.streaks.clear();
     }
     observe(mismatches, at = Date.now()) {
       const seen = /* @__PURE__ */ new Set();
@@ -16233,7 +16577,6 @@ ${time}`;
   var DELIVERY_BUDGET_MS = 12e3;
   var MAX_REPLY_CHARS = 2e3;
   var COMPOSER_SELECTOR2 = '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
-  var insertedReplies = /* @__PURE__ */ new Map();
   var replyAttempts = /* @__PURE__ */ new Map();
   var pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS2));
   var currentThreadId = () => threadIdFromHref(location.pathname);
@@ -16244,7 +16587,7 @@ ${time}`;
     );
   };
   var validRequest = (path, text2, id, attempt) => threadPathId(path) !== null && text2.trim().length > 0 && [...text2].length <= MAX_REPLY_CHARS && Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(attempt) && attempt > 0;
-  async function deliver(path, text2, id, state3) {
+  async function deliver(path, text2, state3) {
     const wantedThread = threadPathId(path);
     if (!wantedThread || currentThreadId() !== wantedThread && window.__chatpaneOpenThread?.(path) !== true) {
       diag("quick-reply.open", "validated thread could not be opened");
@@ -16293,18 +16636,19 @@ ${time}`;
               diag("quick-reply.insert", "composer rejected insertText");
               return false;
             }
-            insertedReplies.set(id, { path, text: text2 });
+            state3.inserted = { path, text: text2 };
             await pause();
             break;
           }
           case "send":
             if (state3.cancelled) return false;
             state3.clicked = true;
+            delete state3.inserted;
             button?.click();
             await pause();
             break;
           case "success":
-            insertedReplies.delete(id);
+            delete state3.inserted;
             return true;
           case "failure":
             diag("quick-reply.delivery", `reply flow stopped in ${phase}`);
@@ -16316,7 +16660,7 @@ ${time}`;
       document.removeEventListener("click", onClick, true);
     }
   }
-  async function preserveDraft(path, text2, id) {
+  async function preserveDraft(path, text2, inserted) {
     const wantedThread = threadPathId(path);
     if (!wantedThread || currentThreadId() !== wantedThread && window.__chatpaneOpenThread?.(path) !== true) {
       return false;
@@ -16327,10 +16671,8 @@ ${time}`;
       if (currentThreadId() === wantedThread && box) {
         box.focus();
         if (!text2) return true;
-        const inserted = insertedReplies.get(id);
         const current2 = composerText(box);
         if (composerContainsReply(current2, text2) || inserted?.path === path && inserted.text === text2 && composerIncludesReply(current2, text2)) {
-          insertedReplies.delete(id);
           return true;
         }
         if (current2.trim()) {
@@ -16346,14 +16688,12 @@ ${text2}`)) {
             diag("quick-reply.draft", "fallback append failed");
             return false;
           }
-          insertedReplies.delete(id);
           return true;
         }
         if (!document.execCommand("insertText", false, text2)) {
           diag("quick-reply.draft", "fallback insertText failed");
           return false;
         }
-        insertedReplies.delete(id);
         return true;
       }
       await pause();
@@ -16375,7 +16715,7 @@ ${text2}`)) {
       replyAttempts.set(id, state3);
       if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value);
       void withComposerDelivery(async () => {
-        const ok = await deliver(path, text2, id, state3);
+        const ok = await deliver(path, text2, state3);
         state3.sent = ok;
         return ok;
       }).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
@@ -16402,9 +16742,12 @@ ${text2}`)) {
           if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value);
         }
       }
-      void withComposerDeliveryWhenAvailable(
-        () => state3?.clicked || state3?.sent ? Promise.resolve(true) : preserveDraft(path, text2, id)
-      ).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
+      void withComposerDeliveryWhenAvailable(async () => {
+        if (state3.clicked || state3.sent) return true;
+        const inserted = state3.inserted;
+        delete state3.inserted;
+        return preserveDraft(path, text2, inserted);
+      }).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
         diag("quick-reply.draft", "fallback draft flow raised an exception");
         emitReplyResult(id, attempt, false);
       });
@@ -16773,6 +17116,43 @@ ${text2}`)) {
     return others.map((person) => nicknames && person.nickname || participantFirstName(person)).filter(Boolean).join(", ");
   }
   var MAX_ROWS_READ = 576;
+  var recentThreadsCache = /* @__PURE__ */ new WeakMap();
+  var nameTableTrackers = /* @__PURE__ */ new WeakMap();
+  function watchNameTables(db, q) {
+    const existing = nameTableTrackers.get(db);
+    if (existing) return existing.subscribed ? existing : null;
+    if (typeof q.fromTableAscending !== "function" || !db.tables.participants || !db.tables.contacts) {
+      nameTableTrackers.set(db, { generation: 0, subscribed: false });
+      return null;
+    }
+    const tracker2 = { generation: 0, subscribed: true };
+    const invalidate = () => {
+      tracker2.generation += 1;
+      recentThreadsCache.delete(db);
+    };
+    let unsubParticipants;
+    try {
+      const participants = q.fromTableAscending(db.tables.participants);
+      const contacts = q.fromTableAscending(db.tables.contacts);
+      if (typeof participants?.subscribe !== "function" || typeof contacts?.subscribe !== "function") {
+        nameTableTrackers.set(db, { generation: 0, subscribed: false });
+        return null;
+      }
+      unsubParticipants = participants.subscribe(invalidate);
+      contacts.subscribe(invalidate);
+    } catch (_) {
+      if (typeof unsubParticipants === "function") {
+        try {
+          unsubParticipants();
+        } catch (_2) {
+        }
+      }
+      nameTableTrackers.set(db, { generation: 0, subscribed: false });
+      return null;
+    }
+    nameTableTrackers.set(db, tracker2);
+    return tracker2;
+  }
   function readRecentThreads(load, options, timeoutMs = 2e3) {
     const { viewer, mode, limit, fallbackName } = options;
     let stopped = false;
@@ -16784,38 +17164,100 @@ ${text2}`)) {
         if (typeof q?.toArrayAsync !== "function" || typeof types?.isMessengerOrE2EEInbox !== "function" || typeof types.isArmadilloSecure !== "function" || typeof types.isGroup !== "function" || typeof i64.to_string !== "function") {
           throw new Error("Messenger thread APIs changed");
         }
-        const out = [];
+        const idString = i64.to_string;
         const seen = /* @__PURE__ */ new Set();
+        const toCandidate = (row) => {
+          if (!row || typeof row !== "object") return null;
+          const thread2 = row;
+          if (types.isMessengerOrE2EEInbox(thread2.folderName) !== true) return null;
+          if (thread2.isHidden === true && types.isArmadilloSecure(thread2.threadType) !== true) {
+            return null;
+          }
+          const id = idString(thread2.threadKey);
+          if (typeof id !== "string" || !/^\d+$/.test(id) || seen.has(id)) return null;
+          seen.add(id);
+          const activity = thread2.lastActivityTimestampMs == null ? "" : String(idString(thread2.lastActivityTimestampMs));
+          const groupName = types.isGroup(thread2.threadType) === true && typeof thread2.threadName === "string" ? thread2.threadName.trim() : "";
+          return { id, activity, groupName };
+        };
+        const candidates = [];
+        let want = limit * 4;
         let checked = 0;
-        for (let want = limit * 4; ; want *= 4) {
-          if (stopped) return out;
-          const rows = await q.toArrayAsync(
+        let rows = [];
+        let rowIndex = 0;
+        let exhausted = false;
+        for (; ; ) {
+          if (stopped) return [];
+          const fetched = await q.toArrayAsync(
             q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(want)
           );
-          if (!Array.isArray(rows)) throw new Error("Messenger thread APIs changed");
-          for (const row of rows.slice(checked)) {
-            if (stopped) return out;
-            if (out.length >= limit) break;
-            if (!row || typeof row !== "object") continue;
-            const thread2 = row;
-            if (types.isMessengerOrE2EEInbox(thread2.folderName) !== true) continue;
-            if (thread2.isHidden === true && types.isArmadilloSecure(thread2.threadType) !== true)
-              continue;
-            const id = i64.to_string(thread2.threadKey);
-            if (typeof id !== "string" || !/^\d+$/.test(id) || seen.has(id)) continue;
-            let name = types.isGroup(thread2.threadType) === true && typeof thread2.threadName === "string" ? thread2.threadName.trim() : "";
-            if (!name) {
-              const names = await readConversationNotificationNames(id, load2);
-              if (stopped) return out;
-              name = names ? conversationTitle2(names, viewer, mode).trim() : "";
-            }
-            name || (name = fallbackName?.(id) ?? "");
-            if (!name) continue;
-            seen.add(id);
-            out.push({ name: name.slice(0, MAX_NAME_CHARS), href: `/t/${id}/` });
+          if (!Array.isArray(fetched)) throw new Error("Messenger thread APIs changed");
+          rows = fetched;
+          rowIndex = checked;
+          for (; rowIndex < rows.length && candidates.length < limit; rowIndex++) {
+            const candidate = toCandidate(rows[rowIndex]);
+            if (candidate) candidates.push(candidate);
           }
           checked = rows.length;
-          if (out.length >= limit || rows.length < want || want >= MAX_ROWS_READ) break;
+          if (rows.length < want || want >= MAX_ROWS_READ) exhausted = true;
+          if (candidates.length >= limit || exhausted) break;
+          want *= 4;
+        }
+        if (stopped) return [];
+        const nameTracker = watchNameTables(db, q);
+        const signature = nameTracker ? JSON.stringify([viewer, mode, limit, candidates]) : "";
+        const startGeneration = nameTracker?.generation ?? 0;
+        const cached = nameTracker ? recentThreadsCache.get(db) : void 0;
+        if (cached && cached.signature === signature && cached.generation === startGeneration) {
+          return cached.threads.map((item) => ({ ...item }));
+        }
+        const out = [];
+        let usedFallback = false;
+        const hydrate = async (candidate) => {
+          let name = candidate.groupName;
+          if (!name) {
+            const names = await readConversationNotificationNames(candidate.id, load2);
+            if (stopped) return;
+            name = names ? conversationTitle2(names, viewer, mode).trim() : "";
+          }
+          if (!name) {
+            usedFallback = true;
+            name = fallbackName?.(candidate.id) ?? "";
+          }
+          if (!name) return;
+          out.push({ name: name.slice(0, MAX_NAME_CHARS), href: `/t/${candidate.id}/` });
+        };
+        for (const candidate of candidates) {
+          if (stopped || out.length >= limit) break;
+          await hydrate(candidate);
+        }
+        while (!stopped && out.length < limit) {
+          for (; rowIndex < rows.length && out.length < limit; rowIndex++) {
+            if (stopped) return out;
+            const candidate = toCandidate(rows[rowIndex]);
+            if (candidate) await hydrate(candidate);
+          }
+          if (stopped || out.length >= limit || exhausted) break;
+          want *= 4;
+          const fetched = await q.toArrayAsync(
+            q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(want)
+          );
+          if (!Array.isArray(fetched)) throw new Error("Messenger thread APIs changed");
+          rows = fetched;
+          rowIndex = checked;
+          checked = rows.length;
+          if (rows.length < want || want >= MAX_ROWS_READ) exhausted = true;
+        }
+        if (!stopped) {
+          if (nameTracker && !usedFallback && nameTracker.generation === startGeneration) {
+            recentThreadsCache.set(db, {
+              signature,
+              generation: startGeneration,
+              threads: out.map((item) => ({ ...item }))
+            });
+          } else {
+            recentThreadsCache.delete(db);
+          }
         }
         return out;
       },
@@ -18093,23 +18535,36 @@ ${text2}`)) {
     const startedAt = Date.now();
     let cancelled = false;
     let lastThread = threadIdFromHref(location.pathname);
+    let retryTimer;
     const markDone = () => {
       try {
         sessionStorage.setItem(RESTORED_THREAD_KEY, id);
       } catch (_) {
       }
     };
-    cancelThreadRestore = () => {
-      cancelled = true;
-      markDone();
-    };
     const onUserInput = (event) => {
       if (event.isTrusted) cancelThreadRestore();
+    };
+    const cleanup = () => {
+      if (retryTimer !== void 0) {
+        clearTimeout(retryTimer);
+        retryTimer = void 0;
+      }
+      for (const type of ["pointerdown", "keydown"]) {
+        window.removeEventListener(type, onUserInput, true);
+      }
+    };
+    cancelThreadRestore = () => {
+      if (cancelled) return;
+      cancelled = true;
+      cleanup();
+      markDone();
     };
     for (const type of ["pointerdown", "keydown"]) {
       window.addEventListener(type, onUserInput, true);
     }
     const attempt = () => {
+      retryTimer = void 0;
       if (cancelled) return;
       const current2 = threadIdFromHref(location.pathname);
       if (lastThread && current2 !== lastThread && current2 !== id) {
@@ -18132,16 +18587,18 @@ ${text2}`)) {
         waitedMs: Date.now() - startedAt
       });
       if (step === "done") {
+        cleanup();
         if (!done) markDone();
         return;
       }
       if (step === "load") {
+        cleanup();
         markDone();
         location.href = `https://www.facebook.com/messages/t/${id}/`;
         return;
       }
       if (step === "click") row?.click();
-      setTimeout(attempt, 500);
+      retryTimer = setTimeout(attempt, 500);
     };
     attempt();
   }
@@ -18167,15 +18624,20 @@ ${text2}`)) {
       return true;
     };
     let viewed = initialThreadViewedState();
+    let recheckTimer;
+    const clearRecheck = () => {
+      if (recheckTimer !== void 0) {
+        clearTimeout(recheckTimer);
+        recheckTimer = void 0;
+      }
+    };
     const reportViewedThread = () => {
+      clearRecheck();
       const id = threadIdFromHref(location.pathname);
       const path = id ? `/t/${id}/` : null;
-      const next = advanceThreadViewed(
-        viewed,
-        path,
-        document.hasFocus() && !document.hidden,
-        performance.now()
-      );
+      const visible = document.hasFocus() && !document.hidden;
+      const now = performance.now();
+      const next = advanceThreadViewed(viewed, path, visible, now);
       viewed = next.state;
       if (next.emit) {
         invoke("plugin:event|emit", {
@@ -18183,8 +18645,20 @@ ${text2}`)) {
           payload: { thread_path: next.emit }
         })?.catch?.(() => diag("thread-viewed.emit", "thread view emit failed"));
       }
+      if (visible && path !== null && viewed.lastReportedAt !== null) {
+        const delay = Math.max(1, Math.ceil(viewed.lastReportedAt + THREAD_VIEW_RECHECK_MS - now));
+        recheckTimer = setTimeout(reportViewedThread, delay);
+      }
     };
-    setInterval(reportViewedThread, 1e3);
+    for (const method2 of ["pushState", "replaceState"]) {
+      const original = history[method2];
+      history[method2] = function(...args) {
+        const result = original.apply(this, args);
+        reportViewedThread();
+        return result;
+      };
+    }
+    window.addEventListener("popstate", reportViewedThread);
     document.addEventListener("visibilitychange", reportViewedThread);
     window.addEventListener("focus", reportViewedThread);
     window.addEventListener("blur", reportViewedThread);

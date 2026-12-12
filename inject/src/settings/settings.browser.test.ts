@@ -401,11 +401,26 @@ async function exerciseSettings() {
     assert(sheet.open && document.activeElement === search, "the sheet opens on its search");
     const names = () =>
       [...sheet.querySelectorAll(".theme-card .name")].map((n) => n.firstChild!.textContent);
+    const emberBefore = sheet.querySelector('[data-theme-id="chatpane:ember"]');
+    const allChip = sheet.querySelector<HTMLButtonElement>('[data-focus="chip:all"]')!;
+    search.value = "c";
+    search.dispatchEvent(new Event("input"));
     search.value = "coals";
     search.dispatchEvent(new Event("input"));
+    assert(names().length === 3, "search debounces rapid input");
+    await settle();
     assert(names().join() === "Ember", "search reads descriptions");
+    assert(
+      allChip.isConnected && allChip.textContent?.endsWith("1"),
+      "search updates the same filter button",
+    );
+    assert(
+      sheet.querySelector('[data-theme-id="chatpane:ember"]') === emberBefore,
+      "unchanged theme card is reused across search",
+    );
     search.value = "";
     search.dispatchEvent(new Event("input"));
+    await settle();
     assert(
       sheet.querySelector('.chip[aria-pressed="true"]')?.textContent?.endsWith("3"),
       "filter chips count",
@@ -592,6 +607,535 @@ async function exerciseSettings() {
     await settle();
     assert(fixture.calls.join() === "update_setting,reset_settings", "reset preserves user order");
     assert(Object.keys(fixture.current).length === 0, "reset is the final saved state");
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+test.skipIf(!chromium)(
+  "Settings bounds preview Blob URLs with LRU eviction, per-mode invalidation, observer safety, and unload revocation",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chatpane-settings-cache-"));
+    try {
+      const bundles = await Promise.all(
+        ["early", "index"].map((name) =>
+          build({
+            entryPoints: [join(import.meta.dir, `${name}.ts`)],
+            bundle: true,
+            write: false,
+          }),
+        ),
+      );
+      let html = await Bun.file(new URL("../../../dist/settings.html", import.meta.url)).text();
+      html = html.replace(
+        '<script src="settings-early.js"></script>',
+        `<script>(${installCacheBridge.toString()})(${JSON.stringify(globalThis.__CHATPANE_I18N__)});</script>
+        <script>${bundles[0]!.outputFiles[0]!.text}</script>`,
+      );
+      html = html.replace(
+        '<script src="settings.js"></script>',
+        `<pre id="result">RUNNING</pre><script>${bundles[1]!.outputFiles[0]!.text}</script>
+        <script>(${exerciseSettingsCache.toString()})();</script>`,
+      );
+      const file = join(directory, "settings.html");
+      await writeFile(file, html);
+      const child = Bun.spawn(
+        [
+          chromium!,
+          "--headless",
+          "--disable-gpu",
+          "--no-sandbox",
+          "--no-first-run",
+          `--user-data-dir=${join(directory, "profile")}`,
+          "--virtual-time-budget=10000",
+          "--dump-dom",
+          pathToFileURL(file).href,
+        ],
+        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
+      );
+      const [output, errors, exit] = await Promise.all([
+        new Response(child.stdout).text(),
+        new Response(child.stderr).text(),
+        child.exited,
+      ]);
+      expect(exit, errors).toBe(0);
+      expect(output.match(/<pre id="result">([^<]+)/)?.[1], errors).toBe("PASS");
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
+  globalThis.__CHATPANE_I18N__ = strings;
+  window.__CHATPANE_TITLE_BAR__ = {
+    inset: 28,
+    controls: "linux",
+    minimize: false,
+    maximize: false,
+    maximized: false,
+  };
+
+  // Deliver scroll transitions without depending on headless viewport size.
+  const observed = new Set<Element>();
+  let observerCallback: IntersectionObserverCallback | null = null;
+  class SpyIntersectionObserver {
+    constructor(cb: IntersectionObserverCallback) {
+      observerCallback = cb;
+    }
+    observe(target: Element) {
+      observed.add(target);
+      queueMicrotask(() => {
+        if (!observed.has(target)) return;
+        observerCallback?.(
+          [{ isIntersecting: true, target } as IntersectionObserverEntry],
+          this as unknown as IntersectionObserver,
+        );
+      });
+    }
+    unobserve(target: Element) {
+      observed.delete(target);
+    }
+    disconnect() {
+      observed.clear();
+    }
+  }
+  Object.defineProperty(window, "IntersectionObserver", {
+    value: SpyIntersectionObserver,
+    configurable: true,
+  });
+
+  const created: string[] = [];
+  const revoked: string[] = [];
+  const nativeCreate = URL.createObjectURL.bind(URL);
+  const nativeRevoke = URL.revokeObjectURL.bind(URL);
+  URL.createObjectURL = (obj: Blob | MediaSource) => {
+    const url = nativeCreate(obj);
+    created.push(url);
+    return url;
+  };
+  URL.revokeObjectURL = (url: string) => {
+    revoked.push(url);
+    return nativeRevoke(url);
+  };
+
+  const current: Partial<Settings> = {
+    theme: "light",
+    app_icon: "color-light",
+    recover_unsent_messages: true,
+  };
+  const themes: ThemeInfo[] = [
+    {
+      id: "default",
+      name: "Default",
+      author: null,
+      mode: null,
+      preview: null,
+      translucent: false,
+      source: { kind: "builtIn" },
+      downloaded: true,
+      available: true,
+      description: null,
+      bytes: null,
+      palette: null,
+    },
+    ...Array.from({ length: 28 }, (_, index) => ({
+      id: `chatpane:theme-${index}`,
+      name: `Theme ${index}`,
+      author: null,
+      mode: null,
+      preview: null,
+      translucent: false,
+      source: { kind: "catalog", id: "chatpane", name: "Chatpane", added: false } as const,
+      downloaded: false,
+      available: true,
+      description: null,
+      bytes: null,
+      palette: null,
+    })),
+  ];
+  // 1x1 transparent PNG data URL.
+  const pngDataUrl =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  let holdCount = false;
+  let releaseCount: ((n: number) => void) | undefined;
+  const previewCalls: Array<{ id: unknown; dark: unknown }> = [];
+  let holdPreviews = false;
+  let holdIds = new Set(["chatpane:dark-only", "chatpane:dual"]);
+  const heldPreviews = new Map<string, Array<(value: string | null) => void>>();
+
+  (window as unknown as { cacheStats: unknown }).cacheStats = {
+    created,
+    revoked,
+    observed,
+    previewCalls,
+    intersect: (target: Element, isIntersecting: boolean) => {
+      observerCallback?.(
+        [{ isIntersecting, target } as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    },
+    setThemes: (next: ThemeInfo[]) => {
+      themes.splice(0, themes.length, ...next);
+    },
+    setHoldPreviews: (hold: boolean, ids?: string[]) => {
+      holdPreviews = hold;
+      if (ids) holdIds = new Set(ids);
+    },
+    releasePreview: (key: string) => {
+      const queue = heldPreviews.get(key);
+      const resolve = queue?.shift();
+      if (resolve) resolve(pngDataUrl);
+      return Boolean(resolve);
+    },
+    holdUnsentCount: () => {
+      holdCount = true;
+    },
+    releaseUnsentCount: (n: number) => {
+      if (!releaseCount) return false;
+      releaseCount(n);
+      return true;
+    },
+  };
+  window.__CHATPANE_SETTINGS_BOOT__ = {
+    settings: structuredClone(current) as Settings,
+    capabilities: {
+      snap: false,
+      autostart: true,
+      automaticUpdateChecks: true,
+      multiInstance: true,
+      debug: false,
+    },
+    version: "3.4.1",
+    install_mode: { kind: "built-in", buttonLabel: null, instructions: null },
+    discovered_update: null,
+    backdrop: { unavailable: null, effects: [], active: false },
+  };
+  window.__TAURI_INTERNALS__ = {
+    transformCallback: () => 0,
+    invoke: async (command, args) => {
+      switch (command) {
+        case "plugin:event|listen":
+          return 1;
+        case "backdrop_status":
+          return { unavailable: null, effects: [], active: false };
+        case "get_settings":
+          return structuredClone(current);
+        case "autostart_status":
+          return "off";
+        case "update_install_mode":
+          return { kind: "built-in" };
+        case "messenger_account":
+          return { activeStatus: true, dndUntil: 0, readReceipts: true };
+        case "messenger_profile":
+          return { name: "Ada Lovelace", picture: null };
+        case "list_themes":
+        case "refresh_theme_catalogs":
+          return structuredClone(themes);
+        case "list_theme_sources":
+          return [{ id: "chatpane", name: "Chatpane", added: false }];
+        case "catalog_theme_preview": {
+          previewCalls.push({ id: args?.id, dark: args?.dark });
+          const id = String(args?.id ?? "");
+          if (!holdPreviews || !holdIds.has(id)) {
+            return pngDataUrl;
+          }
+          const key = `${args?.dark ? "dark" : "light"}:${id}`;
+          return await new Promise<string | null>((resolve) => {
+            const queue = heldPreviews.get(key) ?? [];
+            queue.push(resolve);
+            heldPreviews.set(key, queue);
+          });
+        }
+        case "list_fonts":
+          return [];
+        case "unsent_messages_count":
+          if (!holdCount) return 3;
+          return new Promise<number>((resolve) => {
+            releaseCount = resolve;
+          });
+        case "update_setting": {
+          const change = args?.change as SettingsChange;
+          Object.assign(current, { [change.key]: change.value });
+          return structuredClone(current);
+        }
+        default:
+          return null;
+      }
+    },
+  };
+}
+
+async function exerciseSettingsCache() {
+  const result = document.getElementById("result")!;
+  const stats = (
+    window as unknown as {
+      cacheStats: {
+        created: string[];
+        revoked: string[];
+        observed: Set<Element>;
+        previewCalls: Array<{ id: unknown; dark: unknown }>;
+        intersect: (target: Element, isIntersecting: boolean) => void;
+        setThemes: (next: ThemeInfo[]) => void;
+        setHoldPreviews: (hold: boolean, ids?: string[]) => void;
+        releasePreview: (key: string) => boolean;
+        holdUnsentCount: () => void;
+        releaseUnsentCount: (n: number) => boolean;
+      };
+    }
+  ).cacheStats;
+  const settle = (ms = 250) => new Promise((resolve) => setTimeout(resolve, ms));
+  const assert = (condition: unknown, message: string) => {
+    if (!condition) throw new Error(message);
+  };
+  try {
+    await settle();
+    document.getElementById("tab-appearance")!.click();
+    await settle();
+
+    // Open Browse sheet with 28 catalog themes: LRU cap is 24, so 4 Blob URLs are evicted & revoked.
+    document.querySelector<HTMLButtonElement>(".theme-browse")!.click();
+    await settle(400);
+    assert(
+      stats.created.length === 28,
+      `expected 28 Blob URLs created, got ${stats.created.length}`,
+    );
+    assert(
+      stats.created.every((url) => url.startsWith("blob:")),
+      "previews are stored as revocable Blob URLs",
+    );
+    assert(
+      stats.revoked.length === 4,
+      `expected 4 oldest Blob URLs revoked on LRU eviction, got ${stats.revoked.length}`,
+    );
+    assert(
+      stats.revoked[0] === stats.created[0] && stats.revoked[3] === stats.created[3],
+      "oldest entries were evicted first",
+    );
+    const card = document.querySelector(
+      'dialog.sheet [data-theme-id="chatpane:theme-27"] .preview',
+    )!;
+    assert(stats.observed.has(card) && card.querySelector(".shot"), "loaded card remains observed");
+    const callsBeforeMissing = stats.previewCalls.length;
+    stats.intersect(card, false);
+    assert(
+      !card.querySelector(".shot") && card.querySelector(".mini"),
+      "offscreen card drops its image",
+    );
+    stats.intersect(card, true);
+    assert(card.querySelector(".shot"), "returning card restores cached image");
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    assert(!stats.observed.has(card), "closed sheet releases its observers");
+    stats.intersect(card, true);
+    await settle(50);
+    assert(
+      stats.previewCalls.length === callsBeforeMissing,
+      "cache hit and stale observer delivery require no new preview",
+    );
+    await settle();
+
+    // Switching light -> dark revokes the remaining 24 light-mode Blob URLs.
+    const setMode = (label: "Light" | "Dark") => {
+      const radio = [...document.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(
+        (btn) => btn.textContent === label,
+      )!;
+      radio.click();
+    };
+    setMode("Dark");
+    await settle();
+    assert(
+      stats.revoked.length === 28,
+      `expected all 28 light Blob URLs revoked after theme switch, got ${stats.revoked.length}`,
+    );
+
+    // Re-open Browse in dark mode, then fire pagehide to verify unload cleanup.
+    document.querySelector<HTMLButtonElement>(".theme-browse")!.click();
+    await settle(400);
+    assert(stats.created.length === 56, `expected 56 total Blob URLs, got ${stats.created.length}`);
+    assert(
+      stats.revoked.length === 32,
+      `expected 32 revoked before unload, got ${stats.revoked.length}`,
+    );
+    window.dispatchEvent(new Event("pagehide"));
+    assert(
+      stats.revoked.length === 56,
+      `expected all 56 Blob URLs revoked on pagehide, got ${stats.revoked.length}`,
+    );
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    window.dispatchEvent(new Event("pageshow"));
+    await settle();
+
+    // S3 regression: clearing "light" must not invalidate an in-flight "dark" request,
+    // and rapid light -> dark -> light requeues a live invalidated light preview cleanly.
+    setMode("Light");
+    await settle();
+    stats.setThemes([
+      {
+        id: "default",
+        name: "Default",
+        author: null,
+        mode: null,
+        preview: null,
+        translucent: false,
+        source: { kind: "builtIn" },
+        downloaded: true,
+        available: true,
+        description: null,
+        bytes: null,
+        palette: null,
+      },
+      {
+        id: "chatpane:dark-only",
+        name: "Dark Only",
+        author: null,
+        mode: "dark",
+        preview: null,
+        translucent: false,
+        source: { kind: "catalog", id: "chatpane", name: "Chatpane", added: false },
+        downloaded: false,
+        available: true,
+        description: null,
+        bytes: null,
+        palette: null,
+      },
+      {
+        id: "chatpane:dual",
+        name: "Dual",
+        author: null,
+        mode: null,
+        preview: null,
+        translucent: false,
+        source: { kind: "catalog", id: "chatpane", name: "Chatpane", added: false },
+        downloaded: false,
+        available: true,
+        description: null,
+        bytes: null,
+        palette: null,
+      },
+    ]);
+    stats.setHoldPreviews(true);
+    document.querySelector<HTMLButtonElement>(".theme-browse")!.click();
+    await settle(150);
+
+    // Both dark:chatpane:dark-only and light:chatpane:dual are in flight now.
+    // Switch Light -> Dark (clears "light" only!), then release dark:chatpane:dark-only.
+    // Note: clicking the Dark segmented button behind the modal dialog directly calls its click handler.
+    setMode("Dark");
+    await settle(150);
+    assert(
+      stats.releasePreview("dark:chatpane:dark-only"),
+      "dark-only preview was in flight across light->dark switch",
+    );
+    await settle(150);
+    const darkOnlyShot = document.querySelector(
+      'dialog.sheet [data-theme-id="chatpane:dark-only"] img.shot',
+    );
+    assert(Boolean(darkOnlyShot), "clearing light mode kept in-flight dark preview alive");
+
+    // Switch back Dark -> Light while the original light:chatpane:dual request is still pending.
+    setMode("Light");
+    await settle(150);
+    // Resolving the first (invalidated) light:chatpane:dual response should requeue a fresh request.
+    assert(
+      stats.releasePreview("light:chatpane:dual"),
+      "first light:chatpane:dual promise resolved",
+    );
+    await settle(150);
+    assert(
+      stats.releasePreview("light:chatpane:dual"),
+      "invalidated live light:chatpane:dual preview was requeued",
+    );
+    await settle(150);
+    const dualShot = document.querySelector(
+      'dialog.sheet [data-theme-id="chatpane:dual"] img.shot',
+    );
+    assert(Boolean(dualShot), "requeued light preview rendered its screenshot");
+    stats.setHoldPreviews(false);
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    await settle();
+
+    // S3 regression: clearing "light" keeps a queued (not yet in-flight) light
+    // preview that is still on screen: an expanded preview keeps its own mode
+    // and is not redrawn when the page switches to Dark.
+    const catalogTheme = (id: string, mode: "light" | "dark" | null): ThemeInfo => ({
+      id,
+      name: id,
+      author: null,
+      mode,
+      preview: null,
+      translucent: false,
+      source: { kind: "catalog", id: "chatpane", name: "Chatpane", added: false },
+      downloaded: false,
+      available: true,
+      description: null,
+      bytes: null,
+      palette: null,
+    });
+    // Settle previews still held from the step above, freeing their slots.
+    for (const key of ["dark:chatpane:dark-only", "dark:chatpane:dual", "light:chatpane:dual"]) {
+      while (stats.releasePreview(key)) await settle(20);
+    }
+    await settle(50);
+    const fillers = ["chatpane:fill-1", "chatpane:fill-2", "chatpane:fill-3"];
+    stats.setThemes([
+      ...fillers.map((id) => catalogTheme(id, "dark")),
+      catalogTheme("chatpane:dual-2", null),
+    ]);
+    stats.setHoldPreviews(true, [...fillers, "chatpane:dual-2"]);
+    document.querySelector<HTMLButtonElement>(".theme-browse")!.click();
+    await settle(150);
+    // The three dark fillers fill every loading slot; light:dual-2 waits in the queue.
+    assert(
+      !stats.previewCalls.some((call) => call.id === "chatpane:dual-2"),
+      "dual-2 preview is queued behind the in-flight fillers",
+    );
+    document
+      .querySelector<HTMLButtonElement>('dialog.sheet [data-theme-id="chatpane:dual-2"] .expand')!
+      .click();
+    await settle(50);
+    setMode("Dark");
+    await settle(150);
+    for (const id of fillers) {
+      assert(stats.releasePreview(`dark:${id}`), `${id} preview was in flight`);
+    }
+    await settle(150);
+    assert(
+      stats.releasePreview("light:chatpane:dual-2"),
+      "queued light preview shown in the expanded dialog survived clearing light mode",
+    );
+    await settle(150);
+    assert(
+      document.querySelector("dialog.expanded img.shot"),
+      "expanded light preview rendered its screenshot",
+    );
+    while (stats.releasePreview("dark:chatpane:dual-2")) await settle(20);
+    stats.setHoldPreviews(false);
+    document.querySelector<HTMLButtonElement>("dialog.expanded .dialog-close")!.click();
+    await settle(50);
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    await settle();
+
+    // Leaving Account tab releases unsentKeptRowShown so detached rows are not mutated.
+    document.getElementById("tab-account")!.click();
+    await settle();
+    const unsentRow = [...document.querySelectorAll(".row")].find(
+      (row) => row.querySelector(".label")?.textContent === "Kept messages",
+    )!;
+    const hintBeforeLeave = unsentRow.querySelector(".hint")!.textContent;
+    stats.holdUnsentCount();
+    window.dispatchEvent(new Event("focus"));
+    document.getElementById("tab-general")!.click();
+    await settle();
+    assert(!unsentRow.isConnected, "account row detached after leaving Account tab");
+    assert(stats.releaseUnsentCount(99), "count request started while Account was active");
+    await settle();
+    assert(
+      unsentRow.querySelector(".hint")!.textContent === hintBeforeLeave,
+      "a late count does not mutate the detached Account row",
+    );
+
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);

@@ -15,40 +15,6 @@
   var setInterval = page.setInterval.bind(page);
   var clearInterval = page.clearInterval.bind(page);
 
-  // inject/src/messenger/lib/media-tracks.ts
-  var LiveMediaTrackCounter = class {
-    constructor(onChange) {
-      __publicField(this, "onChange", onChange);
-      __publicField(this, "tracked", /* @__PURE__ */ new WeakSet());
-      __publicField(this, "live", 0);
-    }
-    add(track) {
-      if (this.tracked.has(track) || track.readyState === "ended") return;
-      this.tracked.add(track);
-      let active = true;
-      const finish = () => {
-        if (!active) return;
-        active = false;
-        this.live = Math.max(0, this.live - 1);
-        this.onChange(this.live > 0);
-      };
-      this.live += 1;
-      this.onChange(true);
-      track.addEventListener("ended", finish, { once: true });
-      const originalStop = track.stop.bind(track);
-      track.stop = () => {
-        try {
-          originalStop();
-        } finally {
-          finish();
-        }
-      };
-    }
-    count() {
-      return this.live;
-    }
-  };
-
   // inject/src/messenger/lib/web-audio-idle.ts
   var WEB_AUDIO_IDLE_MS = 5e3;
   var WEB_AUDIO_PING_PONG_WINDOW_MS = 2e3;
@@ -194,6 +160,7 @@
   };
 
   // inject/src/messenger/features/web-audio-idle.ts
+  var mediaRef = (target) => typeof WeakRef === "function" ? new WeakRef(target) : { deref: () => target };
   var CALL_STATE_MESSAGE = "chatpane:web-audio-call-state:v1";
   var CALL_STATE_REQUEST = "chatpane:web-audio-call-state-request:v1";
   var CALL_STATE_RELEASE = "chatpane:web-audio-call-state-release:v1";
@@ -206,24 +173,108 @@
     const originalClose = proto.close;
     const entries = /* @__PURE__ */ new WeakMap();
     const live = /* @__PURE__ */ new Set();
+    const liveRefs = /* @__PURE__ */ new WeakMap();
     const now = () => performance.now();
     let suspends = 0;
     let resumes = 0;
-    setInterval(() => {
-      if (suspends || resumes) {
-        report({
-          type: "stats",
-          suspends,
-          pageResumes: resumes,
-          states: [...live].map((context) => context.state)
-        });
-        suspends = 0;
-        resumes = 0;
+    let statsTimer;
+    const derefContext = (ref) => typeof WeakRef === "function" && ref instanceof WeakRef ? ref.deref() : ref;
+    const stopStatsTimerIfEmpty = () => {
+      if (live.size === 0 && statsTimer !== void 0) {
+        clearInterval(statsTimer);
+        statsTimer = void 0;
       }
-    }, 6e4);
+    };
+    const pruneSources = (entry, closing = false) => {
+      for (const [cleanup, target] of entry.sources) {
+        if (!closing && target.deref()) continue;
+        entry.sources.delete(cleanup);
+        try {
+          cleanup();
+        } catch (_) {
+        }
+      }
+    };
+    const untrack = (ctx) => {
+      const entry = entries.get(ctx);
+      if (entry) {
+        entries.delete(ctx);
+        entry.gate.pageClosedContext();
+        clearTimeout(entry.timer);
+        ctx.removeEventListener("statechange", entry.onStateChange);
+        pruneSources(entry, true);
+      }
+      const ref = liveRefs.get(ctx);
+      if (ref) {
+        live.delete(ref);
+        liveRefs.delete(ctx);
+      }
+      stopStatsTimerIfEmpty();
+    };
+    const liveContexts = () => {
+      const active = [];
+      for (const ref of [...live]) {
+        const ctx = derefContext(ref);
+        if (!ctx || ctx.state === "closed") {
+          live.delete(ref);
+          if (ctx) untrack(ctx);
+          continue;
+        }
+        active.push(ctx);
+      }
+      stopStatsTimerIfEmpty();
+      return active;
+    };
+    const isClosedWindow = (win) => {
+      try {
+        return win.closed === true;
+      } catch (_) {
+        return true;
+      }
+    };
+    const isDirectChild = (source) => {
+      for (let index = 0; index < window.frames.length; index += 1) {
+        if (window.frames[index] === source) return true;
+      }
+      return false;
+    };
+    const childOrigins = /* @__PURE__ */ new Map();
+    const pruneChildOrigins = () => {
+      for (const child of [...childOrigins.keys()]) {
+        if (isClosedWindow(child) || !isDirectChild(child)) {
+          childOrigins.delete(child);
+        }
+      }
+    };
+    const ensureStatsTimer = () => {
+      if (statsTimer !== void 0 || live.size === 0) return;
+      statsTimer = setInterval(() => {
+        const contexts = liveContexts();
+        for (const ctx of contexts) {
+          const entry = entries.get(ctx);
+          if (entry) pruneSources(entry);
+        }
+        pruneChildOrigins();
+        if (suspends || resumes) {
+          report({
+            type: "stats",
+            suspends,
+            pageResumes: resumes,
+            states: contexts.map((context) => context.state)
+          });
+          suspends = 0;
+          resumes = 0;
+        }
+        stopStatsTimerIfEmpty();
+      }, 6e4);
+    };
     const sync = (ctx) => {
       const entry = entries.get(ctx);
       if (!entry) return;
+      if (ctx.state === "closed") {
+        untrack(ctx);
+        return;
+      }
       clearTimeout(entry.timer);
       entry.timer = void 0;
       const { gate } = entry;
@@ -251,11 +302,16 @@
       }
     };
     const track = (ctx) => {
-      if (entries.has(ctx)) return;
-      entries.set(ctx, { gate: new WebAudioIdleGate(now()), timer: void 0 });
-      live.add(ctx);
-      ctx.addEventListener("statechange", () => sync(ctx));
-      entries.get(ctx)?.gate.setInCall(window.__chatpaneInCall === true);
+      if (entries.has(ctx) || ctx.state === "closed") return;
+      const gate = new WebAudioIdleGate(now());
+      const onStateChange = () => sync(ctx);
+      entries.set(ctx, { gate, timer: void 0, onStateChange, sources: /* @__PURE__ */ new Map() });
+      const ref = typeof WeakRef === "function" ? new WeakRef(ctx) : ctx;
+      live.add(ref);
+      liveRefs.set(ctx, ref);
+      ensureStatsTimer();
+      ctx.addEventListener("statechange", onStateChange);
+      gate.setInCall(window.__chatpaneInCall === true);
       sync(ctx);
     };
     const gateOf = (ctx) => entries.get(ctx)?.gate;
@@ -309,13 +365,7 @@
       return originalSuspend.call(this);
     };
     proto.close = function() {
-      const entry = entries.get(this);
-      if (entry) {
-        entry.gate.pageClosedContext();
-        clearTimeout(entry.timer);
-        entry.timer = void 0;
-        live.delete(this);
-      }
+      untrack(this);
       return originalClose.call(this);
     };
     const wrapStart = (target) => {
@@ -331,12 +381,16 @@
         }
       };
     };
-    wrapStart(AudioScheduledSourceNode);
-    wrapStart(AudioBufferSourceNode);
+    if (typeof AudioScheduledSourceNode === "function") wrapStart(AudioScheduledSourceNode);
+    if (typeof AudioBufferSourceNode === "function") wrapStart(AudioBufferSourceNode);
     const holdWhilePlaying = (ctx, element) => {
+      const entry = entries.get(ctx);
+      if (!entry?.gate.active()) return;
+      const ref = mediaRef(element);
+      let targetCtx = ctx;
       let release;
       const playing = () => {
-        if (!release) release = hold(ctx);
+        if (targetCtx && !release) release = hold(targetCtx);
       };
       const stopped = () => {
         release?.();
@@ -347,27 +401,104 @@
       element.addEventListener("pause", stopped);
       element.addEventListener("ended", stopped);
       element.addEventListener("emptied", stopped);
+      entry.sources.set(() => {
+        targetCtx = null;
+        stopped();
+        const target = ref.deref();
+        target?.removeEventListener("playing", playing);
+        target?.removeEventListener("play", playing);
+        target?.removeEventListener("pause", stopped);
+        target?.removeEventListener("ended", stopped);
+        target?.removeEventListener("emptied", stopped);
+      }, ref);
       if (!element.paused && !element.ended) playing();
       else touch(ctx);
     };
+    const stopTrackers = /* @__PURE__ */ new WeakMap();
+    const watchStop = (track2, watcher) => {
+      let tracker = stopTrackers.get(track2);
+      if (!tracker) {
+        const originalStop = track2.stop;
+        const watchers = /* @__PURE__ */ new Set();
+        const wrapped = () => {
+          try {
+            originalStop.call(track2);
+          } finally {
+            for (const notify of [...watchers]) notify();
+          }
+        };
+        tracker = { original: Object.getOwnPropertyDescriptor(track2, "stop"), watchers, wrapped };
+        stopTrackers.set(track2, tracker);
+        track2.stop = wrapped;
+      }
+      const current = tracker;
+      current.watchers.add(watcher);
+      return () => {
+        current.watchers.delete(watcher);
+        if (current.watchers.size > 0) return;
+        stopTrackers.delete(track2);
+        if (track2.stop !== current.wrapped) return;
+        if (current.original) Object.defineProperty(track2, "stop", current.original);
+        else delete track2.stop;
+      };
+    };
     const holdWhileLive = (ctx, stream) => {
+      const entry = entries.get(ctx);
+      if (!entry?.gate.active()) return;
+      let targetCtx = ctx;
+      const ref = mediaRef(stream);
       let release;
       const reevaluate = () => {
-        const live2 = stream.getAudioTracks().some((track2) => track2.readyState === "live");
-        if (live2) {
-          if (!release) release = hold(ctx);
+        const targetStream = ref.deref();
+        if (!targetCtx || !targetStream) return;
+        const hasLive = targetStream.getAudioTracks().some((track2) => track2.readyState === "live");
+        if (hasLive) {
+          if (!release) release = hold(targetCtx);
         } else {
           release?.();
           release = void 0;
         }
       };
-      const counter = new LiveMediaTrackCounter(() => reevaluate());
-      for (const track2 of stream.getAudioTracks()) counter.add(track2);
-      stream.addEventListener("addtrack", (event) => {
-        if (event.track.kind === "audio") counter.add(event.track);
+      const watchedTracks = /* @__PURE__ */ new Map();
+      const watchTrack = (track2) => {
+        if (watchedTracks.has(track2) || track2.readyState === "ended") return;
+        let active = true;
+        const detach = () => {
+          if (!active) return;
+          active = false;
+          watchedTracks.delete(track2);
+          track2.removeEventListener("ended", onEnded);
+          unwatchStop();
+        };
+        const onEnded = () => {
+          detach();
+          reevaluate();
+        };
+        const unwatchStop = watchStop(track2, onEnded);
+        watchedTracks.set(track2, detach);
+        track2.addEventListener("ended", onEnded, { once: true });
+      };
+      const onAddTrack = (event) => {
+        if (event.track.kind === "audio") watchTrack(event.track);
         reevaluate();
-      });
-      stream.addEventListener("removetrack", () => reevaluate());
+      };
+      const onRemoveTrack = (event) => {
+        watchedTracks.get(event.track)?.();
+        reevaluate();
+      };
+      for (const track2 of stream.getAudioTracks()) watchTrack(track2);
+      stream.addEventListener("addtrack", onAddTrack);
+      stream.addEventListener("removetrack", onRemoveTrack);
+      entry.sources.set(() => {
+        targetCtx = null;
+        release?.();
+        release = void 0;
+        const target = ref.deref();
+        target?.removeEventListener("addtrack", onAddTrack);
+        target?.removeEventListener("removetrack", onRemoveTrack);
+        for (const detach of [...watchedTracks.values()]) detach();
+        watchedTracks.clear();
+      }, ref);
       reevaluate();
       touch(ctx);
     };
@@ -409,29 +540,28 @@
     );
     wrapNodeConstructor("AudioWorkletNode", (ctx) => touch(ctx));
     const originalCreateMediaStreamDestination = proto.createMediaStreamDestination;
-    proto.createMediaStreamDestination = function() {
-      touch(this);
-      return originalCreateMediaStreamDestination.call(this);
-    };
-    const baseProto = BaseAudioContext.prototype;
-    const originalCreateScriptProcessor = baseProto.createScriptProcessor;
-    baseProto.createScriptProcessor = function(...args) {
-      touch(this);
-      return originalCreateScriptProcessor.apply(this, args);
-    };
+    if (typeof originalCreateMediaStreamDestination === "function") {
+      proto.createMediaStreamDestination = function() {
+        touch(this);
+        return originalCreateMediaStreamDestination.call(this);
+      };
+    }
+    if (typeof BaseAudioContext === "function") {
+      const baseProto = BaseAudioContext.prototype;
+      const originalCreateScriptProcessor = baseProto.createScriptProcessor;
+      if (typeof originalCreateScriptProcessor === "function") {
+        baseProto.createScriptProcessor = function(...args) {
+          touch(this);
+          return originalCreateScriptProcessor.apply(this, args);
+        };
+      }
+    }
     const applyCallState = (inCall) => {
-      for (const ctx of live) {
+      for (const ctx of liveContexts()) {
         gateOf(ctx)?.setInCall(inCall);
         sync(ctx);
       }
     };
-    const isDirectChild = (source) => {
-      for (let index = 0; index < window.frames.length; index += 1) {
-        if (window.frames[index] === source) return true;
-      }
-      return false;
-    };
-    const childOrigins = /* @__PURE__ */ new Map();
     const postCallState = (target, targetOrigin, inCall) => {
       try {
         target.postMessage({ type: CALL_STATE_MESSAGE, inCall }, targetOrigin);
@@ -439,8 +569,8 @@
       }
     };
     const postCallStateToChildren = (inCall) => {
-      for (const [child, origin] of childOrigins) {
-        if (isDirectChild(child)) postCallState(child, origin, inCall);
+      for (const [child, origin] of [...childOrigins]) {
+        if (!isClosedWindow(child) && isDirectChild(child)) postCallState(child, origin, inCall);
         else childOrigins.delete(child);
       }
     };
@@ -453,12 +583,16 @@
       const data = event.data;
       if (data?.type === CALL_STATE_RELEASE && event.source !== null && childOrigins.get(event.source) === event.origin) {
         childOrigins.delete(event.source);
+        pruneChildOrigins();
         return;
       }
       if (data?.type === CALL_STATE_REQUEST && isDirectChild(event.source) && isTrustedWebAudioFrameOrigin(event.origin)) {
+        pruneChildOrigins();
         const child = event.source;
-        childOrigins.set(child, event.origin);
-        postCallState(child, event.origin, window.__chatpaneInCall === true);
+        if (!isClosedWindow(child)) {
+          childOrigins.set(child, event.origin);
+          postCallState(child, event.origin, window.__chatpaneInCall === true);
+        }
         return;
       }
       if (window.parent === window || event.source !== window.parent || !isTrustedWebAudioFrameOrigin(event.origin) || data?.type !== CALL_STATE_MESSAGE || typeof data.inCall !== "boolean") {

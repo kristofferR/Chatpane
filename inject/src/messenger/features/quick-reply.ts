@@ -22,12 +22,14 @@ const DELIVERY_BUDGET_MS = 12_000;
 const MAX_REPLY_CHARS = 2_000;
 const COMPOSER_SELECTOR =
   '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
-const insertedReplies = new Map<number, { path: string; text: string }>();
+
 interface ReplyAttempt {
   attempt: number;
   cancelled: boolean;
   clicked: boolean;
   sent: boolean;
+  // Keep the insertion with its bounded attempt, even across sleep before fallback.
+  inserted?: { path: string; text: string };
 }
 const replyAttempts = new Map<number, ReplyAttempt>();
 
@@ -52,12 +54,7 @@ const validRequest = (path: string, text: string, id: number, attempt: number) =
   Number.isSafeInteger(attempt) &&
   attempt > 0;
 
-async function deliver(
-  path: string,
-  text: string,
-  id: number,
-  state: ReplyAttempt,
-): Promise<boolean> {
+async function deliver(path: string, text: string, state: ReplyAttempt): Promise<boolean> {
   const wantedThread = threadPathId(path);
   if (
     !wantedThread ||
@@ -124,7 +121,7 @@ async function deliver(
             diag("quick-reply.insert", "composer rejected insertText");
             return false;
           }
-          insertedReplies.set(id, { path, text });
+          state.inserted = { path, text };
           // Lexical shows the text a moment later while the window isn't
           // focused, as when replying from a notification. Checking at once
           // read an empty composer and gave the reply up.
@@ -134,11 +131,12 @@ async function deliver(
         case "send":
           if (state.cancelled) return false;
           state.clicked = true;
+          delete state.inserted;
           button?.click();
           await pause();
           break;
         case "success":
-          insertedReplies.delete(id);
+          delete state.inserted;
           return true;
         case "failure":
           diag("quick-reply.delivery", `reply flow stopped in ${phase}`);
@@ -151,7 +149,11 @@ async function deliver(
   }
 }
 
-async function preserveDraft(path: string, text: string, id: number): Promise<boolean> {
+async function preserveDraft(
+  path: string,
+  text: string,
+  inserted: ReplyAttempt["inserted"],
+): Promise<boolean> {
   const wantedThread = threadPathId(path);
   if (
     !wantedThread ||
@@ -165,13 +167,11 @@ async function preserveDraft(path: string, text: string, id: number): Promise<bo
     if (currentThreadId() === wantedThread && box) {
       box.focus();
       if (!text) return true;
-      const inserted = insertedReplies.get(id);
       const current = composerText(box);
       if (
         composerContainsReply(current, text) ||
         (inserted?.path === path && inserted.text === text && composerIncludesReply(current, text))
       ) {
-        insertedReplies.delete(id);
         return true;
       }
       // This fallback never sends automatically. Preserve both pieces when a
@@ -188,14 +188,12 @@ async function preserveDraft(path: string, text: string, id: number): Promise<bo
           diag("quick-reply.draft", "fallback append failed");
           return false;
         }
-        insertedReplies.delete(id);
         return true;
       }
       if (!document.execCommand("insertText", false, text)) {
         diag("quick-reply.draft", "fallback insertText failed");
         return false;
       }
-      insertedReplies.delete(id);
       return true;
     }
     await pause();
@@ -218,7 +216,7 @@ export function initQuickReply() {
     replyAttempts.set(id, state);
     if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value!);
     void withComposerDelivery(async () => {
-      const ok = await deliver(path, text, id, state);
+      const ok = await deliver(path, text, state);
       state.sent = ok;
       return ok;
     })
@@ -254,9 +252,12 @@ export function initQuickReply() {
         if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value!);
       }
     }
-    void withComposerDeliveryWhenAvailable(() =>
-      state?.clicked || state?.sent ? Promise.resolve(true) : preserveDraft(path, text, id),
-    )
+    void withComposerDeliveryWhenAvailable(async () => {
+      if (state.clicked || state.sent) return true;
+      const inserted = state.inserted;
+      delete state.inserted;
+      return preserveDraft(path, text, inserted);
+    })
       .then((ok) => emitReplyResult(id, attempt, ok === true))
       .catch(() => {
         diag("quick-reply.draft", "fallback draft flow raised an exception");

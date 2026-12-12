@@ -170,6 +170,127 @@ describe("readRecentThreads", () => {
     delete noReql.modules.ReQL;
     expect(await readRecentThreads(noReql.load, options)).toBeNull();
   });
+
+  test("caches hydrated names when participants/contacts subscriptions exist and invalidates immediately on renames", async () => {
+    const rows = [
+      thread("11", 10),
+      thread("12", 50, { threadType: "group", threadName: "Book club" }),
+      thread("16", 60, { threadType: "secure", isHidden: true }),
+    ];
+    const participants = [...dm("11", "2"), ...dm("16", "3")];
+    const localContacts = structuredClone(contacts);
+    const h = harness(rows, participants, localContacts);
+
+    const participantListeners: Array<() => void> = [];
+    const contactListeners: Array<() => void> = [];
+    const reql = h.modules.ReQL as Record<string, unknown>;
+    const origFromAsc = reql.fromTableAscending as (table: unknown) => Record<string, unknown>;
+    reql.fromTableAscending = (table: unknown) => {
+      const base = origFromAsc(table);
+      if (table === h.tables.participants) {
+        return {
+          ...base,
+          subscribe: (fn: () => void) => {
+            participantListeners.push(fn);
+          },
+        };
+      }
+      if (table === h.tables.contacts) {
+        return {
+          ...base,
+          subscribe: (fn: () => void) => {
+            contactListeners.push(fn);
+          },
+        };
+      }
+      return base;
+    };
+
+    const originalGet = h.tables.threads.get;
+    let participantLookups = 0;
+    h.tables.threads.get = async (key: unknown) => {
+      participantLookups += 1;
+      return originalGet(key);
+    };
+
+    const first = await readRecentThreads(h.load, options);
+    expect(first).toEqual([
+      { name: "Alan Turing", href: "/t/16/" },
+      { name: "Book club", href: "/t/12/" },
+      { name: "Ada Lovelace", href: "/t/11/" },
+    ]);
+    expect(participantLookups).toBe(2);
+
+    // Unchanged poll reuses cached names with zero per-thread joins.
+    expect(await readRecentThreads(h.load, options)).toEqual(first);
+    expect(participantLookups).toBe(2);
+
+    // A participant nickname change fires the participants subscription and invalidates immediately.
+    participants[1]!.nickname = "Ace";
+    for (const notify of participantListeners) notify();
+    expect(await readRecentThreads(h.load, options)).toEqual([
+      { name: "Alan Turing", href: "/t/16/" },
+      { name: "Book club", href: "/t/12/" },
+      { name: "Ace", href: "/t/11/" },
+    ]);
+    expect(participantLookups).toBe(4);
+
+    // A contact rename fires the contacts subscription and invalidates immediately.
+    localContacts["3"]!.name = "A. Turing";
+    for (const notify of contactListeners) notify();
+    expect(await readRecentThreads(h.load, options)).toEqual([
+      { name: "A. Turing", href: "/t/16/" },
+      { name: "Book club", href: "/t/12/" },
+      { name: "Ace", href: "/t/11/" },
+    ]);
+    expect(participantLookups).toBe(6);
+
+    // Activity timestamp change and mode change also invalidate.
+    rows[0]!.lastActivityTimestampMs = 70;
+    expect(await readRecentThreads(h.load, options)).toEqual([
+      { name: "Ace", href: "/t/11/" },
+      { name: "A. Turing", href: "/t/16/" },
+      { name: "Book club", href: "/t/12/" },
+    ]);
+    expect(participantLookups).toBe(8);
+    expect(await readRecentThreads(h.load, { ...options, mode: "off" })).toEqual([
+      { name: "Ada Lovelace", href: "/t/11/" },
+      { name: "A. Turing", href: "/t/16/" },
+      { name: "Book club", href: "/t/12/" },
+    ]);
+    expect(participantLookups).toBe(10);
+  });
+
+  test("falls back to uncached reads when table subscriptions are unavailable", async () => {
+    const localContacts = structuredClone(contacts);
+    const h = harness([thread("11", 10)], dm("11", "2"), localContacts);
+    expect(await readRecentThreads(h.load, options)).toEqual([
+      { name: "Ada Lovelace", href: "/t/11/" },
+    ]);
+    // Without subscriptions, a contact rename is still observed on the very next poll.
+    localContacts["2"]!.name = "Ada Byron";
+    expect(await readRecentThreads(h.load, options)).toEqual([
+      { name: "Ada Byron", href: "/t/11/" },
+    ]);
+  });
+
+  test("unavailable name tables do not discard named groups or prevent the row fallback", async () => {
+    const h = harness([
+      thread("11", 2, { threadType: "group", threadName: "Club" }),
+      thread("12", 1),
+    ]);
+    Object.assign(h.modules.ReQL as object, {
+      fromTableAscending: () => {
+        throw new Error("table unavailable");
+      },
+    });
+    expect(
+      await readRecentThreads(h.load, { ...options, fallbackName: () => "From the row" }),
+    ).toEqual([
+      { name: "Club", href: "/t/11/" },
+      { name: "From the row", href: "/t/12/" },
+    ]);
+  });
 });
 
 describe("conversationTitle", () => {

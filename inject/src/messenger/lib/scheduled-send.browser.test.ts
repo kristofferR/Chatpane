@@ -479,11 +479,14 @@ async function fixtures(
     delay = 1200;
     window.__chatpaneQuickReply?.("/t/456/", "Cancelled auto reply", 4, 5);
     await settle(300);
+    box.append(" with edits");
+    Date.now = () => realNow() + 6 * 60_000;
     window.__chatpaneQuickReplyDraft?.("/t/456/", "Cancelled auto reply", 4, 6);
     await settle(1600);
+    Date.now = realNow;
     assert(
-      "fallback cancels an unfinished automatic send and keeps one draft",
-      clicks === 3 && box.innerText === "Cancelled auto reply",
+      "delayed fallback cancels the automatic send and preserves the edited draft once",
+      clicks === 3 && box.innerText === "Cancelled auto reply with edits",
     );
     clear();
     window.__chatpaneQuickReplyDraft?.("/t/456/", "Fallback first", 5, 8);
