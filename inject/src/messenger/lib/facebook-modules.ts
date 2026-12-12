@@ -545,8 +545,8 @@ function patchHyperionAutoLogging(
   if (!needsProxy) return;
 
   // AutoLogging can be a frozen namespace object while the Haste exports object
-  // holding it is writable. Proxy a mutable shadow shell (to avoid frozen-target
-  // Proxy invariants) so untouched methods keep `target` as their receiver.
+  // holding it is writable. Give the shadow real forwarding properties so the
+  // loader can freeze it too. Methods still run with the original receiver.
   try {
     const overrides = new Map<PropertyKey, FacebookModuleFactory>();
     for (const method of HYPERION_METHODS) {
@@ -577,34 +577,23 @@ function patchHyperionAutoLogging(
       string,
       unknown
     >;
+    const read = (prop: PropertyKey): unknown => {
+      const overridden = overrides.get(prop);
+      if (overridden !== undefined) return overridden;
+      const value: unknown = Reflect.get(target, prop, target);
+      return typeof value === "function" ? wrapMethod(value as FacebookModuleFactory) : value;
+    };
+    for (const prop of Reflect.ownKeys(target)) {
+      Object.defineProperty(shadow, prop, {
+        enumerable: Object.getOwnPropertyDescriptor(target, prop)?.enumerable,
+        get: () => read(prop),
+      });
+    }
+    // Inherited methods and getters also need the original receiver.
     const proxy: Record<string, unknown> = new Proxy(shadow, {
-      get(_shadow, prop) {
-        const overridden = overrides.get(prop);
-        if (overridden !== undefined) return overridden;
-        const value: unknown = Reflect.get(target, prop, target);
-        return typeof value === "function" ? wrapMethod(value as FacebookModuleFactory) : value;
-      },
-      has(_shadow, prop) {
-        return Reflect.has(target, prop);
-      },
-      ownKeys() {
-        return Reflect.ownKeys(target);
-      },
-      getOwnPropertyDescriptor(_shadow, prop) {
-        const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-        if (!descriptor) return undefined;
-        const overridden = overrides.get(prop);
-        if (overridden !== undefined) {
-          return {
-            configurable: true,
-            enumerable: descriptor.enumerable ?? true,
-            writable: true,
-            value: overridden,
-          };
-        }
-        return { ...descriptor, configurable: true };
-      },
+      get: (_, prop) => read(prop),
     });
+    if (!Object.isExtensible(target)) Object.preventExtensions(shadow);
     record.AutoLogging = proxy;
   } catch (_) {}
 }
@@ -851,15 +840,15 @@ export function interceptOnce(
   const record: FacebookModuleDefine = preserveArity(function (this: unknown, ...args: unknown[]) {
     const factory = args[2];
     if (typeof factory === "function") intercepted.add(factory);
-    return define.apply(this, args);
+    return Reflect.apply(define, this, args);
   }, define);
   const chain = intercept(record);
   return preserveArity(function (this: unknown, ...args: unknown[]) {
     const factory = args[2];
     if (typeof factory === "function" && intercepted.has(factory)) {
-      return define.apply(this, args);
+      return Reflect.apply(define, this, args);
     }
-    return chain.apply(this, args);
+    return Reflect.apply(chain, this, args);
   }, define);
 }
 
@@ -907,7 +896,7 @@ export function createFacebookModuleDefineInterceptor(
         onWorkerLifecycle,
         nicknamePreference,
       );
-      return nextDefine.apply(thisArg, args);
+      return Reflect.apply(nextDefine, thisArg, args);
     });
   };
 
@@ -947,7 +936,7 @@ export function createFacebookModuleDefineInterceptor(
   if (externalDefines) {
     for (const [moduleName, externalDefine] of externalDefines) {
       if (!dispatch.has(moduleName)) {
-        dispatch.set(moduleName, (thisArg, args) => externalDefine.apply(thisArg, args));
+        dispatch.set(moduleName, (thisArg, args) => Reflect.apply(externalDefine, thisArg, args));
       }
     }
   }
@@ -960,7 +949,7 @@ export function createFacebookModuleDefineInterceptor(
         return handle(this, args);
       }
     }
-    return define.apply(this, args);
+    return Reflect.apply(define, this, args);
   }, define);
 }
 

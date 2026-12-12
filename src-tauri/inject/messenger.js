@@ -8152,34 +8152,22 @@ ${button.innerHTML}`)
         return bound;
       };
       const shadow = Object.create(Object.getPrototypeOf(target));
+      const read = (prop) => {
+        const overridden = overrides.get(prop);
+        if (overridden !== void 0) return overridden;
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? wrapMethod(value) : value;
+      };
+      for (const prop of Reflect.ownKeys(target)) {
+        Object.defineProperty(shadow, prop, {
+          enumerable: Object.getOwnPropertyDescriptor(target, prop)?.enumerable,
+          get: () => read(prop)
+        });
+      }
       const proxy = new Proxy(shadow, {
-        get(_shadow, prop) {
-          const overridden = overrides.get(prop);
-          if (overridden !== void 0) return overridden;
-          const value = Reflect.get(target, prop, target);
-          return typeof value === "function" ? wrapMethod(value) : value;
-        },
-        has(_shadow, prop) {
-          return Reflect.has(target, prop);
-        },
-        ownKeys() {
-          return Reflect.ownKeys(target);
-        },
-        getOwnPropertyDescriptor(_shadow, prop) {
-          const descriptor = Reflect.getOwnPropertyDescriptor(target, prop);
-          if (!descriptor) return void 0;
-          const overridden = overrides.get(prop);
-          if (overridden !== void 0) {
-            return {
-              configurable: true,
-              enumerable: descriptor.enumerable ?? true,
-              writable: true,
-              value: overridden
-            };
-          }
-          return { ...descriptor, configurable: true };
-        }
+        get: (_, prop) => read(prop)
       });
+      if (!Object.isExtensible(target)) Object.preventExtensions(shadow);
       record4.AutoLogging = proxy;
     } catch (_) {
     }
@@ -8339,15 +8327,15 @@ ${button.innerHTML}`)
     const record4 = preserveArity(function(...args) {
       const factory = args[2];
       if (typeof factory === "function") intercepted.add(factory);
-      return define.apply(this, args);
+      return Reflect.apply(define, this, args);
     }, define);
     const chain = intercept(record4);
     return preserveArity(function(...args) {
       const factory = args[2];
       if (typeof factory === "function" && intercepted.has(factory)) {
-        return define.apply(this, args);
+        return Reflect.apply(define, this, args);
       }
-      return chain.apply(this, args);
+      return Reflect.apply(chain, this, args);
     }, define);
   }
   function createFacebookModuleDefineInterceptor(define, shouldBlockTelemetry, onFTSRestoreSync = () => {
@@ -8375,7 +8363,7 @@ ${button.innerHTML}`)
           onWorkerLifecycle,
           nicknamePreference
         );
-        return nextDefine.apply(thisArg, args);
+        return Reflect.apply(nextDefine, thisArg, args);
       });
     };
     const registerNullComponent = (moduleName) => {
@@ -8412,7 +8400,7 @@ ${button.innerHTML}`)
     if (externalDefines) {
       for (const [moduleName, externalDefine] of externalDefines) {
         if (!dispatch.has(moduleName)) {
-          dispatch.set(moduleName, (thisArg, args) => externalDefine.apply(thisArg, args));
+          dispatch.set(moduleName, (thisArg, args) => Reflect.apply(externalDefine, thisArg, args));
         }
       }
     }
@@ -8424,7 +8412,7 @@ ${button.innerHTML}`)
           return handle(this, args);
         }
       }
-      return define.apply(this, args);
+      return Reflect.apply(define, this, args);
     }, define);
   }
   var dedicatedWorkerGates = /* @__PURE__ */ new WeakSet();
@@ -18668,35 +18656,36 @@ ${text2}`)) {
     ].join("|")
   );
   var RESOURCE_TIMING_BUFFER_CAP = 50;
-  var DEFAULT_RESOURCE_TIMING_BUFFER_SIZE = 250;
   function installResourceTimingBufferCap(perf, shouldBlockTelemetry, onSettingsChange) {
     if (!perf) return () => {
     };
     let appliedCap = false;
     let clearedOnce = false;
-    let requestedSize = DEFAULT_RESOURCE_TIMING_BUFFER_SIZE;
+    let clearPending = false;
+    let requestedSize;
     const hasOwnSetSize = Object.prototype.hasOwnProperty.call(perf, "setResourceTimingBufferSize");
     const proto = Object.getPrototypeOf(perf);
     const patchTarget = hasOwnSetSize && typeof perf.setResourceTimingBufferSize === "function" ? perf : proto && proto !== Object.prototype && // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
     Object.prototype.hasOwnProperty.call(proto, "setResourceTimingBufferSize") && typeof proto.setResourceTimingBufferSize === "function" ? proto : perf;
     const nativeSetSize = typeof patchTarget.setResourceTimingBufferSize === "function" ? patchTarget.setResourceTimingBufferSize : typeof perf.setResourceTimingBufferSize === "function" ? perf.setResourceTimingBufferSize : void 0;
-    const applyNativeSize = (receiver, size) => {
+    const resize = (size, blocked) => {
       if (!nativeSetSize) return;
-      Reflect.apply(nativeSetSize, receiver, [size]);
+      const effective = blocked ? Math.min(size, RESOURCE_TIMING_BUFFER_CAP) : size;
+      Reflect.apply(nativeSetSize, perf, [effective]);
+      requestedSize = size;
+      appliedCap = effective !== size;
     };
     if (nativeSetSize) {
       try {
         patchTarget.setResourceTimingBufferSize = function(...args) {
           if (this !== perf || args.length === 0) return Reflect.apply(nativeSetSize, this, args);
           const requested = +args[0] >>> 0;
-          requestedSize = requested;
           let blocked = false;
           try {
             blocked = shouldBlockTelemetry();
           } catch (_) {
           }
-          const effective = blocked ? Math.min(requested, RESOURCE_TIMING_BUFFER_CAP) : requested;
-          return Reflect.apply(nativeSetSize, this, [effective]);
+          resize(requested, blocked);
         };
       } catch (_) {
       }
@@ -18708,35 +18697,36 @@ ${text2}`)) {
       } catch (_) {
         return;
       }
-      if (blocked) {
+      if (requestedSize !== void 0 && requestedSize > RESOURCE_TIMING_BUFFER_CAP && blocked !== appliedCap) {
         try {
-          applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
-          appliedCap = true;
+          resize(requestedSize, blocked);
         } catch (_) {
         }
-        if (!clearedOnce) {
-          try {
-            perf.clearResourceTimings?.();
-            clearedOnce = true;
-          } catch (_) {
-          }
-        }
-      } else if (appliedCap) {
+      }
+      if (!blocked) clearedOnce = false;
+      else if (!clearedOnce && requestedSize !== 0) {
         try {
-          applyNativeSize(perf, requestedSize);
-          appliedCap = false;
-          clearedOnce = false;
+          perf.clearResourceTimings?.();
+          clearedOnce = true;
         } catch (_) {
         }
       }
     };
     try {
-      perf.addEventListener?.("resourcetimingbufferfull", () => {
+      perf.addEventListener?.("resourcetimingbufferfull", (event) => {
         try {
-          if (shouldBlockTelemetry()) {
-            perf.clearResourceTimings?.();
-            applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+          if (!event.isTrusted || clearPending || requestedSize === 0 || !shouldBlockTelemetry())
+            return;
+          if (requestedSize === void 0) {
+            const capacity = perf.getEntriesByType?.("resource").length;
+            if (capacity) requestedSize = capacity;
           }
+          clearPending = true;
+          setTimeout(() => {
+            clearPending = false;
+            clearedOnce = false;
+            sync2();
+          }, 0);
         } catch (_) {
         }
       });

@@ -48,9 +48,9 @@ describe("isBlockedTelemetryUrl", () => {
 });
 
 describe("installResourceTimingBufferCap", () => {
-  test("caps and clears the resource timing buffer and clamps post-injection page raises", () => {
+  test("caps and clears the resource timing buffer and clamps post-injection page raises", async () => {
     let blockedTelemetry = true;
-    const listeners = new Map<string, () => void>();
+    const listeners = new Map<string, (event: Pick<Event, "isTrusted">) => void>();
     let onSettings: (() => void) | undefined;
     const recordedSizes: Array<{ receiver: unknown; size: number }> = [];
     const clearResourceTimings = mock(() => {});
@@ -63,7 +63,7 @@ describe("installResourceTimingBufferCap", () => {
       clearResourceTimings() {
         clearResourceTimings();
       }
-      addEventListener(type: string, listener: () => void) {
+      addEventListener(type: string, listener: (event: Pick<Event, "isTrusted">) => void) {
         listeners.set(type, listener);
       }
     }
@@ -77,24 +77,30 @@ describe("installResourceTimingBufferCap", () => {
       },
     );
 
-    expect(recordedSizes).toEqual([{ receiver: perf, size: RESOURCE_TIMING_BUFFER_CAP }]);
+    expect(recordedSizes).toEqual([]);
     expect(clearResourceTimings).toHaveBeenCalledTimes(1);
 
     // Facebook raises the buffer size after document-start: clamp while blocking.
     perf.setResourceTimingBufferSize(100_000);
     expect(recordedSizes.at(-1)).toEqual({ receiver: perf, size: RESOURCE_TIMING_BUFFER_CAP });
 
-    listeners.get("resourcetimingbufferfull")?.();
+    const full = () => listeners.get("resourcetimingbufferfull")!({ isTrusted: true });
+    full();
+    full();
+    expect(clearResourceTimings).toHaveBeenCalledTimes(1);
+    await Bun.sleep(1);
     expect(clearResourceTimings).toHaveBeenCalledTimes(2);
     expect(recordedSizes.at(-1)).toEqual({ receiver: perf, size: RESOURCE_TIMING_BUFFER_CAP });
 
-    // Opting out restores the page's last requested size (100,000), not the 250 default.
+    // Opt-out before the queued clear restores the page's last request.
+    full();
     blockedTelemetry = false;
     onSettings?.();
     expect(recordedSizes.at(-1)).toEqual({ receiver: perf, size: 100_000 });
 
     // Full events do not clear while telemetry blocking is disabled.
-    listeners.get("resourcetimingbufferfull")?.();
+    full();
+    await Bun.sleep(1);
     expect(clearResourceTimings).toHaveBeenCalledTimes(2);
 
     // Re-enabling clamps back to 50 and clears accumulated entries.
@@ -106,6 +112,14 @@ describe("installResourceTimingBufferCap", () => {
     // A page request smaller than the cap is preserved rather than raised.
     perf.setResourceTimingBufferSize(20);
     expect(recordedSizes.at(-1)).toEqual({ receiver: perf, size: 20 });
+
+    full();
+    perf.setResourceTimingBufferSize(0);
+    await Bun.sleep(1);
+    full();
+    await Bun.sleep(1);
+    expect(clearResourceTimings).toHaveBeenCalledTimes(3);
+    expect(recordedSizes.at(-1)).toEqual({ receiver: perf, size: 0 });
 
     // Negative values follow Web IDL unsigned long ToUint32 (-1 -> 4_294_967_295).
     perf.setResourceTimingBufferSize(-1);
@@ -142,7 +156,7 @@ describe("installResourceTimingBufferCap", () => {
       },
     );
 
-    expect(ownSizes).toEqual([RESOURCE_TIMING_BUFFER_CAP]);
+    expect(ownSizes).toEqual([]);
     expect(protoSizes).toEqual([]);
 
     perf.setResourceTimingBufferSize(100_000);
@@ -154,28 +168,61 @@ describe("installResourceTimingBufferCap", () => {
     expect(protoSizes).toEqual([]);
   });
 
-  test("restores the 250 default on opt-out when the page never set a size", () => {
-    let blockedTelemetry = true;
-    let onSettings: (() => void) | undefined;
-    const sizes: number[] = [];
+  test.each([150, 250])(
+    "learns and restores the engine's native capacity of %i",
+    async (capacity) => {
+      let blockedTelemetry = true;
+      let full: () => void = () => {};
+      const sizes: number[] = [];
 
-    installResourceTimingBufferCap(
-      {
-        setResourceTimingBufferSize: (size) => {
-          sizes.push(size);
+      const sync = installResourceTimingBufferCap(
+        {
+          getEntriesByType: () => ({ length: capacity }),
+          addEventListener: (_, listener) => {
+            full = () => listener({ isTrusted: true });
+          },
+          setResourceTimingBufferSize: (size) => {
+            sizes.push(size);
+          },
         },
-        clearResourceTimings: () => {},
-      },
-      () => blockedTelemetry,
-      (listener) => {
-        onSettings = listener;
-      },
-    );
+        () => blockedTelemetry,
+      );
 
-    expect(sizes).toEqual([RESOURCE_TIMING_BUFFER_CAP]);
-    blockedTelemetry = false;
-    onSettings?.();
-    expect(sizes).toEqual([RESOURCE_TIMING_BUFFER_CAP, 250]);
+      full();
+      expect(sizes).toEqual([]);
+      await Bun.sleep(1);
+      expect(sizes).toEqual([RESOURCE_TIMING_BUFFER_CAP]);
+      blockedTelemetry = false;
+      sync();
+      expect(sizes).toEqual([RESOURCE_TIMING_BUFFER_CAP, capacity]);
+    },
+  );
+
+  test("restores only successful page writes after the first cap fails", () => {
+    let blocked = false;
+    let size = 150;
+    let fail = false;
+    const perf = {
+      setResourceTimingBufferSize(request: number) {
+        if (fail) throw new Error("resize failed");
+        size = request;
+      },
+    };
+    const sync = installResourceTimingBufferCap(perf, () => blocked);
+    perf.setResourceTimingBufferSize(200);
+    fail = true;
+    blocked = true;
+    sync();
+    expect(size).toBe(200);
+    fail = false;
+    perf.setResourceTimingBufferSize(300);
+    expect(size).toBe(RESOURCE_TIMING_BUFFER_CAP);
+    fail = true;
+    expect(() => perf.setResourceTimingBufferSize(400)).toThrow();
+    blocked = false;
+    fail = false;
+    sync();
+    expect(size).toBe(300);
   });
 
   test("leaves performance untouched while disabled and fails open when APIs throw", () => {
