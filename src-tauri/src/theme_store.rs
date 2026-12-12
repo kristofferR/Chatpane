@@ -394,32 +394,49 @@ pub(crate) struct Fetcher {
     catalog: Catalog,
 }
 
+/// One HTTP client for every catalog, so its TLS roots and connection pool
+/// are set up once.
+static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+
+fn client() -> Result<reqwest::Client, StoreError> {
+    if let Some(client) = CLIENT.get() {
+        return Ok(client.clone());
+    }
+    // reqwest is built without a crypto provider; use the updater's.
+    if rustls::crypto::CryptoProvider::get_default().is_none() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    }
+    // Every request starts inside its catalog's folder (`Catalog::file`,
+    // `Catalog::index`), so the first URL's origin is the catalog's.
+    let redirects = reqwest::redirect::Policy::custom(|attempt| {
+        let on_origin = attempt
+            .previous()
+            .first()
+            .is_some_and(|origin| same_origin(attempt.url(), origin));
+        if attempt.previous().len() >= 5 {
+            attempt.error("too many redirects")
+        } else if on_origin {
+            attempt.follow()
+        } else {
+            attempt.error("redirected off the catalog's host")
+        }
+    });
+    let client = reqwest::Client::builder()
+        .redirect(redirects)
+        // Catalogs are HTTPS (`Catalog::new`); tests serve one over HTTP.
+        .https_only(!cfg!(test))
+        .connect_timeout(Duration::from_secs(15))
+        .timeout(Duration::from_secs(60))
+        .user_agent(concat!("Chatpane/", env!("CARGO_PKG_VERSION")))
+        .build()
+        .map_err(|error| StoreError::Unreadable(error.to_string()))?;
+    Ok(CLIENT.get_or_init(|| client).clone())
+}
+
 impl Fetcher {
     pub(crate) fn new(catalog: &Catalog) -> Result<Self, StoreError> {
-        // reqwest is built without a crypto provider; use the updater's.
-        if rustls::crypto::CryptoProvider::get_default().is_none() {
-            let _ = rustls::crypto::ring::default_provider().install_default();
-        }
-        let origin = catalog.base.clone();
-        let redirects = reqwest::redirect::Policy::custom(move |attempt| {
-            if attempt.previous().len() >= 5 {
-                attempt.error("too many redirects")
-            } else if same_origin(attempt.url(), &origin) {
-                attempt.follow()
-            } else {
-                attempt.error("redirected off the catalog's host")
-            }
-        });
-        let client = reqwest::Client::builder()
-            .redirect(redirects)
-            .https_only(catalog.base.scheme() == "https")
-            .connect_timeout(Duration::from_secs(15))
-            .timeout(Duration::from_secs(60))
-            .user_agent(concat!("Chatpane/", env!("CARGO_PKG_VERSION")))
-            .build()
-            .map_err(|error| StoreError::Unreadable(error.to_string()))?;
         Ok(Self {
-            client,
+            client: client()?,
             catalog: catalog.clone(),
         })
     }

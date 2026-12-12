@@ -783,6 +783,7 @@ dependencies = [
  "libc",
  "log",
  "mac-notification-sys",
+ "miniz_oxide 0.9.1",
  "muda",
  "notify-rust",
  "objc2",
@@ -1136,7 +1137,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]

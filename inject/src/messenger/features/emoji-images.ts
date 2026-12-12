@@ -1,15 +1,17 @@
 import {
   expandedImageClip,
-  FACEBOOK_EMOJI_PATH,
   hasImageArea,
   type ImageRect,
   intersectImageClips,
   intersectsImageClip,
   isFacebookEmojiImage,
+  shouldUseAsyncImageDecoding,
 } from "../lib/emoji-images";
 
 const PREFETCH_MARGIN = 80;
 const SCAN_DELAY_MS = 50;
+const SCROLL_LISTENER_OPTIONS: AddEventListenerOptions = { capture: true, passive: true };
+const RESIZE_LISTENER_OPTIONS: AddEventListenerOptions = { passive: true };
 
 function rectOf(element: Element): ImageRect {
   const rect = element.getBoundingClientRect();
@@ -49,14 +51,42 @@ export function initEmojiImageLoading() {
   if (!sourceDescriptor?.set) return;
 
   const pending = new Set<HTMLImageElement>();
+  const previousLoading = new WeakMap<
+    HTMLImageElement,
+    { original: string | null; applied: "lazy" | "eager" }
+  >();
   let scanTimer: number | undefined;
+  let watching = false;
+
+  const applyLoading = (image: HTMLImageElement, applied: "lazy" | "eager") => {
+    const entry = previousLoading.get(image);
+    const current = image.getAttribute("loading");
+    if (!entry || entry.applied !== current) {
+      previousLoading.set(image, { original: current, applied });
+    } else {
+      entry.applied = applied;
+    }
+    image.loading = applied;
+  };
 
   const promote = (image: HTMLImageElement) => {
-    image.loading = "eager";
-    const source = image.currentSrc || image.getAttribute("src") || image.src;
-    if (source) sourceDescriptor.set?.call(image, source);
+    const source = image.getAttribute("src");
+    if (!isFacebookEmojiImage(source)) return restoreNonEmoji(image);
+    applyLoading(image, "eager");
+    sourceDescriptor.set?.call(image, source);
     pending.delete(image);
   };
+
+  // Intersection/loading primitives can retain observed images. Chatpane uses
+  // an explicit set instead, dropping detached picker trees immediately and
+  // connecting DOM/scroll watchers only while deferred images remain pending.
+  const observer = new MutationObserver((records) => {
+    if (!records.some((record) => record.removedNodes.length > 0)) return;
+    for (const image of pending) {
+      if (!image.isConnected) pending.delete(image);
+    }
+    syncWatchers();
+  });
 
   const scan = () => {
     scanTimer = undefined;
@@ -70,17 +100,68 @@ export function initEmojiImageLoading() {
         promote(image);
       }
     }
+    syncWatchers();
   };
 
   const scheduleScan = () => {
-    if (scanTimer !== undefined) return;
+    if (pending.size === 0 || scanTimer !== undefined) return;
     scanTimer = window.setTimeout(scan, SCAN_DELAY_MS);
   };
 
+  const startWatching = () => {
+    if (watching) return;
+    watching = true;
+    document.addEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+    window.addEventListener("resize", scheduleScan, RESIZE_LISTENER_OPTIONS);
+    observer.observe(document.documentElement ?? document, { childList: true, subtree: true });
+  };
+
+  const stopWatching = () => {
+    if (!watching) return;
+    watching = false;
+    document.removeEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+    window.removeEventListener("resize", scheduleScan);
+    observer.disconnect();
+    if (scanTimer !== undefined) {
+      window.clearTimeout(scanTimer);
+      scanTimer = undefined;
+    }
+  };
+
+  const syncWatchers = () => {
+    if (pending.size > 0) startWatching();
+    else stopWatching();
+  };
+
   const defer = (image: HTMLImageElement) => {
-    image.loading = "lazy";
+    applyLoading(image, "lazy");
     pending.add(image);
+    syncWatchers();
     scheduleScan();
+  };
+
+  const restoreNonEmoji = (image: HTMLImageElement) => {
+    const wasPending = pending.delete(image);
+    const entry = previousLoading.get(image);
+    if (entry) {
+      previousLoading.delete(image);
+      if (image.getAttribute("loading") === entry.applied) {
+        if (entry.original === null) image.removeAttribute("loading");
+        else nativeSetAttribute.call(image, "loading", entry.original);
+      }
+    }
+    if (wasPending) syncWatchers();
+  };
+
+  const prepareSource = (image: HTMLImageElement, value: unknown) => {
+    // DOM string conversion can throw. Do it once, before changing the old image.
+    const source = `${value}`;
+    if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
+      image.decoding = "async";
+    }
+    if (isFacebookEmojiImage(source)) defer(image);
+    else restoreNonEmoji(image);
+    return source;
   };
 
   try {
@@ -89,41 +170,15 @@ export function initEmojiImageLoading() {
       enumerable: sourceDescriptor.enumerable,
       get: sourceDescriptor.get,
       set(this: HTMLImageElement, value: string) {
-        if (isFacebookEmojiImage(value)) defer(this);
-        return sourceDescriptor.set?.call(this, value);
+        return sourceDescriptor.set?.call(this, prepareSource(this, value));
       },
     });
 
     HTMLImageElement.prototype.setAttribute = function (name: string, value: string) {
-      const emoji = name.toLowerCase() === "src" && isFacebookEmojiImage(value);
-      if (emoji) defer(this);
-      const result = nativeSetAttribute.call(this, name, value);
-      if (emoji) scheduleScan();
-      return result;
+      const next = name.toLowerCase() === "src" ? prepareSource(this, value) : value;
+      return nativeSetAttribute.call(this, name, next);
     };
   } catch (_) {
     return;
   }
-
-  document.addEventListener("scroll", scheduleScan, true);
-  window.addEventListener("resize", scheduleScan);
-
-  // Intersection/loading primitives can retain observed images. Chatpane uses
-  // an explicit set instead and drops detached picker trees immediately.
-  new MutationObserver((records) => {
-    if (pending.size === 0) return;
-    for (const record of records) {
-      for (const removed of record.removedNodes) {
-        if (removed instanceof HTMLImageElement) {
-          pending.delete(removed);
-        } else if (removed instanceof Element) {
-          for (const image of removed.querySelectorAll<HTMLImageElement>(
-            `img[src*="${FACEBOOK_EMOJI_PATH}"]`,
-          )) {
-            pending.delete(image);
-          }
-        }
-      }
-    }
-  }).observe(document.documentElement, { childList: true, subtree: true });
 }

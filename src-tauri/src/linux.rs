@@ -268,6 +268,8 @@ fn should_log_portal_error(last_error: Option<&str>, message: &str) -> bool {
 fn apply_portal_color_scheme(app: &tauri::AppHandle, scheme: ColorScheme) {
     let state = app.state::<AppState>();
     let dark_panel = matches!(scheme, ColorScheme::PreferDark);
+    // Before anything below reads `window::is_dark`.
+    SYSTEM_DARK.store(dark_panel);
     state
         .linux_panel_dark
         .store(dark_panel, std::sync::atomic::Ordering::Release);
@@ -309,21 +311,30 @@ async fn watch_portal_color_scheme(app: tauri::AppHandle) {
     loop {
         let result = async {
             let portal = PortalSettings::new().await?;
-            // Apply the current value too. This closes the small race between
-            // window creation and subscribing to the signal.
+            // Subscribe before reading the initial value so a desktop change
+            // during startup cannot slip between the read and the stream.
+            // zbus follows a replacement portal without ending the signal
+            // stream. Its new owner need not announce the current scheme.
+            let mut owners = portal.receive_owner_changed().await?;
+            let mut changes = portal
+                .receive_color_scheme_changed()
+                .await?
+                .take_until(owners.next());
             let current = portal.color_scheme().await?;
             apply_portal_color_scheme(&app, current);
 
-            let mut changes = portal.receive_color_scheme_changed().await?;
             while let Some(scheme) = changes.next().await {
                 apply_portal_color_scheme(&app, scheme);
             }
-            Ok::<(), ashpd::Error>(())
+            let owner_changed = changes.take_result().flatten().is_some();
+            Ok::<_, ashpd::Error>(owner_changed)
         }
         .await;
 
+        SYSTEM_DARK.clear();
         match result {
-            Ok(()) => {
+            Ok(true) => continue, // Subscribe and read the replacement immediately.
+            Ok(false) => {
                 last_error = None;
                 log::warn!("desktop color-scheme portal stream ended; reconnecting");
             }
@@ -347,12 +358,75 @@ pub(crate) fn observe_system_theme_changes(app: &tauri::AppHandle) {
     tauri::async_runtime::spawn(watch_portal_color_scheme(app.clone()));
 }
 
-/// Point-in-time read of `org.freedesktop.appearance color-scheme`, used by
-/// `window::is_dark` while Theme = System. This is what `dark-light` did on
-/// Linux, minus the wrapper (and its second ashpd version). Portal-less or
-/// hung sessions fall back to light: errors immediately, a stalled portal
-/// after a short timeout so window creation is never blocked indefinitely.
+/// Return freed heap memory to the system. glibc keeps what large one-off
+/// jobs (a font scan, an export) freed, so it would count against Chatpane's
+/// memory for the rest of the session.
+pub(crate) fn trim_heap() {
+    // SAFETY: malloc_trim only releases memory malloc no longer uses.
+    #[cfg(target_env = "gnu")]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+}
+
+/// Only the subscribed portal watcher can keep the preference current.
+struct CachedPreference(std::sync::atomic::AtomicU8);
+
+impl CachedPreference {
+    const UNKNOWN: u8 = 0;
+    const LIGHT: u8 = 1;
+    const DARK: u8 = 2;
+
+    const fn new() -> Self {
+        Self(std::sync::atomic::AtomicU8::new(Self::UNKNOWN))
+    }
+
+    fn encode(dark: bool) -> u8 {
+        if dark { Self::DARK } else { Self::LIGHT }
+    }
+
+    fn get(&self) -> Option<bool> {
+        match self.0.load(std::sync::atomic::Ordering::Acquire) {
+            Self::UNKNOWN => None,
+            value => Some(value == Self::DARK),
+        }
+    }
+
+    /// A change reported by the portal watcher always wins.
+    fn store(&self, dark: bool) {
+        self.0
+            .store(Self::encode(dark), std::sync::atomic::Ordering::Release);
+    }
+
+    fn clear(&self) {
+        self.0
+            .store(Self::UNKNOWN, std::sync::atomic::Ordering::Release);
+    }
+
+    fn get_or_read(&self, read: impl FnOnce() -> bool) -> bool {
+        if let Some(dark) = self.get() {
+            return dark;
+        }
+        // A watcher update during the read wins. Never cache a one-off
+        // result, including the light fallback after a portal error.
+        let dark = read();
+        self.get().unwrap_or(dark)
+    }
+}
+
+static SYSTEM_DARK: CachedPreference = CachedPreference::new();
+
+/// `org.freedesktop.appearance color-scheme`, used by `window::is_dark` while
+/// Theme = System. This is what `dark-light` did on Linux, minus the wrapper
+/// (and its second ashpd version). While the watcher is connected, window
+/// creation and `apply_settings` no longer block the main thread on D-Bus.
 pub(crate) fn system_prefers_dark() -> bool {
+    SYSTEM_DARK.get_or_read(read_system_preference)
+}
+
+/// Before the watcher starts or while it reconnects, ask the portal directly.
+/// Fall back to light on error or timeout.
+fn read_system_preference() -> bool {
     use futures_util::future::{Either, select};
 
     let read = std::pin::pin!(async { PortalSettings::new().await?.color_scheme().await });
@@ -415,6 +489,26 @@ pub(crate) fn apply_gtk_theme_name(app: &tauri::AppHandle, theme: Option<tauri::
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn preference_is_cached_only_while_the_watcher_is_connected() {
+        let cache = CachedPreference::new();
+        assert!(!cache.get_or_read(|| false));
+        assert!(cache.get_or_read(|| true));
+
+        // The watcher reports a change; a late one-off read must not undo it.
+        assert!(cache.get_or_read(|| {
+            cache.store(true);
+            false
+        }));
+        assert!(cache.get_or_read(|| panic!("watcher is connected")));
+
+        cache.clear();
+        assert!(!cache.get_or_read(|| false));
+        assert!(cache.get_or_read(|| true));
+        cache.store(false);
+        assert!(!cache.get_or_read(|| panic!("watcher reconnected")));
+    }
 
     #[test]
     fn portal_color_schemes_map_to_tauri_themes_and_backgrounds() {

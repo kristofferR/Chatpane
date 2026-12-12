@@ -118,7 +118,8 @@ struct LinuxTray {
     base_rgba: Vec<u8>,
     color_icon: ksni::Icon,
     color_rgba: Vec<u8>,
-    symbolic_alpha: Vec<u8>,
+    /// The symbolic mark, decoded the first time the Symbolic style is used.
+    symbolic_alpha: Option<Vec<u8>>,
     style: TrayIconStyle,
     symbolic_dark: bool,
     badged_icon: Option<ksni::Icon>,
@@ -129,17 +130,40 @@ struct LinuxTray {
 #[cfg(target_os = "linux")]
 impl LinuxTray {
     fn rebuild_base(&mut self) {
-        match self.style {
-            TrayIconStyle::Color => {
+        let dark = self.symbolic_dark;
+        let symbolic = match self.style {
+            TrayIconStyle::Color => None,
+            TrayIconStyle::Symbolic => self
+                .symbolic_alpha()
+                .map(|alpha| tint_symbolic_rgba(alpha, dark)),
+        };
+        match symbolic {
+            Some(rgba) => {
+                self.icon = linux_tray_icon_from_rgba(128, 128, rgba.clone());
+                self.base_rgba = rgba;
+            }
+            None => {
                 self.icon = self.color_icon.clone();
                 self.base_rgba.clone_from(&self.color_rgba);
             }
-            TrayIconStyle::Symbolic => {
-                self.base_rgba = tint_symbolic_rgba(&self.symbolic_alpha, self.symbolic_dark);
-                self.icon = linux_tray_icon_from_rgba(128, 128, self.base_rgba.clone());
-            }
         }
         self.rebuild_badge();
+    }
+
+    /// The symbolic mark's pixels, or None (colour stays) if it won't decode.
+    fn symbolic_alpha(&mut self) -> Option<&[u8]> {
+        if self.symbolic_alpha.is_none() {
+            match tauri::image::Image::from_bytes(include_bytes!(
+                "../icons/tray/chatpane-symbolic.png"
+            )) {
+                Ok(symbolic) => {
+                    debug_assert_eq!((symbolic.width(), symbolic.height()), (128, 128));
+                    self.symbolic_alpha = Some(symbolic.rgba().to_vec());
+                }
+                Err(error) => log::warn!("symbolic tray icon did not decode: {error}"),
+            }
+        }
+        self.symbolic_alpha.as_deref()
     }
 
     fn rebuild_badge(&mut self) {
@@ -903,17 +927,13 @@ pub(crate) fn build_tray_with_menu(
     use ksni::blocking::TrayMethods;
 
     let (icon, base_rgba) = linux_tray_base_image(app)?;
-    let symbolic =
-        tauri::image::Image::from_bytes(include_bytes!("../icons/tray/chatpane-symbolic.png"))?;
-    debug_assert_eq!((symbolic.width(), symbolic.height()), (128, 128));
-    let symbolic_alpha = symbolic.rgba().to_vec();
     let tray = LinuxTray {
         app: app.clone(),
         icon: icon.clone(),
         base_rgba: base_rgba.clone(),
         color_icon: icon,
         color_rgba: base_rgba,
-        symbolic_alpha,
+        symbolic_alpha: None,
         style: TrayIconStyle::Color,
         symbolic_dark: false,
         badged_icon: None,

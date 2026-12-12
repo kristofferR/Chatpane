@@ -81,8 +81,10 @@ export class SyncProcessingProgress {
     }
   }
 
-  sample(at: number, active: boolean) {
-    this.syncScope();
+  sample(at: number, active: boolean, verifyScope = true) {
+    // Logger events already check their account. Only in-flight transactions
+    // can stall between events, so idle heartbeats can skip the cookie read.
+    if (verifyScope || this.pending.size > 0) this.syncScope();
     const previous = this.lastSample;
     const delta = previous ? at - previous.at : 0;
     // Hidden/offline time and suspended timers do not establish a DB stall.
