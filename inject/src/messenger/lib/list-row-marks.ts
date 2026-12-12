@@ -153,6 +153,11 @@ export async function watchThreads(
   }
 }
 
+// Most unread chats reach the read watermark in a few rows. Keep the full
+// window for longer gaps, including room for your own and admin messages.
+const RECENT_ROWS = 12;
+const MAX_ROWS = 2 * (COUNT_LIMIT + 1);
+
 interface Queries {
   fromTableDescending(table: unknown): {
     getKeyRange(key: unknown): { take(limit: number): unknown };
@@ -194,19 +199,32 @@ export function readRowStates(
         const activity = messengerMillis(thread.lastActivityTimestampMs, load) || null;
         let unread: RowState["unread"] = false;
         if (isThreadUnreadForViewer(thread) === true) {
-          const messages = (await q.toArrayAsync(
-            q
-              .fromTableDescending((db.tables as Record<string, unknown>).messages)
-              .getKeyRange(key)
-              // Room for your own and admin lines among them.
-              .take(2 * (COUNT_LIMIT + 1)),
-          )) as { senderId?: unknown; timestampMs?: unknown; isAdminMessage?: unknown }[];
-          const read = Array.isArray(messages) ? messages : [];
-          // A read that never reaches the read watermark counted every unread
-          // message only if the database holds the chat back to its start
-          // (one loaded range, nothing before it), as the export checks.
+          const watermark = messengerMillis(thread.lastReadWatermarkTimestampMs, load) ?? 0;
+          const newest = async (limit: number): Promise<CountedMessage[]> => {
+            const messages = (await q.toArrayAsync(
+              q
+                .fromTableDescending((db.tables as Record<string, unknown>).messages)
+                .getKeyRange(key)
+                .take(limit),
+            )) as { senderId?: unknown; timestampMs?: unknown; isAdminMessage?: unknown }[];
+            if (!Array.isArray(messages)) return [];
+            return messages.map((message) => ({
+              sender: pageId(message.senderId, load),
+              at: messengerMillis(message.timestampMs, load) ?? 0,
+              admin: message.isAdminMessage === true,
+            }));
+          };
+          const limit = watermark > 0 ? RECENT_ROWS : MAX_ROWS;
+          let read = await newest(limit);
+          const reached = () => (read.at(-1)?.at ?? 0) <= watermark;
+          // Recount from the newest row so a change between reads can't
+          // duplicate or skip messages at the boundary.
+          if (limit < MAX_ROWS && read.length === limit && !reached())
+            read = await newest(MAX_ROWS);
+
+          // Without reaching the watermark we need complete history for an exact count.
           let whole = false;
-          if (read.length < 2 * (COUNT_LIMIT + 1)) {
+          if (read.length > 0 && read.length < MAX_ROWS && !reached()) {
             try {
               const ranges = await q.toArrayAsync(
                 q
@@ -218,16 +236,7 @@ export function readRowStates(
               whole = exportHistory(Array.isArray(ranges) ? ranges : [], false) === "complete";
             } catch {}
           }
-          unread = countUnread(
-            read.map((message) => ({
-              sender: pageId(message.senderId, load),
-              at: messengerMillis(message.timestampMs, load) ?? 0,
-              admin: message.isAdminMessage === true,
-            })),
-            messengerMillis(thread.lastReadWatermarkTimestampMs, load) ?? 0,
-            me,
-            whole,
-          );
+          unread = countUnread(read, watermark, me, whole);
         }
         states.set(id, { unread, activity });
       }

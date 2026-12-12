@@ -11497,6 +11497,8 @@ ${time}`;
       return null;
     }
   }
+  var RECENT_ROWS = 12;
+  var MAX_ROWS = 2 * (COUNT_LIMIT + 1);
   function readRowStates(ids, load, me, timeoutMs = 1500) {
     return readMessengerDatabase(
       load,
@@ -11515,12 +11517,25 @@ ${time}`;
           const activity = messengerMillis(thread2.lastActivityTimestampMs, load2) || null;
           let unread = false;
           if (isThreadUnreadForViewer(thread2) === true) {
-            const messages = await q.toArrayAsync(
-              q.fromTableDescending(db.tables.messages).getKeyRange(key).take(2 * (COUNT_LIMIT + 1))
-            );
-            const read = Array.isArray(messages) ? messages : [];
+            const watermark = messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0;
+            const newest = async (limit2) => {
+              const messages = await q.toArrayAsync(
+                q.fromTableDescending(db.tables.messages).getKeyRange(key).take(limit2)
+              );
+              if (!Array.isArray(messages)) return [];
+              return messages.map((message) => ({
+                sender: pageId(message.senderId, load2),
+                at: messengerMillis(message.timestampMs, load2) ?? 0,
+                admin: message.isAdminMessage === true
+              }));
+            };
+            const limit = watermark > 0 ? RECENT_ROWS : MAX_ROWS;
+            let read = await newest(limit);
+            const reached = () => (read.at(-1)?.at ?? 0) <= watermark;
+            if (limit < MAX_ROWS && read.length === limit && !reached())
+              read = await newest(MAX_ROWS);
             let whole = false;
-            if (read.length < 2 * (COUNT_LIMIT + 1)) {
+            if (read.length > 0 && read.length < MAX_ROWS && !reached()) {
               try {
                 const ranges = await q.toArrayAsync(
                   q.fromTableAscending(
@@ -11531,16 +11546,7 @@ ${time}`;
               } catch {
               }
             }
-            unread = countUnread(
-              read.map((message) => ({
-                sender: pageId(message.senderId, load2),
-                at: messengerMillis(message.timestampMs, load2) ?? 0,
-                admin: message.isAdminMessage === true
-              })),
-              messengerMillis(thread2.lastReadWatermarkTimestampMs, load2) ?? 0,
-              me,
-              whole
-            );
+            unread = countUnread(read, watermark, me, whole);
           }
           states.set(id, { unread, activity });
         }

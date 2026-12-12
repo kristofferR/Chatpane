@@ -127,6 +127,38 @@ describe("readRowStates", () => {
     );
   });
 
+  test("reads past the recent window only when it cannot settle the count", async () => {
+    const reads: number[] = [];
+    const queries = {
+      fromTableDescending: () => ({
+        getKeyRange: (id: string) => ({
+          take: (limit: number) => ({ id, limit }),
+        }),
+      }),
+      fromTableAscending: () => {
+        reads.push(-1);
+        return null;
+      },
+      toArrayAsync: async ({ id, limit }: { id: string; limit: number }) => {
+        reads.push(limit);
+        const latest = id === "1" ? 501 : 623;
+        return Array.from({ length: limit }, (_, index) => ({
+          senderId: "2",
+          timestampMs: latest - index,
+        }));
+      },
+    };
+    const states = await readRowStates(
+      ["1", "3", "5"],
+      (name: string) => (name === "ReQL" ? queries : load(name)),
+      "9",
+    );
+    expect(states?.get("1")?.unread).toBe(1);
+    expect(states?.get("3")?.unread).toBe(23);
+    expect(states?.get("5")?.unread).toBe(100);
+    expect(reads).toEqual([12, 12, 200, 200]);
+  });
+
   test("is null without Messenger's database or its unread test", async () => {
     expect(await readRowStates(["1"], undefined, "9")).toBeNull();
     const broken = (name: string) => (name === "MWPIsThreadUnread" ? {} : modules[name]);
