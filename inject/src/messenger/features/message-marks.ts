@@ -60,6 +60,8 @@ const ME_VARS = [
 ] as const;
 // Messenger's database holds about this many of a chat's newest messages.
 const NEWEST = 1000;
+// Enough for the usual mounted log, with room for a few screens of scrolling.
+const RECENT = 120;
 const READ_EVERY_MS = 3_000;
 /** How often a message the database doesn't hold is asked for. */
 const READ_TRIES = 3;
@@ -145,6 +147,9 @@ function startMessageMarks() {
   // Messages a read that worked didn't hold: older than the database keeps.
   const missing = new Set<string>();
   let readAt = 0;
+  const deeperRows = new Set<string>();
+  const recheck = new Set<string>();
+  let recentFull = false;
   let reading = false;
   const names = new Map<string, string>();
   const namesAsked = new Set<string>();
@@ -179,33 +184,51 @@ function startMessageMarks() {
     ) as Promise<{ name?: unknown; username?: unknown } | null>;
 
   /** Read the chat's newest messages; each of `asked` it doesn't answer counts a try. */
-  const readChat = async (id: string, load: Load, asked: string[]) => {
+  const readChat = async (id: string, load: Load, asked: string[], mounted: Set<string>) => {
     reading = true;
+    recentFull = false;
     readAt = Date.now();
     const notices = messageNotices;
     try {
-      const rows = await readMessengerDatabase(
-        load,
-        async ({ db, i64, load }) => {
-          const q = load("ReQL") as {
-            fromTableDescending(table: unknown): {
-              getKeyRange(key: unknown): { take(n: number): unknown };
+      const newest = (limit: number) =>
+        readMessengerDatabase(
+          load,
+          async ({ db, i64, load }) => {
+            const q = load("ReQL") as {
+              fromTableDescending(table: unknown): {
+                getKeyRange(key: unknown): { take(n: number): unknown };
+              };
+              toArrayAsync(query: unknown): Promise<unknown>;
             };
-            toArrayAsync(query: unknown): Promise<unknown>;
-          };
-          const messages = (db.tables as Record<string, unknown>).messages;
-          return q.toArrayAsync(
-            q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST),
-          );
-        },
-        3000,
-      );
-      // Another chat, or a read that started before a message changed: it
-      // answers nothing (the notice has the chat read again).
-      if (thread !== id || notices !== messageNotices) return;
-      // A failed read (not ready, or too slow) answers nothing: the messages
-      // are asked about again, at most every 3 s, without using up their tries.
-      if (!Array.isArray(rows)) return;
+            const messages = (db.tables as Record<string, unknown>).messages;
+            return q.toArrayAsync(
+              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(limit),
+            );
+          },
+          3000,
+        );
+      const stale = () => thread !== id || notices !== messageNotices;
+      let deep = mounted.size > RECENT || [...deeperRows].some((key) => mounted.has(key));
+      let rows = await newest(deep ? NEWEST : RECENT);
+      if (stale() || !Array.isArray(rows)) return;
+      if (!deep && rows.length === RECENT) {
+        // A search result or scrolled log may sit outside the recent slice.
+        // Check cached rows too, since a refresh can change their receipts.
+        const recent = new Set((rows as { messageId?: string }[]).map((row) => row.messageId));
+        if ([...mounted].some((key) => !recent.has(key))) {
+          deep = true;
+          rows = await newest(NEWEST);
+          if (stale() || !Array.isArray(rows)) return;
+        }
+      }
+      deeperRows.clear();
+      if (deep) {
+        for (let index = RECENT; index < rows.length; index++) {
+          const row = rows[index] as { messageId?: string };
+          if (row.messageId && mounted.has(row.messageId)) deeperRows.add(row.messageId);
+        }
+      }
+      recentFull = !deep && rows.length === RECENT;
       // Every message the read held, also one it couldn't make sense of.
       const returned = new Set<string>();
       for (const row of rows as {
@@ -224,9 +247,23 @@ function startMessageMarks() {
             ? "none"
             : sendState(messengerMillis(row.sendStatusV2, load));
         if (typeof row.messageId === "string") returned.add(row.messageId);
-        if (typeof row.messageId === "string" && sender && at)
+        if (typeof row.messageId === "string" && sender && at) {
+          recheck.delete(row.messageId);
+          tries.delete(row.messageId);
+          missing.delete(row.messageId);
           sent.set(row.messageId, { sender, at, state });
+        }
       }
+      if (!deep) {
+        // Offscreen receipts can change outside a short poll. Keep sender
+        // and time even if the row ages out of storage before it returns.
+        for (const [key, entry] of sent) {
+          if (returned.has(key) || mounted.has(key)) continue;
+          entry.state = "none";
+          recheck.add(key);
+        }
+      }
+      for (const key of mounted) recheck.delete(key);
       // One the database doesn't hold is asked about a few times; one still
       // sending, until it has sent (mark keeps asking, at most every 3 s).
       for (const message of asked) {
@@ -588,9 +625,12 @@ function startMessageMarks() {
     if (id !== thread) {
       thread = id;
       sent.clear();
+      recheck.clear();
       tries.clear();
       missing.clear();
       readAt = 0;
+      deeperRows.clear();
+      recentFull = false;
       kind = null;
       kindAsked = false;
       unwatchThread();
@@ -613,16 +653,28 @@ function startMessageMarks() {
       kindAsked = true;
       readThread(id, load).catch(() => {});
     }
+    // Retries are per mount. An old row can hydrate while offscreen,
+    // outside the recent slice, without another change notice.
+    const mounted = new Set<string>();
+    for (const row of rows) if (row.id) mounted.add(row.id);
+    for (const key of tries.keys()) {
+      if (!mounted.has(key)) tries.delete(key);
+    }
     // Messages the database hasn't told about yet: ask again, at most every 3 s.
     const unknown = rows.filter(
       (row) =>
         row.id &&
-        (sent.get(row.id)?.state === "sending" ||
+        (recheck.has(row.id) ||
+          sent.get(row.id)?.state === "sending" ||
           (!sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)),
     );
     // At once when Messenger said a message changed.
     if ((unknown.length || messagesChanged) && !reading) {
-      const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+      // A first scroll past the short read should not wait for a retry timer.
+      const newRows =
+        recentFull &&
+        unknown.some(({ id }) => id && (recheck.has(id) || (!sent.has(id) && !tries.has(id))));
+      const wait = messagesChanged || newRows ? 0 : READ_EVERY_MS - (Date.now() - readAt);
       messagesChanged = false;
       if (wait > 0) setTimeout(schedule, wait);
       else
@@ -630,6 +682,7 @@ function startMessageMarks() {
           id,
           load,
           unknown.map((row) => row.id!),
+          mounted,
         ).catch(() => {});
     }
     const senders = new Set<string>();
@@ -674,6 +727,8 @@ function startMessageMarks() {
     if (load && !profileRead) readMe(load).catch(() => {});
     const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
     if (next === log) return;
+    tries.clear();
+    messageNotices++;
     observer.disconnect();
     // Also when Facebook already took it out: it may put it back.
     if (log) clearRows(log);
