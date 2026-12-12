@@ -168,6 +168,105 @@ async function runFixtures(
   }
 }
 
+test.skipIf(!chromium)(
+  "only distant older chat photos remain lazy after React commits",
+  async () => {
+    await runBrowserHarness(
+      "chat-photos",
+      `
+        import { initEmojiImageLoading } from "../features/emoji-images";
+        initEmojiImageLoading();
+        (${checkPhotoLoading.toString()})();
+      `,
+      "/messages/t/1/",
+      '<main role="main"><div role="log" style="height:500px;overflow:auto"><div role="dialog"></div><div style="height:8000px"></div></div></main>',
+      null,
+    );
+  },
+  60_000,
+);
+
+async function checkPhotoLoading() {
+  const result = document.getElementById("result")!;
+  const log = document.querySelector('[role="log"]')!;
+  const fibers = new WeakMap<Element, { stateNode: Element }>();
+  const reactDOM = {
+    __DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+      Events: [(node: Element) => fibers.get(node)],
+    },
+  };
+  Object.assign(window, { require: (name: string) => (name === "ReactDOM" ? reactDOM : null) });
+  const photo = (name: string, side = 250, loading?: "eager" | "lazy") => {
+    const image = document.createElement("img");
+    fibers.set(image, { stateNode: image });
+    if (loading) image.loading = loading;
+    image.style.cssText = `display:block;width:${side}px;height:${side}px`;
+    image.setAttribute("src", `${location.origin}/chat-photos/${name}.svg`);
+    return image;
+  };
+  const far = photo("far");
+  if (far.loading !== "lazy") throw Error("detached photo missed");
+  const near = photo("near");
+  const avatar = photo("avatar", 32);
+  const eager = photo("eager", 250, "eager");
+  const orphan = photo("orphan");
+  const dialog = photo("dialog");
+  const preload = new Image();
+  preload.src = `${location.origin}/preload`;
+  if (preload.hasAttribute("loading")) throw Error("preload deferred");
+  document.querySelector('[role="dialog"]')!.append(dialog);
+  log.prepend(far, avatar, eager);
+  log.append(near);
+  far.src = far.getAttribute("src")!;
+  log.scrollTop = log.scrollHeight;
+  try {
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
+    const check = (label: string, condition: boolean) => {
+      if (!condition) {
+        result.textContent = label;
+        throw Error(label);
+      }
+    };
+    check("older photo eager", far.loading === "lazy");
+    check("page override lost", eager.loading === "eager");
+    for (const image of [near, avatar, dialog, orphan]) {
+      check(image.src, !image.hasAttribute("loading"));
+    }
+    const loaded = (image: HTMLImageElement) =>
+      new Promise<void>((resolve, reject) => {
+        if (image.complete) return resolve();
+        image.onload = () => resolve();
+        image.onerror = () => reject(Error(`failed to load ${image.src}`));
+      });
+    await loaded(near);
+    check("current photo failed to load", near.complete && near.naturalWidth === 250);
+    const initialRequests: string[] = await fetch("/chat-photos/requests").then((response) =>
+      response.json(),
+    );
+    check(
+      "current photo never requested on open",
+      initialRequests.includes("/chat-photos/near.svg"),
+    );
+    check(
+      "older photo requested before scrolling",
+      !initialRequests.includes("/chat-photos/far.svg"),
+    );
+    log.scrollTop = 0;
+    await loaded(far);
+    check("older photo failed to load after scrolling", far.complete && far.naturalWidth === 250);
+    const scrolledRequests: string[] = await fetch("/chat-photos/requests").then((response) =>
+      response.json(),
+    );
+    check("current photo never requested", scrolledRequests.includes("/chat-photos/near.svg"));
+    check("older photo never requested", scrolledRequests.includes("/chat-photos/far.svg"));
+    far.src = `blob:${location.origin}/replacement`;
+    check("recycled photo still deferred", !far.hasAttribute("loading"));
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
 // A viewer ResizeObserver can scan for dialogs after a later animation frame.
 // Measure emoji sweeps in a document with only the emoji observer installed.
 test.skipIf(!chromium)(
@@ -260,7 +359,7 @@ async function runBrowserHarness(
   entryContents: string,
   path: string,
   bodyHtml: string,
-  virtualTimeBudget = 12000,
+  virtualTimeBudget: number | null = 12000,
 ) {
   const directory = await mkdtemp(join(tmpdir(), `chatpane-${name}-`));
   try {
@@ -276,13 +375,37 @@ async function runBrowserHarness(
         <script>
         globalThis.__CHATPANE_I18N__ = ${JSON.stringify(globalThis.__CHATPANE_I18N__)};
         window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+        ${
+          virtualTimeBudget === null
+            ? `new MutationObserver(() => {
+                fetch("/browser-result", { method: "POST", body: document.getElementById("result").textContent });
+              }).observe(document.getElementById("result"), { childList: true });`
+            : ""
+        }
         ${bundle.outputFiles[0]!.text}
         </script></body></html>`,
     );
+    const photoRequests: string[] = [];
+    const completed = Promise.withResolvers<string>();
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: () => new Response(Bun.file(file)),
+      fetch: async (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/browser-result") {
+          completed.resolve(await request.text());
+          return new Response(null, { status: 204 });
+        }
+        if (path === "/chat-photos/requests") return Response.json(photoRequests);
+        if (path.startsWith("/chat-photos/") && path.endsWith(".svg")) {
+          photoRequests.push(path);
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="250"><rect width="250" height="250" fill="blue"/></svg>',
+            { headers: { "Content-Type": "image/svg+xml" } },
+          );
+        }
+        return new Response(Bun.file(file));
+      },
     });
     try {
       const process = Bun.spawn(
@@ -293,12 +416,28 @@ async function runBrowserHarness(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          `--virtual-time-budget=${virtualTimeBudget}`,
-          "--dump-dom",
+          // DOM-dump mode bypasses native lazy loading. Photo assertions need
+          // real rendering and report completion back to the fixture server.
+          ...(virtualTimeBudget === null
+            ? ["--blink-settings=lazyLoadEnabled=true"]
+            : [`--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom"]),
           new URL(path, server.url).href,
         ],
         { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
       );
+      if (virtualTimeBudget === null) {
+        try {
+          const result = await Promise.race([
+            completed.promise,
+            process.exited.then((exit) => `browser exited (${exit}) before fixture completed`),
+          ]);
+          expect(result).toBe("PASS");
+        } finally {
+          process.kill();
+          await process.exited;
+        }
+        return;
+      }
       const [output, errors, exit] = await Promise.all([
         new Response(process.stdout).text(),
         new Response(process.stderr).text(),

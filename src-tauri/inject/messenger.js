@@ -7805,13 +7805,38 @@ ${button.innerHTML}`)
       }
       if (wasPending) syncWatchers();
     };
+    const candidates = /* @__PURE__ */ new Set();
+    const classifyPhotos = () => {
+      let margin;
+      const eager = [];
+      for (const image of candidates) {
+        if (image.closest('[role="main"] [role="log"]') && image.isConnected && !image.closest('[role="dialog"]')) {
+          margin ?? (margin = Math.max(1200, innerHeight * 1.5));
+          const rect = image.getBoundingClientRect();
+          if (rect.bottom < -margin && Math.min(rect.width, rect.height) >= 80) continue;
+        }
+        eager.push(image);
+      }
+      candidates.clear();
+      for (const image of eager) restoreNonEmoji(image);
+    };
     const prepareSource = (image, value) => {
       const source = `${value}`;
       if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
         image.decoding = "async";
       }
-      if (isFacebookEmojiImage(source)) defer(image);
-      else restoreNonEmoji(image);
+      if (isFacebookEmojiImage(source)) {
+        candidates.delete(image);
+        defer(image);
+      } else if (!candidates.has(image) || image.getAttribute("src") !== source) {
+        candidates.delete(image);
+        restoreNonEmoji(image);
+        if (!image.isConnected && /^https?:\/\//i.test(source) && !image.hasAttribute("loading") && !image.hasAttribute("fetchpriority") && !image.hasAttribute("srcset") && fiberOf(image, pageRequire())) {
+          applyLoading(image, "lazy");
+          if (!candidates.size) queueMicrotask(classifyPhotos);
+          candidates.add(image);
+        }
+      }
       return source;
     };
     try {
