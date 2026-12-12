@@ -82,7 +82,7 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
       };
     }
 
-    class FakeMediaElement {
+    class FakeMediaElement extends EventTarget {
       src = "";
       currentSrc = "";
       loop = false;

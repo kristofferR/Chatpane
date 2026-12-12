@@ -210,6 +210,7 @@ export function initThreadNav() {
   window.__chatpaneToggleInfo = () => {
     const btn = conversationInfoButton();
     if (btn) {
+      window.__chatpaneWakeMediaRestore?.(btn);
       btn.click();
       return true;
     }

@@ -71,6 +71,16 @@ fn nvdec_demotion(mut software_decoder_usable: impl FnMut(&str) -> bool) -> Stri
         .join(",")
 }
 
+/// Whether to look for NVDEC decoders to demote: only with NVIDIA's
+/// proprietary driver loaded (it creates `/sys/module/nvidia/version`; CUDA,
+/// and so NVDEC, needs it) and no explicit `GST_PLUGIN_FEATURE_RANK`.
+fn wants_nvdec_demotion(
+    nvidia_driver_version: Option<&str>,
+    feature_rank: Option<&std::ffi::OsStr>,
+) -> bool {
+    nvidia_driver_version.is_some() && feature_rank.is_none()
+}
+
 #[cfg(target_os = "linux")]
 pub(crate) fn configure() {
     // Apply GTK/WebKit defaults before GStreamer or worker threads start.
@@ -98,8 +108,14 @@ pub(crate) fn configure() {
     // 400 MiB VRAM. Only NONE avoids it, which removes NVDEC entirely, so do it
     // only when the corresponding libav decoder can be created instead.
     // GStreamer's registry handles user, system, and AppImage plugin paths.
-    // Any explicit GST_PLUGIN_FEATURE_RANK, even empty, opts out.
-    if std::env::var_os("GST_PLUGIN_FEATURE_RANK").is_none() && gstreamer::init().is_ok() {
+    // Any explicit GST_PLUGIN_FEATURE_RANK, even empty, opts out. NVDEC needs
+    // NVIDIA's proprietary driver, so without it skip loading the registry
+    // into this process at all.
+    if wants_nvdec_demotion(
+        nvidia_driver_version.as_deref(),
+        std::env::var_os("GST_PLUGIN_FEATURE_RANK").as_deref(),
+    ) && gstreamer::init().is_ok()
+    {
         use gstreamer::prelude::*;
         // The registry lists only features of plugins that loaded when scanned.
         // Creating an element would load libav into this process for good
@@ -127,6 +143,18 @@ mod tests {
         // libsoup treats presence as enabled, including an empty value or "0".
         for value in ["", "0", "1"] {
             assert!(!should_default_to_http1(Some(value.into()), None));
+        }
+    }
+
+    #[test]
+    fn nvdec_demotion_needs_the_nvidia_driver_and_no_explicit_ranks() {
+        assert!(wants_nvdec_demotion(Some("580.95.05\n"), None));
+        assert!(!wants_nvdec_demotion(None, None));
+        for ranks in ["", "nvh264dec:PRIMARY"] {
+            assert!(!wants_nvdec_demotion(
+                Some("580.95.05"),
+                Some(ranks.as_ref())
+            ));
         }
     }
 
