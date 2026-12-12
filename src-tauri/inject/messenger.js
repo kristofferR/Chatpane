@@ -8342,29 +8342,53 @@ ${button.innerHTML}`)
     source.start();
   }
   var playbackInstalled = false;
+  var soundRequests = /* @__PURE__ */ new WeakMap();
+  function trackSound(element2) {
+    if (soundRequests.has(element2)) return;
+    soundRequests.set(element2, null);
+    element2.addEventListener("play", () => {
+      if (soundRequests.get(element2) || element2.paused) return;
+      diag("sound.unrequested", "paused a Messenger sound the system replayed");
+      element2.pause();
+    });
+    const clearStopped = () => {
+      if (element2.paused) soundRequests.set(element2, null);
+    };
+    element2.addEventListener("pause", clearStopped);
+    element2.addEventListener("ended", clearStopped);
+  }
   function installMessengerSoundPlayback() {
     if (playbackInstalled) return;
     playbackInstalled = true;
     const proto = HTMLMediaElement.prototype;
     const nativePlay = proto.play;
     const nativePause = proto.pause;
-    proto.play = function() {
-      const isSound = soundPlayerCalls > 0 && this instanceof HTMLAudioElement && Boolean(this.src) && !this.loop && !this.srcObject;
-      if (!isSound) {
-        unquiet(this);
-        return nativePlay.call(this);
+    const playElement = (element2) => {
+      unquiet(element2);
+      const request3 = nativePlay.call(element2);
+      if (soundRequests.has(element2)) {
+        soundRequests.set(element2, request3);
+        request3.catch(() => {
+          if (soundRequests.get(element2) === request3) soundRequests.set(element2, null);
+        });
       }
+      return request3;
+    };
+    proto.play = function() {
+      if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
+      trackSound(this);
+      if (!this.src || this.loop || this.srcObject) return playElement(this);
       quiet(this);
       if (notificationsGloballyMuted(window.__CHATPANE_SETTINGS__)) return Promise.resolve();
       const pausesAtStart = pausesOf(this);
       return playThroughWebAudio(this).catch(() => {
         diag("sound.web-audio", "Web Audio could not play a Messenger sound; using the element");
         if (pausesOf(this) !== pausesAtStart) return void 0;
-        unquiet(this);
-        return nativePlay.call(this);
+        return playElement(this);
       });
     };
     proto.pause = function() {
+      if (soundRequests.has(this)) soundRequests.set(this, null);
       if (this instanceof HTMLAudioElement) {
         pauses.set(this, pausesOf(this) + 1);
         for (const source of sources.get(this) ?? []) {
@@ -8404,8 +8428,6 @@ ${button.innerHTML}`)
       };
     }
     exports.play = function(...args) {
-      const loop = args[1]?.loop === true;
-      if (loop) return Reflect.apply(play, this, args);
       soundPlayerCalls += 1;
       try {
         return Reflect.apply(play, this, args);
