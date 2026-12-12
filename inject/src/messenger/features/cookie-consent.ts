@@ -166,8 +166,11 @@ export function findOptionalCookieDeclineButton(
   return null;
 }
 
+const isSignedInMessagesRoute = () =>
+  /(?:^|;\s*)c_user=[^;]+/.test(document.cookie) && /^\/messages(?:\/|$)/i.test(location.pathname);
+
 export function initCookieAutoDecline() {
-  if (!onFacebookHost()) return;
+  if (!onFacebookHost() || isSignedInMessagesRoute()) return;
   let done = false;
   let scheduled = false;
   let retryTimer = 0;
@@ -198,6 +201,11 @@ export function initCookieAutoDecline() {
   const scan = () => {
     scheduled = false;
     if (done) return;
+    if (isSignedInMessagesRoute()) {
+      done = true;
+      stop();
+      return;
+    }
     const button = findOptionalCookieDeclineButton();
     if (button) {
       decline(button);

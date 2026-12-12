@@ -179,8 +179,11 @@ describe("scheduled sending", () => {
       },
       plugins: [
         {
-          name: "online",
+          name: "scheduler-fixtures",
           setup(builder) {
+            builder.onLoad({ filter: /download-anchors\.ts$/ }, () => ({
+              contents: "export const registerAddedNodeSweep = () => {};",
+            }));
             builder.onLoad({ filter: /realtime-health\.ts$/ }, () => ({
               contents: "export const scheduledSendConnectionReady = () => true;",
             }));
@@ -390,8 +393,8 @@ describe("scheduled sending", () => {
     // The old account's pending retry must not delay the new account's list.
     items = [];
     doc.cookie = "c_user=456";
-    doc.dispatchEvent(new Event("input"));
-    await advance(0);
+    win.dispatchEvent(new Event("focus"));
+    await flush();
     expect(ops.at(-1)).toBe("list");
     expect(timeouts.size).toBe(0);
   });
