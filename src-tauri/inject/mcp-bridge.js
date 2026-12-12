@@ -38,10 +38,29 @@
     }
   }
 
+  var PERF_PROFILE_KEY = "__chatpane_mcp_perf_profile__";
   var DEBUG_PROFILE_KEY = "__chatpane_mcp_network_profile__";
   var COMPONENT_NULL_KEY = "__chatpane_mcp_component_null__";
   var COMPONENT_PASSTHROUGH_KEY = "__chatpane_mcp_component_passthrough__";
   var REACT_PROFILE_KEY = "__chatpane_mcp_react_profile__";
+
+  function readSessionFlag(key) {
+    try {
+      return sessionStorage.getItem(key) || "";
+    } catch (_) {
+      return "";
+    }
+  }
+
+  function shouldEnableInstrumentation() {
+    return (
+      readSessionFlag(PERF_PROFILE_KEY) === "on" ||
+      readSessionFlag(DEBUG_PROFILE_KEY) !== "" ||
+      readSessionFlag(REACT_PROFILE_KEY) === "on" ||
+      readSessionFlag(COMPONENT_NULL_KEY) !== "" ||
+      readSessionFlag(COMPONENT_PASSTHROUGH_KEY) !== ""
+    );
+  }
   function installModuleRuntimeInstrumentation() {
     if (window.__CHATPANE_MCP_MODULE_RUNTIME__) return;
     var families = [
@@ -447,9 +466,11 @@
       return false;
     }
 
-    installModuleRuntimeInstrumentation();
     installDebugNetworkProfile();
-    installPerformanceInstrumentation();
+    if (shouldEnableInstrumentation()) {
+      installModuleRuntimeInstrumentation();
+      installPerformanceInstrumentation();
+    }
 
     // The window this script runs in; Rust emits round-trip events to its label.
     var meta = II.metadata || {};
@@ -733,33 +754,35 @@
           return;
         }
         if (code === "__chatpane_mcp_static_bundle_test_probe__") {
-          var perfState = window.__CHATPANE_MCP_PERF__ || {};
           reply(
-            typeof perfState.staticBundleProbe === "function"
-              ? perfState.staticBundleProbe([
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle.js",
-                  "http://static.xx.fbcdn.net/rsrc.php/v4/insecure.js",
-                  "https://static.xx.fbcdn.net:8443/rsrc.php/v4/port.js",
-                  "https://user:password@static.xx.fbcdn.net/rsrc.php/v4/credentials.js",
-                  "https://example.com/rsrc.php/v4/wrong-host.js",
-                  "https://static.xx.fbcdn.net/images/media.jpg",
-                  "",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-02.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-03.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-04.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-05.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-06.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-07.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-08.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-09.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-10.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-11.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-12.js",
-                  "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-13.js",
-                ])
-              : [],
+            staticBundleProbe([
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle.js",
+              "http://static.xx.fbcdn.net/rsrc.php/v4/insecure.js",
+              "https://static.xx.fbcdn.net:8443/rsrc.php/v4/port.js",
+              "https://user:password@static.xx.fbcdn.net/rsrc.php/v4/credentials.js",
+              "https://example.com/rsrc.php/v4/wrong-host.js",
+              "https://static.xx.fbcdn.net/images/media.jpg",
+              "",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-02.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-03.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-04.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-05.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-06.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-07.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-08.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-09.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-10.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-11.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-12.js",
+              "https://static.xx.fbcdn.net/rsrc.php/v4/bundle-13.js",
+            ]),
           );
+          return;
+        }
+        var perfProfile = /^__chatpane_mcp_perf_profile__:(on|clear)$/.exec(code);
+        if (perfProfile) {
+          reply(setSessionExperiment(perfProfile[1], PERF_PROFILE_KEY, "perfProfile"));
           return;
         }
         var reactProfile = /^__chatpane_mcp_react_profile__:(on|clear)$/.exec(code);
@@ -1271,9 +1294,54 @@
       };
     }
 
-    // Dev-only instrumentation. It is installed before Facebook's parsed
-    // scripts run and records aggregate scheduling/churn, never callback args,
-    // DOM content, request URLs, or socket payloads.
+    function sanitizedEndpoint(raw) {
+      try {
+        var url = new URL(String(raw), location.href);
+        var name = url.pathname.split("/").filter(Boolean).pop() || "/";
+        return (url.hostname + "/" + name).replace(/\d{3,}/g, "{id}").slice(0, 160);
+      } catch (_) {
+        return "unparsable";
+      }
+    }
+
+    function sanitizedStaticBundle(raw) {
+      try {
+        var url = new URL(String(raw), location.href);
+        if (
+          url.protocol !== "https:" ||
+          url.hostname !== "static.xx.fbcdn.net" ||
+          url.port ||
+          url.username ||
+          url.password ||
+          !/\.js$/i.test(url.pathname)
+        ) {
+          return "";
+        }
+        return sanitizedEndpoint(url.href);
+      } catch (_) {
+        return "";
+      }
+    }
+
+    function recordStaticBundle(detail, raw) {
+      var bundle = sanitizedStaticBundle(raw);
+      if (!bundle || detail.bundles.indexOf(bundle) !== -1 || detail.bundles.length >= 12) {
+        return;
+      }
+      detail.bundles.push(bundle);
+    }
+
+    function staticBundleProbe(candidates) {
+      var detail = { bundles: [] };
+      for (var i = 0; i < candidates.length; i++) recordStaticBundle(detail, candidates[i]);
+      return detail.bundles;
+    }
+
+    // Opt-in dev-only instrumentation. Installed only when explicitly enabled
+    // via sessionStorage so daily debug builds do not pay stack-capture or
+    // global-wrapper overhead on every timer/mutation. Records aggregate
+    // scheduling/churn only, never callback args, DOM content, request URLs, or
+    // socket payloads.
     function installPerformanceInstrumentation() {
       if (window.__CHATPANE_MCP_PERF__) return window.__CHATPANE_MCP_PERF__;
       var state = {
@@ -1323,47 +1391,7 @@
         return "long";
       }
 
-      function sanitizedEndpoint(raw) {
-        try {
-          var url = new URL(String(raw), location.href);
-          var name = url.pathname.split("/").filter(Boolean).pop() || "/";
-          return (url.hostname + "/" + name).replace(/\d{3,}/g, "{id}").slice(0, 160);
-        } catch (_) {
-          return "unparsable";
-        }
-      }
-
-      function sanitizedStaticBundle(raw) {
-        try {
-          var url = new URL(String(raw), location.href);
-          if (
-            url.protocol !== "https:" ||
-            url.hostname !== "static.xx.fbcdn.net" ||
-            url.port ||
-            url.username ||
-            url.password ||
-            !/\.js$/i.test(url.pathname)
-          ) {
-            return "";
-          }
-          return sanitizedEndpoint(url.href);
-        } catch (_) {
-          return "";
-        }
-      }
-
-      function recordStaticBundle(detail, raw) {
-        var bundle = sanitizedStaticBundle(raw);
-        if (!bundle || detail.bundles.indexOf(bundle) !== -1 || detail.bundles.length >= 12) {
-          return;
-        }
-        detail.bundles.push(bundle);
-      }
-      state.staticBundleProbe = function (candidates) {
-        var detail = { bundles: [] };
-        for (var i = 0; i < candidates.length; i++) recordStaticBundle(detail, candidates[i]);
-        return detail.bundles;
-      };
+      state.staticBundleProbe = staticBundleProbe;
 
       function schedulingSource() {
         try {
@@ -1597,18 +1625,35 @@
       try {
         var NativeWebSocket = window.WebSocket;
         if (typeof NativeWebSocket === "function" && typeof Proxy === "function") {
+          var closedState =
+            typeof NativeWebSocket.CLOSED === "number" ? NativeWebSocket.CLOSED : 3;
+          function pruneClosedSockets() {
+            var live = [];
+            for (var i = 0; i < state.socketRefs.length; i++) {
+              var entry = state.socketRefs[i];
+              if (entry && entry.socket && entry.socket.readyState !== closedState) {
+                live.push(entry);
+              }
+            }
+            state.socketRefs = live;
+          }
           window.WebSocket = new Proxy(NativeWebSocket, {
             construct: function (Target, args, NewTarget) {
               var socket = Reflect.construct(Target, args, NewTarget);
               state.sockets.created++;
               var endpoint = sanitizedEndpoint(args[0]);
               state.sockets.endpoints[endpoint] = (state.sockets.endpoints[endpoint] || 0) + 1;
-              state.socketRefs.push({ socket: socket, endpoint: endpoint });
+              var ref = { socket: socket, endpoint: endpoint };
+              pruneClosedSockets();
+              if (socket.readyState !== closedState) state.socketRefs.push(ref);
               socket.addEventListener("open", function () {
                 state.sockets.opened++;
               });
               socket.addEventListener("close", function () {
                 state.sockets.closed++;
+                var index = state.socketRefs.indexOf(ref);
+                if (index !== -1) state.socketRefs.splice(index, 1);
+                pruneClosedSockets();
               });
               socket.addEventListener("message", function (event) {
                 state.sockets.messages++;
@@ -2264,6 +2309,18 @@
     function runPerformanceExperiment(name) {
       var state = window.__CHATPANE_MCP_PERF__ || {};
       if (name === "trace-scheduler") {
+        if (
+          !window.__CHATPANE_MCP_PERF__ ||
+          typeof window.__CHATPANE_MCP_PERF__.captureSchedulingSource !== "function"
+        ) {
+          return {
+            applied: false,
+            profilingRequired: true,
+            reloadRequired: true,
+            reason:
+              "continuous profiling is disabled; run __chatpane_mcp_perf_profile__:on and reload first",
+          };
+        }
         var schedulerLoader = typeof window.require === "function" ? window.require : null;
         if (!schedulerLoader) return { applied: false, reason: "no module loader" };
         try {
@@ -2396,15 +2453,29 @@
       if (name === "close-rpsignaling-socket" || name === "close-streamcontroller-socket") {
         var endpointPattern =
           name === "close-rpsignaling-socket" ? /\/rpsignaling$/ : /\/streamcontroller$/;
+        var closedState =
+          typeof window.WebSocket === "function" && typeof window.WebSocket.CLOSED === "number"
+            ? window.WebSocket.CLOSED
+            : 3;
         var closed = 0;
         var socketRefs = state.socketRefs || [];
+        var liveSockets = [];
         for (var socketIndex = 0; socketIndex < socketRefs.length; socketIndex++) {
-          if (!endpointPattern.test(socketRefs[socketIndex].endpoint)) continue;
-          try {
-            socketRefs[socketIndex].socket.close(1000, "Chatpane debug experiment");
-            closed++;
-          } catch (_) {}
+          var socketEntry = socketRefs[socketIndex];
+          if (!socketEntry || !socketEntry.socket || socketEntry.socket.readyState === closedState) {
+            continue;
+          }
+          if (endpointPattern.test(socketEntry.endpoint)) {
+            try {
+              socketEntry.socket.close(1000, "Chatpane debug experiment");
+              closed++;
+            } catch (_) {}
+          }
+          if (socketEntry.socket.readyState !== closedState) {
+            liveSockets.push(socketEntry);
+          }
         }
+        if (state.socketRefs) state.socketRefs = liveSockets;
         return { applied: closed > 0, closed: closed };
       }
       if (name === "remove-maw-proxy-frame") {

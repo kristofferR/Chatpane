@@ -271,16 +271,20 @@ describe("runtime MCP page-map bounds", () => {
     let assigned: unknown;
     const inheritedAssignments: unknown[] = [];
     const root = new FakeElement("div");
-    const harness = createHarness(root, (window) => {
-      Object.defineProperty(window, "__d", {
-        configurable: true,
-        get: () => assigned,
-        set: (value) => {
-          inheritedAssignments.push(value);
-          assigned = value;
-        },
-      });
-    });
+    const harness = createHarness(
+      root,
+      (window) => {
+        Object.defineProperty(window, "__d", {
+          configurable: true,
+          get: () => assigned,
+          set: (value) => {
+            inheritedAssignments.push(value);
+            assigned = value;
+          },
+        });
+      },
+      { __chatpane_mcp_perf_profile__: "on" },
+    );
     const nativeDefine = mock(() => undefined);
 
     harness.window.__d = nativeDefine;
@@ -524,5 +528,120 @@ describe("runtime MCP page-map bounds", () => {
     expect(result.truncated).toBe(true);
     expect(result.elements.length).toBeLessThan(2_000);
     expect(JSON.stringify(result).length).toBeLessThan(221_000);
+  });
+
+  test("keeps continuous profiling opt-in by default while read-only probes remain functional", () => {
+    const root = new FakeElement("div");
+    const nativeDefine = mock(() => undefined);
+    const nativeSetTimeout = mock(() => 1);
+    const nativeSetInterval = mock(() => 1);
+    class NativeMutationObserver {}
+    class NativeWebSocket extends EventTarget {
+      static CLOSED = 3;
+      readyState = 1;
+    }
+
+    const harness = createHarness(root, (window) => {
+      window.__d = nativeDefine;
+      window.setTimeout = nativeSetTimeout;
+      window.setInterval = nativeSetInterval;
+      window.MutationObserver = NativeMutationObserver;
+      window.WebSocket = NativeWebSocket;
+    });
+
+    expect(harness.window.__d).toBe(nativeDefine);
+    expect(harness.window.setTimeout).toBe(nativeSetTimeout);
+    expect(harness.window.setInterval).toBe(nativeSetInterval);
+    expect(harness.window.MutationObserver).toBe(NativeMutationObserver);
+    expect(harness.window.WebSocket).toBe(NativeWebSocket);
+    expect(harness.window.__CHATPANE_MCP_PERF__).toBeUndefined();
+    expect(harness.window.__CHATPANE_MCP_MODULE_RUNTIME__).toBeUndefined();
+
+    // Read-only probes stay operational without continuous wrappers.
+    Object.assign(harness.document, {
+      images: [],
+      visibilityState: "visible",
+      hasFocus: () => true,
+    });
+    expect(harness.execute("__chatpane_mcp_performance_probe__")).toMatchObject({
+      visibility: "visible",
+      focused: true,
+      dom: { nodes: 0 },
+    });
+    expect(harness.execute("__chatpane_mcp_module_runtime_probe__")).toMatchObject({
+      profile: "none",
+      registered: 0,
+    });
+    expect(harness.execute("__chatpane_mcp_component_experiment_probe__")).toMatchObject({
+      modules: { registered: 0, executed: 0 },
+    });
+    expect(
+      harness.execute("__chatpane_mcp_performance_experiment__:trace-scheduler"),
+    ).toMatchObject({
+      applied: false,
+      profilingRequired: true,
+      reloadRequired: true,
+    });
+
+    // Opt-in toggle persists and clears in sessionStorage.
+    expect(harness.execute("__chatpane_mcp_perf_profile__:on")).toEqual({
+      applied: true,
+      perfProfile: "on",
+      reloadRequired: true,
+    });
+    expect(harness.sessionStorage.getItem("__chatpane_mcp_perf_profile__")).toBe("on");
+    expect(harness.execute("__chatpane_mcp_perf_profile__:clear")).toEqual({
+      applied: true,
+      perfProfile: "clear",
+      reloadRequired: true,
+    });
+    expect(harness.sessionStorage.getItem("__chatpane_mcp_perf_profile__")).toBeNull();
+  });
+
+  test("enables performance instrumentation when opted in and prunes closed WebSockets from socketRefs", () => {
+    const root = new FakeElement("div");
+    class FakeWebSocket extends EventTarget {
+      static CLOSED = 3;
+      readyState = 1;
+      readonly url: string;
+      constructor(url: string) {
+        super();
+        this.url = url;
+      }
+      close() {
+        this.readyState = FakeWebSocket.CLOSED;
+        this.dispatchEvent(new Event("close"));
+      }
+    }
+
+    const harness = createHarness(
+      root,
+      (window) => {
+        window.WebSocket = FakeWebSocket;
+      },
+      { __chatpane_mcp_perf_profile__: "on" },
+    );
+
+    const perf = harness.window.__CHATPANE_MCP_PERF__ as {
+      socketRefs: Array<{ socket: FakeWebSocket; endpoint: string }>;
+      sockets: { created: number; closed: number };
+    };
+    expect(perf).toBeDefined();
+    expect(harness.window.__CHATPANE_MCP_MODULE_RUNTIME__).toBeDefined();
+
+    const WS = harness.window.WebSocket as typeof FakeWebSocket;
+    const first = new WS("wss://edge-chat.facebook.com/chat");
+    const second = new WS("wss://edge-chat.facebook.com/rpsignaling");
+    expect(perf.socketRefs).toHaveLength(2);
+
+    // Closing fires "close" and prunes the closed socket immediately.
+    first.close();
+    expect(perf.sockets.closed).toBe(1);
+    expect(perf.socketRefs.map((entry) => entry.socket)).toEqual([second]);
+
+    // A socket marked CLOSED without a close event is also pruned on next creation.
+    second.readyState = FakeWebSocket.CLOSED;
+    const third = new WS("wss://edge-chat.facebook.com/streamcontroller");
+    expect(perf.socketRefs.map((entry) => entry.socket)).toEqual([third]);
   });
 });

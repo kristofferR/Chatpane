@@ -29,17 +29,23 @@
 
 export const READ_AHEAD = {
   /** Chats read ahead per round. */
-  chats: 12,
+  chats: 6,
   /** Rows read from the thread index to find them (some are plain or archived). */
   rowsRead: 36,
-  /** Messages per chat: a window's worth, and some to scroll up through. */
-  messages: 40,
+  /** Messages per chat: a viewport's worth, plus a little headroom for scrolling up. */
+  messages: 20,
   /** Rounds start at most this often, however often they are asked for. */
   minGapMs: 20_000,
   /** Between chats; the worker reads its own store. */
   chatGapMs: 200,
   /** One chat's preload may take this long before the round moves on. */
   chatTimeoutMs: 15_000,
+  /** Initial delay before checking whether the chat list has mounted. */
+  startupBaseDelayMs: 1_000,
+  /** Maximum backoff delay while waiting for initial chat rows. */
+  startupMaxDelayMs: 30_000,
+  /** Stop startup polling after this many attempts until visibility/focus/online retries. */
+  startupMaxAttempts: 12,
 } as const;
 
 /** Messenger's LSAuthorityLevel for a thread the server has confirmed. */
@@ -55,6 +61,24 @@ export interface ReadAheadThread {
   id: string;
   threadKey: unknown;
   authorityLevel: unknown;
+  lastActivityTimestampMs: number | null;
+}
+
+function parseActivityTimestampMs(
+  value: unknown,
+  toId: (value: unknown) => string | null,
+): number | null {
+  if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+  if (typeof value === "string") {
+    if (!/^-?\d+$/.test(value)) return null;
+    const parsed = Number(value);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
+  if (value == null) return null;
+  const raw = toId(value);
+  if (!raw || !/^-?\d+$/.test(raw)) return null;
+  const parsed = Number(raw);
+  return Number.isSafeInteger(parsed) ? parsed : null;
 }
 
 /**
@@ -84,9 +108,44 @@ export function selectReadAheadThreads(
     const id = toId(thread.threadKey);
     if (!id || !/^\d+$/.test(id) || id === openThreadId || seen.has(id)) continue;
     seen.add(id);
-    out.push({ id, threadKey: thread.threadKey, authorityLevel: thread.authorityLevel });
+    out.push({
+      id,
+      threadKey: thread.threadKey,
+      authorityLevel: thread.authorityLevel,
+      lastActivityTimestampMs: parseActivityTimestampMs(thread.lastActivityTimestampMs, toId),
+    });
   }
   return out;
+}
+
+/** Whether a thread has not yet been preloaded at its current `lastActivityTimestampMs`. */
+export function shouldPreloadThread(
+  preloadedAt: ReadonlyMap<string, number>,
+  thread: Pick<ReadAheadThread, "id" | "lastActivityTimestampMs">,
+): boolean {
+  if (thread.lastActivityTimestampMs === null) return true;
+  return preloadedAt.get(thread.id) !== thread.lastActivityTimestampMs;
+}
+
+/** Prune preloaded timestamps down to the current top threads so the map stays bounded. */
+export function prunePreloadedThreads(
+  preloadedAt: Map<string, number>,
+  activeThreadIds: ReadonlySet<string>,
+): void {
+  for (const id of preloadedAt.keys()) {
+    if (!activeThreadIds.has(id)) preloadedAt.delete(id);
+  }
+}
+
+/** Exponential backoff while waiting for initial chat rows, or null once bounded attempts finish. */
+export function readAheadStartupDelay(attempt: number): number | null {
+  if (!Number.isInteger(attempt) || attempt < 0 || attempt >= READ_AHEAD.startupMaxAttempts) {
+    return null;
+  }
+  return Math.min(
+    READ_AHEAD.startupMaxDelayMs,
+    READ_AHEAD.startupBaseDelayMs * 2 ** Math.min(attempt, 5),
+  );
 }
 
 /** How long a round asked for now must still wait for the minimum gap. */
