@@ -7756,9 +7756,27 @@ ${button.innerHTML}`)
     if (!insideMain || insideForm) return false;
     return type === "search" || role === "searchbox" || type === "text" && role === null && hasAccessibleName;
   }
+  function isMediaRestoreTrigger({
+    ariaExpanded,
+    insideComposer,
+    insideDetails,
+    insideLog,
+    insideMain,
+    isInteractive,
+    isTextInput
+  }) {
+    if (!isInteractive || isTextInput) return false;
+    if (insideDetails) return true;
+    return insideMain && !insideLog && !insideComposer && ariaExpanded === "false";
+  }
+  function opensConversationInfo(ariaExpanded, detailsOpen) {
+    return ariaExpanded === null ? !detailsOpen : ariaExpanded === "false";
+  }
   var NULL_COMPONENT_MODULES = /* @__PURE__ */ new Set([
-    // Chatpane's CSS already hides this entire Facebook-wide header tree. Removing
-    // the React root prevents its search, notification, account, and portal work.
+    // Chatpane's CSS already hides this entire Facebook-wide header tree. Stubbing
+    // the React roots with zero dependencies skips loading their transitive
+    // search, notification, account, and portal modules.
+    "CometAppLoggedInNavigation.react",
     "CometBaseAppNavigation.react",
     // Messenger's server-driven promotion banner is not part of messaging.
     "MWInboxQuickPromotionWrapper.react",
@@ -7771,6 +7789,9 @@ ${button.innerHTML}`)
     "CometBrowserPushRoot.react",
     // Casting is Facebook-wide video chrome, not Messenger media playback.
     "CometCastingMiniplayerRoot.react"
+  ]);
+  var NULL_COMPONENT_NAMED_EXPORTS = /* @__PURE__ */ new Map([
+    ["MWThreadListQP.react", ["MWThreadListQP"]]
   ]);
   var TELEMETRY_MODULES = /* @__PURE__ */ new Set([
     "Banzai",
@@ -7801,12 +7822,17 @@ ${button.innerHTML}`)
     "ReStoreVaulting"
   ];
   var returnUndefined = () => void 0;
+  var returnTrue = () => true;
   var returnFalse = () => false;
   var returnEmptyArray = () => [];
   var returnResolvedPromise = () => Promise.resolve();
   var noop = () => {
   };
   var returnNoop = () => noop;
+  var DEFERRED_PREWARM_METHOD_SPECS = /* @__PURE__ */ new Map([
+    ["WAMediaWasmWorkerClient", [["prewarmMediaWasmWorker", returnResolvedPromise]]],
+    ["WAPrewarmMediaValidate", [["prewarmMediaValidate", returnResolvedPromise]]]
+  ]);
   var TYPING_PERF_SPECS = TYPING_PERF_METHODS.map(
     (method2) => [method2, returnNoop]
   );
@@ -7846,92 +7872,157 @@ ${button.innerHTML}`)
       ].map((method2) => [method2, returnResolvedPromise])
     ]
   ]);
-  var wrappedTelemetryMethods = /* @__PURE__ */ new WeakSet();
+  var wrappedPatchedMethods = /* @__PURE__ */ new WeakSet();
   var wrappedFalcoFactories = /* @__PURE__ */ new WeakSet();
+  var wrappedRestoreSyncGetters = /* @__PURE__ */ new WeakSet();
   function nullComponent() {
     return null;
   }
   Object.defineProperty(nullComponent, "displayName", {
     value: "ChatpaneNullFacebookComponent"
   });
-  function replaceFunctionExport(value, replacement) {
-    if (typeof value === "function") return replacement;
-    if (!value || typeof value !== "object") return value;
-    const record4 = value;
-    if (typeof record4.default === "function") {
+  Object.defineProperty(nullComponent, "default", {
+    enumerable: true,
+    value: nullComponent
+  });
+  var HASTE_ES_MODULE_EXPORTS = 64;
+  function isHasteESModule(flags) {
+    return typeof flags === "number" && (flags & HASTE_ES_MODULE_EXPORTS) !== 0;
+  }
+  function createNullComponentFactory(factory, esModule, namedExports = []) {
+    const stub = function(...factoryArgs) {
+      let module;
+      let namespace;
+      for (const candidate of factoryArgs.slice(-2)) {
+        if (!candidate || typeof candidate !== "object") continue;
+        const record4 = candidate;
+        if (Object.prototype.hasOwnProperty.call(record4, "exports")) module = record4;
+        else namespace = record4;
+      }
       try {
-        record4.default = replacement;
+        if (namespace && (esModule || !module)) {
+          namespace.default = nullComponent;
+          for (const name of namedExports) namespace[name] = nullComponent;
+        } else if (module) {
+          if (namedExports.length > 0) {
+            const exportsValue = () => null;
+            Object.defineProperty(exportsValue, "default", {
+              enumerable: true,
+              value: nullComponent
+            });
+            for (const name of namedExports) {
+              Object.defineProperty(exportsValue, name, {
+                enumerable: true,
+                value: nullComponent
+              });
+            }
+            module.exports = exportsValue;
+          } else {
+            module.exports = nullComponent;
+          }
+        }
       } catch (_) {
       }
-    }
-    return value;
+      return void 0;
+    };
+    return preserveArity(stub, factory);
   }
-  function replaceComponentExports(result, factoryArgs, replacement) {
-    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
-    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
-      const candidate = factoryArgs[index];
-      if (!candidate || typeof candidate !== "object") continue;
-      const record4 = candidate;
-      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
-        try {
-          record4.exports = replaceFunctionExport(record4.exports, replacement);
-        } catch (_) {
-        }
-      }
-      replaceFunctionExport(record4, replacement);
-    }
-    return replaceFunctionExport(result, replacement);
+  var RESTORE_SYNC_GETTERS = [
+    ["getFTSRestoreSync", "fts"],
+    ["getMediaRestoreSync", "media"]
+  ];
+  function isFacebookFTSRestoreSync(value) {
+    if (!value || typeof value !== "object") return false;
+    const restore2 = value;
+    return typeof readProperty(restore2, "setKeepWhileLoop_FOR_TESTING_ONLY") === "function" && typeof readProperty(restore2, "setIsStarted") === "function" && typeof readProperty(restore2, "startSyncingLoop") === "function";
   }
-  function findFTSRestoreSync(value, seen) {
-    if (!value || typeof value !== "object" || seen.has(value)) return void 0;
+  function collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync) {
+    if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
     const record4 = value;
-    const getter = record4.getFTSRestoreSync;
-    if (typeof getter === "function") {
+    const notify = (candidate, kind) => {
+      if (!isFacebookFTSRestoreSync(candidate)) return;
+      if (emitted.get("fts") === candidate || emitted.get("media") === candidate) return;
+      emitted.set(kind, candidate);
       try {
-        const restore2 = Reflect.apply(getter, value, []);
-        if (restore2 && typeof restore2.setKeepWhileLoop_FOR_TESTING_ONLY === "function" && typeof restore2.setIsStarted === "function" && typeof restore2.startSyncingLoop === "function") {
-          return restore2;
-        }
+        onFTSRestoreSync(candidate, kind);
       } catch (_) {
       }
+    };
+    for (const [getterName, kind] of RESTORE_SYNC_GETTERS) {
+      const getter = readProperty(record4, getterName);
+      if (typeof getter !== "function") continue;
+      try {
+        notify(Reflect.apply(getter, value, []), kind);
+      } catch (_) {
+      }
+      if (!wrappedRestoreSyncGetters.has(getter)) {
+        const originalGetter = getter;
+        const wrappedGetter = preserveArity(function(...args) {
+          const restore2 = Reflect.apply(originalGetter, this, args);
+          notify(restore2, kind);
+          return restore2;
+        }, originalGetter);
+        wrappedRestoreSyncGetters.add(wrappedGetter);
+        assignMethod(record4, getterName, wrappedGetter, true);
+      }
     }
-    return findFTSRestoreSync(record4.default, seen);
+    collectRestoreSyncs(readProperty(record4, "default"), seen, emitted, onFTSRestoreSync);
   }
   function captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync) {
     const seen = /* @__PURE__ */ new WeakSet();
+    const emitted = /* @__PURE__ */ new Map();
     const inspect2 = (value) => {
-      const restore2 = findFTSRestoreSync(value, seen);
-      if (restore2) onFTSRestoreSync(restore2);
+      collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync);
     };
     inspect2(result);
-    for (let index = 4; index < factoryArgs.length; index++) {
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
       const candidate = factoryArgs[index];
       inspect2(candidate);
-      if (candidate && typeof candidate === "object") {
-        inspect2(candidate.exports);
+      if (!candidate || typeof candidate !== "object") continue;
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        inspect2(readProperty(record4, "exports"));
       }
     }
   }
   var FacebookFTSIdleCoordinator = class {
     constructor() {
       __publicField(this, "active", false);
-      __publicField(this, "restores", /* @__PURE__ */ new Set());
+      __publicField(this, "current");
+      __publicField(this, "wrapped", /* @__PURE__ */ new WeakSet());
     }
     register(restore2) {
-      if (this.restores.has(restore2)) return;
-      this.restores.add(restore2);
+      if (this.current === restore2) return;
+      const previous = this.current;
+      this.current = restore2;
+      if (previous && this.active) this.stop(previous);
+      if (!this.wrapped.has(restore2)) this.wrapStartSyncingLoop(restore2);
       if (this.active) this.start(restore2);
       else this.stop(restore2);
     }
     wake() {
       if (this.active) return;
       this.active = true;
-      for (const restore2 of this.restores) this.start(restore2);
+      if (this.current) this.start(this.current);
     }
     pause() {
       this.active = false;
-      for (const restore2 of this.restores) this.stop(restore2);
+      if (this.current) this.stop(this.current);
+    }
+    wrapStartSyncingLoop(restore2) {
+      const original = restore2.startSyncingLoop;
+      const isActive = () => this.active && this.current === restore2;
+      const wrapped3 = preserveArity(function(...args) {
+        if (!isActive()) return Promise.resolve();
+        return Reflect.apply(original, this, args);
+      }, original);
+      try {
+        restore2.startSyncingLoop = wrapped3;
+        this.wrapped.add(restore2);
+      } catch (_) {
+      }
     }
     start(restore2) {
       try {
@@ -7966,36 +8057,53 @@ ${button.innerHTML}`)
       return void 0;
     }
   }
-  function wrapTelemetryFunction(original, shouldBlockTelemetry, blockedResult) {
-    if (wrappedTelemetryMethods.has(original)) return original;
+  function assignMethod(record4, key, value, allowGetterFallback = false) {
+    try {
+      record4[key] = value;
+      if (readProperty(record4, key) === value) return true;
+    } catch (_) {
+    }
+    if (!allowGetterFallback) return false;
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record4, key);
+      if (descriptor?.configurable && typeof descriptor.get === "function" && !descriptor.set) {
+        Object.defineProperty(record4, key, {
+          configurable: true,
+          enumerable: descriptor.enumerable ?? true,
+          value,
+          writable: true
+        });
+        return readProperty(record4, key) === value;
+      }
+    } catch (_) {
+    }
+    return false;
+  }
+  function wrapPatchedFunction(original, shouldPatch, blockedResult) {
+    if (wrappedPatchedMethods.has(original)) return original;
     const wrapped3 = preserveArity(function(...args) {
-      if (shouldBlockTelemetry()) return blockedResult();
+      if (shouldPatch()) return blockedResult();
       return Reflect.apply(original, this, args);
     }, original);
-    wrappedTelemetryMethods.add(wrapped3);
+    wrappedPatchedMethods.add(wrapped3);
     return wrapped3;
   }
-  function wrapTelemetryMethod(record4, key, shouldBlockTelemetry, blockedResult = returnUndefined) {
+  function wrapPatchedMethod(record4, key, shouldPatch, blockedResult = returnUndefined, allowGetterFallback = false) {
     const original = readProperty(record4, key);
     if (typeof original !== "function") return false;
-    if (wrappedTelemetryMethods.has(original)) return true;
-    const wrapped3 = wrapTelemetryFunction(
+    if (wrappedPatchedMethods.has(original)) return true;
+    const wrapped3 = wrapPatchedFunction(
       original,
-      shouldBlockTelemetry,
+      shouldPatch,
       blockedResult
     );
-    try {
-      record4[key] = wrapped3;
-      return readProperty(record4, key) === wrapped3;
-    } catch (_) {
-      return false;
-    }
+    return assignMethod(record4, key, wrapped3, allowGetterFallback);
   }
   function patchFalcoLogger(value, shouldBlockTelemetry) {
     if (!value || typeof value !== "object") return;
     const logger = value;
     for (const method2 of FALCO_METHODS) {
-      wrapTelemetryMethod(logger, method2, shouldBlockTelemetry);
+      wrapPatchedMethod(logger, method2, shouldBlockTelemetry);
     }
   }
   function wrapFalcoFactory(record4, shouldBlockTelemetry) {
@@ -8018,7 +8126,7 @@ ${button.innerHTML}`)
     const target = autoLogging;
     let needsProxy = false;
     for (const method2 of HYPERION_METHODS) {
-      if (typeof readProperty(target, method2) === "function" && !wrapTelemetryMethod(target, method2, shouldBlockTelemetry, returnFalse)) {
+      if (typeof readProperty(target, method2) === "function" && !wrapPatchedMethod(target, method2, shouldBlockTelemetry, returnFalse)) {
         needsProxy = true;
       }
     }
@@ -8027,12 +8135,12 @@ ${button.innerHTML}`)
       const overrides = /* @__PURE__ */ new Map();
       for (const method2 of HYPERION_METHODS) {
         const original = readProperty(target, method2);
-        if (typeof original !== "function" || wrappedTelemetryMethods.has(original)) continue;
+        if (typeof original !== "function" || wrappedPatchedMethods.has(original)) continue;
         const wrapped3 = function(...args) {
           if (shouldBlockTelemetry()) return false;
           return Reflect.apply(original, this === proxy ? target : this, args);
         };
-        wrappedTelemetryMethods.add(wrapped3);
+        wrappedPatchedMethods.add(wrapped3);
         overrides.set(method2, wrapped3);
       }
       if (overrides.size === 0) return;
@@ -8068,40 +8176,61 @@ ${button.innerHTML}`)
     } catch (_) {
     }
   }
-  function patchMethodsOnObject(record4, specs, shouldBlockTelemetry) {
+  function patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback) {
     for (const [method2, blockedResult] of specs) {
-      wrapTelemetryMethod(record4, method2, shouldBlockTelemetry, blockedResult);
+      wrapPatchedMethod(record4, method2, shouldPatch, blockedResult, allowGetterFallback);
     }
   }
-  function patchTelemetryTarget(value, specs, shouldBlockTelemetry, seen, namedExportKey) {
+  function patchMethodTarget(value, specs, shouldPatch, seen, namedExportKey, allowGetterFallback = false) {
     if (!value || typeof value !== "object" && typeof value !== "function") return;
     if (seen.has(value)) return;
     seen.add(value);
     const record4 = value;
-    patchMethodsOnObject(record4, specs, shouldBlockTelemetry);
+    patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback);
     if (typeof value === "function") {
       const proto = readProperty(record4, "prototype");
       if (proto && typeof proto === "object" && !seen.has(proto)) {
         seen.add(proto);
-        patchMethodsOnObject(proto, specs, shouldBlockTelemetry);
+        patchMethodsOnObject(
+          proto,
+          specs,
+          shouldPatch,
+          allowGetterFallback
+        );
       }
       return;
     }
     const defaultExport2 = readProperty(record4, "default");
     if (defaultExport2 !== void 0 && defaultExport2 !== value) {
-      patchTelemetryTarget(defaultExport2, specs, shouldBlockTelemetry, seen, namedExportKey);
+      patchMethodTarget(defaultExport2, specs, shouldPatch, seen, namedExportKey, allowGetterFallback);
     }
     if (namedExportKey) {
       const namedExport = readProperty(record4, namedExportKey);
       if (namedExport !== void 0 && namedExport !== value) {
-        patchTelemetryTarget(namedExport, specs, shouldBlockTelemetry, seen);
+        patchMethodTarget(namedExport, specs, shouldPatch, seen, void 0, allowGetterFallback);
       }
     }
+  }
+  function patchMethodExports(moduleName, result, factoryArgs, specs, shouldPatch) {
+    const seen = /* @__PURE__ */ new WeakSet();
+    const patch = (value) => patchMethodTarget(value, specs, shouldPatch, seen, moduleName, true);
+    patch(result);
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
+      const candidate = factoryArgs[index];
+      patch(candidate);
+      if (!candidate || typeof candidate !== "object") continue;
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        patch(readProperty(record4, "exports"));
+      }
+    }
+    return result;
   }
   function patchTelemetryValue(moduleName, value, shouldBlockTelemetry, seen) {
     const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
     if (specs) {
-      patchTelemetryTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+      patchMethodTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
       return;
     }
     if (!value || typeof value !== "object" || seen.has(value)) return;
@@ -8183,8 +8312,9 @@ ${button.innerHTML}`)
           observeFacebookErrors(result, factoryArgs, onFacebookError);
           return result;
         }
-        if (NULL_COMPONENT_MODULES.has(moduleName)) {
-          return replaceComponentExports(result, factoryArgs, nullComponent);
+        const prewarmSpecs = DEFERRED_PREWARM_METHOD_SPECS.get(moduleName);
+        if (prewarmSpecs) {
+          return patchMethodExports(moduleName, result, factoryArgs, prewarmSpecs, returnTrue);
         }
         if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
           captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
@@ -8240,6 +8370,21 @@ ${button.innerHTML}`)
         return Reflect.apply(nextDefine, thisArg, args);
       });
     };
+    const registerNullComponent = (moduleName) => {
+      const nextDefine = targetFor(moduleName);
+      const namedExports = NULL_COMPONENT_NAMED_EXPORTS.get(moduleName);
+      dispatch.set(moduleName, (thisArg, args) => {
+        if (Array.isArray(args[1])) {
+          args[1] = [];
+        }
+        args[2] = createNullComponentFactory(
+          args[2],
+          isHasteESModule(args[3]),
+          namedExports
+        );
+        return Reflect.apply(nextDefine, thisArg, args);
+      });
+    };
     if (nicknamePreference !== void 0) {
       registerWrapped("MWPContactContext.react");
       registerWrapped("useLSGetThreadTitle.react", NICKNAME_DEPS);
@@ -8252,7 +8397,8 @@ ${button.innerHTML}`)
     registerWrapped("MAWWebWorkerSingleton");
     registerWrapped("MAWBridgeUIEventQueueQPLLogger");
     registerWrapped("ErrorPubSub");
-    for (const moduleName of NULL_COMPONENT_MODULES) registerWrapped(moduleName);
+    for (const moduleName of NULL_COMPONENT_MODULES) registerNullComponent(moduleName);
+    for (const moduleName of DEFERRED_PREWARM_METHOD_SPECS.keys()) registerWrapped(moduleName);
     for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);
     for (const moduleName of TELEMETRY_MODULES) registerWrapped(moduleName);
     if (externalDefines) {
@@ -9184,6 +9330,7 @@ ${time}`;
 
   // inject/src/messenger/features/facebook-modules.ts
   var SEARCH_INDEX_WAKE_MS = 5 * 6e4;
+  var WAKE_RENEW_THROTTLE_MS = 1e4;
   var UNSENT_MESSAGE_MODULES = [
     "LSUpsertMessage",
     "LSDeleteThenInsertMessage",
@@ -9199,6 +9346,7 @@ ${time}`;
     const wrappedDefines = /* @__PURE__ */ new WeakSet();
     const interceptedFactories = /* @__PURE__ */ new WeakSet();
     const searchIndex = new FacebookFTSIdleCoordinator();
+    const mediaIndex = new FacebookFTSIdleCoordinator();
     const nicknamePreference = {
       getSnapshot: () => nicknameMode(window.__CHATPANE_SETTINGS__),
       subscribe: (listener) => {
@@ -9206,16 +9354,24 @@ ${time}`;
         return () => window.removeEventListener("chatpane:settings", listener);
       }
     };
-    let pauseTimer;
     installMessengerSoundPlayback();
-    const wakeSearchIndex = () => {
-      searchIndex.wake();
-      if (pauseTimer !== void 0) clearTimeout(pauseTimer);
-      pauseTimer = setTimeout(() => {
-        pauseTimer = void 0;
-        searchIndex.pause();
-      }, SEARCH_INDEX_WAKE_MS);
+    const createTimedWake = (coordinator) => {
+      let pauseTimer;
+      let armedAt = 0;
+      return (throttle = false) => {
+        const now = performance.now();
+        if (throttle && pauseTimer !== void 0 && now - armedAt < WAKE_RENEW_THROTTLE_MS) return;
+        coordinator.wake();
+        if (pauseTimer !== void 0) clearTimeout(pauseTimer);
+        armedAt = now;
+        pauseTimer = setTimeout(() => {
+          pauseTimer = void 0;
+          coordinator.pause();
+        }, SEARCH_INDEX_WAKE_MS);
+      };
     };
+    const wakeSearchIndex = createTimedWake(searchIndex);
+    const wakeMediaIndex = createTimedWake(mediaIndex);
     window.__chatpaneWakeSearchIndex = wakeSearchIndex;
     document.addEventListener(
       "focusin",
@@ -9232,6 +9388,66 @@ ${time}`;
         }
       },
       true
+    );
+    const isInsideDetailsPane = (el) => {
+      if (el.closest('[role="complementary"], [data-chatpane-ui="details"]') !== null) {
+        return true;
+      }
+      const chatRow = el.closest("[data-chatpane-chat-row]");
+      const detailsPane = chatRow?.children[1];
+      return detailsPane?.contains(el) === true && detailsPane.querySelector('[role="log"]') === null;
+    };
+    const isDetailsPaneOpen = () => {
+      if (document.querySelector('[role="complementary"], [data-chatpane-ui="details"]')) return true;
+      const detailsPane = document.querySelector("[data-chatpane-chat-row]")?.children[1];
+      return detailsPane !== void 0 && detailsPane.querySelector('[role="log"]') === null;
+    };
+    window.__chatpaneWakeMediaRestore = (infoButton) => {
+      if (opensConversationInfo(infoButton.getAttribute("aria-expanded"), isDetailsPaneOpen())) {
+        wakeMediaIndex();
+      }
+    };
+    const isInsideComposer = (el) => {
+      if (el.closest('[data-chatpane-ui="composer"]') !== null) return true;
+      const region = el.closest('[role="region"]');
+      return region !== null && region.querySelector('[role="log"]') === null && region.querySelector('[role="textbox"][contenteditable="true"]') !== null;
+    };
+    const maybeWakeMediaIndex = (event) => {
+      if (!event.isTrusted) return;
+      const target = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
+      if (!target) return;
+      const control = target.closest(
+        'button, a, [role="button"], [role="tab"], [role="link"], [role="menuitem"]'
+      );
+      const anchor = control ?? target;
+      if (isMediaRestoreTrigger({
+        ariaExpanded: control?.getAttribute("aria-expanded") ?? null,
+        insideComposer: isInsideComposer(anchor),
+        insideDetails: isInsideDetailsPane(anchor),
+        insideLog: anchor.closest('[role="log"]') !== null,
+        insideMain: anchor.closest('[role="main"]') !== null,
+        isInteractive: control !== null,
+        isTextInput: target.closest('input, textarea, [role="searchbox"], [role="textbox"]') !== null
+      })) {
+        wakeMediaIndex();
+      }
+    };
+    document.addEventListener("click", maybeWakeMediaIndex, true);
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Enter" || event.key === " ") maybeWakeMediaIndex(event);
+      },
+      true
+    );
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (event.isTrusted && event.target instanceof Element && isInsideDetailsPane(event.target)) {
+          wakeMediaIndex(true);
+        }
+      },
+      { capture: true, passive: true }
     );
     const wrap = (value) => {
       if (typeof value !== "function" || wrappedDefines.has(value)) return value;
@@ -9254,7 +9470,10 @@ ${time}`;
           return createFacebookModuleDefineInterceptor(
             define,
             shouldBlockTelemetry,
-            (restore2) => searchIndex.register(restore2),
+            (restore2, kind) => {
+              if (kind === "media") mediaIndex.register(restore2);
+              else searchIndex.register(restore2);
+            },
             (error) => {
               if (isFacebookRateLimitError(error)) reportRateLimit("graphql-1675004");
             },
@@ -17522,6 +17741,7 @@ ${text2}`)) {
     window.__chatpaneToggleInfo = () => {
       const btn = conversationInfoButton();
       if (btn) {
+        window.__chatpaneWakeMediaRestore?.(btn);
         btn.click();
         return true;
       }
