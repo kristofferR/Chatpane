@@ -144,7 +144,7 @@ pub(crate) fn watch(window: &WebviewWindow) {
     if let Some(dir) = hyprland() {
         gtk_window.connect_focus_in_event(move |_, _| {
             let window = watched.clone();
-            std::thread::spawn(move || learn_address(&window, dir));
+            tauri::async_runtime::spawn_blocking(move || learn_address(&window, dir));
             Propagation::Proceed
         });
         return;
