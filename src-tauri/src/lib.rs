@@ -235,33 +235,31 @@ fn refresh_windows_tray_icon(app: &tauri::AppHandle) {
 fn spawn_taskbar_dpi_watcher(app: tauri::AppHandle) {
     const POLL_INTERVAL: Duration = Duration::from_secs(15);
 
-    let spawned = std::thread::Builder::new()
-        .name("taskbar-dpi-watch".into())
-        .spawn(move || {
-            let mut last_size = tray::tray_icon_size();
-            loop {
-                std::thread::sleep(POLL_INTERVAL);
-                let size = tray::tray_icon_size();
-                if size == last_size {
-                    continue;
-                }
-                last_size = size;
-                let update_app = app.clone();
-                if let Err(error) = app.run_on_main_thread(move || {
-                    refresh_windows_tray_icon(&update_app);
-                }) {
-                    log::warn!("failed to queue taskbar DPI update: {error}");
-                }
+    tauri::async_runtime::spawn(async move {
+        let mut last_size = tray::tray_icon_size();
+        let mut interval =
+            tokio::time::interval_at(tokio::time::Instant::now() + POLL_INTERVAL, POLL_INTERVAL);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            let size = tray::tray_icon_size();
+            if size == last_size {
+                continue;
             }
-        });
-    if let Err(error) = spawned {
-        log::warn!("failed to spawn the taskbar DPI watcher: {error}");
-    }
+            last_size = size;
+            let update_app = app.clone();
+            if let Err(error) = app.run_on_main_thread(move || {
+                refresh_windows_tray_icon(&update_app);
+            }) {
+                log::warn!("failed to queue taskbar DPI update: {error}");
+            }
+        }
+    });
 }
 
 #[cfg(target_os = "windows")]
 fn spawn_taskbar_theme_watcher(app: tauri::AppHandle) {
-    crate::windows::watch_personalize("taskbar-theme-watch", move || {
+    crate::windows::watch_personalize(move || {
         // Reading the effective theme in the queued task also collapses a
         // burst of Personalize writes to its final value. Clone the tray
         // handle out of the mutex before calling its setter so an off-main
@@ -1053,6 +1051,26 @@ fn app_context() -> tauri::Context<tauri::Wry> {
     tauri::generate_context!()
 }
 
+/// Keep Tauri's Tokio runtime small: Chatpane's native async work is light I/O
+/// and timers, so scaling worker threads with CPU count only adds idle thread
+/// stacks and per-thread allocator arenas.
+fn init_async_runtime() {
+    static ASYNC_RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    let mut initialized = false;
+    let runtime = ASYNC_RUNTIME.get_or_init(|| {
+        initialized = true;
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(4)
+            .max_blocking_threads(12)
+            .enable_all()
+            .build()
+            .expect("failed to build Tokio runtime")
+    });
+    if initialized {
+        tauri::async_runtime::set(runtime.handle().clone());
+    }
+}
+
 pub fn run() {
     if !debug_install::startup() {
         return;
@@ -1080,6 +1098,8 @@ pub fn run() {
     // Before any menu, dialog or webview text is built.
     i18n::init(&initial.language);
     let cold_cli_action = cli::parse_launch_action(std::env::args_os());
+
+    init_async_runtime();
 
     let mut builder = tauri::Builder::default();
 
@@ -1140,9 +1160,8 @@ pub fn run() {
     }
 
     builder
-        // The summon shortcut itself is (un)registered in `apply_settings`,
-        // following the Global Hotkey setting.
-        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        // The summon shortcut is managed lazily in `hotkey.rs` rather than
+        // through an eager global-shortcut plugin.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
@@ -2209,6 +2228,18 @@ pub fn run() {
                 && let Some(main) = app.get_webview_window("main")
             {
                 macos::background_render::hand_over(&main);
+            }
+
+            // Rebuilt or reopened windows start with fresh JS state and need
+            // the current power snapshot pushed again.
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::WindowEvent {
+                label,
+                event: tauri::WindowEvent::Destroyed,
+                ..
+            } = &event
+            {
+                macos::power::forget_window(label);
             }
 
             // LaunchServices delivers both share-extension handoffs and the

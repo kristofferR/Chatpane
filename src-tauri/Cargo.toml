@@ -44,8 +44,9 @@ tauri-plugin-log = "2"
 # `let _ =` / eprintln! go through these so release builds capture them.
 log = "0.4"
 # Global summon hotkey (Settings → Global Hotkey): show/hide Chatpane from
-# anywhere. Registered purely from Rust, so it needs no capability entry.
-tauri-plugin-global-shortcut = "2"
+# anywhere. Constructed lazily in `hotkey.rs` so the X11 polling thread never
+# starts while the setting is off or the Wayland portal handles it.
+global-hotkey = "0.8"
 # New-message notifications are built natively (not via the notification plugin)
 # so the sender's avatar survives: the plugin drops images on desktop, whereas
 # notify-rust attaches them (a thumbnail on macOS, the icon on Linux/Windows).
@@ -77,9 +78,9 @@ cssparser = "0.38"
 ring = "0.17"
 # Installed font families for Settings → Appearance → Message font.
 fontdb = "0.24"
-# Already in the tree via Tauri; the short delay when recreating a window on a
-# theme switch (the macOS title bar can only be re-themed at window creation).
-tokio = { version = "1", features = ["sync", "time"] }
+# Already in the tree via Tauri; used to bound the shared async runtime and
+# drive event-driven timers and synchronization.
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time"] }
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # Dev-only (the `mcp` feature): webview inspection over a local socket.
 # Pinned to a rev: an unpinned git dep is a supply-chain/reproducibility snag.

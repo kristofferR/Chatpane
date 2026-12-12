@@ -790,6 +790,10 @@ impl WebviewWatchdog {
             if let Some(render) = &payload.render {
                 let (new_document, transition) = render_diagnostics.lock().unwrap().observe(render);
                 let label = listener_window.label();
+                #[cfg(target_os = "macos")]
+                if new_document {
+                    crate::macos::power::observe_document(label, render.document_epoch_ms);
+                }
                 if new_document && cfg!(debug_assertions) {
                     log::info!(
                         "webview {label} document heartbeat started; document_age_ms={}",
