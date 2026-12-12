@@ -21,19 +21,16 @@ beforeAll(async () => {
   source = bundle.outputFiles[0]!.text;
 });
 
-type CaptureListener = (event: { target: unknown }) => void;
-
 function createSoundHarness() {
-  const captureListeners = new Map<string, Set<CaptureListener>>();
   const diags: Array<{ key: string; msg: string }> = [];
 
-  const dispatch = (type: string, target: unknown) => {
-    for (const listener of captureListeners.get(type) ?? []) {
-      listener({ target });
-    }
+  // Like a detached new Audio(), the element has no document in its event path.
+  const dispatch = (type: "play" | "ended", target: FakeMediaElement) => {
+    target.paused = type === "ended";
+    target.dispatchEvent(new Event(type));
   };
 
-  class FakeMediaElement {
+  class FakeMediaElement extends EventTarget {
     src = "";
     currentSrc = "";
     loop = false;
@@ -42,36 +39,26 @@ function createSoundHarness() {
     srcObject: unknown = null;
     playCalls = 0;
     pauseCalls = 0;
+    rejectPlay = false;
+    paused = true;
 
     play(): Promise<void> {
       this.playCalls += 1;
-      dispatch("play", this);
+      if (this.rejectPlay) return Promise.reject(new Error("play blocked"));
+      this.paused = false;
+      queueMicrotask(() => this.dispatchEvent(new Event("play")));
       return Promise.resolve();
     }
 
     pause(): void {
+      this.paused = true;
       this.pauseCalls += 1;
     }
   }
 
   class FakeAudioElement extends FakeMediaElement {}
 
-  const document = {
-    addEventListener(
-      type: string,
-      listener: CaptureListener,
-      options?: boolean | { capture?: boolean },
-    ) {
-      // Media events do not bubble, so only capturing listeners receive them.
-      const capture =
-        options === true || (typeof options === "object" && options !== null && options.capture);
-      if (!capture) return;
-      let listeners = captureListeners.get(type);
-      if (!listeners) captureListeners.set(type, (listeners = new Set()));
-      listeners.add(listener);
-    },
-    querySelectorAll: () => [],
-  };
+  const document = new EventTarget();
 
   const window = {
     __CHATPANE_SETTINGS__: {},
@@ -128,7 +115,7 @@ function createSoundHarness() {
 }
 
 describe("messenger sound playback guard runtime", () => {
-  test("pauses a stopped looping SoundPlayer ringtone on native replay while allowing page plays", async () => {
+  test("pauses native replay of a stopped, detached ringtone while allowing page plays", async () => {
     const { FakeAudioElement, define, dispatch, diags } = createSoundHarness();
     const ringtone = new FakeAudioElement();
     ringtone.src = "https://static.example/ring.mp3";
@@ -165,30 +152,47 @@ describe("messenger sound playback guard runtime", () => {
     expect(ringtone.pauseCalls).toBe(2);
   });
 
-  test("pauses a SoundPlayer audio element if the system replays it after ended", async () => {
-    const { FakeAudioElement, define, dispatch, diags } = createSoundHarness();
+  test("a rejected play cannot authorize replay or cancel a newer request", async () => {
+    const { FakeAudioElement, define, dispatch } = createSoundHarness();
     const ringtone = new FakeAudioElement();
-    ringtone.src = "https://static.example/ring.mp3";
-
+    ringtone.loop = true;
     const soundPlayer = define("SoundPlayer", [], () => ({
-      play(_url: string, opts?: { loop?: boolean }) {
-        ringtone.loop = opts?.loop === true;
-        return ringtone.play();
-      },
-    })) as { play(url: string, opts?: { loop?: boolean }): Promise<void> };
+      play: () => ringtone.play(),
+    })) as { play(): Promise<void> };
 
-    await soundPlayer.play("https://static.example/ring.mp3", { loop: true });
-    dispatch("ended", ringtone);
-    expect(ringtone.pauseCalls).toBe(0);
-
+    ringtone.rejectPlay = true;
+    await expect(soundPlayer.play()).rejects.toThrow("play blocked");
     dispatch("play", ringtone);
     expect(ringtone.pauseCalls).toBe(1);
-    expect(diags).toEqual([
-      {
-        key: "sound.unrequested",
-        msg: "paused a Messenger sound the system replayed",
-      },
-    ]);
+
+    const failed = soundPlayer.play();
+    ringtone.rejectPlay = false;
+    const retry = soundPlayer.play();
+    await expect(failed).rejects.toThrow("play blocked");
+    await retry;
+    expect(ringtone.pauseCalls).toBe(1);
+  });
+
+  test("a one-shot fallback can restart on ended, but not by native replay", async () => {
+    const { FakeAudioElement, define, dispatch, diags } = createSoundHarness();
+    const sound = new FakeAudioElement();
+    sound.src = "https://static.example/ping.mp3";
+    const soundPlayer = define("SoundPlayer", [], () => ({
+      play: () => sound.play(),
+    })) as { play(): Promise<void> };
+
+    // An earlier page listener starts a second play before the guard sees ended.
+    sound.addEventListener("ended", () => void sound.play(), { once: true });
+    await soundPlayer.play();
+    expect(sound.playCalls).toBe(1);
+    dispatch("ended", sound);
+    await Promise.resolve();
+    expect(sound.playCalls).toBe(2);
+    expect(sound.pauseCalls).toBe(0);
+    dispatch("ended", sound);
+    dispatch("play", sound);
+    expect(sound.pauseCalls).toBe(1);
+    expect(diags.map(({ key }) => key)).toEqual(["sound.web-audio", "sound.unrequested"]);
   });
 
   test("leaves unrelated audio (voice messages, media) allowed on native replay", async () => {

@@ -1,10 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import {
-  encodeWav,
-  messengerSoundWav,
-  playsMessageSound,
-  stopsUnrequestedSound,
-} from "./messenger-sounds";
+import { encodeWav, messengerSoundWav, playsMessageSound } from "./messenger-sounds";
 
 const base = { globallyMuted: false, oldNews: false, focused: true };
 
@@ -17,17 +12,6 @@ describe("playsMessageSound", () => {
   test("stays quiet during Do Not Disturb, Pause or Mute, and for old news", () => {
     expect(playsMessageSound({ ...base, globallyMuted: true })).toBe(false);
     expect(playsMessageSound({ ...base, oldNews: true })).toBe(false);
-  });
-});
-
-describe("stopsUnrequestedSound", () => {
-  test("pauses a Messenger sound the system replays, never one the page plays", () => {
-    expect(stopsUnrequestedSound(true, false)).toBe(true);
-    expect(stopsUnrequestedSound(true, true)).toBe(false);
-  });
-
-  test("leaves other media (voice messages, videos) to media keys", () => {
-    expect(stopsUnrequestedSound(false, false)).toBe(false);
   });
 });
 

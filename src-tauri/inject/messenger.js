@@ -670,9 +670,6 @@
   function playsMessageSound(state3) {
     return state3.focused && !state3.globallyMuted && !state3.oldNews;
   }
-  function stopsUnrequestedSound(soundElement, pageStarted2) {
-    return soundElement && !pageStarted2;
-  }
   var MAX_SECONDS = 10;
   function encodeWav(channels, sampleRate) {
     const count = channels.length;
@@ -8274,8 +8271,6 @@ ${button.innerHTML}`)
   var RESUME_WAIT_MS = 1e3;
   var pageLoad = () => window.require;
   var soundPlayerCalls = 0;
-  var soundElements = /* @__PURE__ */ new WeakSet();
-  var pageStarted = /* @__PURE__ */ new WeakSet();
   var MESSAGE_SOUND_RING_MS = 5e3;
   var messageSound = null;
   function messageSoundJustPlayed(thread2, messageId = "") {
@@ -8347,32 +8342,51 @@ ${button.innerHTML}`)
     source.start();
   }
   var playbackInstalled = false;
+  var soundRequests = /* @__PURE__ */ new WeakMap();
+  function trackSound(element2) {
+    if (soundRequests.has(element2)) return;
+    soundRequests.set(element2, null);
+    element2.addEventListener("play", () => {
+      if (soundRequests.get(element2) || element2.paused) return;
+      diag("sound.unrequested", "paused a Messenger sound the system replayed");
+      element2.pause();
+    });
+    element2.addEventListener("ended", () => {
+      if (element2.paused) soundRequests.set(element2, null);
+    });
+  }
   function installMessengerSoundPlayback() {
     if (playbackInstalled) return;
     playbackInstalled = true;
     const proto = HTMLMediaElement.prototype;
     const nativePlay = proto.play;
     const nativePause = proto.pause;
-    proto.play = function() {
-      pageStarted.add(this);
-      if (soundPlayerCalls > 0 && this instanceof HTMLAudioElement) soundElements.add(this);
-      const isSound = soundPlayerCalls > 0 && this instanceof HTMLAudioElement && Boolean(this.src) && !this.loop && !this.srcObject;
-      if (!isSound) {
-        unquiet(this);
-        return nativePlay.call(this);
+    const playElement = (element2) => {
+      unquiet(element2);
+      const request3 = nativePlay.call(element2);
+      if (soundRequests.has(element2)) {
+        soundRequests.set(element2, request3);
+        request3.catch(() => {
+          if (soundRequests.get(element2) === request3) soundRequests.set(element2, null);
+        });
       }
+      return request3;
+    };
+    proto.play = function() {
+      if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
+      trackSound(this);
+      if (!this.src || this.loop || this.srcObject) return playElement(this);
       quiet(this);
       if (notificationsGloballyMuted(window.__CHATPANE_SETTINGS__)) return Promise.resolve();
       const pausesAtStart = pausesOf(this);
       return playThroughWebAudio(this).catch(() => {
         diag("sound.web-audio", "Web Audio could not play a Messenger sound; using the element");
         if (pausesOf(this) !== pausesAtStart) return void 0;
-        unquiet(this);
-        return nativePlay.call(this);
+        return playElement(this);
       });
     };
     proto.pause = function() {
-      pageStarted.delete(this);
+      if (soundRequests.has(this)) soundRequests.set(this, null);
       if (this instanceof HTMLAudioElement) {
         pauses.set(this, pausesOf(this) + 1);
         for (const source of sources.get(this) ?? []) {
@@ -8384,24 +8398,6 @@ ${button.innerHTML}`)
       }
       return nativePause.call(this);
     };
-    document.addEventListener(
-      "play",
-      (event) => {
-        const element2 = event.target;
-        if (!(element2 instanceof HTMLAudioElement)) return;
-        if (!stopsUnrequestedSound(soundElements.has(element2), pageStarted.has(element2))) return;
-        diag("sound.unrequested", "paused a Messenger sound the system replayed");
-        element2.pause();
-      },
-      true
-    );
-    document.addEventListener(
-      "ended",
-      (event) => {
-        if (event.target instanceof HTMLMediaElement) pageStarted.delete(event.target);
-      },
-      true
-    );
   }
   function quietPreloaded(urls) {
     const paths = /* @__PURE__ */ new Set();

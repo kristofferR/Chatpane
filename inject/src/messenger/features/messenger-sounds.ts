@@ -5,7 +5,7 @@
 // MPRIS on Linux): "Messenger | Facebook" with a play button, left there after
 // every message sound. Those one-shot sounds play through Web Audio instead,
 // which is not offered; when that fails the element plays as before. Looping
-// sounds (a call's ringtone) and every other media element are left alone.
+// sounds (a call's ringtone) and other media keep using native playback.
 // Once the page has had a user gesture, WebKit also offers a loaded, unmuted
 // <audio> that never played, as soon as anything else starts playback (tested
 // on macOS 27), so SoundPlayer's elements stay muted while Web Audio plays
@@ -44,7 +44,7 @@
  * SOFTWARE.
  */
 import { diag, invoke } from "../bridge";
-import { playsMessageSound, stopsUnrequestedSound } from "../lib/messenger-sounds";
+import { playsMessageSound } from "../lib/messenger-sounds";
 import { notificationsGloballyMuted } from "../lib/mute";
 import {
   isOldNews,
@@ -68,9 +68,6 @@ const pageLoad = () => (window as unknown as { require?: unknown }).require;
 
 // While above zero, an <audio> element's play() comes from SoundPlayer.
 let soundPlayerCalls = 0;
-// SoundPlayer's elements, and those the page itself started and hasn't paused.
-const soundElements = new WeakSet<HTMLMediaElement>();
-const pageStarted = new WeakSet<HTMLMediaElement>();
 // A native notification this soon after the in-front message sound is silent.
 const MESSAGE_SOUND_RING_MS = 5000;
 let messageSound: {
@@ -169,6 +166,24 @@ async function playThroughWebAudio(element: HTMLMediaElement): Promise<void> {
 
 let playbackInstalled = false;
 
+// Only SoundPlayer elements are tracked. Null means no page play is active.
+const soundRequests = new WeakMap<HTMLMediaElement, Promise<void> | null>();
+
+function trackSound(element: HTMLAudioElement) {
+  if (soundRequests.has(element)) return;
+  soundRequests.set(element, null);
+  // A detached Audio still plays, but its events never reach the document.
+  element.addEventListener("play", () => {
+    if (soundRequests.get(element) || element.paused) return;
+    diag("sound.unrequested", "paused a Messenger sound the system replayed");
+    element.pause();
+  });
+  element.addEventListener("ended", () => {
+    // An earlier ended listener may already have restarted playback.
+    if (element.paused) soundRequests.set(element, null);
+  });
+}
+
 /** Route SoundPlayer's one-shot sounds through Web Audio. Idempotent. */
 export function installMessengerSoundPlayback() {
   if (playbackInstalled) return;
@@ -176,19 +191,22 @@ export function installMessengerSoundPlayback() {
   const proto = HTMLMediaElement.prototype;
   const nativePlay = proto.play;
   const nativePause = proto.pause;
-  proto.play = function (this: HTMLMediaElement) {
-    pageStarted.add(this);
-    if (soundPlayerCalls > 0 && this instanceof HTMLAudioElement) soundElements.add(this);
-    const isSound =
-      soundPlayerCalls > 0 &&
-      this instanceof HTMLAudioElement &&
-      Boolean(this.src) &&
-      !this.loop &&
-      !this.srcObject;
-    if (!isSound) {
-      unquiet(this);
-      return nativePlay.call(this);
+  const playElement = (element: HTMLMediaElement) => {
+    unquiet(element);
+    const request = nativePlay.call(element);
+    if (soundRequests.has(element)) {
+      soundRequests.set(element, request);
+      request.catch(() => {
+        // A late rejection must not cancel a newer play on the same element.
+        if (soundRequests.get(element) === request) soundRequests.set(element, null);
+      });
     }
+    return request;
+  };
+  proto.play = function (this: HTMLMediaElement) {
+    if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
+    trackSound(this);
+    if (!this.src || this.loop || this.srcObject) return playElement(this);
     quiet(this);
     // Do Not Disturb, Pause and Mute silence all of Messenger's sounds.
     if (notificationsGloballyMuted(window.__CHATPANE_SETTINGS__)) return Promise.resolve();
@@ -196,12 +214,11 @@ export function installMessengerSoundPlayback() {
     return playThroughWebAudio(this).catch(() => {
       diag("sound.web-audio", "Web Audio could not play a Messenger sound; using the element");
       if (pausesOf(this) !== pausesAtStart) return undefined;
-      unquiet(this);
-      return nativePlay.call(this);
+      return playElement(this);
     });
   };
   proto.pause = function (this: HTMLMediaElement) {
-    pageStarted.delete(this);
+    if (soundRequests.has(this)) soundRequests.set(this, null);
     if (this instanceof HTMLAudioElement) {
       pauses.set(this, pausesOf(this) + 1);
       for (const source of sources.get(this) ?? []) {
@@ -212,25 +229,6 @@ export function installMessengerSoundPlayback() {
     }
     return nativePause.call(this);
   };
-  // Media events don't bubble; a capturing listener still sees them.
-  document.addEventListener(
-    "play",
-    (event) => {
-      const element = event.target;
-      if (!(element instanceof HTMLAudioElement)) return;
-      if (!stopsUnrequestedSound(soundElements.has(element), pageStarted.has(element))) return;
-      diag("sound.unrequested", "paused a Messenger sound the system replayed");
-      element.pause();
-    },
-    true,
-  );
-  document.addEventListener(
-    "ended",
-    (event) => {
-      if (event.target instanceof HTMLMediaElement) pageStarted.delete(event.target);
-    },
-    true,
-  );
 }
 
 /* ---- Facebook modules ---- */
