@@ -15,7 +15,8 @@ import { whenMessengerReady } from "../lib/messenger-surface";
 const SOURCE_ATTR = "data-chatpane-emoji-sprite";
 const GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
 const REACTION_ATTR = "data-chatpane-reaction-emoji";
-const CANDIDATE_SEL = "img[alt], [aria-label]";
+// A subtree scan must also clear old glyphs after a sprite loses its label.
+const CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}]`;
 const MENU = '[role="menu"]';
 const MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
 /** Queued elements kept while no frame drains them, before one full rescan. */
@@ -200,9 +201,9 @@ function startSystemEmoji() {
           queuedTargets.add(target);
           continue;
         }
-        let changed = false;
+        // Even a text insertion between a sprite and its glyph needs repair.
+        let changed = !!m.nextSibling && isGlyph(m.nextSibling);
         for (const n of m.removedNodes) {
-          // Text can neither hold a sprite nor separate one from its glyph.
           if (n.nodeType !== 1 || isGlyph(n)) continue;
           changed = true;
           sweepNeeded = true;

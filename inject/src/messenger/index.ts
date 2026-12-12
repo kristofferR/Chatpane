@@ -149,7 +149,8 @@ function main() {
   initFeature("media-viewer", initMediaViewer);
   // After the media viewer: a double-click on a photo or video stays its.
   initFeature("message-reply", initMessageReply);
-  initMessengerFeature("viewer-controls", initViewerControls);
+  // Reset the native viewer state even when the DOM observers must wait.
+  initFeature("viewer-controls", initViewerControls);
   initFeature("fullscreen", initFullscreenPolyfill);
 }
 

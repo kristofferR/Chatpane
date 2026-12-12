@@ -154,6 +154,12 @@ async function runFixtures(
     assert("recycled overflow icon", replacementHeader.contains(gear()));
     currentHeader.remove();
     currentHeader = replacementHeader;
+    currentHeader.hidden = true;
+    await settle();
+    currentHeader.hidden = false;
+    gear()!.parentElement!.remove();
+    await settle();
+    assert("gear restored after revealing a recycled header", currentHeader.contains(gear()));
 
     const wrapper = document.createElement("section");
     const dialog = document.createElement("div");
@@ -222,12 +228,25 @@ async function runFixtures(
     emojiBox.insertAdjacentHTML("beforeend", sprite);
     await settle();
     assert("new sprite glyph", emojiBox.querySelectorAll(glyphs).length === 2);
-    emojiBox.firstElementChild!.append(" text");
+    const firstSprite = emojiBox.querySelector("img")!;
+    firstSprite.after(" text");
     await settle();
+    assert(
+      "emoji stays before inserted text",
+      firstSprite.nextSibling === emojiBox.querySelector(glyphs),
+    );
     assert(`added sprites and text caused ${documentSweeps} document sweeps`, documentSweeps === 0);
     emojiBox.querySelector("img")!.remove();
     await settle();
     assert("removed sprite loses its glyph", emojiBox.querySelectorAll(glyphs).length === 1);
+    const remaining = emojiBox.querySelector("img")!;
+    emojiBox.prepend(remaining.parentElement!);
+    remaining.removeAttribute("alt");
+    await settle();
+    assert(
+      "moved sprite without a label loses its glyph",
+      !emojiBox.querySelector(glyphs) && !remaining.hasAttribute("data-chatpane-emoji-sprite"),
+    );
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);
@@ -359,6 +378,19 @@ async function runRouteGateFixture(features: {
       async () => false;
     (window as unknown as { chatpaneScheduledSend: () => Promise<object> }).chatpaneScheduledSend =
       async () => ({ items: [], claimed: null, saved: null, error: null, can_deliver: false });
+    // The native macOS window outlives the previous page's open viewer.
+    Object.defineProperty(navigator, "platform", { value: "MacIntel" });
+    window.__CHATPANE_TITLE_BAR__ = {
+      inset: 0,
+      controls: null,
+      minimize: true,
+      maximize: true,
+      maximized: false,
+    };
+    const viewerReports: boolean[] = [];
+    Object.assign(window, {
+      chatpaneMediaViewer: async (open: boolean) => viewerReports.push(open),
+    });
 
     features.initComposerFocus();
     features.initSettingsButton();
@@ -372,6 +404,7 @@ async function runRouteGateFixture(features: {
     features.initViewerControls();
     await settle();
     assert(`login page started ${observeCalls} observers`, observeCalls === 0);
+    assert("login clears the last page's native viewer state", viewerReports.at(-1) === false);
 
     // Checkpoint stays gated off even when the auth cookie exists.
     // biome-ignore lint/suspicious/noDocumentCookie: simulate auth cookie in isolated harness.
@@ -412,6 +445,7 @@ async function runRouteGateFixture(features: {
       "media viewer marked after Messenger navigation",
       dialog.hasAttribute("data-chatpane-media-viewer"),
     );
+    assert("viewer reported after Messenger navigation", viewerReports.at(-1) === true);
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);
@@ -556,7 +590,7 @@ test.skipIf(!chromium)(
           </div>
         </div>
       </main>`,
-      15000,
+      18000,
     );
   },
   60_000,
@@ -569,22 +603,16 @@ async function runScheduledSendRectsFixture(init: typeof initScheduledSend) {
   const assert = (name: string, condition: boolean) => {
     if (!condition) throw new Error(name);
   };
-  const clock = () => document.querySelector("[data-chatpane-schedule]");
+  const clock = () => document.querySelector<HTMLButtonElement>("[data-chatpane-schedule]");
   try {
     // biome-ignore lint/suspicious/noDocumentCookie: simulate auth cookie in isolated harness.
     document.cookie = "c_user=123; path=/";
     let listCalls = 0;
-    (
-      window as unknown as {
-        __CHATPANE_SCHEDULED_SEND_AVAILABLE__: boolean;
-        chatpaneScheduledSend: (req: { op: string }) => Promise<object>;
-      }
-    ).__CHATPANE_SCHEDULED_SEND_AVAILABLE__ = true;
-    (
-      window as unknown as {
-        chatpaneScheduledSend: (req: { op: string }) => Promise<object>;
-      }
-    ).chatpaneScheduledSend = async (req) => {
+    window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ = true;
+    const bridge = window as unknown as {
+      chatpaneScheduledSend: (req: { op: string }) => Promise<object>;
+    };
+    bridge.chatpaneScheduledSend = async (req) => {
       if (req.op === "list") {
         listCalls += 1;
         if (listCalls === 1) throw new Error("transient startup failure");
@@ -601,23 +629,37 @@ async function runScheduledSendRectsFixture(init: typeof initScheduledSend) {
     assert("initial text mounts clock", !!clock());
 
     let rectReads = 0;
+    let textReads = 0;
+    const innerText = Object.getOwnPropertyDescriptor(HTMLElement.prototype, "innerText")!;
+    Object.defineProperty(HTMLElement.prototype, "innerText", {
+      ...innerText,
+      get() {
+        textReads++;
+        return innerText.get!.call(this);
+      },
+    });
     const realRect = Element.prototype.getBoundingClientRect;
     Element.prototype.getBoundingClientRect = function () {
       rectReads += 1;
       return realRect.call(this);
     };
 
-    for (const next of ["Draft 2", "Draft 3", "Draft 4", "Draft 5"]) {
-      box.textContent = next;
+    try {
+      for (const next of ["Draft 2", "Draft 3", "Draft 4", "Draft 5"]) {
+        box.textContent = next;
+        box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+        await settle();
+      }
+      // In-place Text node edits (with or without an input event) must also skip layout reads.
+      (box.firstChild as Text).data = "Draft 6";
+      await settle();
+      (box.firstChild as Text).data = "Draft 7";
       box.dispatchEvent(new InputEvent("input", { bubbles: true }));
       await settle();
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, "innerText", innerText);
     }
-    // In-place Text node edits (with or without an input event) must also skip layout reads.
-    (box.firstChild as Text).data = "Draft 6";
-    await settle();
-    (box.firstChild as Text).data = "Draft 7";
-    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
-    await settle();
+    assert(`nonempty text edits triggered ${textReads} innerText reads`, textReads === 0);
     assert(
       `nonempty text edits triggered ${rectReads} getBoundingClientRect calls`,
       rectReads === 0,
@@ -687,6 +729,54 @@ async function runScheduledSendRectsFixture(init: typeof initScheduledSend) {
     await settle(5_500);
     assert(`steady delivery poll triggered ${rectReads} rect reads`, rectReads === 0);
     assert("steady delivery poll kept running", listCalls >= 3);
+    Element.prototype.getBoundingClientRect = realRect;
+
+    const emojiPath = document.querySelector("#emoji-wrapper path")!;
+    emojiPath.setAttribute("fill", "rgb(255, 0, 0)");
+    await settle();
+    assert("clock follows a reused icon's fill", clock()?.style.color === "rgb(255, 0, 0)");
+    clock()!.remove();
+    await settle();
+    assert("clock restored after React removes it", !!clock());
+
+    const calls = listCalls;
+    bridge.chatpaneScheduledSend = async (req) => {
+      if (req.op === "list" && ++listCalls === calls + 1) throw new Error("failed open");
+      const items =
+        req.op === "cancel"
+          ? []
+          : [{ id: "1", due: Date.now(), status: "scheduled", text: "Saved" }];
+      return { items, can_deliver: false };
+    };
+    clock()!.click();
+    clock()!.click();
+    await settle();
+    assert("rapid clicks share a pending list request", listCalls === calls + 1);
+    clock()!.click();
+    await settle();
+    assert(
+      "panel can reopen after a failed request",
+      !!document.querySelector(".chatpane-schedule-panel"),
+    );
+    parent.remove();
+    await settle();
+    assert(
+      "removing an ancestor closes the detached composer's panel",
+      !document.querySelector(".chatpane-schedule-panel"),
+    );
+    box.textContent = "";
+    document.querySelector("main")!.append(parent);
+    await settle();
+    clock()!.click();
+    await settle();
+    document
+      .querySelector<HTMLButtonElement>(".chatpane-schedule-item-actions button:last-child")!
+      .click();
+    await settle();
+    assert(
+      "cancelling the last item with no draft removes clock and panel",
+      !clock() && !document.querySelector(".chatpane-schedule-panel"),
+    );
 
     result.textContent = "PASS";
   } catch (error) {
@@ -853,6 +943,20 @@ async function runComposerFocusFixture(init: typeof initComposerFocus) {
       "composer focused after replacing ancestor above <main> at 1.9s",
       document.activeElement === document.getElementById("composer-5"),
     );
+    const old = document.getElementById("composer-5")!;
+    const replacement = old.cloneNode() as HTMLElement;
+    old.remove();
+    await settle();
+    nextShell.querySelector("main")!.append(replacement);
+    await settle();
+    assert(
+      "replacement focused across a gap during settle",
+      document.activeElement === replacement,
+    );
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    replacement.replaceWith(old);
+    await settle();
+    assert("Tab cancels editor replacement recovery", document.activeElement !== old);
 
     result.textContent = "PASS";
   } catch (error) {

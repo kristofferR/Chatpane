@@ -5,7 +5,7 @@ import {
   ownsViewerElement,
   SURFACE,
 } from "../lib/media-viewer";
-import { whenMessengerReady } from "../lib/messenger-surface";
+import { isMessengerSurfaceReady, whenMessengerReady } from "../lib/messenger-surface";
 import { viewerControlOffset } from "../lib/viewer-controls";
 import { reportMediaViewer, windowControlsInset } from "./title-bar";
 
@@ -73,6 +73,7 @@ const actionGroupFor = (download: HTMLElement, viewer: HTMLElement) => {
 };
 
 export function initViewerControls() {
+  if (!isMessengerSurfaceReady()) reportMediaViewer(false);
   whenMessengerReady(startViewerControls);
 }
 
@@ -123,9 +124,12 @@ function startViewerControls() {
     }
     // While a viewer is open, a banner's controls can move with its classes.
     if (viewers.size) {
+      // The title bar writes the zoom-adjusted inset on <html> itself.
+      nextAncestors.add(document.documentElement);
       for (const banner of document.querySelectorAll(BANNER)) {
         nextSubtrees.add(banner);
         nextAncestors.delete(banner);
+        addAncestors(banner, false);
       }
     }
     if (
@@ -260,6 +264,9 @@ function startViewerControls() {
       element.removeAttribute(BANNER_ATTR);
       element.removeAttribute(ACTIONS_ATTR);
       element.style.removeProperty(OFFSET);
+      // A previous translation can push controls outside the measurement
+      // band. Check their natural position once after clearing it.
+      if (viewers.size && element.isConnected) schedule();
     }
 
     syncStyleObserver();

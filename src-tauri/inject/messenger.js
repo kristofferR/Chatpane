@@ -3868,12 +3868,11 @@ ${button.innerHTML}`)
         };
         stopActiveWatch = stop;
         const observePending = () => {
-          if (cancelled || readyAt !== null) return;
           const nextRoot = document.body ?? document.documentElement;
           if (nextRoot && nextRoot !== observedRoot) {
             observer?.disconnect();
             observedRoot = nextRoot;
-            observer ?? (observer = new MutationObserver(scheduleCheck));
+            observer = new MutationObserver(scheduleCheck);
             observer.observe(nextRoot, {
               childList: true,
               subtree: true,
@@ -3922,16 +3921,27 @@ ${button.innerHTML}`)
             observedResizeTargets = nextResizeTargets;
           }
         };
+        const watchFocusedEditor = () => {
+          disconnectPendingWatch();
+          const editor = document.activeElement;
+          if (!editor) return;
+          observer = new MutationObserver(() => {
+            if (!editor.isConnected) scheduleCheck();
+          });
+          for (let parent = editor.parentElement; parent; parent = parent.parentElement) {
+            observer.observe(parent, { childList: true });
+          }
+        };
         const check = () => {
           frame = 0;
           const now = performance.now();
           if (cancelled || explicitActionRecent()) return stop();
           if (readyAt === null) {
             if (now - startedAt > OPEN_WAIT_MS) return stop();
-            observePending();
           } else if (now - readyAt >= SETTLE_AFTER_OPEN_MS) {
             return stop();
           }
+          if (readyAt === null || !composerFocused()) observePending();
           const current2 = log();
           if (threadIdFromHref(location.pathname) !== target || !current2 || current2 === staleLog || !focusComposerReady()) {
             if (readyAt !== null && threadIdFromHref(location.pathname) !== target) return stop();
@@ -3942,7 +3952,7 @@ ${button.innerHTML}`)
             settleTimer = setTimeout(stop, SETTLE_AFTER_OPEN_MS);
           }
           if (composerFocused()) {
-            disconnectPendingWatch();
+            watchFocusedEditor();
             return;
           }
           const active = document.activeElement;
@@ -3951,7 +3961,7 @@ ${button.innerHTML}`)
           const state3 = returnState(focus);
           if (shouldFocusComposerOnReturn(state3)) {
             focusComposer();
-            if (composerFocused()) disconnectPendingWatch();
+            if (composerFocused()) watchFocusedEditor();
           } else if (focus === "elsewhere") {
             stop();
           }
@@ -16789,6 +16799,7 @@ ${text2}`)) {
     let rows = [];
     let owner = null;
     let polling = false;
+    let opening = false;
     let busy2 = false;
     let panel = null;
     let panelThread = null;
@@ -16805,6 +16816,7 @@ ${text2}`)) {
     let needsColorSync = true;
     let canDeliver = false;
     const close = (focus = false) => {
+      if (panel) scheduleMount();
       panel?.remove();
       panel = null;
       editing = null;
@@ -17157,6 +17169,7 @@ ${text2}`)) {
       positionPanel();
     };
     const open = async () => {
+      if (opening) return;
       if (panel) {
         close(true);
         return;
@@ -17166,25 +17179,22 @@ ${text2}`)) {
         return;
       }
       const box = findComposer();
-      if (!box || hasComposerMedia(box) || !thread()) return;
-      sourceBox = box;
-      sourceText = composerText(box);
-      panelThread = thread();
+      const currentThread = thread();
+      if (!box || hasComposerMedia(box) || !currentThread) return;
+      const draft = composerText(box);
+      opening = true;
       try {
         await request3({ op: "list" });
       } catch (error) {
-        sourceBox = null;
-        sourceText = "";
-        panelThread = null;
         failed(error);
         return;
+      } finally {
+        opening = false;
       }
-      if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) {
-        sourceBox = null;
-        sourceText = "";
-        panelThread = null;
-        return;
-      }
+      if (findComposer() !== box || thread() !== currentThread || hasComposerMedia(box)) return;
+      sourceBox = box;
+      sourceText = draft;
+      panelThread = currentThread;
       panel = element("div", "chatpane-schedule-panel");
       panel.id = "chatpane-schedule-panel";
       panel.setAttribute("role", "dialog");
@@ -17213,19 +17223,22 @@ ${text2}`)) {
       let sawTextOnly = false;
       for (const r of records) {
         if (isOwnNode(r.target)) continue;
-        if (r.type === "childList" && observedRegion && r.target === observedRegion.parentElement) {
-          if (observedRegion.isConnected && cachedBox?.isConnected) continue;
-          scheduleMount();
+        if (r.type === "childList" && observedRegion && !observedRegion.contains(r.target)) {
+          const region = observedRegion;
+          if (region.isConnected && ![...r.removedNodes].some((node) => node.contains(region)))
+            continue;
+          watchRegion(null);
+          scheduleMount(true);
           return;
         }
-        if (r.type === "childList" && r.addedNodes.length + r.removedNodes.length > 0 && [...r.addedNodes, ...r.removedNodes].every((n) => n === button || n === panel)) {
+        if (r.type === "childList" && (!mountedThread || button?.isConnected) && r.addedNodes.length + r.removedNodes.length > 0 && [...r.addedNodes, ...r.removedNodes].every((n) => n === button || n === panel)) {
           continue;
         }
         if (isTextOnlyComposerMutation(r)) {
           sawTextOnly = true;
           continue;
         }
-        scheduleMount();
+        scheduleMount(true);
         return;
       }
       if (sawTextOnly && !isMountedNonEmptyComposer()) {
@@ -17242,15 +17255,15 @@ ${text2}`)) {
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["aria-label", "aria-disabled", "src", ...REGION_VISIBILITY_ATTRS]
+        attributeFilter: ["aria-label", "aria-disabled", "src", "fill", ...REGION_VISIBILITY_ATTRS]
       });
       for (let ancestor = region.parentElement; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
         regionObserver.observe(ancestor, {
-          ...ancestor === region.parentElement ? { childList: true } : {},
+          childList: true,
           attributes: true,
           attributeFilter: REGION_VISIBILITY_ATTRS
         });
-        if (ancestor.matches('[role="main"]') || ancestor === document.body) break;
+        if (ancestor === document.body) break;
       }
     };
     function ensureButton() {
@@ -17302,7 +17315,7 @@ ${text2}`)) {
       const nextEmoji = emoji?.isConnected && region.contains(emoji) ? emoji : componentButton(EMOJI_BUTTONS, region) ?? [
         ...box.parentElement?.querySelectorAll('button, [role="button"]') ?? []
       ].find(
-        (candidate) => (box.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && isShown(candidate) && !!candidate.querySelector("svg")
+        (candidate) => candidate !== button && (box.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && isShown(candidate) && !!candidate.querySelector("svg")
       );
       if (!nextEmoji) {
         emoji = null;
@@ -17414,7 +17427,7 @@ ${text2}`)) {
         scheduleMount();
       });
       routeListeners2.add(() => {
-        scheduleMount();
+        scheduleMount(true);
         const current2 = account3();
         if (current2 && current2 !== owner && location.pathname.startsWith("/messages")) void poll();
       });
@@ -17808,15 +17821,17 @@ ${text2}`)) {
         const placement2 = placementFor(mounted.overflow);
         const rect = mounted.overflow.getBoundingClientRect();
         if (placement2 && rect.width >= 28 && rect.height >= 28 && mounted.slot.parentElement === placement2.row && mounted.slot.nextElementSibling === placement2.before) {
-          if (mounted.row !== placement2.row) {
+          if (watchingUnmounted || mounted.row !== placement2.row) {
             mounted.row = placement2.row;
             watchMounted(placement2.row);
           }
           return;
         }
       }
-      mounted = void 0;
-      mountedObserver.disconnect();
+      if (mounted && !mounted.row.isConnected) {
+        mounted = void 0;
+        mountedObserver.disconnect();
+      }
       const overflow = findOverflowButton();
       if (!overflow) {
         startWatchingUnmounted();
@@ -17839,7 +17854,7 @@ ${text2}`)) {
     const start = () => {
       schedule();
       registerAddedNodeSweep(() => {
-        if (mounted?.slot.isConnected && mounted.overflow.isConnected && mounted.row.isConnected)
+        if (!watchingUnmounted && mounted?.slot.isConnected && mounted.overflow.isConnected && mounted.row.isConnected)
           return;
         if (location.pathname.startsWith("/messages")) schedule();
       });
@@ -18881,7 +18896,7 @@ ${text2}`)) {
   var SOURCE_ATTR = "data-chatpane-emoji-sprite";
   var GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
   var REACTION_ATTR = "data-chatpane-reaction-emoji";
-  var CANDIDATE_SEL = "img[alt], [aria-label]";
+  var CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}]`;
   var MENU = '[role="menu"]';
   var MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
   var QUEUE_CAP = 50;
@@ -19031,7 +19046,7 @@ ${text2}`)) {
             queuedTargets.add(target);
             continue;
           }
-          let changed = false;
+          let changed = !!m.nextSibling && isGlyph(m.nextSibling);
           for (const n of m.removedNodes) {
             if (n.nodeType !== 1 || isGlyph(n)) continue;
             changed = true;
@@ -19619,6 +19634,7 @@ ${text2}`)) {
     return candidate;
   };
   function initViewerControls() {
+    if (!isMessengerSurfaceReady()) reportMediaViewer(false);
     whenMessengerReady(startViewerControls);
   }
   function startViewerControls() {
@@ -19662,9 +19678,11 @@ ${text2}`)) {
         if (!insideCandidate) addAncestors(control, true);
       }
       if (viewers.size) {
+        nextAncestors.add(document.documentElement);
         for (const banner of document.querySelectorAll(BANNER)) {
           nextSubtrees.add(banner);
           nextAncestors.delete(banner);
+          addAncestors(banner, false);
         }
       }
       if (sameElements2(nextSubtrees, observedSubtrees) && sameElements2(nextAncestors, observedAncestors))
@@ -19779,6 +19797,7 @@ ${text2}`)) {
         element2.removeAttribute(BANNER_ATTR);
         element2.removeAttribute(ACTIONS_ATTR);
         element2.style.removeProperty(OFFSET);
+        if (viewers.size && element2.isConnected) schedule();
       }
       syncStyleObserver();
       styleObserver.takeRecords();
@@ -19946,7 +19965,7 @@ ${text2}`)) {
     initFeature("passkey-login-notice", initPasskeyLoginNotice);
     initFeature("media-viewer", initMediaViewer);
     initFeature("message-reply", initMessageReply);
-    initMessengerFeature("viewer-controls", initViewerControls);
+    initFeature("viewer-controls", initViewerControls);
     initFeature("fullscreen", initFullscreenPolyfill);
   }
   if (window.top === window.self) main();

@@ -196,15 +196,19 @@ function startSettingsButton() {
         mounted.slot.parentElement === placement.row &&
         mounted.slot.nextElementSibling === placement.before
       ) {
-        if (mounted.row !== placement.row) {
+        if (watchingUnmounted || mounted.row !== placement.row) {
           mounted.row = placement.row;
           watchMounted(placement.row);
         }
         return;
       }
     }
-    mounted = undefined;
-    mountedObserver.disconnect();
+    // A hidden header can be reused. Keep its scoped observer until React
+    // removes the row or we have found another header to watch.
+    if (mounted && !mounted.row.isConnected) {
+      mounted = undefined;
+      mountedObserver.disconnect();
+    }
     const overflow = findOverflowButton();
     if (!overflow) {
       startWatchingUnmounted();
@@ -229,7 +233,12 @@ function startSettingsButton() {
   const start = () => {
     schedule();
     registerAddedNodeSweep(() => {
-      if (mounted?.slot.isConnected && mounted.overflow.isConnected && mounted.row.isConnected)
+      if (
+        !watchingUnmounted &&
+        mounted?.slot.isConnected &&
+        mounted.overflow.isConnected &&
+        mounted.row.isConnected
+      )
         return;
       if (location.pathname.startsWith("/messages")) schedule();
     });

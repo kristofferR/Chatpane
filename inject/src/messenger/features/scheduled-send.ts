@@ -245,6 +245,7 @@ function startScheduledSend() {
   let rows: ScheduledMessage[] = [];
   let owner: string | null = null;
   let polling = false;
+  let opening = false;
   let busy = false;
   let panel: HTMLDivElement | null = null;
   let panelThread: string | null = null;
@@ -263,6 +264,7 @@ function startScheduledSend() {
   let canDeliver = false;
 
   const close = (focus = false) => {
+    if (panel) scheduleMount();
     panel?.remove();
     panel = null;
     editing = null;
@@ -692,6 +694,7 @@ function startScheduledSend() {
     positionPanel();
   };
   const open = async () => {
+    if (opening) return;
     if (panel) {
       close(true);
       return;
@@ -701,25 +704,22 @@ function startScheduledSend() {
       return;
     }
     const box = findComposer();
-    if (!box || hasComposerMedia(box) || !thread()) return;
-    sourceBox = box;
-    sourceText = composerText(box);
-    panelThread = thread();
+    const currentThread = thread();
+    if (!box || hasComposerMedia(box) || !currentThread) return;
+    const draft = composerText(box);
+    opening = true;
     try {
       await request({ op: "list" });
     } catch (error) {
-      sourceBox = null;
-      sourceText = "";
-      panelThread = null;
       failed(error);
       return;
+    } finally {
+      opening = false;
     }
-    if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) {
-      sourceBox = null;
-      sourceText = "";
-      panelThread = null;
-      return;
-    }
+    if (findComposer() !== box || thread() !== currentThread || hasComposerMedia(box)) return;
+    sourceBox = box;
+    sourceText = draft;
+    panelThread = currentThread;
     panel = element("div", "chatpane-schedule-panel");
     panel.id = "chatpane-schedule-panel";
     panel.setAttribute("role", "dialog");
@@ -762,13 +762,17 @@ function startScheduledSend() {
     let sawTextOnly = false;
     for (const r of records) {
       if (isOwnNode(r.target)) continue;
-      if (r.type === "childList" && observedRegion && r.target === observedRegion.parentElement) {
-        if (observedRegion.isConnected && cachedBox?.isConnected) continue;
-        scheduleMount();
+      if (r.type === "childList" && observedRegion && !observedRegion.contains(r.target)) {
+        const region = observedRegion;
+        if (region.isConnected && ![...r.removedNodes].some((node) => node.contains(region)))
+          continue;
+        watchRegion(null);
+        scheduleMount(true);
         return;
       }
       if (
         r.type === "childList" &&
+        (!mountedThread || button?.isConnected) &&
         r.addedNodes.length + r.removedNodes.length > 0 &&
         [...r.addedNodes, ...r.removedNodes].every((n) => n === button || n === panel)
       ) {
@@ -778,7 +782,7 @@ function startScheduledSend() {
         sawTextOnly = true;
         continue;
       }
-      scheduleMount();
+      scheduleMount(true);
       return;
     }
     // Skip layout/mount checks when typing only replaces text nodes inside an
@@ -797,23 +801,21 @@ function startScheduledSend() {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["aria-label", "aria-disabled", "src", ...REGION_VISIBILITY_ATTRS],
+      attributeFilter: ["aria-label", "aria-disabled", "src", "fill", ...REGION_VISIBILITY_ATTRS],
     });
-    // Watch visibility attributes on region's ancestors (non-subtree) so parent
-    // class/style toggles that reveal attachments or re-show a hidden composer
-    // still trigger ensureButton(). Combine childList with visibility attrs on
-    // the immediate parent so a second observe() call does not replace it.
+    // Direct ancestor changes can hide a draft or remove the entire composer
+    // without adding any nodes for the shared sweep to pick up.
     for (
       let ancestor = region.parentElement;
       ancestor && ancestor !== document.documentElement;
       ancestor = ancestor.parentElement
     ) {
       regionObserver.observe(ancestor, {
-        ...(ancestor === region.parentElement ? { childList: true } : {}),
+        childList: true,
         attributes: true,
         attributeFilter: REGION_VISIBILITY_ATTRS,
       });
-      if (ancestor.matches('[role="main"]') || ancestor === document.body) break;
+      if (ancestor === document.body) break;
     }
   };
   function ensureButton() {
@@ -872,6 +874,7 @@ function startScheduledSend() {
             ...(box.parentElement?.querySelectorAll<HTMLElement>('button, [role="button"]') ?? []),
           ].find(
             (candidate) =>
+              candidate !== button &&
               (box.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 &&
               isShown(candidate) &&
               !!candidate.querySelector("svg"),
@@ -1004,7 +1007,7 @@ function startScheduledSend() {
       scheduleMount();
     });
     routeListeners.add(() => {
-      scheduleMount();
+      scheduleMount(true);
       const current = account();
       if (current && current !== owner && location.pathname.startsWith("/messages")) void poll();
     });

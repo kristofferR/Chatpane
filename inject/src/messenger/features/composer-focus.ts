@@ -193,15 +193,14 @@ function startComposerFocus() {
       stopActiveWatch = stop;
 
       const observePending = () => {
-        if (cancelled || readyAt !== null) return;
-        // During the temporary 3 s open wait only, watch document.body for
+        // While waiting for the editor or its replacement, watch document.body for
         // childList + readiness attributes so replacing any wrapper ancestor
         // above <main> still triggers re-check without per-frame rAF polling.
         const nextRoot = document.body ?? document.documentElement;
         if (nextRoot && nextRoot !== observedRoot) {
           observer?.disconnect();
           observedRoot = nextRoot;
-          observer ??= new MutationObserver(scheduleCheck);
+          observer = new MutationObserver(scheduleCheck);
           observer.observe(nextRoot, {
             childList: true,
             subtree: true,
@@ -258,16 +257,30 @@ function startComposerFocus() {
         }
       };
 
+      const watchFocusedEditor = () => {
+        disconnectPendingWatch();
+        const editor = document.activeElement;
+        if (!editor) return;
+        // Watch just the ancestor chain for removal. A focusout alone can
+        // arrive a frame before React mounts the next editor, or never fire.
+        observer = new MutationObserver(() => {
+          if (!editor.isConnected) scheduleCheck();
+        });
+        for (let parent = editor.parentElement; parent; parent = parent.parentElement) {
+          observer.observe(parent, { childList: true });
+        }
+      };
+
       const check = () => {
         frame = 0;
         const now = performance.now();
         if (cancelled || explicitActionRecent()) return stop();
         if (readyAt === null) {
           if (now - startedAt > OPEN_WAIT_MS) return stop();
-          observePending();
         } else if (now - readyAt >= SETTLE_AFTER_OPEN_MS) {
           return stop();
         }
+        if (readyAt === null || !composerFocused()) observePending();
         const current = log();
         if (
           threadIdFromHref(location.pathname) !== target ||
@@ -283,7 +296,7 @@ function startComposerFocus() {
           settleTimer = window.setTimeout(stop, SETTLE_AFTER_OPEN_MS);
         }
         if (composerFocused()) {
-          disconnectPendingWatch();
+          watchFocusedEditor();
           return;
         }
         // The clicked link still holding focus is the click itself, and
@@ -297,7 +310,7 @@ function startComposerFocus() {
         const state = returnState(focus);
         if (shouldFocusComposerOnReturn(state)) {
           focusComposer();
-          if (composerFocused()) disconnectPendingWatch();
+          if (composerFocused()) watchFocusedEditor();
         } else if (focus === "elsewhere") {
           stop();
         }

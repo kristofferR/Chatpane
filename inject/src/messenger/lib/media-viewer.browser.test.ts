@@ -247,6 +247,17 @@ async function runFixtures() {
         (control) => control.getBoundingClientRect().top >= 39.9,
       ),
     );
+    window.__chatpaneTitleBar!(titleBar(64));
+    await settle();
+    const actions = layer.querySelector<HTMLElement>(".actions")!;
+    const top = () => actions.querySelector("a")!.getBoundingClientRect().top;
+    assert("control inset follows a zoom change without resizing", top() >= 71.9);
+    actions.style.top = "-28px";
+    await settle();
+    assert("clipped actions clear the strip", top() >= 71.9);
+    actions.style.top = "60px";
+    await settle();
+    assert("offset settles after moving out of the measured band", Math.abs(top() - 72) < 0.1);
     window.__chatpaneTitleBar!(titleBar(0));
     // Forward opens as a dialog in the viewer's layer, which hides the viewer beside it.
     const forward = document.createElement("div");
