@@ -42,6 +42,7 @@ import {
   type ThreadTypes,
 } from "../lib/message-marks";
 import { readMessengerDatabase } from "../lib/messenger-db";
+import { whenMessengerReady } from "../lib/messenger-surface";
 import { messengerMillis, pageId } from "../lib/page-notifications";
 import { accountId, threadIdFromHref } from "../lib/threads";
 
@@ -79,6 +80,30 @@ const receiptLabel = (receipt: Receipt) =>
 const cssUrl = (url: string) => `url(${JSON.stringify(url)})`;
 /** MAWVault's at-rest marker: such text is sealed, not a name. */
 const VAULTED = /\d{10}##\d{10}/;
+/** Senders whose names are remembered; one chat shows far fewer. */
+const NAMES_KEEP = 500;
+/** How often the open chat's log is looked for while the marks are on. */
+const WATCH_MS = 1_000;
+const TOOLBAR = '[role="toolbar"]';
+
+/** A message's hover toolbar coming or going: it changes no marks. */
+const isToolbarNode = (node: Node) =>
+  node instanceof Element &&
+  (node.matches(TOOLBAR) ||
+    (!node.matches(MESSAGE_ROW) &&
+      node.querySelector(TOOLBAR) !== null &&
+      node.querySelector(MESSAGE_ROW) === null));
+
+/** Whether a batch of log mutations is only hover toolbars. */
+function onlyToolbarChanges(records: readonly MutationRecord[]): boolean {
+  return records.every((record) => {
+    const target = record.target instanceof Element ? record.target : record.target.parentElement;
+    if (target?.closest(TOOLBAR)) return true;
+    if (record.type !== "childList") return false;
+    const nodes = [...record.addedNodes, ...record.removedNodes];
+    return nodes.length > 0 && nodes.every(isToolbarNode);
+  });
+}
 
 function readRow(element: Element): MessageRow {
   const picture = element.querySelector<HTMLImageElement>(SENDER_PICTURE);
@@ -103,6 +128,10 @@ function putVar(element: HTMLElement, name: string, value: string | null) {
 }
 
 export function initMessageMarks() {
+  whenMessengerReady(startMessageMarks);
+}
+
+function startMessageMarks() {
   const root = document.documentElement;
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
   let log: Element | null = null;
@@ -609,14 +638,22 @@ export function initMessageMarks() {
       if (sender && sender !== me.id && !namesAsked.has(sender)) senders.add(sender);
     }
     for (const sender of senders) namesAsked.add(sender);
+    while (namesAsked.size > NAMES_KEEP) {
+      const oldest = namesAsked.values().next().value!;
+      namesAsked.delete(oldest);
+      names.delete(oldest);
+    }
     if (senders.size) readNames([...senders], load).catch(() => {});
   };
 
   const schedule = () => {
     if (!frame && hooked()) frame = requestAnimationFrame(mark);
   };
-  // New rows, and rows Facebook reuses for another message or sender.
-  const observer = new MutationObserver(schedule);
+  // New rows, and rows Facebook reuses for another message or sender. Hovering
+  // a message adds and removes its toolbar, which changes no marks.
+  const observer = new MutationObserver((records) => {
+    if (!onlyToolbarChanges(records)) schedule();
+  });
 
   const clear = () => {
     observer.disconnect();
@@ -652,9 +689,36 @@ export function initMessageMarks() {
       schedule();
     }
   };
-  setInterval(watch, 1000);
+  // Looking for the log needs no timer unless a theme uses the marks and the
+  // window is shown.
+  let timer = 0;
+  const syncTimer = () => {
+    const run = hooked() && !document.hidden;
+    if (run && !timer) timer = window.setInterval(watch, WATCH_MS);
+    else if (!run && timer) {
+      clearInterval(timer);
+      timer = 0;
+    }
+  };
+  syncTimer();
+  document.addEventListener("visibilitychange", () => {
+    syncTimer();
+    if (!document.hidden) {
+      watch();
+      return;
+    }
+    // A log Facebook already took out is not kept while hidden; rows that
+    // left the page lose their marks now instead of on the next pass.
+    if (log && !log.isConnected) {
+      observer.disconnect();
+      clearRows(log);
+      log = null;
+    }
+    for (const element of marked) if (!element.isConnected) apply(element, null);
+  });
 
   new MutationObserver(() => {
+    syncTimer();
     if (!hooked()) return clear();
     // Hide Names & Avatars changed too: names and pictures follow at once,
     // on every marked row, in the page or not.

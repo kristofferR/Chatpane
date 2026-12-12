@@ -1391,6 +1391,7 @@
   // inject/src/messenger/lib/scheduled-composer.ts
   var COMPOSER_SELECTOR = '[role="main"] [contenteditable="true"][role="textbox"]';
   var findComposer = () => firstShown(COMPOSER_SELECTOR);
+  var hasComposerText = (box) => (box.textContent ?? "").trim().length > 0;
   var composerText = (box) => box.innerText.replace(/\r\n/g, "\n");
   function composerRegion(box) {
     return box.closest('[role="region"], form');
@@ -3681,29 +3682,170 @@ ${button.innerHTML}`)
     return state3.enabled && state3.threadOpen && !state3.dialogOpen && state3.focus !== "elsewhere";
   }
 
+  // inject/src/messenger/lib/messenger-surface.ts
+  var FACEBOOK_HOST_RE = /(^|\.)facebook\.com$/i;
+  var MESSENGER_HOST_RE = /(^|\.)messenger\.com$/i;
+  var MESSENGER_MEDIA_PATH_RE = /^\/messenger_media(?:\/|$)/;
+  var AUTH_PATH_RE = /^\/(?:login(?:\.php)?|checkpoint|two_step_verification|two_factor|auth_platform|authentication|recover|confirmemail|device-based|reg|r\.php)(?:\/|$)/i;
+  function isMessengerSurfacePath(pathname) {
+    return isMessengerContentPath(pathname) || MESSENGER_MEDIA_PATH_RE.test(pathname);
+  }
+  function isAuthenticatedMessengerRoute(hostname, pathname, cookie) {
+    if (FACEBOOK_HOST_RE.test(hostname)) {
+      return accountId(cookie) !== null && isMessengerSurfacePath(pathname);
+    }
+    if (MESSENGER_HOST_RE.test(hostname)) {
+      return accountId(cookie) !== null && (pathname === "/" || isMessengerSurfacePath(pathname)) && !AUTH_PATH_RE.test(pathname);
+    }
+    return !AUTH_PATH_RE.test(pathname);
+  }
+  function hasLoginForm() {
+    return typeof document !== "undefined" && !!document.querySelector('input[name="email"]') && !!document.querySelector('input[name="pass"]');
+  }
+  function isMessengerSurfaceReady() {
+    if (typeof location === "undefined" || typeof document === "undefined") return false;
+    return isAuthenticatedMessengerRoute(location.hostname, location.pathname, document.cookie) && !hasLoginForm();
+  }
+  var routeListeners = /* @__PURE__ */ new Set();
+  var historyPatched = false;
+  function notifyRouteChange(kind) {
+    for (const listener of [...routeListeners]) listener(kind);
+  }
+  function ensureHistoryPatched() {
+    if (historyPatched || typeof history === "undefined" || typeof window === "undefined") return;
+    historyPatched = true;
+    const pushState = history.pushState.bind(history);
+    history.pushState = (...args) => {
+      pushState(...args);
+      notifyRouteChange("push");
+    };
+    const replaceState = history.replaceState.bind(history);
+    history.replaceState = (...args) => {
+      replaceState(...args);
+      notifyRouteChange("replace");
+    };
+    window.addEventListener("popstate", () => notifyRouteChange("popstate"));
+  }
+  function onRouteChange(listener) {
+    ensureHistoryPatched();
+    routeListeners.add(listener);
+    return () => {
+      routeListeners.delete(listener);
+    };
+  }
+  var readyWaiters = [];
+  var listeningForReady = false;
+  var unsubReadyRoute = null;
+  var formGoneObserver = null;
+  function stopWaitingForReady() {
+    listeningForReady = false;
+    unsubReadyRoute?.();
+    unsubReadyRoute = null;
+    formGoneObserver?.disconnect();
+    formGoneObserver = null;
+    if (typeof document !== "undefined") {
+      document.removeEventListener("DOMContentLoaded", checkMessengerReady);
+      document.removeEventListener("visibilitychange", checkMessengerReady);
+    }
+    if (typeof window !== "undefined") {
+      window.removeEventListener("load", checkMessengerReady);
+      window.removeEventListener("pageshow", checkMessengerReady);
+      window.removeEventListener("focus", checkMessengerReady);
+      window.removeEventListener("chatpane:settings", checkMessengerReady);
+    }
+  }
+  function checkMessengerReady() {
+    if (!readyWaiters.length) {
+      stopWaitingForReady();
+      return;
+    }
+    if (!isAuthenticatedMessengerRoute(location.hostname, location.pathname, document.cookie)) {
+      formGoneObserver?.disconnect();
+      formGoneObserver = null;
+      return;
+    }
+    if (hasLoginForm()) {
+      if (!formGoneObserver && typeof MutationObserver !== "undefined") {
+        formGoneObserver = new MutationObserver(checkMessengerReady);
+        formGoneObserver.observe(document.documentElement, { childList: true, subtree: true });
+      }
+      return;
+    }
+    stopWaitingForReady();
+    const callbacks = readyWaiters.splice(0);
+    for (const run of callbacks) run();
+  }
+  function whenMessengerReady(start) {
+    if (isMessengerSurfaceReady()) {
+      start();
+      return;
+    }
+    readyWaiters.push(start);
+    if (listeningForReady) return;
+    listeningForReady = true;
+    unsubReadyRoute = onRouteChange(checkMessengerReady);
+    if (typeof document !== "undefined") {
+      if (document.readyState === "loading") {
+        document.addEventListener("DOMContentLoaded", checkMessengerReady);
+      }
+      document.addEventListener("visibilitychange", checkMessengerReady);
+    }
+    if (typeof window !== "undefined") {
+      window.addEventListener("load", checkMessengerReady);
+      window.addEventListener("pageshow", checkMessengerReady);
+      window.addEventListener("focus", checkMessengerReady);
+      window.addEventListener("chatpane:settings", checkMessengerReady);
+    }
+    if (isAuthenticatedMessengerRoute(location.hostname, location.pathname, document.cookie)) {
+      checkMessengerReady();
+    }
+  }
+
   // inject/src/messenger/features/composer-focus.ts
   var SETTLE_MS = 250;
   var OPEN_WAIT_MS = 3e3;
   var SETTLE_AFTER_OPEN_MS = 2500;
   var AFTER_LOAD_MS = 1e3;
+  var COMPOSER_SELECTOR2 = '[role="main"] [contenteditable="true"][role="textbox"]';
+  var PENDING_COMPOSER_SELECTOR = '[role="main"] [role="textbox"], [role="main"] [contenteditable]';
+  var VISIBILITY_ATTRS = ["hidden", "aria-hidden", "style", "class", "inert"];
+  var READINESS_ATTRS = ["role", "contenteditable"];
+  function sameElements(a, b) {
+    if (a.size !== b.size) return false;
+    for (const el of a) if (!b.has(el)) return false;
+    return true;
+  }
+  function isChatListRow(link) {
+    return !!link.closest('[role="grid"], [role="navigation"]') && !!threadIdFromHref(link.getAttribute("href")) && isShown(link);
+  }
   function currentFocus() {
     const active = document.activeElement;
     if (!active || active === document.body || active === document.documentElement) {
       return "nothing";
     }
     const link = active.closest("a");
-    return link && chatRows().includes(link) ? "chat-list" : "elsewhere";
+    return link && isChatListRow(link) ? "chat-list" : "elsewhere";
   }
-  function returnState() {
+  function hasShownDialog() {
+    for (const dialog of document.querySelectorAll('[role="dialog"]')) {
+      if (isShown(dialog)) return true;
+    }
+    return false;
+  }
+  function returnState(focus = currentFocus()) {
     return {
       enabled: window.__CHATPANE_SETTINGS__?.focus_composer_on_return !== false,
       threadOpen: !!threadIdFromHref(location.pathname),
-      dialogOpen: [...document.querySelectorAll('[role="dialog"]')].some(isShown),
-      focus: currentFocus()
+      dialogOpen: hasShownDialog(),
+      focus
     };
   }
   function initComposerFocus() {
+    whenMessengerReady(startComposerFocus);
+  }
+  function startComposerFocus() {
     let loadedAt = document.readyState === "complete" ? 0 : null;
+    let stopActiveWatch = null;
     window.addEventListener(
       "load",
       () => {
@@ -3728,58 +3870,204 @@ ${button.innerHTML}`)
         if (!link || link.closest('[role="main"]')) return;
         const target = threadIdFromHref(link.getAttribute("href"));
         if (!target) return;
+        stopActiveWatch?.();
         const startedAt = performance.now();
         let readyAt = null;
         const log = () => document.querySelector('[role="main"] [role="log"]');
         const staleLog = threadIdFromHref(location.pathname) === target ? null : log();
         let cancelled = false;
+        let frame = 0;
+        let waitTimer = 0;
+        let settleTimer = 0;
+        let observedRoot = null;
+        let observer = null;
+        let attrObserver = null;
+        let observedAttrTargets = /* @__PURE__ */ new Set();
+        let resizeObserver = null;
+        let observedResizeTargets = /* @__PURE__ */ new Set();
+        let unsubRoute = null;
         const cancel = (e) => {
           if (e instanceof KeyboardEvent && !/^(Tab|Arrow|Escape|Page|Home|End)/.test(e.key)) return;
-          cancelled = true;
+          stop();
+        };
+        const scheduleCheck = () => {
+          if (cancelled || frame) return;
+          frame = requestAnimationFrame(check);
+        };
+        const onRoute = () => {
+          if (cancelled) return;
+          if (readyAt !== null && threadIdFromHref(location.pathname) !== target) {
+            stop();
+            return;
+          }
+          scheduleCheck();
+        };
+        const onFocusIn = () => {
+          if (cancelled) return;
+          if (readyAt !== null && composerFocused()) return;
+          scheduleCheck();
+        };
+        const onFocusOut = (e) => {
+          if (cancelled || readyAt === null) return;
+          if (e.relatedTarget instanceof Element && e.relatedTarget.matches(COMPOSER_SELECTOR2))
+            return;
+          scheduleCheck();
+        };
+        const disconnectPendingWatch = () => {
+          observer?.disconnect();
+          observer = null;
+          observedRoot = null;
+          attrObserver?.disconnect();
+          attrObserver = null;
+          observedAttrTargets = /* @__PURE__ */ new Set();
+          resizeObserver?.disconnect();
+          resizeObserver = null;
+          observedResizeTargets = /* @__PURE__ */ new Set();
+          if (waitTimer) {
+            clearTimeout(waitTimer);
+            waitTimer = 0;
+          }
         };
         const stop = () => {
+          if (cancelled) return;
           cancelled = true;
           removeEventListener("pointerdown", cancel, true);
           removeEventListener("keydown", cancel, true);
+          document.removeEventListener("focusin", onFocusIn, true);
+          document.removeEventListener("focusout", onFocusOut, true);
+          unsubRoute?.();
+          unsubRoute = null;
+          disconnectPendingWatch();
+          if (frame) {
+            cancelAnimationFrame(frame);
+            frame = 0;
+          }
+          if (settleTimer) {
+            clearTimeout(settleTimer);
+            settleTimer = 0;
+          }
+          if (stopActiveWatch === stop) stopActiveWatch = null;
+        };
+        stopActiveWatch = stop;
+        const observePending = () => {
+          const nextRoot = document.body ?? document.documentElement;
+          if (nextRoot && nextRoot !== observedRoot) {
+            observer?.disconnect();
+            observedRoot = nextRoot;
+            observer = new MutationObserver(scheduleCheck);
+            observer.observe(nextRoot, {
+              childList: true,
+              subtree: true,
+              attributes: true,
+              attributeFilter: READINESS_ATTRS
+            });
+          }
+          const main2 = document.querySelector('[role="main"]');
+          const nextAttrTargets = /* @__PURE__ */ new Set();
+          const addAncestors = (start) => {
+            for (let node = start; node && node !== document.documentElement; node = node.parentElement) {
+              nextAttrTargets.add(node);
+              if (node === document.body) break;
+            }
+          };
+          addAncestors(main2);
+          addAncestors(log());
+          const nextResizeTargets = /* @__PURE__ */ new Set();
+          for (const candidate of document.querySelectorAll(PENDING_COMPOSER_SELECTOR)) {
+            addAncestors(candidate);
+            nextResizeTargets.add(candidate);
+          }
+          if (!sameElements(nextAttrTargets, observedAttrTargets)) {
+            attrObserver?.disconnect();
+            if (nextAttrTargets.size) {
+              attrObserver ?? (attrObserver = new MutationObserver(scheduleCheck));
+              for (const el of nextAttrTargets) {
+                attrObserver.observe(el, {
+                  attributes: true,
+                  attributeFilter: VISIBILITY_ATTRS
+                });
+              }
+            }
+            observedAttrTargets = nextAttrTargets;
+          }
+          if (typeof ResizeObserver !== "undefined") {
+            for (const el of observedResizeTargets) {
+              if (!nextResizeTargets.has(el)) resizeObserver?.unobserve(el);
+            }
+            if (nextResizeTargets.size) {
+              resizeObserver ?? (resizeObserver = new ResizeObserver(scheduleCheck));
+              for (const el of nextResizeTargets) {
+                if (!observedResizeTargets.has(el)) resizeObserver.observe(el);
+              }
+            }
+            observedResizeTargets = nextResizeTargets;
+          }
+        };
+        const watchFocusedEditor = () => {
+          disconnectPendingWatch();
+          const editor = document.activeElement;
+          if (!editor) return;
+          observer = new MutationObserver(() => {
+            if (!editor.isConnected) scheduleCheck();
+          });
+          for (let parent = editor.parentElement; parent; parent = parent.parentElement) {
+            observer.observe(parent, { childList: true });
+          }
+        };
+        const check = () => {
+          frame = 0;
+          const now = performance.now();
+          if (cancelled || explicitActionRecent()) return stop();
+          if (readyAt === null) {
+            if (now - startedAt > OPEN_WAIT_MS) return stop();
+          } else if (now - readyAt >= SETTLE_AFTER_OPEN_MS) {
+            return stop();
+          }
+          if (readyAt === null || !composerFocused()) observePending();
+          const current2 = log();
+          if (threadIdFromHref(location.pathname) !== target || !current2 || current2 === staleLog || !focusComposerReady()) {
+            if (readyAt !== null && threadIdFromHref(location.pathname) !== target) return stop();
+            return;
+          }
+          if (readyAt === null) {
+            readyAt = now;
+            settleTimer = setTimeout(stop, SETTLE_AFTER_OPEN_MS);
+          }
+          if (composerFocused()) {
+            watchFocusedEditor();
+            return;
+          }
+          const active = document.activeElement;
+          const incidental = link.contains(active) || !!active?.matches(":is(h1, h2)");
+          const focus = incidental ? "nothing" : currentFocus();
+          const state3 = returnState(focus);
+          if (shouldFocusComposerOnReturn(state3)) {
+            focusComposer();
+            if (composerFocused()) watchFocusedEditor();
+          } else if (focus === "elsewhere") {
+            stop();
+          }
         };
         addEventListener("pointerdown", cancel, true);
         addEventListener("keydown", cancel, true);
-        const check = () => {
-          const now = performance.now();
-          if (cancelled || now - startedAt > OPEN_WAIT_MS || explicitActionRecent()) return stop();
-          const current2 = log();
-          if (threadIdFromHref(location.pathname) !== target || !current2 || current2 === staleLog || !focusComposerReady()) {
-            requestAnimationFrame(check);
-            return;
-          }
-          readyAt ?? (readyAt = now);
-          const state3 = returnState();
-          const active = document.activeElement;
-          const incidental = link.contains(active) || !!active?.matches(":is(h1, h2)");
-          const focus = incidental ? "nothing" : state3.focus;
-          if (composerFocused()) {
-          } else if (shouldFocusComposerOnReturn({ ...state3, focus })) {
-            focusComposer();
-          } else if (focus === "elsewhere") {
-            return stop();
-          }
-          if (now - readyAt < SETTLE_AFTER_OPEN_MS) requestAnimationFrame(check);
-          else stop();
-        };
-        requestAnimationFrame(check);
+        document.addEventListener("focusin", onFocusIn, true);
+        document.addEventListener("focusout", onFocusOut, true);
+        unsubRoute = onRouteChange(onRoute);
+        waitTimer = setTimeout(stop, OPEN_WAIT_MS);
+        observePending();
+        scheduleCheck();
       },
       true
     );
   }
   function composerFocused() {
-    return !!document.activeElement?.matches(
-      '[role="main"] [contenteditable="true"][role="textbox"]'
-    );
+    return !!document.activeElement?.matches(COMPOSER_SELECTOR2);
   }
   function focusComposerReady() {
-    return [
-      ...document.querySelectorAll('[role="main"] [contenteditable="true"][role="textbox"]')
-    ].some(isShown);
+    for (const el of document.querySelectorAll(COMPOSER_SELECTOR2)) {
+      if (isShown(el) && !el.closest("[inert]")) return true;
+    }
+    return false;
   }
 
   // inject/src/messenger/lib/composer-keys.ts
@@ -6938,8 +7226,9 @@ ${button.innerHTML}`)
     }
     return null;
   }
+  var isSignedInMessagesRoute = () => /(?:^|;\s*)c_user=[^;]+/.test(document.cookie) && /^\/messages(?:\/|$)/i.test(location.pathname);
   function initCookieAutoDecline() {
-    if (!onFacebookHost()) return;
+    if (!onFacebookHost() || isSignedInMessagesRoute()) return;
     let done = false;
     let scheduled = false;
     let retryTimer = 0;
@@ -6967,6 +7256,11 @@ ${button.innerHTML}`)
     const scan = () => {
       scheduled = false;
       if (done) return;
+      if (isSignedInMessagesRoute()) {
+        done = true;
+        stop();
+        return;
+      }
       const button = findOptionalCookieDeclineButton();
       if (button) {
         decline(button);
@@ -7024,6 +7318,7 @@ ${button.innerHTML}`)
   var addedNodeSweeps = [];
   var queuedSweepRoots = /* @__PURE__ */ new Set();
   var sweepTimer = 0;
+  var sweepsStarted = false;
   var runSweeps = () => {
     sweepTimer = 0;
     const roots = connectedRoots(queuedSweepRoots);
@@ -7046,24 +7341,40 @@ ${button.innerHTML}`)
     attributes: true,
     attributeFilter: ["target", "download"]
   });
+  var ensureSweepObserver = () => {
+    if (sweepsStarted) return;
+    sweepsStarted = true;
+    const deferred = !isMessengerSurfaceReady();
+    whenMessengerReady(() => {
+      if (!document.hidden) {
+        observeSweeps();
+        if (deferred) {
+          for (const fn of addedNodeSweeps) fn(document.documentElement);
+        }
+      }
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          sweepObserver.disconnect();
+          clearTimeout(sweepTimer);
+          sweepTimer = 0;
+          queuedSweepRoots.clear();
+        } else {
+          observeSweeps();
+          for (const fn of addedNodeSweeps) fn(document.documentElement);
+        }
+      });
+    });
+  };
   function registerAddedNodeSweep(fn) {
     addedNodeSweeps.push(fn);
+    ensureSweepObserver();
   }
   function initDownloadAnchors() {
+    whenMessengerReady(startDownloadAnchors);
+  }
+  function startDownloadAnchors() {
     sweepDlAnchors(document.documentElement);
     watchDeniedDownloads(window, chatpaneVerifyResult, toastDownloadAccessDenied);
-    if (!document.hidden) observeSweeps();
-    document.addEventListener("visibilitychange", () => {
-      if (document.hidden) {
-        sweepObserver.disconnect();
-        clearTimeout(sweepTimer);
-        sweepTimer = 0;
-        queuedSweepRoots.clear();
-      } else {
-        observeSweeps();
-        for (const fn of addedNodeSweeps) fn(document.documentElement);
-      }
-    });
     registerAddedNodeSweep(sweepDlAnchors);
     document.addEventListener(
       "click",
@@ -10691,6 +11002,7 @@ ${time}`;
   ];
   function isCallButton(button) {
     const load = pageRequire();
+    if (!load) return false;
     return CALL_BUTTON_COMPONENTS.some(
       (name) => isRenderedBy(button, moduleExport(load, name), load)
     );
@@ -10700,46 +11012,55 @@ ${time}`;
   var GAP = 8;
   var inside = (rect, x, y) => x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
   function initLinuxCallNotice() {
+    whenMessengerReady(startLinuxCallNotice);
+  }
+  function startLinuxCallNotice() {
     if (chatpaneMediaPlatform !== "linux" || engineSupportsCalls(window)) return;
-    const host = document.createElement("div");
-    host.id = "chatpane-linux-call-notice";
-    Object.assign(host, language());
-    const root = host.attachShadow({ mode: "closed" });
-    root.innerHTML = `<style>
-    :host { all: initial; color-scheme: light dark;
-      --surface: #fff; --text: #1c1e21; --muted: #65676b; --border: #d8dbe1; --link: #0866ff; }
-    @media (prefers-color-scheme: dark) { :host { --surface: #303133; --text: #e4e6eb;
-      --muted: #b0b3b8; --border: #4b4d53; --link: #83b2ff; } }
-    :host([data-theme="dark"]) { --surface: #303133; --text: #e4e6eb; --muted: #b0b3b8;
-      --border: #4b4d53; --link: #83b2ff; }
-    :host([data-theme="light"]) { --surface: #fff; --text: #1c1e21; --muted: #65676b;
-      --border: #d8dbe1; --link: #0866ff; }
-    section { box-sizing: border-box; width: ${WIDTH}px; padding: 12px 14px;
-      border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
-      color: var(--text); box-shadow: 0 8px 24px #0004; font: 12px/1.5 system-ui, sans-serif; }
-    strong { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; }
-    p { margin: 0 0 8px; color: var(--muted); }
-    button { all: unset; color: var(--link); font-weight: 600; cursor: pointer; }
-    button:hover { text-decoration: underline; }
-    button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 3px; }
-  </style><section role="note"><strong></strong><p></p><button type="button"></button></section>`;
-    root.querySelector("strong").textContent = t("page.linux_calls.title");
-    root.querySelector("p").textContent = t("page.linux_calls.body");
-    const more = root.querySelector("button");
-    more.textContent = t("page.linux_calls.read_more");
-    more.addEventListener("click", () => openUrl(ISSUE_URL));
-    const hideFacebookTooltips = document.createElement("style");
-    hideFacebookTooltips.textContent = '[role="tooltip"] { visibility: hidden !important; }';
+    let host = null;
+    let hideFacebookTooltips = null;
+    const ensureNotice = () => {
+      if (host && hideFacebookTooltips) return { host, hideFacebookTooltips };
+      host = document.createElement("div");
+      host.id = "chatpane-linux-call-notice";
+      Object.assign(host, language());
+      const root = host.attachShadow({ mode: "closed" });
+      root.innerHTML = `<style>
+      :host { all: initial; color-scheme: light dark;
+        --surface: #fff; --text: #1c1e21; --muted: #65676b; --border: #d8dbe1; --link: #0866ff; }
+      @media (prefers-color-scheme: dark) { :host { --surface: #303133; --text: #e4e6eb;
+        --muted: #b0b3b8; --border: #4b4d53; --link: #83b2ff; } }
+      :host([data-theme="dark"]) { --surface: #303133; --text: #e4e6eb; --muted: #b0b3b8;
+        --border: #4b4d53; --link: #83b2ff; }
+      :host([data-theme="light"]) { --surface: #fff; --text: #1c1e21; --muted: #65676b;
+        --border: #d8dbe1; --link: #0866ff; }
+      section { box-sizing: border-box; width: ${WIDTH}px; padding: 12px 14px;
+        border: 1px solid var(--border); border-radius: 10px; background: var(--surface);
+        color: var(--text); box-shadow: 0 8px 24px #0004; font: 12px/1.5 system-ui, sans-serif; }
+      strong { display: block; margin-bottom: 4px; font-size: 13px; font-weight: 600; }
+      p { margin: 0 0 8px; color: var(--muted); }
+      button { all: unset; color: var(--link); font-weight: 600; cursor: pointer; }
+      button:hover { text-decoration: underline; }
+      button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 3px; }
+    </style><section role="note"><strong></strong><p></p><button type="button"></button></section>`;
+      root.querySelector("strong").textContent = t("page.linux_calls.title");
+      root.querySelector("p").textContent = t("page.linux_calls.body");
+      const more = root.querySelector("button");
+      more.textContent = t("page.linux_calls.read_more");
+      more.addEventListener("click", () => openUrl(ISSUE_URL));
+      hideFacebookTooltips = document.createElement("style");
+      hideFacebookTooltips.textContent = '[role="tooltip"] { visibility: hidden !important; }';
+      return { host, hideFacebookTooltips };
+    };
     let anchor = null;
     const hide = () => {
       if (!anchor) return;
       anchor = null;
-      host.remove();
-      hideFacebookTooltips.remove();
+      host?.remove();
+      hideFacebookTooltips?.remove();
       document.removeEventListener("pointermove", track, true);
     };
     function track(event) {
-      if (!anchor?.isConnected) return hide();
+      if (!anchor?.isConnected || !host) return hide();
       const button = anchor.getBoundingClientRect();
       const notice = host.getBoundingClientRect();
       const zone = new DOMRect(
@@ -10753,21 +11074,23 @@ ${time}`;
     const show = (button) => {
       if (anchor === button) return;
       anchor = button;
+      const notice = ensureNotice();
       const rect = button.getBoundingClientRect();
       const left = Math.max(GAP, Math.min(rect.right - WIDTH, innerWidth - WIDTH - GAP));
-      host.style.cssText = `position: fixed; top: ${rect.bottom + GAP}px; left: ${left}px; z-index: 2147483646;`;
-      host.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
-      (document.body ?? document.documentElement).append(host);
-      (document.head ?? document.documentElement).append(hideFacebookTooltips);
+      notice.host.style.cssText = `position: fixed; top: ${rect.bottom + GAP}px; left: ${left}px; z-index: 2147483646;`;
+      notice.host.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
+      (document.body ?? document.documentElement).append(notice.host);
+      (document.head ?? document.documentElement).append(notice.hideFacebookTooltips);
       document.addEventListener("pointermove", track, true);
     };
     document.addEventListener(
       "pointerover",
       (event) => {
-        if (!(event.target instanceof Element) || event.target === host) return;
+        const target = event.target;
+        if (!(target instanceof Element) || target === host) return;
         const { clientX: x, clientY: y } = event;
-        const own = event.target.closest('[role="button"]');
-        const candidates = own ? [own] : event.target.querySelectorAll('[role="button"]');
+        const own = target.closest('[role="button"]');
+        const candidates = own ? [own] : target.querySelectorAll('[role="button"]');
         for (const button of candidates) {
           if (inside(button.getBoundingClientRect(), x, y) && isCallButton(button)) {
             show(button);
@@ -10911,9 +11234,242 @@ ${time}`;
     );
   }
 
-  // inject/src/messenger/features/list-row-marks.ts
+  // inject/src/messenger/lib/theme-marks.ts
+  var UI_ATTR = "data-chatpane-ui";
+  var RECORD_CANCEL = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
+  var COMPOSER_ICONS = [
+    ["M102 926.75 102 929", "voice-clip"],
+    ["M8 .5A3.5 3.5 0 0 0 4.5 4", "voice-clip"],
+    ["M7 4.25a1.25 1.25 0 1 1-2.5 0", "attach"],
+    ["M8.305 1h-.61c-1.368", "sticker"],
+    ["M7.695 1h.61c1.367", "gif"],
+    [RECORD_CANCEL, "record-cancel"],
+    ["M16.6915026,12.4744748", "send"],
+    // Replaying a recorded clip (its pause icon has no entry).
+    ["M10 25.5v-15a1.5 1.5 0 012.17-1.34l15 7.5a1.5", "record-play"],
+    ["M99.825 918.322", "attach"],
+    ["M106.617 923.049", "sticker"],
+    ["M460.25 1079a", "gif"],
+    ["M210.5,405 C209.121", "emoji"]
+  ];
+  var THUMBS_UP = "M16,9.1c";
+  function composerButtonMark(button) {
+    const icon3 = COMPOSER_ICONS.find(([start]) => button.path.startsWith(start))?.[1];
+    if (icon3) return icon3;
+    if (!button.path && button.svg) return "record-stop";
+    if (button.inTail) return button.picture || button.path.startsWith(THUMBS_UP) ? "like" : "send";
+    if (button.inField) return null;
+    return button.recording ? "record-play" : "more-actions";
+  }
+  var BUTTON = '[role="button"]';
+  var pathOf = (button) => button.querySelector("svg path")?.getAttribute("d") ?? "";
+  function composerMarks(composer2, marks) {
+    marks.set(composer2, "composer");
+    const bar = composer2.previousElementSibling;
+    if (bar) marks.set(bar, "composer-bar");
+    const title = bar?.querySelector("h3")?.parentElement;
+    if (title?.parentElement && title !== bar && title.parentElement !== bar) {
+      marks.set(title.parentElement, "reply-text");
+      marks.set(title, "reply-title");
+      if (title.nextElementSibling) marks.set(title.nextElementSibling, "reply-quote");
+    }
+    const parts = [...composer2.children];
+    const field = parts.find((part) => part.querySelector('[role="textbox"]')) ?? null;
+    if (field) marks.set(field, "composer-field");
+    let tail = null;
+    for (const part of parts) if (part.tagName === "SPAN") tail = part;
+    const fieldAt = field ? parts.indexOf(field) : parts.length;
+    parts.forEach((part, at) => {
+      if (part === field || part === tail || at > fieldAt) return;
+      if (part.querySelector('[role="timer"]')) marks.set(part, "record-bar");
+      else if (part.querySelector(BUTTON)) marks.set(part, "composer-tools");
+    });
+    const buttons = [...composer2.querySelectorAll(BUTTON)];
+    const recording = buttons.some((button) => pathOf(button).startsWith(RECORD_CANCEL));
+    for (const button of buttons) {
+      const name = composerButtonMark({
+        path: pathOf(button),
+        svg: Boolean(button.querySelector("svg")),
+        picture: Boolean(button.querySelector("img")),
+        inField: Boolean(field?.contains(button)),
+        inTail: Boolean(tail?.contains(button)),
+        recording
+      });
+      if (name) marks.set(button, name);
+    }
+  }
+  function aroundWithButton(element2, log) {
+    for (let box = element2.parentElement; box && !box.contains(log); box = box.parentElement) {
+      for (const button of box.querySelectorAll(BUTTON)) if (!element2.contains(button)) return box;
+    }
+    return null;
+  }
+  function editMarks(textbox, log, marks) {
+    const field = aroundWithButton(textbox, log);
+    const row = field && aroundWithButton(field, log);
+    const panel = row && aroundWithButton(row, log);
+    if (!field || !panel || panel.children.length !== 2) return null;
+    const box = [...panel.children].find((child) => child.contains(row)) ?? null;
+    const bar = [...panel.children].find((child) => child !== box) ?? null;
+    if (!box || !bar) return null;
+    marks.set(panel, "edit-composer");
+    marks.set(bar, "edit-bar");
+    marks.set(box, "edit-box");
+    marks.set(field, "edit-field");
+    for (const button of panel.querySelectorAll(BUTTON)) {
+      marks.set(
+        button,
+        field.contains(button) ? "edit-emoji" : box.contains(button) ? "edit-done" : "edit-cancel"
+      );
+    }
+    return panel;
+  }
+  function headerMarks(info, log, marks) {
+    let header = info;
+    while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
+    marks.set(header, "chat-header");
+    marks.set(info, "info");
+    const buttons = [...header.querySelectorAll(BUTTON)];
+    const calls = buttons.slice(0, buttons.indexOf(info)).filter((button) => pathOf(button)).slice(-2);
+    if (calls.length === 2) {
+      marks.set(calls[0], "audio-call");
+      marks.set(calls[1], "video-call");
+    }
+  }
+  function listHeaderMarks(list, marks) {
+    const title = list.querySelector("h1");
+    let header = list.querySelector('a[href="/messages/new/"]');
+    while (header && title && header !== list && !header.contains(title)) {
+      header = header.parentElement;
+    }
+    if (!header || !title || header === list) return;
+    while (header.parentElement && header.parentElement !== list && header.parentElement.children.length === 1) {
+      header = header.parentElement;
+    }
+    marks.set(header, "list-header");
+    const menu = header.querySelector(`${BUTTON}[aria-haspopup="menu"]`);
+    if (menu) marks.set(menu, "list-menu");
+  }
+  function reactionMarks(root, marks) {
+    for (const menu of root.querySelectorAll('[role="menu"]')) {
+      if (!menu.querySelector('[role="menuitemradio"] img[alt]')) continue;
+      marks.set(menu, "reactions");
+      const more = menu.querySelector(BUTTON);
+      if (more) marks.set(more, "more-emojis");
+    }
+  }
+  function applyMarks(marks, marked) {
+    for (const element2 of marked) if (!marks.has(element2)) element2.removeAttribute(UI_ATTR);
+    for (const [element2, name] of marks) {
+      if (element2.getAttribute(UI_ATTR) !== name) element2.setAttribute(UI_ATTR, name);
+    }
+  }
+
+  // inject/src/messenger/features/theme-marks.ts
   var HOOKS_ATTR = "data-chatpane-theme-hooks";
   var LIST_ATTR = "data-chatpane-list";
+  var PASS_MS = 1e3;
+  var LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
+  function initThemeMarks() {
+    whenMessengerReady(startThemeMarks);
+  }
+  function startThemeMarks() {
+    const root = document.documentElement;
+    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    let markedList = null;
+    const listMarked = (list) => {
+      if (list === markedList) return;
+      markedList = list;
+      document.dispatchEvent(new Event(LIST_CHANGED_EVENT));
+    };
+    const clear = () => {
+      for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
+        element2.removeAttribute(UI_ATTR);
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`))
+        element2.removeAttribute(LIST_ATTR);
+      listMarked(null);
+    };
+    const pass = () => {
+      if (document.hidden || !hooked()) return;
+      const marks = /* @__PURE__ */ new Map();
+      const main2 = document.querySelector('[role="main"]');
+      const log = main2?.querySelector('[role="log"]') ?? null;
+      const list = main2?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
+      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`)) {
+        if (element2 !== list) element2.removeAttribute(LIST_ATTR);
+      }
+      if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
+      listMarked(list);
+      if (list) listHeaderMarks(list, marks);
+      const textbox = main2?.querySelector('[role="textbox"][contenteditable="true"]');
+      const region = textbox?.closest('[role="region"]');
+      const composer2 = region && !(log && region.contains(log)) ? region : null;
+      if (composer2) composerMarks(composer2, marks);
+      else if (textbox && log) editMarks(textbox, log, marks);
+      const details = document.querySelector("[data-chatpane-chat-row]")?.children[1];
+      if (details && log && !details.contains(log)) marks.set(details, "details");
+      if (main2 && log) {
+        const info = [...main2.querySelectorAll('[role="button"][aria-expanded]')].find(
+          (button) => !log.contains(button) && !composer2?.contains(button) && !details?.contains(button)
+        );
+        if (info) headerMarks(info, log, marks);
+      }
+      reactionMarks(document, marks);
+      applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
+    };
+    let timer = 0;
+    const syncTimer = () => {
+      const run = hooked() && !document.hidden;
+      if (run && !timer) timer = setInterval(pass, PASS_MS);
+      else if (!run && timer) {
+        clearInterval(timer);
+        timer = 0;
+      }
+    };
+    syncTimer();
+    document.addEventListener("visibilitychange", () => {
+      syncTimer();
+      if (timer) pass();
+    });
+    document.addEventListener(
+      "click",
+      () => {
+        if (!hooked()) return;
+        setTimeout(pass, 60);
+        setTimeout(pass, 400);
+      },
+      { capture: true, passive: true }
+    );
+    let typed = 0;
+    document.addEventListener(
+      "input",
+      (event) => {
+        if (typed || !hooked() || !(event.target instanceof Element)) return;
+        const composer2 = event.target.closest(`[${UI_ATTR}="composer"]`);
+        if (!composer2) return;
+        typed = requestAnimationFrame(() => {
+          typed = 0;
+          if (!hooked()) return;
+          const marks = /* @__PURE__ */ new Map();
+          composerMarks(composer2, marks);
+          applyMarks(marks, composer2.querySelectorAll(`[${UI_ATTR}]`));
+        });
+      },
+      { capture: true, passive: true }
+    );
+    new MutationObserver(() => {
+      syncTimer();
+      if (hooked()) pass();
+      else clear();
+    }).observe(root, {
+      attributes: true,
+      attributeFilter: [HOOKS_ATTR]
+    });
+  }
+
+  // inject/src/messenger/features/list-row-marks.ts
+  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
+  var LIST_ATTR2 = "data-chatpane-list";
   var COUNT_ATTR = "data-chatpane-unread-count";
   var TIME_VAR = "--chatpane-row-time";
   var ROW = '[role="row"]';
@@ -10922,8 +11478,11 @@ ${time}`;
   var RETRIES = 3;
   var KEEP = 500;
   function initListRowMarks() {
+    whenMessengerReady(startListRowMarks);
+  }
+  function startListRowMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
     const states = /* @__PURE__ */ new Map();
     const shown = /* @__PURE__ */ new Set();
     let unwatchThreads = null;
@@ -11028,6 +11587,12 @@ ${time}`;
       if (!frame && hooked()) frame = requestAnimationFrame(mark);
     };
     const observer = new MutationObserver((records) => {
+      if (document.hidden) {
+        touched.clear();
+        fresh = true;
+        schedule();
+        return;
+      }
       for (const record4 of records) {
         const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
         const row = target?.closest(ROW);
@@ -11041,7 +11606,7 @@ ${time}`;
       schedule();
     });
     const watch = () => {
-      const next = hooked() ? document.querySelector(`[${LIST_ATTR}]`) : null;
+      const next = hooked() ? document.querySelector(`[${LIST_ATTR2}]`) : null;
       if (next === list) return;
       observer.disconnect();
       list = next;
@@ -11075,11 +11640,10 @@ ${time}`;
       readTimer = 0;
       midnightTimer = 0;
     };
-    new MutationObserver(() => hooked() ? watch() : clear()).observe(root, {
-      subtree: true,
-      attributes: true,
-      attributeFilter: [HOOKS_ATTR, LIST_ATTR]
-    });
+    const sync2 = () => hooked() ? watch() : clear();
+    new MutationObserver(sync2).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR2] });
+    document.addEventListener(LIST_CHANGED_EVENT, sync2);
+    if (hooked()) watch();
   }
 
   // inject/src/messenger/features/login-tidy.ts
@@ -11166,7 +11730,17 @@ ${time}`;
     };
     requestAnimationFrame(whenRendered);
   }
+  function hasPendingLoginRedirect() {
+    try {
+      return !!sessionStorage.getItem(LOGIN_REDIRECT);
+    } catch {
+      return false;
+    }
+  }
   function initLoginTidy() {
+    if (/(?:^|;\s*)c_user=[^;]+/.test(document.cookie) && /^\/messages(?:\/|$)/i.test(location.pathname) && !hasPendingLoginRedirect()) {
+      return;
+    }
     showLoaderUntilLoginRenders();
     let scheduled = false;
     let tidyObserver = null;
@@ -12147,7 +12721,7 @@ ${time}`;
   }
 
   // inject/src/messenger/features/message-marks.ts
-  var HOOKS_ATTR2 = "data-chatpane-theme-hooks";
+  var HOOKS_ATTR3 = "data-chatpane-theme-hooks";
   var HIDE_NAMES = "data-chatpane-hide-names";
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
   var BUBBLE_BOX = "data-chatpane-bubble-box";
@@ -12168,6 +12742,19 @@ ${time}`;
   var receiptLabel = (receipt) => receipt === "read" ? t("page.receipt.read") : receipt === "delivered" ? t("page.receipt.delivered") : t("page.receipt.sent");
   var cssUrl = (url) => `url(${JSON.stringify(url)})`;
   var VAULTED2 = /\d{10}##\d{10}/;
+  var NAMES_KEEP = 500;
+  var WATCH_MS = 1e3;
+  var TOOLBAR = '[role="toolbar"]';
+  var isToolbarNode = (node) => node instanceof Element && (node.matches(TOOLBAR) || !node.matches(MESSAGE_ROW) && node.querySelector(TOOLBAR) !== null && node.querySelector(MESSAGE_ROW) === null);
+  function onlyToolbarChanges(records) {
+    return records.every((record4) => {
+      const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
+      if (target?.closest(TOOLBAR)) return true;
+      if (record4.type !== "childList") return false;
+      const nodes = [...record4.addedNodes, ...record4.removedNodes];
+      return nodes.length > 0 && nodes.every(isToolbarNode);
+    });
+  }
   function readRow2(element2) {
     const picture = element2.querySelector(SENDER_PICTURE);
     return {
@@ -12188,8 +12775,11 @@ ${time}`;
     else if (element2.style.getPropertyValue(name) !== value) element2.style.setProperty(name, value);
   }
   function initMessageMarks() {
+    whenMessengerReady(startMessageMarks);
+  }
+  function startMessageMarks() {
     const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR2);
+    const hooked = () => root.hasAttribute(HOOKS_ATTR3);
     let log = null;
     let frame = 0;
     let thread2 = null;
@@ -12583,13 +13173,20 @@ ${time}`;
         if (sender && sender !== me.id && !namesAsked.has(sender)) senders.add(sender);
       }
       for (const sender of senders) namesAsked.add(sender);
+      while (namesAsked.size > NAMES_KEEP) {
+        const oldest = namesAsked.values().next().value;
+        namesAsked.delete(oldest);
+        names.delete(oldest);
+      }
       if (senders.size) readNames([...senders], load).catch(() => {
       });
     };
     const schedule = () => {
       if (!frame && hooked()) frame = requestAnimationFrame(mark);
     };
-    const observer = new MutationObserver(schedule);
+    const observer = new MutationObserver((records) => {
+      if (!onlyToolbarChanges(records)) schedule();
+    });
     const clear = () => {
       observer.disconnect();
       log = null;
@@ -12620,8 +13217,31 @@ ${time}`;
         schedule();
       }
     };
-    setInterval(watch, 1e3);
+    let timer = 0;
+    const syncTimer = () => {
+      const run = hooked() && !document.hidden;
+      if (run && !timer) timer = setInterval(watch, WATCH_MS);
+      else if (!run && timer) {
+        clearInterval(timer);
+        timer = 0;
+      }
+    };
+    syncTimer();
+    document.addEventListener("visibilitychange", () => {
+      syncTimer();
+      if (!document.hidden) {
+        watch();
+        return;
+      }
+      if (log && !log.isConnected) {
+        observer.disconnect();
+        clearRows(log);
+        log = null;
+      }
+      for (const element2 of marked) if (!element2.isConnected) apply2(element2, null);
+    });
     new MutationObserver(() => {
+      syncTimer();
       if (!hooked()) return clear();
       showMe();
       for (const element2 of marked) {
@@ -12634,7 +13254,7 @@ ${time}`;
       }
       watch();
       schedule();
-    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR2, HIDE_NAMES, HIDE_AVATARS] });
+    }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR3, HIDE_NAMES, HIDE_AVATARS] });
   }
 
   // inject/src/messenger/lib/message-reply.ts
@@ -16394,64 +17014,72 @@ ${time}`;
   // inject/src/messenger/features/passkey-login-notice.ts
   var ACCOUNTS_CENTER_URL = "https://accountscenter.facebook.com/password_and_security/two_factor";
   var onPasskeyStep = () => isTwoStepVerificationPath(location.pathname) && [...document.querySelectorAll("iframe")].some((frame) => isPasskeyAssertFrame(frame.src));
+  var hasAuthCookie = () => /(?:^|;\s*)c_user=[^;]+/.test(document.cookie);
   function initPasskeyLoginNotice() {
     if (!onFacebookHost()) return;
     if (passkeysCanWork(chatpaneMediaPlatform, typeof PublicKeyCredential !== "undefined")) return;
-    const host = document.createElement("chatpane-passkey-notice");
-    Object.assign(host, language());
-    const root = host.attachShadow({ mode: "closed" });
-    root.innerHTML = `<style>
-    :host { all: initial; display: block; position: relative; z-index: 2147483646;
-      box-sizing: border-box; width: min(440px, calc(100% - 24px)); margin: 12px auto;
-      color-scheme: light dark; --surface: #fff; --text: #1c1e21; --muted: #65676b;
-      --border: #dddfe2; --link: #0866ff; }
-    @media (prefers-color-scheme: dark) { :host { --surface: #242526; --text: #f3f4f5;
-      --muted: #a1a4a8; --border: #525456; --link: #58a7ff; } }
-    :host([data-theme="dark"]) { --surface: #242526; --text: #f3f4f5; --muted: #a1a4a8;
-      --border: #525456; --link: #58a7ff; }
-    :host([data-theme="light"]) { --surface: #fff; --text: #1c1e21; --muted: #65676b;
-      --border: #dddfe2; --link: #0866ff; }
-    section { position: relative; padding: 14px 40px 14px 16px; border: 1px solid var(--border);
-      border-radius: 12px; background: var(--surface); color: var(--text);
-      box-shadow: 0 4px 16px #0002; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-    :host([dir="rtl"]) section { padding: 14px 16px 14px 40px; }
-    strong { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; }
-    p { margin: 0 0 8px; color: var(--muted); }
-    button { all: unset; cursor: pointer; }
-    button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
-    .open { color: var(--link); font-weight: 600; }
-    .open:hover { text-decoration: underline; }
-    .close { position: absolute; top: 8px; inset-inline-end: 8px; width: 24px; height: 24px;
-      border-radius: 50%; text-align: center; font-size: 18px; line-height: 24px; color: var(--muted); }
-    .close:hover { background: color-mix(in srgb, var(--muted) 18%, transparent); }
-  </style><section role="note"><strong></strong><p></p>
-    <button class="open" type="button"></button><button class="close" type="button">×</button></section>`;
-    root.querySelector("strong").textContent = t("page.passkey_login.title");
-    root.querySelector("p").textContent = t("page.passkey_login.body");
-    const open = root.querySelector(".open");
-    open.textContent = t("page.passkey_login.open");
-    open.addEventListener("click", () => openUrl(ACCOUNTS_CENTER_URL));
-    const close = root.querySelector(".close");
-    close.setAttribute("aria-label", t("page.media.dismiss"));
+    if (hasAuthCookie() && !isTwoStepVerificationPath(location.pathname)) return;
+    let host = null;
     let dismissed = false;
-    close.addEventListener("click", () => {
-      dismissed = true;
-      host.remove();
-    });
+    const ensureHost = () => {
+      if (host) return host;
+      host = document.createElement("chatpane-passkey-notice");
+      Object.assign(host, language());
+      const root = host.attachShadow({ mode: "closed" });
+      root.innerHTML = `<style>
+      :host { all: initial; display: block; position: relative; z-index: 2147483646;
+        box-sizing: border-box; width: min(440px, calc(100% - 24px)); margin: 12px auto;
+        color-scheme: light dark; --surface: #fff; --text: #1c1e21; --muted: #65676b;
+        --border: #dddfe2; --link: #0866ff; }
+      @media (prefers-color-scheme: dark) { :host { --surface: #242526; --text: #f3f4f5;
+        --muted: #a1a4a8; --border: #525456; --link: #58a7ff; } }
+      :host([data-theme="dark"]) { --surface: #242526; --text: #f3f4f5; --muted: #a1a4a8;
+        --border: #525456; --link: #58a7ff; }
+      :host([data-theme="light"]) { --surface: #fff; --text: #1c1e21; --muted: #65676b;
+        --border: #dddfe2; --link: #0866ff; }
+      section { position: relative; padding: 14px 40px 14px 16px; border: 1px solid var(--border);
+        border-radius: 12px; background: var(--surface); color: var(--text);
+        box-shadow: 0 4px 16px #0002; font: 13px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
+      :host([dir="rtl"]) section { padding: 14px 16px 14px 40px; }
+      strong { display: block; margin-bottom: 4px; font-size: 15px; font-weight: 600; }
+      p { margin: 0 0 8px; color: var(--muted); }
+      button { all: unset; cursor: pointer; }
+      button:focus-visible { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
+      .open { color: var(--link); font-weight: 600; }
+      .open:hover { text-decoration: underline; }
+      .close { position: absolute; top: 8px; inset-inline-end: 8px; width: 24px; height: 24px;
+        border-radius: 50%; text-align: center; font-size: 18px; line-height: 24px; color: var(--muted); }
+      .close:hover { background: color-mix(in srgb, var(--muted) 18%, transparent); }
+    </style><section role="note"><strong></strong><p></p>
+      <button class="open" type="button"></button><button class="close" type="button">×</button></section>`;
+      root.querySelector("strong").textContent = t("page.passkey_login.title");
+      root.querySelector("p").textContent = t("page.passkey_login.body");
+      const open = root.querySelector(".open");
+      open.textContent = t("page.passkey_login.open");
+      open.addEventListener("click", () => openUrl(ACCOUNTS_CENTER_URL));
+      const close = root.querySelector(".close");
+      close.setAttribute("aria-label", t("page.media.dismiss"));
+      close.addEventListener("click", () => {
+        dismissed = true;
+        host?.remove();
+      });
+      return host;
+    };
     let scheduled = false;
     const scan = () => {
       scheduled = false;
       if (!onPasskeyStep()) {
         dismissed = false;
-        host.remove();
-        if (/\bc_user=/.test(document.cookie) && !isTwoStepVerificationPath(location.pathname)) {
+        host?.remove();
+        if (hasAuthCookie() && !isTwoStepVerificationPath(location.pathname)) {
           observer.disconnect();
         }
         return;
       }
-      if (dismissed || host.isConnected || !document.body) return;
-      host.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
-      document.body.prepend(host);
+      if (dismissed || host?.isConnected || !document.body) return;
+      const notice = ensureHost();
+      notice.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
+      document.body.prepend(notice);
       diag("passkey-login", "showed the passkey two-factor notice");
     };
     const schedule = () => {
@@ -16462,7 +17090,7 @@ ${time}`;
     const observer = new MutationObserver(schedule);
     observer.observe(document.documentElement, { childList: true, subtree: true });
     window.addEventListener("chatpane:settings", () => {
-      if (host.isConnected) host.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
+      if (host?.isConnected) host.dataset.theme = window.__CHATPANE_SETTINGS__?.theme ?? "system";
     });
     schedule();
   }
@@ -16576,11 +17204,11 @@ ${time}`;
   var POLL_MS2 = 250;
   var DELIVERY_BUDGET_MS = 12e3;
   var MAX_REPLY_CHARS = 2e3;
-  var COMPOSER_SELECTOR2 = '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
+  var COMPOSER_SELECTOR3 = '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
   var replyAttempts = /* @__PURE__ */ new Map();
   var pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS2));
   var currentThreadId = () => threadIdFromHref(location.pathname);
-  var composer = () => firstShown(COMPOSER_SELECTOR2);
+  var composer = () => firstShown(COMPOSER_SELECTOR3);
   var emitReplyResult = (id, attempt, ok) => {
     chatpaneReplyResult(id, attempt, ok).catch(
       () => diag("quick-reply.ack", "reply acknowledgement emit failed")
@@ -17050,7 +17678,7 @@ ${text2}`)) {
       }
     };
     let lastMessengerRoute = isMessengerContentPath(location.pathname);
-    const onRouteChange = () => {
+    const onRouteChange2 = () => {
       const isMessengerRoute = isMessengerContentPath(location.pathname);
       const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
       lastMessengerRoute = isMessengerRoute;
@@ -17082,7 +17710,7 @@ ${text2}`)) {
       recoveryFailed = event.detail === true;
       if (chatListReady && !recoveryFailed) schedule(2e3);
     });
-    window.addEventListener("popstate", onRouteChange);
+    window.addEventListener("popstate", onRouteChange2);
     try {
       if (typeof history !== "undefined") {
         for (const method2 of ["pushState", "replaceState"]) {
@@ -17090,7 +17718,7 @@ ${text2}`)) {
           if (typeof original !== "function") continue;
           history[method2] = function(...args) {
             const result = original.apply(this, args);
-            onRouteChange();
+            onRouteChange2();
             return result;
           };
         }
@@ -17370,27 +17998,25 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/scheduled-send.ts
+  var COMPOSER_INPUT_SCOPE = '[role="main"] [role="region"], [role="main"] form, [role="main"] [contenteditable="true"][role="textbox"]';
+  var MEDIA_OR_CONTROL_SEL = 'img, video, [contenteditable="false"], button, [role="button"], input, [role="progressbar"]';
+  var REGION_VISIBILITY_ATTRS = ["style", "hidden", "aria-hidden", "class"];
   var account3 = () => accountScopedStorageKey("schedule", document.cookie)?.split(":")[1] ?? null;
   var thread = () => {
     const id = threadIdFromHref(location.pathname);
     return id ? `/t/${id}/` : null;
   };
   var loadedThread = thread();
+  var trackedThread = loadedThread;
   var routeChanged = false;
-  var pushState = history.pushState.bind(history);
-  history.pushState = (...args) => {
-    const previous = thread();
-    pushState(...args);
-    if (thread() !== previous) routeChanged = true;
-  };
-  var replaceState = history.replaceState.bind(history);
-  history.replaceState = (...args) => {
-    const previous = thread();
-    replaceState(...args);
-    if (thread() !== previous) routeChanged = true;
-  };
-  window.addEventListener("popstate", () => {
-    routeChanged = true;
+  var routeListeners2 = /* @__PURE__ */ new Set();
+  onRouteChange((kind) => {
+    const current2 = thread();
+    if (kind === "popstate" || current2 !== trackedThread) {
+      trackedThread = current2;
+      routeChanged = true;
+      for (const listener of routeListeners2) listener();
+    }
   });
   var pause3 = () => new Promise((resolve) => setTimeout(resolve, 100));
   var ready = () => scheduledSendConnectionReady() && rateLimitRemainingMs() <= 0 && !window.__chatpaneInCall;
@@ -17529,9 +18155,13 @@ ${text2}`)) {
     return row;
   };
   function initScheduledSend() {
+    whenMessengerReady(startScheduledSend);
+  }
+  function startScheduledSend() {
     let rows = [];
     let owner = null;
     let polling = false;
+    let opening = false;
     let busy2 = false;
     let panel = null;
     let panelThread = null;
@@ -17542,12 +18172,19 @@ ${text2}`)) {
     let button = null;
     let emoji = null;
     let cachedBox = null;
+    let observedRegion = null;
+    let mountedThread = null;
     let framePending = false;
+    let needsColorSync = true;
     let canDeliver = false;
     const close = (focus = false) => {
+      if (panel) scheduleMount();
       panel?.remove();
       panel = null;
       editing = null;
+      sourceBox = null;
+      sourceText = "";
+      panelThread = null;
       button?.setAttribute("aria-expanded", "false");
       if (focus) button?.focus();
     };
@@ -17557,10 +18194,14 @@ ${text2}`)) {
       const response = await chatpaneScheduledSend({ ...operation, account: current2 });
       if (account3() !== current2) throw new Error(t("page.schedule.account_changed"));
       if (response.error) throw new Error(response.error);
+      const prevOwner = owner;
+      const prevCount = rows.length;
       owner = current2;
       rows = response.items;
       canDeliver = response.can_deliver;
-      ensureButton();
+      if (prevOwner !== current2 || prevCount !== rows.length || panel && rows.length === 0) {
+        ensureButton();
+      }
       return response;
     };
     const failed = (error) => {
@@ -17890,6 +18531,7 @@ ${text2}`)) {
       positionPanel();
     };
     const open = async () => {
+      if (opening) return;
       if (panel) {
         close(true);
         return;
@@ -17899,17 +18541,22 @@ ${text2}`)) {
         return;
       }
       const box = findComposer();
-      if (!box || hasComposerMedia(box) || !thread()) return;
-      sourceBox = box;
-      sourceText = composerText(box);
-      panelThread = thread();
+      const currentThread = thread();
+      if (!box || hasComposerMedia(box) || !currentThread) return;
+      const draft = composerText(box);
+      opening = true;
       try {
         await request3({ op: "list" });
       } catch (error) {
         failed(error);
         return;
+      } finally {
+        opening = false;
       }
-      if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) return;
+      if (findComposer() !== box || thread() !== currentThread || hasComposerMedia(box)) return;
+      sourceBox = box;
+      sourceText = draft;
+      panelThread = currentThread;
       panel = element("div", "chatpane-schedule-panel");
       panel.id = "chatpane-schedule-panel";
       panel.setAttribute("role", "dialog");
@@ -17919,35 +18566,133 @@ ${text2}`)) {
       button?.setAttribute("aria-expanded", "true");
       show(hasDraft() ? "main" : "list");
     };
+    const isOwnNode = (node) => node === button || node === panel || node instanceof Element && !!node.closest(".chatpane-schedule-panel");
+    const hasMediaOrControl = (node) => {
+      if (node.nodeType !== Node.ELEMENT_NODE) return false;
+      const el = node;
+      return el.matches(MEDIA_OR_CONTROL_SEL) || !!el.querySelector(MEDIA_OR_CONTROL_SEL);
+    };
+    const isMountedNonEmptyComposer = () => !!cachedBox?.isConnected && !!button?.isConnected && !!emoji?.isConnected && !!observedRegion?.isConnected && observedRegion.contains(button) && observedRegion.contains(emoji) && !panel && mountedThread === thread() && hasComposerText(cachedBox) && !cachedBox.querySelector('img, video, [contenteditable="false"]');
+    const isTextOnlyComposerMutation = (record4) => {
+      if (!cachedBox?.contains(record4.target)) return false;
+      if (record4.type === "characterData") return true;
+      if (record4.type !== "childList") return false;
+      for (const node of record4.addedNodes) if (hasMediaOrControl(node)) return false;
+      for (const node of record4.removedNodes) if (hasMediaOrControl(node)) return false;
+      return true;
+    };
+    const regionObserver = new MutationObserver((records) => {
+      let sawTextOnly = false;
+      for (const r of records) {
+        if (isOwnNode(r.target)) continue;
+        if (r.type === "childList" && observedRegion && !observedRegion.contains(r.target)) {
+          const region = observedRegion;
+          if (region.isConnected && ![...r.removedNodes].some((node) => node.contains(region)))
+            continue;
+          watchRegion(null);
+          scheduleMount(true);
+          return;
+        }
+        if (r.type === "childList" && (!mountedThread || button?.isConnected) && r.addedNodes.length + r.removedNodes.length > 0 && [...r.addedNodes, ...r.removedNodes].every((n) => n === button || n === panel)) {
+          continue;
+        }
+        if (isTextOnlyComposerMutation(r)) {
+          sawTextOnly = true;
+          continue;
+        }
+        scheduleMount(true);
+        return;
+      }
+      if (sawTextOnly && !isMountedNonEmptyComposer()) {
+        scheduleMount();
+      }
+    });
+    const watchRegion = (region) => {
+      if (region === observedRegion) return;
+      regionObserver.disconnect();
+      observedRegion = region;
+      if (!region) return;
+      regionObserver.observe(region, {
+        childList: true,
+        subtree: true,
+        characterData: true,
+        attributes: true,
+        attributeFilter: ["aria-label", "aria-disabled", "src", "fill", ...REGION_VISIBILITY_ATTRS]
+      });
+      for (let ancestor = region.parentElement; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+        regionObserver.observe(ancestor, {
+          childList: true,
+          attributes: true,
+          attributeFilter: REGION_VISIBILITY_ATTRS
+        });
+        if (ancestor === document.body) break;
+      }
+    };
     function ensureButton() {
-      const box = cachedBox?.isConnected && isShown(cachedBox) ? cachedBox : findComposer();
-      cachedBox = box;
-      const region = box && composerRegion(box);
-      if (owner && owner !== account3()) {
+      if (emoji && !emoji.isConnected) emoji = null;
+      if (cachedBox && !cachedBox.isConnected) cachedBox = null;
+      if (observedRegion && !observedRegion.isConnected) watchRegion(null);
+      const currentAccount = account3();
+      if (owner && owner !== currentAccount) {
         rows = [];
         owner = null;
         close();
+        if (currentAccount && location.pathname.startsWith("/messages")) void poll();
       }
-      if (panel && (thread() !== panelThread || !box || hasComposerMedia(box))) close();
-      if (!box || !region || !thread() || hasComposerMedia(box) || !composerText(box).trim() && !rows.length && !panel) {
+      const currentThread = thread();
+      if (!currentThread) {
+        mountedThread = null;
+        watchRegion(null);
+        if (panel) close();
+        button?.remove();
+        return;
+      }
+      const box = cachedBox && isShown(cachedBox) ? cachedBox : findComposer();
+      cachedBox = box;
+      const region = box && composerRegion(box);
+      if (region) {
+        watchRegion(region);
+      } else if (!observedRegion?.isConnected) {
+        const hiddenBox = document.querySelector(COMPOSER_SELECTOR);
+        const hiddenRegion = hiddenBox && composerRegion(hiddenBox);
+        watchRegion(hiddenRegion);
+      }
+      if (!box || !region) {
+        mountedThread = null;
+        if (panel) close();
+        button?.remove();
+        return;
+      }
+      if (panel && (currentThread !== panelThread || hasComposerMedia(box))) close();
+      if (!hasComposerText(box) && !rows.length && !panel) {
+        mountedThread = null;
+        button?.remove();
+        return;
+      }
+      if (hasComposerMedia(box)) {
+        mountedThread = null;
         button?.remove();
         return;
       }
       const nextEmoji = emoji?.isConnected && region.contains(emoji) ? emoji : componentButton(EMOJI_BUTTONS, region) ?? [
         ...box.parentElement?.querySelectorAll('button, [role="button"]') ?? []
       ].find(
-        (candidate) => (box.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && isShown(candidate) && !!candidate.querySelector("svg")
+        (candidate) => candidate !== button && (box.compareDocumentPosition(candidate) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0 && isShown(candidate) && !!candidate.querySelector("svg")
       );
       if (!nextEmoji) {
+        emoji = null;
+        mountedThread = null;
         button?.remove();
         return;
       }
+      const emojiChanged = emoji !== nextEmoji;
       emoji = nextEmoji;
       let before2 = emoji;
       while (before2.parentElement && !before2.parentElement.contains(box))
         before2 = before2.parentElement;
       const parent = before2.parentElement;
       if (!parent || parent === region) {
+        mountedThread = null;
         button?.remove();
         return;
       }
@@ -17967,11 +18712,15 @@ ${text2}`)) {
         button.title = t("page.schedule.schedule_send");
         button.innerHTML = '<svg viewBox="2 2 20 20" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20Zm-1 4h2v5.4l3.5 2-.9 1.8L11 12.6Z"/></svg>';
       }
-      if (button.parentElement !== parent || button.nextElementSibling !== before2)
-        parent.insertBefore(button, before2);
+      const inserted = button.parentElement !== parent || button.nextElementSibling !== before2;
+      if (inserted) parent.insertBefore(button, before2);
+      mountedThread = currentThread;
       button.dataset.queued = String(rows.length > 0);
       button.title = rows.length ? tn("page.schedule.button_saved", rows.length) : t("page.schedule.schedule_send");
-      syncColors();
+      if (inserted || emojiChanged || needsColorSync) {
+        needsColorSync = false;
+        syncColors();
+      }
     }
     const poll = async () => {
       if (polling || busy2 || !account3() || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false)
@@ -18014,7 +18763,8 @@ ${text2}`)) {
         polling = false;
       }
     };
-    const scheduleMount = () => {
+    const scheduleMount = (refreshColors = false) => {
+      if (refreshColors) needsColorSync = true;
       if (framePending) return;
       framePending = true;
       requestAnimationFrame(() => {
@@ -18022,22 +18772,29 @@ ${text2}`)) {
         ensureButton();
       });
     };
+    const onComposerInput = (event) => {
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (!(cachedBox?.contains(target) || observedRegion?.contains(target) || target.closest(COMPOSER_INPUT_SCOPE)))
+        return;
+      if (event.type === "input" && cachedBox?.contains(target) && isMountedNonEmptyComposer())
+        return;
+      scheduleMount();
+    };
     const start = () => {
       ensureButton();
-      new MutationObserver((records) => {
-        if (records.every(
-          (r) => r.target instanceof Element && (r.target.closest(".chatpane-schedule-panel") || r.target === button) || r.type === "childList" && [...r.addedNodes, ...r.removedNodes].every((n) => n === button)
-        ))
-          return;
+      registerAddedNodeSweep(() => {
+        if (observedRegion?.isConnected && cachedBox?.isConnected) return;
+        if (!thread()) return;
         scheduleMount();
-      }).observe(document.body, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["style", "class", "src", "aria-label", "aria-disabled"]
       });
-      document.addEventListener("change", scheduleMount, true);
-      document.addEventListener("input", scheduleMount, true);
+      routeListeners2.add(() => {
+        scheduleMount(true);
+        const current2 = account3();
+        if (current2 && current2 !== owner && location.pathname.startsWith("/messages")) void poll();
+      });
+      document.addEventListener("change", onComposerInput, true);
+      document.addEventListener("input", onComposerInput, true);
       document.addEventListener(
         "keydown",
         (event) => {
@@ -18061,15 +18818,23 @@ ${text2}`)) {
         void poll();
       });
       document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          if (cachedBox && !cachedBox.isConnected) cachedBox = null;
+          if (emoji && !emoji.isConnected) emoji = null;
+          if (observedRegion && !observedRegion.isConnected) watchRegion(null);
+          return;
+        }
+        if (!observedRegion?.isConnected || !cachedBox?.isConnected) scheduleMount();
         void poll();
       });
-      window.addEventListener("chatpane:settings", scheduleMount);
-      new MutationObserver(scheduleMount).observe(document.documentElement, {
+      window.addEventListener("chatpane:settings", () => scheduleMount(true));
+      new MutationObserver(() => {
+        if (button?.isConnected || panel) scheduleMount(true);
+      }).observe(document.documentElement, {
         attributes: true,
         attributeFilter: ["class", "style"]
       });
       setInterval(() => {
-        scheduleMount();
         void poll();
       }, 5e3);
       void poll();
@@ -18283,12 +19048,14 @@ ${text2}`)) {
       `[role="button"]:not([${BUTTON_ATTR}]), button:not([${BUTTON_ATTR}])`
     );
     let iconFallback = null;
+    let iconFallbackTop = Number.POSITIVE_INFINITY;
     for (const button of buttons) {
       if (!isOverflowButton(button)) continue;
       const rect = button.getBoundingClientRect();
       if (rect.width < 28 || rect.height < 28) continue;
-      if (!iconFallback || rect.top < iconFallback.getBoundingClientRect().top) {
+      if (!iconFallback || rect.top < iconFallbackTop) {
         iconFallback = button;
+        iconFallbackTop = rect.top;
       }
     }
     return iconFallback;
@@ -18344,42 +19111,124 @@ ${text2}`)) {
     return slot;
   }
   function initSettingsButton() {
+    whenMessengerReady(startSettingsButton);
+  }
+  function startSettingsButton() {
     let scheduled = false;
     let mounted;
+    let watchingUnmounted = false;
+    const schedule = () => {
+      if (scheduled) return;
+      scheduled = true;
+      requestAnimationFrame(ensureButton);
+    };
+    const mountedObserver = new MutationObserver((records) => {
+      if (!mounted) return;
+      const { slot, overflow, row } = mounted;
+      if (!slot.isConnected || !overflow.isConnected || !row.isConnected) {
+        schedule();
+        return;
+      }
+      for (const record4 of records) {
+        if (record4.target === slot || record4.target instanceof Element && slot.contains(record4.target))
+          continue;
+        if (row.contains(record4.target) || record4.type === "attributes") {
+          schedule();
+          return;
+        }
+      }
+    });
+    const unmountedAttrObserver = new MutationObserver(schedule);
+    const stopWatchingUnmounted = () => {
+      if (!watchingUnmounted) return;
+      watchingUnmounted = false;
+      unmountedAttrObserver.disconnect();
+    };
+    const startWatchingUnmounted = () => {
+      if (watchingUnmounted || !location.pathname.startsWith("/messages")) return;
+      watchingUnmounted = true;
+      unmountedAttrObserver.observe(document.documentElement, {
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role", "d"]
+      });
+    };
+    const watchMounted = (row) => {
+      stopWatchingUnmounted();
+      mountedObserver.disconnect();
+      mountedObserver.observe(row, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role", "d", "hidden", "aria-hidden", "style", "class"]
+      });
+      for (let ancestor = row.parentElement; ancestor && ancestor !== document.documentElement; ancestor = ancestor.parentElement) {
+        mountedObserver.observe(ancestor, {
+          childList: true,
+          attributes: true,
+          attributeFilter: ["hidden", "aria-hidden", "style", "class"]
+        });
+        if (ancestor === document.body) break;
+      }
+    };
     const ensureButton = () => {
       scheduled = false;
-      if (!location.pathname.startsWith("/messages")) return;
+      if (!location.pathname.startsWith("/messages")) {
+        mounted = void 0;
+        mountedObserver.disconnect();
+        stopWatchingUnmounted();
+        return;
+      }
       if (mounted?.slot.isConnected && mounted.overflow.isConnected && isOverflowButton(mounted.overflow)) {
         const placement2 = placementFor(mounted.overflow);
         const rect = mounted.overflow.getBoundingClientRect();
-        if (placement2 && rect.width >= 28 && rect.height >= 28 && mounted.slot.parentElement === placement2.row && mounted.slot.nextElementSibling === placement2.before)
+        if (placement2 && rect.width >= 28 && rect.height >= 28 && mounted.slot.parentElement === placement2.row && mounted.slot.nextElementSibling === placement2.before) {
+          if (watchingUnmounted || mounted.row !== placement2.row) {
+            mounted.row = placement2.row;
+            watchMounted(placement2.row);
+          }
           return;
+        }
       }
-      mounted = void 0;
+      if (mounted && !mounted.row.isConnected) {
+        mounted = void 0;
+        mountedObserver.disconnect();
+      }
       const overflow = findOverflowButton();
-      if (!overflow) return;
+      if (!overflow) {
+        startWatchingUnmounted();
+        return;
+      }
       const placement = placementFor(overflow);
-      if (!placement) return;
+      if (!placement) {
+        startWatchingUnmounted();
+        return;
+      }
       const slots = Array.from(document.querySelectorAll(`[${SLOT_ATTR}]`));
       const slot = slots.shift() || createSettingsSlot();
       for (const duplicate of slots) duplicate.remove();
       if (slot.parentElement !== placement.row || slot.nextElementSibling !== placement.before) {
         placement.row.insertBefore(slot, placement.before);
       }
-      mounted = { slot, overflow };
-    };
-    const schedule = () => {
-      if (scheduled) return;
-      scheduled = true;
-      requestAnimationFrame(ensureButton);
+      mounted = { slot, overflow, row: placement.row };
+      watchMounted(placement.row);
     };
     const start = () => {
       schedule();
-      new MutationObserver(schedule).observe(document.documentElement, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["role", "d"]
+      registerAddedNodeSweep(() => {
+        if (!watchingUnmounted && mounted?.slot.isConnected && mounted.overflow.isConnected && mounted.row.isConnected)
+          return;
+        if (location.pathname.startsWith("/messages")) schedule();
+      });
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden) {
+          if (mounted && (!mounted.slot.isConnected || !mounted.overflow.isConnected || !mounted.row.isConnected)) {
+            mounted = void 0;
+            mountedObserver.disconnect();
+          }
+        } else if (!mounted && location.pathname.startsWith("/messages")) {
+          schedule();
+        }
       });
     };
     if (document.readyState === "loading") {
@@ -18390,7 +19239,7 @@ ${text2}`)) {
   }
 
   // inject/src/messenger/features/share-intake.ts
-  var COMPOSER_SELECTOR3 = '[role="main"] div[role="textbox"][contenteditable="true"]';
+  var COMPOSER_SELECTOR4 = '[role="main"] div[role="textbox"][contenteditable="true"]';
   var COMPOSER_POLL_MS = 1e3;
   function attachToComposer(composer2, files) {
     try {
@@ -18425,7 +19274,7 @@ ${text2}`)) {
         toast(t("page.share.expired"));
         return true;
       }
-      const composer2 = firstShown(COMPOSER_SELECTOR3);
+      const composer2 = firstShown(COMPOSER_SELECTOR4);
       if (!composer2) return false;
       const { files, timer } = pending;
       const result = attachToComposer(composer2, files);
@@ -19442,16 +20291,20 @@ ${text2}`)) {
   var SOURCE_ATTR = "data-chatpane-emoji-sprite";
   var GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
   var REACTION_ATTR = "data-chatpane-reaction-emoji";
-  var CANDIDATE_SEL = "img[alt], [aria-label]";
+  var CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}], [${GLYPH_ATTR}]`;
+  var MENU = '[role="menu"]';
+  var MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
+  var QUEUE_CAP = 50;
   var INTERACTIVE_SEL = 'button, a[href], input, textarea, select, [role="button"], [role="link"], [contenteditable="true"]';
   function initSystemEmoji() {
+    whenMessengerReady(startSystemEmoji);
+  }
+  function startSystemEmoji() {
     const html = document.documentElement;
     let observer = null;
     let pending = false;
-    const queuedRoots = /* @__PURE__ */ new Set();
     const on2 = () => window.__CHATPANE_SETTINGS__?.system_emoji === true;
     function sourceGlyph(el) {
-      if (el?.nodeType !== 1 || el.hasAttribute(GLYPH_ATTR)) return "";
       if (el.matches?.("img[alt]")) {
         const img = el;
         const src = img.currentSrc || img.src || img.getAttribute("src") || "";
@@ -19470,7 +20323,14 @@ ${text2}`)) {
       el.removeAttribute("data-chatpane-emoji-glyph");
       delete el.__chatpaneSystemEmojiGlyph;
     }
+    function removeOrphanGlyph(glyph) {
+      const source = glyph.previousElementSibling;
+      if (!source?.hasAttribute(SOURCE_ATTR) || source.__chatpaneSystemEmojiGlyph !== glyph) {
+        glyph.remove();
+      }
+    }
     function ensureGlyph(el) {
+      if (el.hasAttribute(GLYPH_ATTR)) return removeOrphanGlyph(el);
       const glyph = sourceGlyph(el);
       if (!glyph || !el.parentNode) {
         if (el?.hasAttribute?.(SOURCE_ATTR)) clearGlyph(el);
@@ -19495,17 +20355,14 @@ ${text2}`)) {
       ensureGlyph(root);
       root.querySelectorAll?.(CANDIDATE_SEL).forEach(ensureGlyph);
     }
-    function sweepOrphanGlyphs() {
-      for (const glyph of document.querySelectorAll(`[${GLYPH_ATTR}]`)) {
-        const source = glyph.previousElementSibling;
-        if (!source?.hasAttribute(SOURCE_ATTR) || source.__chatpaneSystemEmojiGlyph !== glyph || !source.isConnected) {
-          glyph.remove();
-        }
-      }
+    function scanShallow(target) {
+      if (!on2() || !target.isConnected) return;
+      ensureGlyph(target);
+      for (const child of [...target.children]) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
     }
     function markReactionGlyphs() {
       const reactions = /* @__PURE__ */ new Set();
-      for (const menu of document.querySelectorAll('[role="menu"]')) {
+      for (const menu of document.querySelectorAll(MENU)) {
         const children = [...menu.children].map((child) => ({
           glyphs: child.querySelectorAll(`[${GLYPH_ATTR}]`).length,
           role: child.getAttribute("role")
@@ -19518,35 +20375,87 @@ ${text2}`)) {
       });
       reactions.forEach((glyph) => glyph.setAttribute(REACTION_ATTR, ""));
     }
+    const touchesMenu = (root) => root.closest(MENU_OR_DIALOG) !== null || root.querySelector(MENU) !== null;
+    const queuedRoots = /* @__PURE__ */ new Set();
+    const queuedTargets = /* @__PURE__ */ new Set();
+    let sweepNeeded = false;
+    let menusChanged = false;
+    function drain() {
+      pending = false;
+      const roots = connectedRoots(queuedRoots);
+      const targets = [...queuedTargets].filter(
+        (target) => !roots.some((root) => root.contains(target))
+      );
+      queuedRoots.clear();
+      queuedTargets.clear();
+      let menus = menusChanged;
+      for (const root of roots) {
+        scan(root);
+        if (!menus && touchesMenu(root)) menus = true;
+      }
+      for (const target of targets) {
+        scanShallow(target);
+        if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
+      }
+      if (sweepNeeded) document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach(removeOrphanGlyph);
+      if (menus) markReactionGlyphs();
+      sweepNeeded = false;
+      menusChanged = false;
+      observer?.takeRecords();
+    }
+    function flush() {
+      if (pending) return;
+      pending = true;
+      requestAnimationFrame(drain);
+    }
+    function collapseIfFull() {
+      if (queuedRoots.size + queuedTargets.size <= QUEUE_CAP) return;
+      queuedRoots.clear();
+      queuedTargets.clear();
+      queuedRoots.add(document.documentElement);
+      sweepNeeded = true;
+      menusChanged = true;
+    }
     function schedule(root = document.documentElement) {
       if (!on2()) return;
       queuedRoots.add(root);
-      if (queuedRoots.size > 50) {
-        queuedRoots.clear();
-        queuedRoots.add(document.documentElement);
+      if (root === document.documentElement) {
+        sweepNeeded = true;
+        menusChanged = true;
       }
-      if (pending) return;
-      pending = true;
-      requestAnimationFrame(() => {
-        pending = false;
-        const roots = [...queuedRoots];
-        queuedRoots.clear();
-        roots.forEach(scan);
-        sweepOrphanGlyphs();
-        markReactionGlyphs();
-      });
+      collapseIfFull();
+      flush();
     }
+    const isGlyph = (node) => node instanceof Element && node.hasAttribute(GLYPH_ATTR);
     function start() {
       if (observer) return;
       observer = new MutationObserver((muts) => {
+        if (!on2()) return;
         for (const m of muts) {
+          const target = m.target;
           if (m.type === "attributes") {
-            schedule(m.target);
-          } else {
-            schedule(m.target);
-            for (const n of m.addedNodes) schedule(n);
+            if (isGlyph(target)) continue;
+            if (m.attributeName === "role") menusChanged = true;
+            queuedTargets.add(target);
+            continue;
           }
+          let changed = !!m.nextSibling && isGlyph(m.nextSibling);
+          for (const n of m.removedNodes) {
+            if (n.nodeType !== 1 || isGlyph(n)) continue;
+            changed = true;
+            sweepNeeded = true;
+            if (n instanceof Element && (n.matches(MENU) || n.querySelector(MENU)))
+              menusChanged = true;
+          }
+          for (const n of m.addedNodes) {
+            if (n.nodeType !== 1) continue;
+            changed = true;
+            queuedRoots.add(n);
+          }
+          if (changed || [...m.removedNodes].some(isGlyph)) queuedTargets.add(target);
         }
+        collapseIfFull();
+        if (queuedRoots.size || queuedTargets.size || sweepNeeded || menusChanged) flush();
       });
       observer.observe(document.documentElement, {
         childList: true,
@@ -19560,6 +20469,9 @@ ${text2}`)) {
       observer = null;
       pending = false;
       queuedRoots.clear();
+      queuedTargets.clear();
+      sweepNeeded = false;
+      menusChanged = false;
       document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach((el) => el.remove());
       document.querySelectorAll(`[${SOURCE_ATTR}]`).forEach((el) => {
         clearGlyph(el);
@@ -19771,210 +20683,6 @@ ${text2}`)) {
       );
     } catch (_) {
     }
-  }
-
-  // inject/src/messenger/lib/theme-marks.ts
-  var UI_ATTR = "data-chatpane-ui";
-  var RECORD_CANCEL = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
-  var COMPOSER_ICONS = [
-    ["M102 926.75 102 929", "voice-clip"],
-    ["M8 .5A3.5 3.5 0 0 0 4.5 4", "voice-clip"],
-    ["M7 4.25a1.25 1.25 0 1 1-2.5 0", "attach"],
-    ["M8.305 1h-.61c-1.368", "sticker"],
-    ["M7.695 1h.61c1.367", "gif"],
-    [RECORD_CANCEL, "record-cancel"],
-    ["M16.6915026,12.4744748", "send"],
-    // Replaying a recorded clip (its pause icon has no entry).
-    ["M10 25.5v-15a1.5 1.5 0 012.17-1.34l15 7.5a1.5", "record-play"],
-    ["M99.825 918.322", "attach"],
-    ["M106.617 923.049", "sticker"],
-    ["M460.25 1079a", "gif"],
-    ["M210.5,405 C209.121", "emoji"]
-  ];
-  var THUMBS_UP = "M16,9.1c";
-  function composerButtonMark(button) {
-    const icon3 = COMPOSER_ICONS.find(([start]) => button.path.startsWith(start))?.[1];
-    if (icon3) return icon3;
-    if (!button.path && button.svg) return "record-stop";
-    if (button.inTail) return button.picture || button.path.startsWith(THUMBS_UP) ? "like" : "send";
-    if (button.inField) return null;
-    return button.recording ? "record-play" : "more-actions";
-  }
-  var BUTTON = '[role="button"]';
-  var pathOf = (button) => button.querySelector("svg path")?.getAttribute("d") ?? "";
-  function composerMarks(composer2, marks) {
-    marks.set(composer2, "composer");
-    const bar = composer2.previousElementSibling;
-    if (bar) marks.set(bar, "composer-bar");
-    const title = bar?.querySelector("h3")?.parentElement;
-    if (title?.parentElement && title !== bar && title.parentElement !== bar) {
-      marks.set(title.parentElement, "reply-text");
-      marks.set(title, "reply-title");
-      if (title.nextElementSibling) marks.set(title.nextElementSibling, "reply-quote");
-    }
-    const parts = [...composer2.children];
-    const field = parts.find((part) => part.querySelector('[role="textbox"]')) ?? null;
-    if (field) marks.set(field, "composer-field");
-    let tail = null;
-    for (const part of parts) if (part.tagName === "SPAN") tail = part;
-    const fieldAt = field ? parts.indexOf(field) : parts.length;
-    parts.forEach((part, at) => {
-      if (part === field || part === tail || at > fieldAt) return;
-      if (part.querySelector('[role="timer"]')) marks.set(part, "record-bar");
-      else if (part.querySelector(BUTTON)) marks.set(part, "composer-tools");
-    });
-    const buttons = [...composer2.querySelectorAll(BUTTON)];
-    const recording = buttons.some((button) => pathOf(button).startsWith(RECORD_CANCEL));
-    for (const button of buttons) {
-      const name = composerButtonMark({
-        path: pathOf(button),
-        svg: Boolean(button.querySelector("svg")),
-        picture: Boolean(button.querySelector("img")),
-        inField: Boolean(field?.contains(button)),
-        inTail: Boolean(tail?.contains(button)),
-        recording
-      });
-      if (name) marks.set(button, name);
-    }
-  }
-  function aroundWithButton(element2, log) {
-    for (let box = element2.parentElement; box && !box.contains(log); box = box.parentElement) {
-      for (const button of box.querySelectorAll(BUTTON)) if (!element2.contains(button)) return box;
-    }
-    return null;
-  }
-  function editMarks(textbox, log, marks) {
-    const field = aroundWithButton(textbox, log);
-    const row = field && aroundWithButton(field, log);
-    const panel = row && aroundWithButton(row, log);
-    if (!field || !panel || panel.children.length !== 2) return null;
-    const box = [...panel.children].find((child) => child.contains(row)) ?? null;
-    const bar = [...panel.children].find((child) => child !== box) ?? null;
-    if (!box || !bar) return null;
-    marks.set(panel, "edit-composer");
-    marks.set(bar, "edit-bar");
-    marks.set(box, "edit-box");
-    marks.set(field, "edit-field");
-    for (const button of panel.querySelectorAll(BUTTON)) {
-      marks.set(
-        button,
-        field.contains(button) ? "edit-emoji" : box.contains(button) ? "edit-done" : "edit-cancel"
-      );
-    }
-    return panel;
-  }
-  function headerMarks(info, log, marks) {
-    let header = info;
-    while (header.parentElement && !header.parentElement.contains(log)) header = header.parentElement;
-    marks.set(header, "chat-header");
-    marks.set(info, "info");
-    const buttons = [...header.querySelectorAll(BUTTON)];
-    const calls = buttons.slice(0, buttons.indexOf(info)).filter((button) => pathOf(button)).slice(-2);
-    if (calls.length === 2) {
-      marks.set(calls[0], "audio-call");
-      marks.set(calls[1], "video-call");
-    }
-  }
-  function listHeaderMarks(list, marks) {
-    const title = list.querySelector("h1");
-    let header = list.querySelector('a[href="/messages/new/"]');
-    while (header && title && header !== list && !header.contains(title)) {
-      header = header.parentElement;
-    }
-    if (!header || !title || header === list) return;
-    while (header.parentElement && header.parentElement !== list && header.parentElement.children.length === 1) {
-      header = header.parentElement;
-    }
-    marks.set(header, "list-header");
-    const menu = header.querySelector(`${BUTTON}[aria-haspopup="menu"]`);
-    if (menu) marks.set(menu, "list-menu");
-  }
-  function reactionMarks(root, marks) {
-    for (const menu of root.querySelectorAll('[role="menu"]')) {
-      if (!menu.querySelector('[role="menuitemradio"] img[alt]')) continue;
-      marks.set(menu, "reactions");
-      const more = menu.querySelector(BUTTON);
-      if (more) marks.set(more, "more-emojis");
-    }
-  }
-  function applyMarks(marks, marked) {
-    for (const element2 of marked) if (!marks.has(element2)) element2.removeAttribute(UI_ATTR);
-    for (const [element2, name] of marks) {
-      if (element2.getAttribute(UI_ATTR) !== name) element2.setAttribute(UI_ATTR, name);
-    }
-  }
-
-  // inject/src/messenger/features/theme-marks.ts
-  var HOOKS_ATTR3 = "data-chatpane-theme-hooks";
-  var LIST_ATTR2 = "data-chatpane-list";
-  var PASS_MS = 1e3;
-  function initThemeMarks() {
-    const root = document.documentElement;
-    const hooked = () => root.hasAttribute(HOOKS_ATTR3);
-    const clear = () => {
-      for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
-        element2.removeAttribute(UI_ATTR);
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`))
-        element2.removeAttribute(LIST_ATTR2);
-    };
-    const pass = () => {
-      if (document.hidden || !hooked()) return;
-      const marks = /* @__PURE__ */ new Map();
-      const main2 = document.querySelector('[role="main"]');
-      const log = main2?.querySelector('[role="log"]') ?? null;
-      const list = main2?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR2}]`)) {
-        if (element2 !== list) element2.removeAttribute(LIST_ATTR2);
-      }
-      if (list && !list.hasAttribute(LIST_ATTR2)) list.setAttribute(LIST_ATTR2, "");
-      if (list) listHeaderMarks(list, marks);
-      const textbox = main2?.querySelector('[role="textbox"][contenteditable="true"]');
-      const region = textbox?.closest('[role="region"]');
-      const composer2 = region && !(log && region.contains(log)) ? region : null;
-      if (composer2) composerMarks(composer2, marks);
-      else if (textbox && log) editMarks(textbox, log, marks);
-      const details = document.querySelector("[data-chatpane-chat-row]")?.children[1];
-      if (details && log && !details.contains(log)) marks.set(details, "details");
-      if (main2 && log) {
-        const info = [...main2.querySelectorAll('[role="button"][aria-expanded]')].find(
-          (button) => !log.contains(button) && !composer2?.contains(button) && !details?.contains(button)
-        );
-        if (info) headerMarks(info, log, marks);
-      }
-      reactionMarks(document, marks);
-      applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
-    };
-    setInterval(pass, PASS_MS);
-    document.addEventListener(
-      "click",
-      () => {
-        if (!hooked()) return;
-        setTimeout(pass, 60);
-        setTimeout(pass, 400);
-      },
-      { capture: true, passive: true }
-    );
-    let typed = 0;
-    document.addEventListener(
-      "input",
-      (event) => {
-        if (typed || !hooked() || !(event.target instanceof Element)) return;
-        const composer2 = event.target.closest(`[${UI_ATTR}="composer"]`);
-        if (!composer2) return;
-        typed = requestAnimationFrame(() => {
-          typed = 0;
-          if (!hooked()) return;
-          const marks = /* @__PURE__ */ new Map();
-          composerMarks(composer2, marks);
-          applyMarks(marks, composer2.querySelectorAll(`[${UI_ATTR}]`));
-        });
-      },
-      { capture: true, passive: true }
-    );
-    new MutationObserver(() => hooked() ? pass() : clear()).observe(root, {
-      attributes: true,
-      attributeFilter: [HOOKS_ATTR3]
-    });
   }
 
   // inject/src/messenger/lib/typing-block.ts
@@ -20374,6 +21082,16 @@ ${text2}`)) {
   var ACTIONS_ATTR = "data-chatpane-media-actions";
   var OFFSET = "--chatpane-media-controls-offset";
   var MEDIA_ATTR = "data-chatpane-media";
+  var toggleRootAttr = (name, present) => {
+    if (document.documentElement.hasAttribute(name) !== present) {
+      document.documentElement.toggleAttribute(name, present);
+    }
+  };
+  var sameElements2 = (a, b) => {
+    if (a.size !== b.size) return false;
+    for (const el of a) if (!b.has(el)) return false;
+    return true;
+  };
   var visibleControls = (root) => [...root.querySelectorAll(CONTROL2)].map((control) => control.getBoundingClientRect()).filter(
     (rect) => rect.width >= 16 && rect.height >= 16 && rect.bottom > 0 && // Controls sit near the top; Chatpane's strip (and the offset clearing
     // it) can move them further down, so the band grows with it.
@@ -20401,11 +21119,115 @@ ${text2}`)) {
     return candidate;
   };
   function initViewerControls() {
+    if (!isMessengerSurfaceReady()) reportMediaViewer(false);
+    whenMessengerReady(startViewerControls);
+  }
+  function startViewerControls() {
     let frame = 0;
     let viewers = /* @__PURE__ */ new Set();
     let markedControls = /* @__PURE__ */ new Set();
     let candidates = /* @__PURE__ */ new Set();
     let surface = null;
+    let observedSubtrees = /* @__PURE__ */ new Set();
+    let observedAncestors = /* @__PURE__ */ new Set();
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(refresh);
+    };
+    const resizeObserver = new ResizeObserver(schedule);
+    const styleObserver = new MutationObserver(schedule);
+    const syncStyleObserver = () => {
+      const nextSubtrees = /* @__PURE__ */ new Set();
+      const nextAncestors = /* @__PURE__ */ new Set();
+      for (const candidate of candidates) {
+        if (candidate.isConnected) nextSubtrees.add(candidate);
+      }
+      const addAncestors = (start, includeSelf) => {
+        let node = includeSelf ? start : start?.parentElement ?? null;
+        while (node && node !== document.documentElement) {
+          if (!nextSubtrees.has(node)) nextAncestors.add(node);
+          if (node === document.body) break;
+          node = node.parentElement;
+        }
+      };
+      if (surface?.isConnected) addAncestors(surface, true);
+      for (const candidate of nextSubtrees) addAncestors(candidate, false);
+      for (const control of markedControls) {
+        if (!control.isConnected) continue;
+        let insideCandidate = false;
+        for (const candidate of nextSubtrees) {
+          if (candidate.contains(control)) {
+            insideCandidate = true;
+            break;
+          }
+        }
+        if (!insideCandidate) addAncestors(control, true);
+      }
+      if (viewers.size) {
+        nextAncestors.add(document.documentElement);
+        for (const banner of document.querySelectorAll(BANNER)) {
+          nextSubtrees.add(banner);
+          nextAncestors.delete(banner);
+          addAncestors(banner, false);
+        }
+      }
+      if (sameElements2(nextSubtrees, observedSubtrees) && sameElements2(nextAncestors, observedAncestors))
+        return;
+      styleObserver.disconnect();
+      for (const el of nextSubtrees) {
+        styleObserver.observe(el, {
+          attributes: true,
+          subtree: true,
+          attributeFilter: ["class", "style"]
+        });
+      }
+      for (const el of nextAncestors) {
+        styleObserver.observe(el, {
+          attributes: true,
+          attributeFilter: ["class", "style"]
+        });
+      }
+      observedSubtrees = nextSubtrees;
+      observedAncestors = nextAncestors;
+    };
+    const syncRootFlags = () => {
+      const hasMedia = viewers.size > 0;
+      reportMediaViewer(hasMedia);
+      toggleRootAttr(MEDIA_ATTR, hasMedia);
+    };
+    const pruneDetached = () => {
+      let changed = false;
+      if (surface && !surface.isConnected) {
+        surface = null;
+        changed = true;
+      }
+      for (const candidate of candidates) {
+        if (!candidate.isConnected) {
+          resizeObserver.unobserve(candidate);
+          candidates.delete(candidate);
+          changed = true;
+        }
+      }
+      for (const viewer of viewers) {
+        if (!viewer.isConnected) {
+          viewer.removeAttribute(MEDIA_VIEWER_ATTR);
+          viewers.delete(viewer);
+          changed = true;
+        }
+      }
+      for (const control of markedControls) {
+        if (!control.isConnected) {
+          control.removeAttribute(BANNER_ATTR);
+          control.removeAttribute(ACTIONS_ATTR);
+          control.style.removeProperty(OFFSET);
+          markedControls.delete(control);
+          changed = true;
+        }
+      }
+      if (changed) {
+        syncRootFlags();
+        syncStyleObserver();
+      }
+    };
     const refresh = () => {
       frame = 0;
       surface = document.querySelector(SURFACE);
@@ -20417,9 +21239,10 @@ ${text2}`)) {
         if (!candidates.has(candidate)) resizeObserver.observe(candidate);
       }
       candidates = nextCandidates;
-      const nextViewers = new Set(
-        [...candidates].filter((candidate) => isMediaViewer(candidate, surface))
-      );
+      const nextViewers = /* @__PURE__ */ new Set();
+      for (const candidate of candidates) {
+        if (isMediaViewer(candidate, surface)) nextViewers.add(candidate);
+      }
       for (const viewer of viewers) {
         if (!nextViewers.has(viewer)) viewer.removeAttribute(MEDIA_VIEWER_ATTR);
       }
@@ -20427,10 +21250,7 @@ ${text2}`)) {
         if (!viewer.hasAttribute(MEDIA_VIEWER_ATTR)) viewer.setAttribute(MEDIA_VIEWER_ATTR, "");
       }
       viewers = nextViewers;
-      reportMediaViewer(viewers.size > 0);
-      if (document.documentElement.hasAttribute(MEDIA_ATTR) !== viewers.size > 0) {
-        document.documentElement.toggleAttribute(MEDIA_ATTR, viewers.size > 0);
-      }
+      syncRootFlags();
       const previouslyMarked = markedControls;
       markedControls = /* @__PURE__ */ new Set();
       if (viewers.size) {
@@ -20462,20 +21282,39 @@ ${text2}`)) {
         element2.removeAttribute(BANNER_ATTR);
         element2.removeAttribute(ACTIONS_ATTR);
         element2.style.removeProperty(OFFSET);
+        if (viewers.size && element2.isConnected) schedule();
       }
+      syncStyleObserver();
+      styleObserver.takeRecords();
     };
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(refresh);
+    const affectsControls = (element2) => {
+      if (element2.matches(SURFACE) || element2.closest(`${DIALOG2}, ${BANNER}`)) return true;
+      for (const candidate of candidates) {
+        if (candidate.contains(element2) || element2.contains(candidate)) return true;
+      }
+      for (const control of markedControls) {
+        if (element2.contains(control)) return true;
+      }
+      return !!surface && element2.contains(surface);
     };
-    const resizeObserver = new ResizeObserver(schedule);
-    const affectsControls = (element2) => element2.matches(SURFACE) || !!element2.closest(`${DIALOG2}, ${BANNER}`) || [...candidates].some((candidate) => candidate.contains(element2)) || [...candidates, ...markedControls, surface].some((tracked) => element2.contains(tracked));
+    const hasRelevantNode = (nodes) => {
+      for (const node of nodes) {
+        if (node instanceof Element && (affectsControls(node) || node.querySelector(`${DIALOG2}, ${BANNER}, ${SURFACE}`)))
+          return true;
+      }
+      return false;
+    };
     new MutationObserver((records) => {
-      if (records.some(
-        (record4) => record4.target instanceof Element && affectsControls(record4.target) || record4.type === "childList" && [...record4.addedNodes, ...record4.removedNodes].some(
-          (node) => node instanceof Element && (affectsControls(node) || node.querySelector(`${DIALOG2}, ${BANNER}, ${SURFACE}`))
-        )
-      ))
-        schedule();
+      for (const record4 of records) {
+        if (record4.target instanceof Element && affectsControls(record4.target)) {
+          schedule();
+          return;
+        }
+        if (record4.type === "childList" && (hasRelevantNode(record4.addedNodes) || hasRelevantNode(record4.removedNodes))) {
+          schedule();
+          return;
+        }
+      }
     }).observe(document.documentElement, {
       childList: true,
       subtree: true,
@@ -20486,8 +21325,6 @@ ${text2}`)) {
         "inert",
         "role",
         "aria-modal",
-        "class",
-        "style",
         "download",
         "controls"
       ]
@@ -20499,7 +21336,8 @@ ${text2}`)) {
     document.addEventListener("loadedmetadata", mediaLoaded, true);
     window.addEventListener("resize", schedule, { passive: true });
     document.addEventListener("visibilitychange", () => {
-      if (!document.hidden) schedule();
+      if (document.hidden) pruneDetached();
+      else schedule();
     });
     schedule();
   }
@@ -20551,6 +21389,9 @@ ${text2}`)) {
       diag(`init.${name}`, detail.slice(0, 500));
     }
   }
+  function initMessengerFeature(name, init) {
+    whenMessengerReady(() => initFeature(name, init));
+  }
   function main() {
     initFeature("storage-migration", migratePageStorage);
     initFeature("rate-limit", initRateLimit);
@@ -20561,17 +21402,17 @@ ${text2}`)) {
     initFeature("emoji-images", initEmojiImageLoading);
     initFeature("composer-keys", initComposerKeys);
     initFeature("image-paste", initImagePaste);
-    initFeature("composer-focus", initComposerFocus);
+    initMessengerFeature("composer-focus", initComposerFocus);
     initFeature("selection", initSelection);
     initFeature("shortcuts", initShortcuts);
     initFeature("zoom", initZoom);
     initFeature("selector-health", initSelectorHealth);
-    initFeature("settings-button", initSettingsButton);
+    initMessengerFeature("settings-button", initSettingsButton);
     initFeature("function-keys", initFunctionKeys);
     initFeature("shortcut-registry", initShortcutRegistry);
     initFeature("link-handling", initLinkHandling);
     initFeature("context-menu", initContextMenu);
-    initFeature("download-anchors", initDownloadAnchors);
+    initMessengerFeature("download-anchors", initDownloadAnchors);
     initFeature("spellcheck", initSpellcheck);
     initFeature("telemetry", initTelemetryBlocking);
     initFeature("media-autoplay", initMediaAutoplay);
@@ -20595,15 +21436,15 @@ ${text2}`)) {
     initFeature("quick-mute", initQuickMute);
     initFeature("read-ahead", initReadAhead);
     initFeature("notification-actions", initNotificationActions);
-    initFeature("scheduled-send", initScheduledSend);
+    initMessengerFeature("scheduled-send", initScheduledSend);
     initFeature("hide-names", initHideNames);
     initFeature("pane-resize", initPaneResize);
-    initFeature("theme-marks", initThemeMarks);
-    initFeature("message-marks", initMessageMarks);
-    initFeature("list-row-marks", initListRowMarks);
-    initFeature("system-emoji", initSystemEmoji);
+    initMessengerFeature("theme-marks", initThemeMarks);
+    initMessengerFeature("message-marks", initMessageMarks);
+    initMessengerFeature("list-row-marks", initListRowMarks);
+    initMessengerFeature("system-emoji", initSystemEmoji);
     initFeature("media-permissions", initMediaPermissionWarning);
-    initFeature("linux-call-notice", initLinuxCallNotice);
+    initMessengerFeature("linux-call-notice", initLinuxCallNotice);
     initFeature("cookie-consent", initCookieAutoDecline);
     initFeature("login-tidy", initLoginTidy);
     initFeature("passkey-login-notice", initPasskeyLoginNotice);

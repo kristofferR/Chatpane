@@ -114,13 +114,21 @@ async function runFixture(initMessageMarks: () => void) {
   window.requestAnimationFrame = (callback) =>
     window.setTimeout(() => callback(performance.now()), 16);
   const frames = () => new Promise((resolve) => setTimeout(resolve, 100));
+  let intervals = 0;
+  const nativeSetInterval = window.setInterval.bind(window);
+  window.setInterval = ((...args: Parameters<typeof nativeSetInterval>) => {
+    intervals++;
+    return nativeSetInterval(...args);
+  }) as typeof window.setInterval;
   try {
     initMessageMarks();
     await frames();
     assert("no theme uses the marks", attr("a", "data-chatpane-sender"), null);
+    assert("no timer without the marks", intervals, 0);
 
     root.setAttribute("data-chatpane-theme-hooks", "");
     await frames();
+    assert("one timer with the marks", intervals, 1);
     assert("a: theirs", attr("a", "data-chatpane-sender"), "them");
     assert("a: starts a run", attr("a", "data-chatpane-run-start"), "");
     assert("a: named from the picture", attr("a", "data-chatpane-sender-name"), "Bo Berg");
@@ -141,6 +149,30 @@ async function runFixture(initMessageMarks: () => void) {
     assert("c: no picture of yours", style("c", "--chatpane-sender-picture"), null);
     assert("d: reactions", attr("d", "data-chatpane-reactions"), "");
     assert("d: yours too", attr("d", "data-chatpane-sender"), "me");
+
+    // Hovering a message adds and removes its toolbar: no pass over the rows.
+    const hoverLog = document.querySelector('[role="log"]')!;
+    let passes = 0;
+    const rows = hoverLog.querySelectorAll.bind(hoverLog);
+    Object.defineProperty(hoverLog, "querySelectorAll", {
+      configurable: true,
+      value: (selector: string) => {
+        passes++;
+        return rows(selector);
+      },
+    });
+    const toolbar = document.createElement("div");
+    toolbar.setAttribute("role", "toolbar");
+    toolbar.innerHTML = '<div role="button"><img src="data:," alt=""></div>';
+    document.getElementById("b")!.append(toolbar);
+    await frames();
+    toolbar.remove();
+    await frames();
+    assert("hover toolbar: no pass", passes, 0);
+    document.getElementById("b")!.append(document.createElement("span"));
+    await frames();
+    assert("other row changes: a pass", passes > 0, true);
+    Reflect.deleteProperty(hoverLog, "querySelectorAll");
     const box = (id: string, name: string) => document.getElementById(id)!.hasAttribute(name);
     assert("k: bubble box", box("k-bubble-box", "data-chatpane-bubble-box"), true);
     assert("k: reactions box", box("k-reactions-box", "data-chatpane-reactions-box"), true);
