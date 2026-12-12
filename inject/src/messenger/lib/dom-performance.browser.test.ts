@@ -986,3 +986,31 @@ async function runComposerFocusFixture(init: typeof initComposerFocus) {
     result.textContent = String(error);
   }
 }
+
+test.skipIf(!chromium)(
+  "boot cleanup removes only processed Messenger JSON scripts",
+  async () => {
+    await runBrowserHarness(
+      "spent-payloads",
+      `
+        import { initDomMemoryTrim } from "../features/dom-memory-trim";
+        const scripts = [...document.querySelectorAll("script[type='application/json']")];
+        initDomMemoryTrim();
+        scripts[0].dataset.processed = "1";
+        const firstRead = JSON.parse(scripts[0].textContent);
+        setTimeout(() => {
+          const done = firstRead === 42 && !scripts[0].isConnected &&
+            scripts.slice(1).every(script => script.isConnected && script.textContent === "42");
+          document.getElementById("result").textContent = done ? "PASS" : "FAIL";
+        }, 6000);
+      `,
+      "/messages/t/42/",
+      `<script type="application/json" data-sjs data-content-len="2">42</script>
+       <script type="application/json" data-sjs data-content-len="2">42</script>
+       <script type="application/json" data-sjs data-content-len="2" data-processed="0">42</script>
+       <script type="application/json" data-sjs data-content-len="2" data-processed="1" id="config">42</script>
+       <script type="application/json" data-content-len="2" data-processed="1">42</script>`,
+    );
+  },
+  60_000,
+);
