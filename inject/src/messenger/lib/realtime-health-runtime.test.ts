@@ -1,7 +1,10 @@
 import { beforeAll, expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
-import type { monitorRealtimeHealth } from "../features/realtime-health";
+import type {
+  monitorRealtimeHealth,
+  scheduledSendConnectionReady,
+} from "../features/realtime-health";
 import { nativeRealtimeStatus } from "./auto-refresh";
 import {
   REALTIME_CONNECT_GRACE_MS,
@@ -13,8 +16,9 @@ let source: string;
 beforeAll(async () => {
   const bundle = await build({
     stdin: {
-      contents: `import { monitorRealtimeHealth } from "../features/realtime-health";
-        globalThis.monitor = monitorRealtimeHealth;`,
+      contents: `import { monitorRealtimeHealth, scheduledSendConnectionReady } from "../features/realtime-health";
+        globalThis.monitor = monitorRealtimeHealth;
+        globalThis.scheduledSendConnectionReady = scheduledSendConnectionReady;`,
       resolveDir: import.meta.dir,
     },
     bundle: true,
@@ -266,9 +270,14 @@ test("successful worker probes cannot cancel recovery for a disconnected encrypt
   }
 });
 
-function stateProbeFixture() {
+function stateProbeFixture(
+  initialAccount: string | null = "123",
+  options: { withCookieStore?: boolean } = {},
+) {
   let now = 0;
-  let account = "123";
+  let account: string | null = initialAccount;
+  let cookieReads = 0;
+  let href = "https://www.facebook.com/messages/";
   let id = "worker-1";
   let cached: unknown = true;
   let mode: "normal" | "drop" | "after-reply" | "missing" | "pending" = "normal";
@@ -279,6 +288,9 @@ function stateProbeFixture() {
   const listeners = new Set<(value: unknown) => void>();
   const requests: string[] = [];
   const storage = new Map<string, string>();
+  const docEvents = new EventTarget();
+  const winEvents = new EventTarget();
+  const cookieStore = options.withCookieStore === false ? undefined : new EventTarget();
   let identityChanges = 0;
   const tracker = new RealtimeRecoveryTracker(now);
   const schedule = (run: () => void, delay: number) => {
@@ -322,19 +334,34 @@ function stateProbeFixture() {
       },
     },
   };
-  const context: { monitor?: typeof monitorRealtimeHealth } = {};
+  const context: {
+    monitor?: typeof monitorRealtimeHealth;
+    scheduledSendConnectionReady?: typeof scheduledSendConnectionReady;
+  } = {};
   const environment = {
-    window: { WebSocket: class extends EventTarget {}, require: (name: string) => modules[name] },
+    window: {
+      WebSocket: class extends EventTarget {},
+      require: (name: string) => modules[name],
+      addEventListener: winEvents.addEventListener.bind(winEvents),
+      ...(cookieStore ? { cookieStore } : {}),
+    },
+    navigator: { onLine: true },
     document: {
+      addEventListener: docEvents.addEventListener.bind(docEvents),
       get cookie() {
-        return `c_user=${account}`;
+        cookieReads += 1;
+        return account ? `c_user=${account}` : "";
       },
     },
     localStorage: {
       getItem: (key: string) => storage.get(key) ?? null,
       setItem: (key: string, value: string) => storage.set(key, value),
     },
-    location: { href: "https://www.facebook.com/messages/" },
+    location: {
+      get href() {
+        return href;
+      },
+    },
     Date: { now: () => now },
     performance: { now: () => now },
     setTimeout: schedule,
@@ -356,11 +383,15 @@ function stateProbeFixture() {
     get identityChanges() {
       return identityChanges;
     },
+    get cookieReads() {
+      return cookieReads;
+    },
     requests,
     storage,
     listeners,
     tracker,
     monitor,
+    scheduledSendConnectionReady: () => context.scheduledSendConnectionReady!(),
     deliver,
     flush,
     replaceSchedulingAPIs: () => {
@@ -374,8 +405,21 @@ function stateProbeFixture() {
     setMode: (value: typeof mode) => {
       mode = value;
     },
+    setRawAccount: (value: string | null) => {
+      account = value;
+    },
     changeAccount: () => {
       account = "456";
+      cookieStore?.dispatchEvent(new Event("change"));
+    },
+    dispatchVisibilityChange: () => {
+      docEvents.dispatchEvent(new Event("visibilitychange"));
+    },
+    navigate: (nextHref: string) => {
+      href = nextHref;
+    },
+    dispatchPopstate: () => {
+      winEvents.dispatchEvent(new Event("popstate"));
     },
     changeWorker: () => {
       id = "worker-2";
@@ -388,6 +432,7 @@ function stateProbeFixture() {
         "wss://edge-chat.facebook.com/chat",
       ]) as EventTarget;
       socket.dispatchEvent(new Event("open"));
+      return socket;
     },
     complete: () => complete?.(),
     reject: (error: unknown) => reject?.(error),
@@ -609,4 +654,98 @@ test("a replacement connection state receives startup grace even with the same w
   await fixture.advance(1);
   await fixture.probe();
   expect(fixture.tracker.needsRecovery(105_000)).toBe(true);
+});
+
+test("caches parsed account key across heartbeats and refreshes on null, visibility, navigation, worker change, and 60s TTL", async () => {
+  // Null account is never cached so sign-in is picked up immediately.
+  const signedOut = stateProbeFixture(null);
+  expect(signedOut.cookieReads).toBe(1);
+  await signedOut.probe();
+  expect(signedOut.cookieReads).toBeGreaterThan(1);
+  signedOut.setRawAccount("123");
+  await signedOut.probe();
+  const readsAfterSignIn = signedOut.cookieReads;
+  await signedOut.probe();
+  expect(signedOut.cookieReads).toBe(readsAfterSignIn);
+
+  // Logged-in steady-state heartbeat ticks reuse the cached key without touching document.cookie.
+  const fixture = stateProbeFixture("123");
+  expect(fixture.cookieReads).toBe(1);
+  // First probe confirms the account once before persisting localStorage history.
+  await fixture.probe();
+  const steadyBaseline = fixture.cookieReads;
+  for (let i = 0; i < 10; i += 1) {
+    await fixture.advance(5_000);
+    await fixture.probe();
+  }
+  expect(fixture.cookieReads).toBe(steadyBaseline);
+
+  // Refresh after 60s TTL.
+  await fixture.advance(10_000);
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 1);
+
+  // Refresh on visibilitychange.
+  fixture.dispatchVisibilityChange();
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 2);
+
+  // Refresh on navigation (href change or popstate).
+  fixture.navigate("https://www.facebook.com/messages/t/42");
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 3);
+  fixture.dispatchPopstate();
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 4);
+
+  // Refresh on worker change.
+  fixture.changeWorker();
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 5);
+
+  // Subsequent heartbeat checks stay cached again.
+  await fixture.advance(5_000);
+  await fixture.probe();
+  expect(fixture.cookieReads).toBe(steadyBaseline + 5);
+});
+
+test("revalidates document.cookie and clears old-account socket health on account switch when cookieStore is absent", async () => {
+  const fixture = stateProbeFixture("123", { withCookieStore: false });
+  const oldSocket = fixture.openSocket();
+  await fixture.probe();
+  expect(fixture.monitor.isRecoveryHealthy()).toBe(true);
+  const steadyReads = fixture.cookieReads;
+
+  // Steady-state heartbeat ticks (monitor.check()) stay cached without cookieStore.
+  for (let i = 0; i < 4; i += 1) {
+    await fixture.advance(5_000);
+    await fixture.probe();
+  }
+  expect(fixture.cookieReads).toBe(steadyReads);
+
+  // A scheduled send must detect the switch independently of a recovery check.
+  fixture.setRawAccount("456");
+  expect(fixture.scheduledSendConnectionReady()).toBe(false);
+  expect(fixture.monitor.isRecoveryHealthy()).toBe(false);
+  expect(fixture.monitor.isVerifiedHealthy()).toBe(false);
+  // Subsequent traffic on the previous account's socket cannot re-establish health for account 456.
+  oldSocket.dispatchEvent(new Event("message"));
+  expect(fixture.monitor.isRecoveryHealthy()).toBe(false);
+
+  // Post-fault recovery with an active old-account socket also refuses recovery after account switch.
+  const recovering = stateProbeFixture("123", { withCookieStore: false });
+  const priorSocket = recovering.openSocket();
+  await recovering.probe();
+  recovering.deliver(false);
+  await recovering.probe();
+  await recovering.advance(15_000);
+  await recovering.probe();
+  expect(recovering.tracker.needsRecovery(15_000)).toBe(true);
+  recovering.deliver(true);
+  await recovering.probe();
+  priorSocket.dispatchEvent(new Event("message"));
+  recovering.setRawAccount("456");
+  expect(recovering.monitor.isRecoveryHealthy()).toBe(false);
+  priorSocket.dispatchEvent(new Event("message"));
+  expect(recovering.monitor.isRecoveryHealthy()).toBe(false);
 });

@@ -14,15 +14,18 @@
 import { diag } from "../bridge";
 import { defaultExport, loadFacebookModules, pageRequire } from "../lib/facebook-loader";
 import {
+  prunePreloadedThreads,
   READ_AHEAD,
+  readAheadStartupDelay,
   readAheadWait,
   selectReadAheadThreads,
+  shouldPreloadThread,
   type ThreadTypeUtil,
 } from "../lib/read-ahead";
 import { accountId, isMessengerContentPath, threadIdFromHref } from "../lib/threads";
 import { SILENT_RECOVERY_EVENT, SILENT_RECOVERY_RELOAD_EVENT } from "../lib/worker-recovery";
 import { chatRows } from "./conversation-actions";
-import { hasRateLimitEpisode } from "./rate-limit";
+import { hasRateLimitEpisode, RATE_LIMIT_EVENT } from "./rate-limit";
 
 interface Query {
   take(limit: number): Query;
@@ -62,22 +65,41 @@ export function initReadAhead() {
 
   let unloading = false;
   let recoveryFailed = false;
+  let timer = 0;
+  let startTimer = 0;
+  let chatListReady = false;
+  let subscriptionStarted = false;
+  let startupAttempt = 0;
+  let lastRunAt: number | null = null;
+
+  const cancelPending = () => {
+    if (!timer) return;
+    window.clearTimeout(timer);
+    timer = 0;
+  };
+  const cancelStartup = () => {
+    if (!startTimer) return;
+    window.clearTimeout(startTimer);
+    startTimer = 0;
+  };
+
   window.addEventListener("beforeunload", () => {
     unloading = true;
+    cancelPending();
+    cancelStartup();
   });
   window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, () => {
     unloading = true;
-  });
-  window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
-    recoveryFailed = (event as CustomEvent<unknown>).detail === true;
+    cancelPending();
+    cancelStartup();
   });
 
   const allowed = () =>
     !unloading &&
     !recoveryFailed &&
+    !document.hidden &&
     navigator.onLine &&
     !hasRateLimitEpisode() &&
-    accountId(document.cookie) !== null &&
     isMessengerContentPath(location.pathname);
 
   let reported = false;
@@ -88,12 +110,21 @@ export function initReadAhead() {
   };
 
   const openThreadId = () => threadIdFromHref(location.pathname);
+  const preloadedAt = new Map<string, number>();
+  let lastAccount: string | null = null;
 
   let running = false;
+  let rerun = false;
   const round = async () => {
-    if (running || !allowed()) return;
     running = true;
     try {
+      const currentAccount = accountId(document.cookie);
+      if (!currentAccount) return;
+      const stillAllowed = () => allowed() && accountId(document.cookie) === currentAccount;
+      if (currentAccount !== lastAccount) {
+        lastAccount = currentAccount;
+        preloadedAt.clear();
+      }
       const [q, singleton, types, i64, secure] = (await loadFacebookModules(
         pageRequire(),
         MODULES,
@@ -116,8 +147,12 @@ export function initReadAhead() {
         return;
       }
       const toId = (value: unknown) => {
-        const id = i64.to_string(value);
-        return typeof id === "string" ? id : null;
+        try {
+          const id = i64.to_string(value);
+          return typeof id === "string" ? id : null;
+        } catch {
+          return null;
+        }
       };
       const rows = await q.toArrayAsync(
         q
@@ -125,17 +160,24 @@ export function initReadAhead() {
           .take(READ_AHEAD.rowsRead),
       );
       if (!Array.isArray(rows)) return report("Messenger's thread APIs changed");
-      const threads = selectReadAheadThreads(rows, types, toId, openThreadId());
-      let mappedCount = 0;
-      let loaded = 0;
-      for (const thread of threads) {
-        if (!allowed() || thread.id === openThreadId()) break;
+      const currentOpen = openThreadId();
+      const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
+      const activeIds = new Set(threads.map((thread) => thread.id));
+      if (currentOpen) activeIds.add(currentOpen);
+      prunePreloadedThreads(preloadedAt, activeIds);
+      const pending = threads.filter((thread) => shouldPreloadThread(preloadedAt, thread));
+      for (let i = 0; i < pending.length; i += 1) {
+        const thread = pending[i]!;
+        if (!stillAllowed()) break;
+        if (thread.id === openThreadId()) continue;
         // The worker knows a chat only once it is mapped.
         const mapped = await q.firstAsync(
           q.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(thread.threadKey),
         );
         if (!mapped) continue;
-        mappedCount += 1;
+        if (!stillAllowed()) break;
+        if (thread.id === openThreadId()) continue;
+        let chatTimeout = 0;
         const done = await Promise.race([
           Promise.resolve(
             preload(db, thread.threadKey, READ_AHEAD.messages, thread.authorityLevel),
@@ -143,26 +185,38 @@ export function initReadAhead() {
             () => true,
             () => false,
           ),
-          pause(READ_AHEAD.chatTimeoutMs).then(() => false),
-        ]);
-        if (done) loaded += 1;
-        await pause(READ_AHEAD.chatGapMs);
+          new Promise<boolean>((resolve) => {
+            chatTimeout = window.setTimeout(() => resolve(false), READ_AHEAD.chatTimeoutMs);
+          }),
+        ]).finally(() => {
+          if (chatTimeout) window.clearTimeout(chatTimeout);
+        });
+        if (done && thread.lastActivityTimestampMs !== null) {
+          preloadedAt.set(thread.id, thread.lastActivityTimestampMs);
+        }
+        if (i + 1 < pending.length) await pause(READ_AHEAD.chatGapMs);
       }
-      diag("read-ahead.round", `chats=${threads.length} mapped=${mappedCount} loaded=${loaded}`);
     } catch (error) {
       // Facebook changed something this relies on; the next round tries again.
       report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
     } finally {
       running = false;
+      if (rerun) {
+        rerun = false;
+        schedule(0);
+      }
     }
   };
 
-  let timer = 0;
-  let lastRunAt: number | null = null;
   const schedule = (delay: number) => {
-    if (timer) return;
+    if (timer || rerun || !allowed()) return;
     timer = window.setTimeout(() => {
       timer = 0;
+      if (!allowed()) return;
+      if (running) {
+        rerun = true;
+        return;
+      }
       const wait = readAheadWait(lastRunAt, Date.now());
       if (wait > 0) return schedule(wait);
       lastRunAt = Date.now();
@@ -170,23 +224,120 @@ export function initReadAhead() {
     }, delay);
   };
 
-  // Start once the chat list is up; then again when the window is left, every
-  // few minutes, and when a chat changes (a new message can leave Messenger
-  // with only that one loaded, or move a chat into the top of the list).
-  const start = window.setInterval(() => {
-    if (!chatRows().length) return;
-    window.clearInterval(start);
-    schedule(8_000);
-    window.addEventListener("blur", () => schedule(2_000));
-    window.setInterval(() => schedule(0), 4 * 60_000);
+  const activate = () => {
+    if (subscriptionStarted) return;
+    subscriptionStarted = true;
+    cancelStartup();
+    const retry = chatListReady;
+    chatListReady = true;
+    if (!retry) {
+      startupAttempt = 0;
+      schedule(8_000);
+    }
     loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"])
       .then(async ([q, singleton]) => {
         const db = (await (singleton as { LSDatabaseSingleton: Promise<unknown> })
           ?.LSDatabaseSingleton) as Database | undefined;
         const threads = db && (q as ReQL).fromTableAscending(db.tables.threads);
-        if (typeof threads?.subscribe !== "function") return;
+        if (typeof threads?.subscribe !== "function") {
+          throw new Error("Messenger's thread subscription is unavailable");
+        }
         threads.subscribe(() => schedule(5_000));
+        if (retry) schedule(2_000);
       })
-      .catch(() => {});
-  }, 1_000);
+      .catch(() => {
+        subscriptionStarted = false;
+        scheduleStartup();
+      });
+  };
+
+  const canStart = () =>
+    !subscriptionStarted &&
+    !unloading &&
+    !document.hidden &&
+    isMessengerContentPath(location.pathname);
+
+  const scheduleStartup = () => {
+    if (startTimer || !canStart()) return;
+    const delay = readAheadStartupDelay(startupAttempt);
+    if (delay === null) return;
+    startupAttempt += 1;
+    startTimer = window.setTimeout(() => {
+      startTimer = 0;
+      if (!canStart()) return;
+      if (chatListReady || chatRows().length > 0) {
+        activate();
+        return;
+      }
+      scheduleStartup();
+    }, delay);
+  };
+
+  const onVisibleOrActive = () => {
+    if (document.hidden || unloading) return;
+    if (chatListReady) schedule(2_000);
+    if (!startTimer && canStart()) {
+      startupAttempt = 0;
+      scheduleStartup();
+    }
+  };
+
+  let lastMessengerRoute = isMessengerContentPath(location.pathname);
+
+  const onRouteChange = () => {
+    const isMessengerRoute = isMessengerContentPath(location.pathname);
+    const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
+    lastMessengerRoute = isMessengerRoute;
+    if (unloading || document.hidden) return;
+    if (!isMessengerRoute) {
+      cancelPending();
+      cancelStartup();
+      return;
+    }
+    if (enteredMessengerRoute && !startTimer) {
+      if (!chatListReady && chatRows().length > 0) activate();
+      else onVisibleOrActive();
+    }
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      cancelPending();
+      cancelStartup();
+      return;
+    }
+    onVisibleOrActive();
+  });
+  window.addEventListener("focus", onVisibleOrActive);
+  window.addEventListener("online", onVisibleOrActive);
+  window.addEventListener(RATE_LIMIT_EVENT, () => {
+    if (chatListReady && !hasRateLimitEpisode()) schedule(2_000);
+  });
+  window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
+    recoveryFailed = (event as CustomEvent<unknown>).detail === true;
+    if (chatListReady && !recoveryFailed) schedule(2_000);
+  });
+  window.addEventListener("popstate", onRouteChange);
+  // Facebook navigates between routes via the History API; start read-ahead
+  // when entering Messenger in the same document instead of staying dormant.
+  try {
+    if (typeof history !== "undefined") {
+      for (const method of ["pushState", "replaceState"] as const) {
+        const original = history[method];
+        if (typeof original !== "function") continue;
+        history[method] = function (this: History, ...args: Parameters<History["pushState"]>) {
+          const result = original.apply(this, args);
+          onRouteChange();
+          return result;
+        };
+      }
+    }
+  } catch (_) {}
+
+  // Start once the chat list is up on a Messenger surface; back off cleanly so
+  // login or empty pages do not poll forever, and only run while visible.
+  if (!document.hidden && isMessengerContentPath(location.pathname)) {
+    if (chatRows().length > 0) activate();
+    else scheduleStartup();
+  }
 }

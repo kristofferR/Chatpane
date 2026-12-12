@@ -2349,6 +2349,7 @@ ${button.innerHTML}`)
   // inject/src/messenger/features/realtime-health.ts
   var WORKER_HEARTBEAT_TIMEOUT_MS = 8e3;
   var WORKER_FAILURE_LIMIT = 3;
+  var ACCOUNT_KEY_TTL_MS = 6e4;
   var verifiedConnection = () => false;
   var scheduledSendConnectionReady = () => navigator.onLine && verifiedConnection();
   var facebookBridgeModule = () => {
@@ -2403,9 +2404,51 @@ ${button.innerHTML}`)
   function monitorRealtimeHealth(callbacks) {
     const nativeSetTimeout5 = setTimeout.bind(globalThis);
     const nativeClearTimeout4 = clearTimeout.bind(globalThis);
-    const watchdog = new RealtimeHealthWatchdog();
+    const now = performance.now.bind(performance);
+    let watchdog = new RealtimeHealthWatchdog();
+    let socketAccountKey;
     const workerFailures = new ConsecutiveFailureThreshold(WORKER_FAILURE_LIMIT);
-    const accountKey = () => accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+    const syncSocketAccount = (key) => {
+      if (socketAccountKey === void 0) {
+        socketAccountKey = key;
+        return;
+      }
+      if (key === socketAccountKey) return;
+      socketAccountKey = key;
+      watchdog = new RealtimeHealthWatchdog();
+      callbacks.onUnknown("socket");
+    };
+    let cachedAccountKey = null;
+    let cachedAccountAt = Number.NEGATIVE_INFINITY;
+    let cachedAccountHref = location.href;
+    let cachedAccountWorkerId = workerId();
+    let cachedAccountWorkerState = workerConnectionState();
+    let accountDirty = true;
+    const invalidateAccountKey = () => {
+      accountDirty = true;
+    };
+    document.addEventListener?.("visibilitychange", invalidateAccountKey);
+    window.addEventListener?.("popstate", invalidateAccountKey);
+    window.addEventListener?.("hashchange", invalidateAccountKey);
+    window.cookieStore?.addEventListener?.("change", invalidateAccountKey);
+    const accountKey = (forceRefresh = false) => {
+      const currentNow = now();
+      const currentHref = location.href;
+      const currentWorkerId = workerId();
+      const currentWorkerState = workerConnectionState();
+      const workerOrNavChanged = currentHref !== cachedAccountHref || currentWorkerId !== cachedAccountWorkerId || currentWorkerState !== cachedAccountWorkerState;
+      const expired = !Number.isFinite(cachedAccountAt) || currentNow < cachedAccountAt || currentNow - cachedAccountAt >= ACCOUNT_KEY_TTL_MS;
+      if (forceRefresh || accountDirty || cachedAccountKey === null || workerOrNavChanged || expired) {
+        cachedAccountHref = currentHref;
+        cachedAccountWorkerId = currentWorkerId;
+        cachedAccountWorkerState = currentWorkerState;
+        cachedAccountKey = accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+        cachedAccountAt = currentNow;
+        accountDirty = false;
+        syncSocketAccount(cachedAccountKey);
+      }
+      return cachedAccountKey;
+    };
     const rememberedConnection = (key) => {
       try {
         return !!key && localStorage.getItem(key) === "1";
@@ -2425,7 +2468,6 @@ ${button.innerHTML}`)
     let verified;
     let stateRouteUnavailableFor;
     let probeIdentity;
-    const now = performance.now.bind(performance);
     let workerExpected = connectionRemembered;
     let workerScope = {
       key: connectionKey,
@@ -2565,6 +2607,13 @@ ${button.innerHTML}`)
       const setupStale = setupStartedAt !== void 0 && now() - setupStartedAt >= REALTIME_NEVER_CONNECTED_MS;
       const freshConnected = connected === true && verified?.stillCurrent() === true && now() - verified.at < REALTIME_CONNECT_GRACE_MS;
       if (freshConnected && connectionKey && !connectionRemembered) {
+        const confirmedKey = accountKey(true);
+        if (confirmedKey !== connectionKey || verified?.stillCurrent() !== true) {
+          verified = void 0;
+          callbacks.onUnknown("worker");
+          callbacks.onUnknown("worker-connection");
+          return;
+        }
         try {
           localStorage.setItem(connectionKey, "1");
           connectionRemembered = true;
@@ -2604,19 +2653,29 @@ ${button.innerHTML}`)
           const socket = Reflect.construct(target, args, newTarget);
           const rawUrl = args[0];
           if (!isMessengerRealtimeUrl(String(rawUrl || ""), location.href)) return socket;
-          watchdog.created(socket, Date.now());
+          accountKey(true);
+          const socketWatchdog = watchdog;
+          socketWatchdog.created(socket, Date.now());
           socket.addEventListener("open", () => {
-            watchdog.opened(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
+            socketWatchdog.opened(socket, Date.now());
             callbacks.onHealthy("socket");
           });
           socket.addEventListener("message", () => {
-            watchdog.received(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
+            socketWatchdog.received(socket, Date.now());
             callbacks.onHealthy("socket");
           });
-          const failed = () => nativeSetTimeout5(checkSockets, 1e3);
+          const failed = () => {
+            if (socketWatchdog !== watchdog) return;
+            nativeSetTimeout5(() => {
+              if (socketWatchdog === watchdog) checkSockets();
+            }, 1e3);
+          };
           socket.addEventListener("error", failed);
           socket.addEventListener("close", () => {
-            watchdog.closed(socket, Date.now());
+            socketWatchdog.closed(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
             failed();
           });
           return socket;
@@ -2630,11 +2689,22 @@ ${button.innerHTML}`)
     } catch (_) {
       diag("sync.monitor", "could not observe Messenger realtime WebSockets");
     }
-    verifiedConnection = () => verified?.stillCurrent() === true && now() - verified.at < REALTIME_CONNECT_GRACE_MS && workerIsConnected() === true && workerSetupState() === "ready";
+    const workerHealthy = (revalidate = true) => {
+      accountKey(revalidate);
+      if (!verified) return false;
+      if (!verified.stillCurrent()) {
+        verified = void 0;
+        callbacks.onUnknown("worker");
+        callbacks.onUnknown("worker-connection");
+        return false;
+      }
+      return now() - verified.at < REALTIME_CONNECT_GRACE_MS && workerIsConnected() === true && workerSetupState() === "ready";
+    };
+    verifiedConnection = workerHealthy;
     return {
       check,
       isVerifiedHealthy: verifiedConnection,
-      isRecoveryHealthy: () => verifiedConnection() || !expectsEncryptedWorker() && watchdog.health(Date.now()) === "healthy"
+      isRecoveryHealthy: (revalidate) => workerHealthy(revalidate) || !expectsEncryptedWorker() && watchdog.health(Date.now()) === "healthy"
     };
   }
 
@@ -2869,6 +2939,9 @@ ${button.innerHTML}`)
     };
     const tick = () => {
       lastTickAt = wallNow();
+      const needed = options.needsRecovery();
+      if (!needed && unverifiedSince === void 0 && budget.attemptCount === 0 && networkRestoredAt === void 0 && !manualRequested && !running && !failed)
+        return;
       const currentScope = accountScope();
       if (currentScope !== scope) {
         scope = currentScope;
@@ -2884,7 +2957,6 @@ ${button.innerHTML}`)
         networkRestoredAt = void 0;
         showFailure(false);
       }
-      const needed = options.needsRecovery();
       const healthy = options.isHealthy();
       if (needed) unverifiedSince ?? (unverifiedSince = now());
       if (healthy && !needed && unverifiedSince !== void 0) {
@@ -3116,8 +3188,8 @@ ${button.innerHTML}`)
         else this.failed++;
       }
     }
-    sample(at, active) {
-      this.syncScope();
+    sample(at, active, verifyScope = true) {
+      if (verifyScope || this.pending.size > 0) this.syncScope();
       const previous = this.lastSample;
       const delta = previous ? at - previous.at : 0;
       if (active && previous?.active && delta > 0 && delta <= MAX_SAMPLE_GAP_MS) {
@@ -3148,8 +3220,8 @@ ${button.innerHTML}`)
   var syncProcessingStalled = false;
   var failures = 0;
   var epoch = 0;
-  function sampleSyncProcessing(active) {
-    const snapshot = syncProcessing.sample(performance.now(), active);
+  function sampleSyncProcessing(active, capture = false) {
+    const snapshot = syncProcessing.sample(performance.now(), active, capture);
     if (snapshot.epoch !== epoch) {
       epoch = snapshot.epoch;
       failures = 0;
@@ -3253,12 +3325,14 @@ ${button.innerHTML}`)
     let rateLimitRetryGrantUntil = 0;
     let silentRecoveryFailed = false;
     let recoveryHealthy = () => false;
+    let lastReportHealthy = false;
     const realtimeReport = () => {
       const status = realtimeStatus();
       const workerMutationPending = workerRecovery.phase === "dedicated-termination" || workerRecovery.phase === "shared-shutdown";
+      lastReportHealthy = status === "ok" && recoveryHealthy(!lastReportHealthy || silentRecoveryFailed);
       return nativeRealtimeStatus(
         status,
-        recoveryHealthy(),
+        lastReportHealthy,
         silentRecoveryFailed,
         workerMutationPending
       );
@@ -3305,7 +3379,7 @@ ${button.innerHTML}`)
     emitHeartbeat();
     const processingActive = () => !systemSleeping && !document.hidden && navigator.onLine && rateLimitRemainingMs() <= 0 && isMessengerContentPath(location.pathname);
     const captureRecovery = async () => {
-      const processing = sampleSyncProcessing(processingActive());
+      const processing = sampleSyncProcessing(processingActive(), true);
       const snapshot = `age=${Math.round(nativeNow2())} ready=${document.readyState} visible=${!document.hidden} focused=${document.hasFocus()} nodes=${document.getElementsByTagName("*").length} articles=${document.querySelectorAll('[role="article"]').length} protected=${heartbeatProtection()} realtime=${realtimeStatus()} processing=${JSON.stringify(processing)}`;
       await Promise.race([
         invoke("plugin:event|emit", {
@@ -3422,7 +3496,8 @@ ${button.innerHTML}`)
     const silentRecovery = createSilentRecovery({
       blocked: (manual) => !manual && !!window.__CHATPANE_SETTINGS__?.hold_failures || systemSleeping || !navigator.onLine || heartbeatProtection() || rateLimitRemainingMs() > 0 || !isMessengerContentPath(location.pathname) || onFacebookErrorPage(),
       needsRecovery: () => ["stale", "never"].includes(realtimeStatus()),
-      isHealthy: () => realtimeStatus() === "ok" && realtime.isRecoveryHealthy(),
+      // Refresh the account before consulting potentially stale transport evidence.
+      isHealthy: () => realtime.isRecoveryHealthy() && realtimeStatus() === "ok",
       check: () => realtime.check(),
       reload: () => {
         if (!pending) schedule(0, "worker-stuck");
@@ -3715,6 +3790,11 @@ ${button.innerHTML}`)
   // inject/src/messenger/lib/emoji-images.ts
   var FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
   var isFacebookEmojiImage = (value) => typeof value === "string" && value.includes(FACEBOOK_EMOJI_PATH);
+  function shouldUseAsyncImageDecoding(value) {
+    if (typeof value !== "string") return false;
+    const normalized = value.trim().replace(/[\t\r\n]/g, "");
+    return normalized !== "" && !/^data:/i.test(normalized);
+  }
   function hasImageArea(rect) {
     return rect.right > rect.left && rect.bottom > rect.top;
   }
@@ -6908,6 +6988,8 @@ ${button.innerHTML}`)
   // inject/src/messenger/features/emoji-images.ts
   var PREFETCH_MARGIN = 80;
   var SCAN_DELAY_MS = 50;
+  var SCROLL_LISTENER_OPTIONS = { capture: true, passive: true };
+  var RESIZE_LISTENER_OPTIONS = { passive: true };
   function rectOf2(element2) {
     const rect = element2.getBoundingClientRect();
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
@@ -6937,13 +7019,33 @@ ${button.innerHTML}`)
     const nativeSetAttribute2 = HTMLImageElement.prototype.setAttribute;
     if (!sourceDescriptor?.set) return;
     const pending = /* @__PURE__ */ new Set();
+    const previousLoading = /* @__PURE__ */ new WeakMap();
     let scanTimer2;
+    let watching = false;
+    const applyLoading = (image, applied2) => {
+      const entry = previousLoading.get(image);
+      const current2 = image.getAttribute("loading");
+      if (!entry || entry.applied !== current2) {
+        previousLoading.set(image, { original: current2, applied: applied2 });
+      } else {
+        entry.applied = applied2;
+      }
+      image.loading = applied2;
+    };
     const promote = (image) => {
-      image.loading = "eager";
-      const source = image.currentSrc || image.getAttribute("src") || image.src;
-      if (source) sourceDescriptor.set?.call(image, source);
+      const source = image.getAttribute("src");
+      if (!isFacebookEmojiImage(source)) return restoreNonEmoji(image);
+      applyLoading(image, "eager");
+      sourceDescriptor.set?.call(image, source);
       pending.delete(image);
     };
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record4) => record4.removedNodes.length > 0)) return;
+      for (const image of pending) {
+        if (!image.isConnected) pending.delete(image);
+      }
+      syncWatchers();
+    });
     const scan = () => {
       scanTimer2 = void 0;
       for (const image of pending) {
@@ -6956,15 +7058,60 @@ ${button.innerHTML}`)
           promote(image);
         }
       }
+      syncWatchers();
     };
     const scheduleScan = () => {
-      if (scanTimer2 !== void 0) return;
+      if (pending.size === 0 || scanTimer2 !== void 0) return;
       scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
+    const startWatching = () => {
+      if (watching) return;
+      watching = true;
+      document.addEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+      window.addEventListener("resize", scheduleScan, RESIZE_LISTENER_OPTIONS);
+      observer.observe(document.documentElement ?? document, { childList: true, subtree: true });
+    };
+    const stopWatching = () => {
+      if (!watching) return;
+      watching = false;
+      document.removeEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+      window.removeEventListener("resize", scheduleScan);
+      observer.disconnect();
+      if (scanTimer2 !== void 0) {
+        clearTimeout(scanTimer2);
+        scanTimer2 = void 0;
+      }
+    };
+    const syncWatchers = () => {
+      if (pending.size > 0) startWatching();
+      else stopWatching();
+    };
     const defer = (image) => {
-      image.loading = "lazy";
+      applyLoading(image, "lazy");
       pending.add(image);
+      syncWatchers();
       scheduleScan();
+    };
+    const restoreNonEmoji = (image) => {
+      const wasPending = pending.delete(image);
+      const entry = previousLoading.get(image);
+      if (entry) {
+        previousLoading.delete(image);
+        if (image.getAttribute("loading") === entry.applied) {
+          if (entry.original === null) image.removeAttribute("loading");
+          else nativeSetAttribute2.call(image, "loading", entry.original);
+        }
+      }
+      if (wasPending) syncWatchers();
+    };
+    const prepareSource = (image, value) => {
+      const source = `${value}`;
+      if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
+        image.decoding = "async";
+      }
+      if (isFacebookEmojiImage(source)) defer(image);
+      else restoreNonEmoji(image);
+      return source;
     };
     try {
       Object.defineProperty(HTMLImageElement.prototype, "src", {
@@ -6972,38 +7119,16 @@ ${button.innerHTML}`)
         enumerable: sourceDescriptor.enumerable,
         get: sourceDescriptor.get,
         set(value) {
-          if (isFacebookEmojiImage(value)) defer(this);
-          return sourceDescriptor.set?.call(this, value);
+          return sourceDescriptor.set?.call(this, prepareSource(this, value));
         }
       });
       HTMLImageElement.prototype.setAttribute = function(name, value) {
-        const emoji = name.toLowerCase() === "src" && isFacebookEmojiImage(value);
-        if (emoji) defer(this);
-        const result = nativeSetAttribute2.call(this, name, value);
-        if (emoji) scheduleScan();
-        return result;
+        const next = name.toLowerCase() === "src" ? prepareSource(this, value) : value;
+        return nativeSetAttribute2.call(this, name, next);
       };
     } catch (_) {
       return;
     }
-    document.addEventListener("scroll", scheduleScan, true);
-    window.addEventListener("resize", scheduleScan);
-    new MutationObserver((records) => {
-      if (pending.size === 0) return;
-      for (const record4 of records) {
-        for (const removed of record4.removedNodes) {
-          if (removed instanceof HTMLImageElement) {
-            pending.delete(removed);
-          } else if (removed instanceof Element) {
-            for (const image of removed.querySelectorAll(
-              `img[src*="${FACEBOOK_EMOJI_PATH}"]`
-            )) {
-              pending.delete(image);
-            }
-          }
-        }
-      }
-    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   // inject/src/messenger/lib/nicknames.ts
@@ -11008,6 +11133,12 @@ ${time}`;
 
   // inject/src/messenger/lib/media-autoplay.ts
   var MEDIA_ACTIVATION_GRACE_MS = 1500;
+  function isOffscreenPausableVideo(video) {
+    return video.muted === true && video.loop === true && video.srcObject == null;
+  }
+  function isVideoRectVisible(rect, viewportWidth, viewportHeight) {
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < viewportHeight && rect.left < viewportWidth;
+  }
   function shouldSuppressMediaPlay(enabled3, lastActivationAt, now, graceMs = MEDIA_ACTIVATION_GRACE_MS) {
     if (!enabled3) return false;
     if (!Number.isFinite(lastActivationAt) || !Number.isFinite(now) || !Number.isFinite(graceMs) || graceMs < 0 || lastActivationAt > now) {
@@ -11022,14 +11153,96 @@ ${time}`;
     const on2 = () => window.__CHATPANE_SETTINGS__?.stop_media_autoplay === true;
     let lastActivationAt = Number.NEGATIVE_INFINITY;
     let observer = null;
+    let autoPaused = /* @__PURE__ */ new WeakSet();
+    const knownIntersection = /* @__PURE__ */ new WeakMap();
+    const observedRefByVideo = /* @__PURE__ */ new WeakMap();
+    const observedRefs = /* @__PURE__ */ new Set();
+    let originalPlay = null;
+    let patchedPlay = null;
     const noteActivation = (event) => {
       if (event.isTrusted) lastActivationAt = performance.now();
     };
     window.addEventListener("pointerdown", noteActivation, true);
     window.addEventListener("keydown", noteActivation, true);
     const shouldSuppress = () => shouldSuppressMediaPlay(on2(), lastActivationAt, performance.now());
+    const unobserveVideo = (video) => {
+      intersectionObserver?.unobserve(video);
+      const ref = observedRefByVideo.get(video);
+      if (ref) {
+        observedRefs.delete(ref);
+        observedRefByVideo.delete(video);
+      }
+      knownIntersection.delete(video);
+      autoPaused.delete(video);
+    };
+    const pruneDisconnected = () => {
+      for (const ref of observedRefs) {
+        const video = ref.deref();
+        if (!video) {
+          observedRefs.delete(ref);
+          continue;
+        }
+        if (!video.isConnected) {
+          unobserveVideo(video);
+        }
+      }
+    };
+    const pauseForOffscreen = (video) => {
+      if (!isOffscreenPausableVideo(video)) {
+        unobserveVideo(video);
+        return;
+      }
+      autoPaused.add(video);
+      if (!video.paused) video.pause();
+    };
+    const resumeAutoPaused = (video) => {
+      if (!autoPaused.has(video)) return;
+      autoPaused.delete(video);
+      if (document.hidden || !video.isConnected || !isOffscreenPausableVideo(video)) return;
+      if (!video.paused) return;
+      try {
+        const play = video.play === patchedPlay && originalPlay ? originalPlay : video.play;
+        void Promise.resolve(play.call(video)).catch(() => {
+        });
+      } catch (_) {
+      }
+    };
+    const intersectionObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const target = entry.target;
+          if (!(target instanceof HTMLVideoElement)) continue;
+          if (!target.isConnected) {
+            unobserveVideo(target);
+            continue;
+          }
+          if (entry.isIntersecting) {
+            knownIntersection.set(target, true);
+            if (!document.hidden && autoPaused.has(target)) {
+              resumeAutoPaused(target);
+            }
+          } else {
+            knownIntersection.set(target, false);
+            if (!isOffscreenPausableVideo(target)) {
+              unobserveVideo(target);
+            } else if (!target.paused) {
+              pauseForOffscreen(target);
+            }
+          }
+        }
+      },
+      { threshold: 0 }
+    ) : null;
+    const observeVideo = (video) => {
+      if (!intersectionObserver || !video.isConnected || observedRefByVideo.has(video)) return;
+      const ref = new WeakRef(video);
+      observedRefByVideo.set(video, ref);
+      observedRefs.add(ref);
+      intersectionObserver.observe(video);
+    };
     const suppress = (video, force = false) => {
       if (!on2() || !force && !shouldSuppress()) return;
+      autoPaused.delete(video);
       video.autoplay = false;
       video.removeAttribute("autoplay");
       if (!video.paused) video.pause();
@@ -11045,20 +11258,72 @@ ${time}`;
       }
     };
     try {
-      const originalPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function() {
-        if (this instanceof HTMLVideoElement && shouldSuppress()) {
-          this.autoplay = false;
-          this.removeAttribute("autoplay");
-          this.pause();
-          diag("media.autoplay", "automatic video or GIF playback suppressed");
-          return Promise.resolve();
+      originalPlay = HTMLMediaElement.prototype.play;
+      const nativePlay = originalPlay;
+      patchedPlay = function() {
+        if (this instanceof HTMLVideoElement) {
+          if (shouldSuppress()) {
+            autoPaused.delete(this);
+            this.autoplay = false;
+            this.removeAttribute("autoplay");
+            this.pause();
+            diag("media.autoplay", "automatic video or GIF playback suppressed");
+            return Promise.resolve();
+          }
+          if (isOffscreenPausableVideo(this)) {
+            pruneDisconnected();
+            observeVideo(this);
+            if (document.hidden || knownIntersection.get(this) === false) {
+              pauseForOffscreen(this);
+              return Promise.resolve();
+            }
+            autoPaused.delete(this);
+          }
         }
-        return originalPlay.call(this);
+        return nativePlay.call(this);
       };
+      HTMLMediaElement.prototype.play = patchedPlay;
     } catch (_) {
       diag("media.autoplay.patch", "could not install media playback guard");
     }
+    document.addEventListener(
+      "play",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLVideoElement) || target.paused || !isOffscreenPausableVideo(target))
+          return;
+        pruneDisconnected();
+        observeVideo(target);
+        if (document.hidden || knownIntersection.get(target) === false) {
+          pauseForOffscreen(target);
+        } else {
+          autoPaused.delete(target);
+        }
+      },
+      true
+    );
+    document.addEventListener("visibilitychange", () => {
+      pruneDisconnected();
+      const videos = document.querySelectorAll(VIDEO_SELECTOR);
+      if (document.hidden) {
+        for (const video of videos) {
+          if (!isOffscreenPausableVideo(video) || video.paused) continue;
+          observeVideo(video);
+          pauseForOffscreen(video);
+        }
+        return;
+      }
+      for (const video of videos) {
+        if (!autoPaused.has(video)) continue;
+        if (!isOffscreenPausableVideo(video)) {
+          autoPaused.delete(video);
+          unobserveVideo(video);
+          continue;
+        }
+        const visible = knownIntersection.get(video) ?? isVideoRectVisible(video.getBoundingClientRect(), window.innerWidth, window.innerHeight);
+        if (visible) resumeAutoPaused(video);
+      }
+    });
     const start = () => {
       if (observer) return;
       observer = new MutationObserver((mutations) => {
@@ -11076,13 +11341,22 @@ ${time}`;
     const apply2 = () => {
       if (on2()) {
         start();
-        if (!enabled3) scan(document, true);
+        if (!enabled3) {
+          autoPaused = /* @__PURE__ */ new WeakSet();
+          scan(document, true);
+        }
       } else {
         stop();
       }
       enabled3 = on2();
     };
     apply2();
+    for (const video of document.querySelectorAll(VIDEO_SELECTOR)) {
+      if (isOffscreenPausableVideo(video) && !video.paused) {
+        observeVideo(video);
+        if (document.hidden) pauseForOffscreen(video);
+      }
+    }
     window.addEventListener("chatpane:settings", apply2);
   }
 
@@ -16163,19 +16437,38 @@ ${text2}`)) {
    */
   var READ_AHEAD = {
     /** Chats read ahead per round. */
-    chats: 12,
+    chats: 6,
     /** Rows read from the thread index to find them (some are plain or archived). */
     rowsRead: 36,
-    /** Messages per chat: a window's worth, and some to scroll up through. */
-    messages: 40,
+    /** Messages per chat: a viewport's worth, plus a little headroom for scrolling up. */
+    messages: 20,
     /** Rounds start at most this often, however often they are asked for. */
     minGapMs: 2e4,
     /** Between chats; the worker reads its own store. */
     chatGapMs: 200,
     /** One chat's preload may take this long before the round moves on. */
-    chatTimeoutMs: 15e3
+    chatTimeoutMs: 15e3,
+    /** Initial delay before checking whether the chat list has mounted. */
+    startupBaseDelayMs: 1e3,
+    /** Maximum backoff delay while waiting for initial chat rows. */
+    startupMaxDelayMs: 3e4,
+    /** Stop startup polling after this many attempts until visibility/focus/online retries. */
+    startupMaxAttempts: 12
   };
   var AUTHORITATIVE = "80";
+  function parseActivityTimestampMs(value, toId) {
+    if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+    if (typeof value === "string") {
+      if (!/^-?\d+$/.test(value)) return null;
+      const parsed2 = Number(value);
+      return Number.isSafeInteger(parsed2) ? parsed2 : null;
+    }
+    if (value == null) return null;
+    const raw = toId(value);
+    if (!raw || !/^-?\d+$/.test(raw)) return null;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
   function selectReadAheadThreads(rows, types, toId, openThreadId, limit = READ_AHEAD.chats) {
     const out = [];
     const seen = /* @__PURE__ */ new Set();
@@ -16191,9 +16484,32 @@ ${text2}`)) {
       const id = toId(thread2.threadKey);
       if (!id || !/^\d+$/.test(id) || id === openThreadId || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, threadKey: thread2.threadKey, authorityLevel: thread2.authorityLevel });
+      out.push({
+        id,
+        threadKey: thread2.threadKey,
+        authorityLevel: thread2.authorityLevel,
+        lastActivityTimestampMs: parseActivityTimestampMs(thread2.lastActivityTimestampMs, toId)
+      });
     }
     return out;
+  }
+  function shouldPreloadThread(preloadedAt, thread2) {
+    if (thread2.lastActivityTimestampMs === null) return true;
+    return preloadedAt.get(thread2.id) !== thread2.lastActivityTimestampMs;
+  }
+  function prunePreloadedThreads(preloadedAt, activeThreadIds) {
+    for (const id of preloadedAt.keys()) {
+      if (!activeThreadIds.has(id)) preloadedAt.delete(id);
+    }
+  }
+  function readAheadStartupDelay(attempt) {
+    if (!Number.isInteger(attempt) || attempt < 0 || attempt >= READ_AHEAD.startupMaxAttempts) {
+      return null;
+    }
+    return Math.min(
+      READ_AHEAD.startupMaxDelayMs,
+      READ_AHEAD.startupBaseDelayMs * 2 ** Math.min(attempt, 5)
+    );
   }
   function readAheadWait(lastRunAt, now) {
     return lastRunAt === null ? 0 : Math.max(0, lastRunAt + READ_AHEAD.minGapMs - now);
@@ -16212,16 +16528,33 @@ ${text2}`)) {
     if (window.opener) return;
     let unloading = false;
     let recoveryFailed = false;
+    let timer = 0;
+    let startTimer = 0;
+    let chatListReady = false;
+    let subscriptionStarted = false;
+    let startupAttempt = 0;
+    let lastRunAt = null;
+    const cancelPending = () => {
+      if (!timer) return;
+      clearTimeout(timer);
+      timer = 0;
+    };
+    const cancelStartup = () => {
+      if (!startTimer) return;
+      clearTimeout(startTimer);
+      startTimer = 0;
+    };
     window.addEventListener("beforeunload", () => {
       unloading = true;
+      cancelPending();
+      cancelStartup();
     });
     window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, () => {
       unloading = true;
+      cancelPending();
+      cancelStartup();
     });
-    window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
-      recoveryFailed = event.detail === true;
-    });
-    const allowed = () => !unloading && !recoveryFailed && navigator.onLine && !hasRateLimitEpisode() && accountId(document.cookie) !== null && isMessengerContentPath(location.pathname);
+    const allowed = () => !unloading && !recoveryFailed && !document.hidden && navigator.onLine && !hasRateLimitEpisode() && isMessengerContentPath(location.pathname);
     let reported = false;
     const report = (detail) => {
       if (reported) return;
@@ -16229,11 +16562,20 @@ ${text2}`)) {
       diag("read-ahead", detail);
     };
     const openThreadId = () => threadIdFromHref(location.pathname);
+    const preloadedAt = /* @__PURE__ */ new Map();
+    let lastAccount = null;
     let running = false;
+    let rerun = false;
     const round = async () => {
-      if (running || !allowed()) return;
       running = true;
       try {
+        const currentAccount = accountId(document.cookie);
+        if (!currentAccount) return;
+        const stillAllowed = () => allowed() && accountId(document.cookie) === currentAccount;
+        if (currentAccount !== lastAccount) {
+          lastAccount = currentAccount;
+          preloadedAt.clear();
+        }
         const [q, singleton, types, i64, secure] = await loadFacebookModules(
           pageRequire(),
           MODULES
@@ -16245,23 +16587,34 @@ ${text2}`)) {
           return;
         }
         const toId = (value) => {
-          const id = i64.to_string(value);
-          return typeof id === "string" ? id : null;
+          try {
+            const id = i64.to_string(value);
+            return typeof id === "string" ? id : null;
+          } catch {
+            return null;
+          }
         };
         const rows = await q.toArrayAsync(
           q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(READ_AHEAD.rowsRead)
         );
         if (!Array.isArray(rows)) return report("Messenger's thread APIs changed");
-        const threads = selectReadAheadThreads(rows, types, toId, openThreadId());
-        let mappedCount = 0;
-        let loaded = 0;
-        for (const thread2 of threads) {
-          if (!allowed() || thread2.id === openThreadId()) break;
+        const currentOpen = openThreadId();
+        const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
+        const activeIds = new Set(threads.map((thread2) => thread2.id));
+        if (currentOpen) activeIds.add(currentOpen);
+        prunePreloadedThreads(preloadedAt, activeIds);
+        const pending = threads.filter((thread2) => shouldPreloadThread(preloadedAt, thread2));
+        for (let i = 0; i < pending.length; i += 1) {
+          const thread2 = pending[i];
+          if (!stillAllowed()) break;
+          if (thread2.id === openThreadId()) continue;
           const mapped = await q.firstAsync(
             q.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(thread2.threadKey)
           );
           if (!mapped) continue;
-          mappedCount += 1;
+          if (!stillAllowed()) break;
+          if (thread2.id === openThreadId()) continue;
+          let chatTimeout = 0;
           const done = await Promise.race([
             Promise.resolve(
               preload(db, thread2.threadKey, READ_AHEAD.messages, thread2.authorityLevel)
@@ -16269,44 +16622,141 @@ ${text2}`)) {
               () => true,
               () => false
             ),
-            pause2(READ_AHEAD.chatTimeoutMs).then(() => false)
-          ]);
-          if (done) loaded += 1;
-          await pause2(READ_AHEAD.chatGapMs);
+            new Promise((resolve) => {
+              chatTimeout = setTimeout(() => resolve(false), READ_AHEAD.chatTimeoutMs);
+            })
+          ]).finally(() => {
+            if (chatTimeout) clearTimeout(chatTimeout);
+          });
+          if (done && thread2.lastActivityTimestampMs !== null) {
+            preloadedAt.set(thread2.id, thread2.lastActivityTimestampMs);
+          }
+          if (i + 1 < pending.length) await pause2(READ_AHEAD.chatGapMs);
         }
-        diag("read-ahead.round", `chats=${threads.length} mapped=${mappedCount} loaded=${loaded}`);
       } catch (error) {
         report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
       } finally {
         running = false;
+        if (rerun) {
+          rerun = false;
+          schedule(0);
+        }
       }
     };
-    let timer = 0;
-    let lastRunAt = null;
     const schedule = (delay) => {
-      if (timer) return;
+      if (timer || rerun || !allowed()) return;
       timer = setTimeout(() => {
         timer = 0;
+        if (!allowed()) return;
+        if (running) {
+          rerun = true;
+          return;
+        }
         const wait = readAheadWait(lastRunAt, Date.now());
         if (wait > 0) return schedule(wait);
         lastRunAt = Date.now();
         void round();
       }, delay);
     };
-    const start = setInterval(() => {
-      if (!chatRows().length) return;
-      clearInterval(start);
-      schedule(8e3);
-      window.addEventListener("blur", () => schedule(2e3));
-      setInterval(() => schedule(0), 4 * 6e4);
+    const activate = () => {
+      if (subscriptionStarted) return;
+      subscriptionStarted = true;
+      cancelStartup();
+      const retry = chatListReady;
+      chatListReady = true;
+      if (!retry) {
+        startupAttempt = 0;
+        schedule(8e3);
+      }
       loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"]).then(async ([q, singleton]) => {
         const db = await singleton?.LSDatabaseSingleton;
         const threads = db && q.fromTableAscending(db.tables.threads);
-        if (typeof threads?.subscribe !== "function") return;
+        if (typeof threads?.subscribe !== "function") {
+          throw new Error("Messenger's thread subscription is unavailable");
+        }
         threads.subscribe(() => schedule(5e3));
+        if (retry) schedule(2e3);
       }).catch(() => {
+        subscriptionStarted = false;
+        scheduleStartup();
       });
-    }, 1e3);
+    };
+    const canStart = () => !subscriptionStarted && !unloading && !document.hidden && isMessengerContentPath(location.pathname);
+    const scheduleStartup = () => {
+      if (startTimer || !canStart()) return;
+      const delay = readAheadStartupDelay(startupAttempt);
+      if (delay === null) return;
+      startupAttempt += 1;
+      startTimer = setTimeout(() => {
+        startTimer = 0;
+        if (!canStart()) return;
+        if (chatListReady || chatRows().length > 0) {
+          activate();
+          return;
+        }
+        scheduleStartup();
+      }, delay);
+    };
+    const onVisibleOrActive = () => {
+      if (document.hidden || unloading) return;
+      if (chatListReady) schedule(2e3);
+      if (!startTimer && canStart()) {
+        startupAttempt = 0;
+        scheduleStartup();
+      }
+    };
+    let lastMessengerRoute = isMessengerContentPath(location.pathname);
+    const onRouteChange = () => {
+      const isMessengerRoute = isMessengerContentPath(location.pathname);
+      const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
+      lastMessengerRoute = isMessengerRoute;
+      if (unloading || document.hidden) return;
+      if (!isMessengerRoute) {
+        cancelPending();
+        cancelStartup();
+        return;
+      }
+      if (enteredMessengerRoute && !startTimer) {
+        if (!chatListReady && chatRows().length > 0) activate();
+        else onVisibleOrActive();
+      }
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        cancelPending();
+        cancelStartup();
+        return;
+      }
+      onVisibleOrActive();
+    });
+    window.addEventListener("focus", onVisibleOrActive);
+    window.addEventListener("online", onVisibleOrActive);
+    window.addEventListener(RATE_LIMIT_EVENT, () => {
+      if (chatListReady && !hasRateLimitEpisode()) schedule(2e3);
+    });
+    window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
+      recoveryFailed = event.detail === true;
+      if (chatListReady && !recoveryFailed) schedule(2e3);
+    });
+    window.addEventListener("popstate", onRouteChange);
+    try {
+      if (typeof history !== "undefined") {
+        for (const method2 of ["pushState", "replaceState"]) {
+          const original = history[method2];
+          if (typeof original !== "function") continue;
+          history[method2] = function(...args) {
+            const result = original.apply(this, args);
+            onRouteChange();
+            return result;
+          };
+        }
+      }
+    } catch (_) {
+    }
+    if (!document.hidden && isMessengerContentPath(location.pathname)) {
+      if (chatRows().length > 0) activate();
+      else scheduleStartup();
+    }
   }
 
   // inject/src/messenger/lib/recent-threads.ts

@@ -16,6 +16,9 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
   let deliverState = true;
   let requests = 0;
   let intervalRegistrations = 0;
+  let intervalTick: (() => void) | undefined;
+  let cookieReads = 0;
+  let account = "123";
   let nextTimer = 0;
   const timers = new Map<number, { due: number; run: () => void }>();
   const reports: string[] = [];
@@ -66,15 +69,23 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
   const context: { init?: () => void } = {};
   runInNewContext(bundle.outputFiles[0]!.text, {
     window,
-    document: Object.assign(new EventTarget(), {
-      cookie: "c_user=123",
-      hidden: true,
-      readyState: "complete",
-      hasFocus: () => false,
-      getElementById: () => null,
-      querySelectorAll: () => [],
-      getElementsByTagName: () => [],
-    }),
+    document: Object.defineProperty(
+      Object.assign(new EventTarget(), {
+        hidden: true,
+        readyState: "complete",
+        hasFocus: () => false,
+        getElementById: () => null,
+        querySelectorAll: () => [],
+        getElementsByTagName: () => [],
+      }),
+      "cookie",
+      {
+        get() {
+          cookieReads++;
+          return `c_user=${account}`;
+        },
+      },
+    ),
     navigator: { onLine: true, platform: "Linux", userAgent: "" },
     localStorage: { getItem: () => null, setItem: () => {} },
     location: { pathname: "/messages/", href: "https://www.facebook.com/messages/" },
@@ -84,7 +95,10 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
     URL,
     setTimeout: schedule,
     clearTimeout: cancel,
-    setInterval: () => intervalRegistrations++,
+    setInterval: (tick: () => void) => {
+      intervalTick = tick;
+      return ++intervalRegistrations;
+    },
     globalThis: context,
   });
   context.init!();
@@ -117,10 +131,31 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
     expect(reports.at(-1)).toBe("ok");
   }
   expect(intervalRegistrations).toBe(1);
+  const baseline = cookieReads;
+  for (let i = 0; i < 8; i++) {
+    await advance(5_000);
+    intervalTick!();
+    await flush();
+    await heartbeat();
+    expect(reports.at(-1)).toBe("ok");
+  }
+  expect(cookieReads).toBe(baseline);
+
   deliverState = false;
   await advance(5_000);
   await heartbeat();
   await advance(15_000);
   await heartbeat();
+  expect(reports.at(-1)).toBe("pending");
+
+  // Returning to "ok" resets native escalation. Confirm the account first, even
+  // without a navigation, cookieStore event, or worker change.
+  deliverState = true;
+  await advance(8_000);
+  await heartbeat();
+  const pendingReads = cookieReads;
+  account = "456";
+  await heartbeat();
+  expect(cookieReads).toBeGreaterThan(pendingReads);
   expect(reports.at(-1)).toBe("pending");
 });

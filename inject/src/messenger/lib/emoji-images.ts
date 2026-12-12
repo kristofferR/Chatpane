@@ -10,6 +10,17 @@ export const FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
 export const isFacebookEmojiImage = (value: unknown): value is string =>
   typeof value === "string" && value.includes(FACEBOOK_EMOJI_PATH);
 
+/**
+ * Non-inline image sources can decode off the main thread without altering
+ * eager loading or layout dimensions. Skip empty values and inline `data:` URIs.
+ */
+export function shouldUseAsyncImageDecoding(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  // URL parsing ignores ASCII tabs and newlines even inside the scheme.
+  const normalized = value.trim().replace(/[\t\r\n]/g, "");
+  return normalized !== "" && !/^data:/i.test(normalized);
+}
+
 export function hasImageArea(rect: ImageRect): boolean {
   return rect.right > rect.left && rect.bottom > rect.top;
 }
