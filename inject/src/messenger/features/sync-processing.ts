@@ -11,8 +11,8 @@ let failures = 0;
 let epoch = 0;
 
 /** Evidence for diagnosis, not a reason to replay batches or reset the database. */
-export function sampleSyncProcessing(active: boolean) {
-  const snapshot = syncProcessing.sample(performance.now(), active);
+export function sampleSyncProcessing(active: boolean, capture = false) {
+  const snapshot = syncProcessing.sample(performance.now(), active, capture);
   if (snapshot.epoch !== epoch) {
     epoch = snapshot.epoch;
     failures = 0;

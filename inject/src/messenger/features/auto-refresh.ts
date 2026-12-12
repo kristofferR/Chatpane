@@ -159,7 +159,8 @@ export function initAutoRefresh() {
   let rateLimitRetryGrantUntil = 0;
   // Set once in-place worker repair has failed or cannot act.
   let silentRecoveryFailed = false;
-  let recoveryHealthy = () => false;
+  let recoveryHealthy: (revalidate?: boolean) => boolean = () => false;
+  let lastReportHealthy = false;
   const realtimeReport = () => {
     const status = realtimeStatus();
     // An overdue termination or shutdown can still mutate Messenger's worker.
@@ -167,9 +168,12 @@ export function initAutoRefresh() {
     const workerMutationPending =
       workerRecovery.phase === "dedicated-termination" ||
       workerRecovery.phase === "shared-shutdown";
+    // Returning to "ok" resets native escalation. Revalidate on that transition.
+    lastReportHealthy =
+      status === "ok" && recoveryHealthy(!lastReportHealthy || silentRecoveryFailed);
     return nativeRealtimeStatus(
       status,
-      recoveryHealthy(),
+      lastReportHealthy,
       silentRecoveryFailed,
       workerMutationPending,
     );
@@ -240,7 +244,7 @@ export function initAutoRefresh() {
     isMessengerContentPath(location.pathname);
   const captureRecovery = async () => {
     // Counts and booleans only: never serialize DOM, URLs, names, or drafts.
-    const processing = sampleSyncProcessing(processingActive());
+    const processing = sampleSyncProcessing(processingActive(), true);
     const snapshot = `age=${Math.round(nativeNow())} ready=${document.readyState} visible=${!document.hidden} focused=${document.hasFocus()} nodes=${document.getElementsByTagName("*").length} articles=${document.querySelectorAll('[role="article"]').length} protected=${heartbeatProtection()} realtime=${realtimeStatus()} processing=${JSON.stringify(processing)}`;
     await Promise.race([
       invoke("plugin:event|emit", {
@@ -377,7 +381,8 @@ export function initAutoRefresh() {
       !isMessengerContentPath(location.pathname) ||
       onFacebookErrorPage(),
     needsRecovery: () => ["stale", "never"].includes(realtimeStatus()),
-    isHealthy: () => realtimeStatus() === "ok" && realtime.isRecoveryHealthy(),
+    // Refresh the account before consulting potentially stale transport evidence.
+    isHealthy: () => realtime.isRecoveryHealthy() && realtimeStatus() === "ok",
     check: () => realtime.check(),
     reload: () => {
       if (!pending) schedule(0, "worker-stuck");

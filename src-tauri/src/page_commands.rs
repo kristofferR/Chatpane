@@ -1,5 +1,5 @@
 //! Commands the Messenger page calls to touch files: save-location prompts,
-//! share-sheet downloads and image copies. `capabilities/default.json` grants
+//! share-sheet downloads, conversation exports and image copies. `capabilities/default.json` grants
 //! them only to facebook.com and messenger.com, and each request must carry
 //! the calling window's own signature (see `chatpaneAuthorizedEmit` in
 //! `window.rs`), so the page's own scripts cannot forge one.
@@ -21,7 +21,7 @@ type CommandResult = Result<(), &'static str>;
 
 /// Check that the calling window signed `signed` for `event`, then parse its
 /// message. A window can act only for itself, never for another window.
-fn verified<T: DeserializeOwned>(
+pub(crate) fn verified<T: DeserializeOwned>(
     window: &WebviewWindow,
     event: &str,
     signed: &SignedAction,
@@ -34,6 +34,13 @@ fn verified<T: DeserializeOwned>(
         log::warn!("{event} message did not parse");
         "malformed request"
     })
+}
+
+/// Reject a full queue in the invocation itself, before the page starts
+/// waiting for the save dialog's signed results.
+#[tauri::command]
+pub(crate) fn export_conversation(window: WebviewWindow, signed: SignedAction) -> CommandResult {
+    crate::export::dispatch(window, signed)
 }
 
 /// In ask mode, the trusted click path asks for a save location before the

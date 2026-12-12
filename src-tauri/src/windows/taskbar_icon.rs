@@ -470,53 +470,63 @@ unsafe fn refresh_taskbar_buttons(app: &tauri::AppHandle) {
     }
 }
 
+/// Select the .ico frame for this display before checking the window cache.
+#[cfg(target_os = "windows")]
+pub(crate) fn big_icon_size(window: &tauri::WebviewWindow) -> Option<i32> {
+    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
+    use windows_sys::Win32::UI::WindowsAndMessaging::SM_CXICON;
+
+    let hwnd = window.hwnd().ok()?;
+    // SAFETY: plain queries; a stale handle just reads as 0 DPI.
+    let size = unsafe {
+        let dpi = match GetDpiForWindow(hwnd.0) {
+            0 => 96,
+            dpi => dpi,
+        };
+        GetSystemMetricsForDpi(SM_CXICON, dpi)
+    };
+    Some(size)
+}
+
 /// Give a window the chosen icon as its big icon, which the taskbar draws
 /// when no shortcut stands for the window. The installed icon clears it, so
-/// the executable's own shows.
+/// the executable's own shows. Main thread only.
 #[cfg(target_os = "windows")]
-pub(crate) fn set_big_icon(window: &tauri::WebviewWindow, icon: &str) {
+pub(crate) fn set_big_icon(window: &tauri::WebviewWindow, icon: &str, size: i32) -> bool {
     use tauri::Manager;
     use windows_sys::Win32::UI::WindowsAndMessaging::{ICON_BIG, SendMessageW, WM_SETICON};
 
     let Ok(file) = icon_file(window.app_handle(), icon) else {
-        return;
+        return false;
     };
-    // The main thread owns the window, and a caller may hold the settings
-    // lock, so don't block on SendMessage from here.
-    let target = window.clone();
-    let queued = window.run_on_main_thread(move || {
-        let Ok(hwnd) = target.hwnd() else {
-            return;
-        };
-        let icon = match &file {
-            None => std::ptr::null_mut(),
-            Some(file) => match load_big_icon(hwnd.0, file) {
-                Some(icon) => icon,
-                None => return,
-            },
-        };
-        // SAFETY: on the thread that owns the window. The icon is kept for
-        // the life of the process, and a null one clears the big icon.
-        unsafe { SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, icon as isize) };
-    });
-    if let Err(error) = queued {
-        log::warn!("could not set the big icon of {}: {error}", window.label());
-    }
+    let Ok(hwnd) = window.hwnd() else {
+        return false;
+    };
+    let hicon = match &file {
+        None => std::ptr::null_mut(),
+        Some(file) => match load_big_icon(size, file) {
+            Some(icon) => icon,
+            None => return false,
+        },
+    };
+    // SAFETY: called on the main thread that owns the window. The icon is kept
+    // for the life of the process, and a null one clears the big icon.
+    unsafe { SendMessageW(hwnd.0, WM_SETICON, ICON_BIG as usize, hicon as isize) };
+    true
 }
 
 /// An .ico file's frame for the big icon size on the window's display.
 /// Main thread only (see [`set_big_icon`]).
 #[cfg(target_os = "windows")]
 fn load_big_icon(
-    hwnd: windows_sys::Win32::Foundation::HWND,
+    size: i32,
     file: &std::path::Path,
 ) -> Option<windows_sys::Win32::UI::WindowsAndMessaging::HICON> {
     use std::cell::RefCell;
     use std::collections::HashMap;
     use std::os::windows::ffi::OsStrExt;
-    use windows_sys::Win32::UI::HiDpi::{GetDpiForWindow, GetSystemMetricsForDpi};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HICON, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW, SM_CXICON,
+        HICON, IMAGE_ICON, LR_LOADFROMFILE, LoadImageW,
     };
 
     thread_local! {
@@ -525,14 +535,6 @@ fn load_big_icon(
         static LOADED: RefCell<HashMap<(std::path::PathBuf, i32), HICON>> = RefCell::default();
     }
 
-    // SAFETY: plain queries; a stale handle just reads as 0 DPI.
-    let size = unsafe {
-        let dpi = match GetDpiForWindow(hwnd) {
-            0 => 96,
-            dpi => dpi,
-        };
-        GetSystemMetricsForDpi(SM_CXICON, dpi)
-    };
     let key = (file.to_path_buf(), size);
     if let Some(icon) = LOADED.with_borrow(|loaded| loaded.get(&key).copied()) {
         return Some(icon);

@@ -2515,6 +2515,7 @@ ${button.innerHTML}`)
   // inject/src/messenger/features/realtime-health.ts
   var WORKER_HEARTBEAT_TIMEOUT_MS = 8e3;
   var WORKER_FAILURE_LIMIT = 3;
+  var ACCOUNT_KEY_TTL_MS = 6e4;
   var verifiedConnection = () => false;
   var scheduledSendConnectionReady = () => navigator.onLine && verifiedConnection();
   var facebookBridgeModule = () => {
@@ -2569,9 +2570,51 @@ ${button.innerHTML}`)
   function monitorRealtimeHealth(callbacks) {
     const nativeSetTimeout5 = setTimeout.bind(globalThis);
     const nativeClearTimeout4 = clearTimeout.bind(globalThis);
-    const watchdog = new RealtimeHealthWatchdog();
+    const now = performance.now.bind(performance);
+    let watchdog = new RealtimeHealthWatchdog();
+    let socketAccountKey;
     const workerFailures = new ConsecutiveFailureThreshold(WORKER_FAILURE_LIMIT);
-    const accountKey = () => accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+    const syncSocketAccount = (key) => {
+      if (socketAccountKey === void 0) {
+        socketAccountKey = key;
+        return;
+      }
+      if (key === socketAccountKey) return;
+      socketAccountKey = key;
+      watchdog = new RealtimeHealthWatchdog();
+      callbacks.onUnknown("socket");
+    };
+    let cachedAccountKey = null;
+    let cachedAccountAt = Number.NEGATIVE_INFINITY;
+    let cachedAccountHref = location.href;
+    let cachedAccountWorkerId = workerId();
+    let cachedAccountWorkerState = workerConnectionState();
+    let accountDirty = true;
+    const invalidateAccountKey = () => {
+      accountDirty = true;
+    };
+    document.addEventListener?.("visibilitychange", invalidateAccountKey);
+    window.addEventListener?.("popstate", invalidateAccountKey);
+    window.addEventListener?.("hashchange", invalidateAccountKey);
+    window.cookieStore?.addEventListener?.("change", invalidateAccountKey);
+    const accountKey = (forceRefresh = false) => {
+      const currentNow = now();
+      const currentHref = location.href;
+      const currentWorkerId = workerId();
+      const currentWorkerState = workerConnectionState();
+      const workerOrNavChanged = currentHref !== cachedAccountHref || currentWorkerId !== cachedAccountWorkerId || currentWorkerState !== cachedAccountWorkerState;
+      const expired = !Number.isFinite(cachedAccountAt) || currentNow < cachedAccountAt || currentNow - cachedAccountAt >= ACCOUNT_KEY_TTL_MS;
+      if (forceRefresh || accountDirty || cachedAccountKey === null || workerOrNavChanged || expired) {
+        cachedAccountHref = currentHref;
+        cachedAccountWorkerId = currentWorkerId;
+        cachedAccountWorkerState = currentWorkerState;
+        cachedAccountKey = accountScopedStorageKey("chatpane-worker-connected", document.cookie);
+        cachedAccountAt = currentNow;
+        accountDirty = false;
+        syncSocketAccount(cachedAccountKey);
+      }
+      return cachedAccountKey;
+    };
     const rememberedConnection = (key) => {
       try {
         return !!key && localStorage.getItem(key) === "1";
@@ -2591,7 +2634,6 @@ ${button.innerHTML}`)
     let verified;
     let stateRouteUnavailableFor;
     let probeIdentity;
-    const now = performance.now.bind(performance);
     let workerExpected = connectionRemembered;
     let workerScope = {
       key: connectionKey,
@@ -2731,6 +2773,13 @@ ${button.innerHTML}`)
       const setupStale = setupStartedAt !== void 0 && now() - setupStartedAt >= REALTIME_NEVER_CONNECTED_MS;
       const freshConnected = connected === true && verified?.stillCurrent() === true && now() - verified.at < REALTIME_CONNECT_GRACE_MS;
       if (freshConnected && connectionKey && !connectionRemembered) {
+        const confirmedKey = accountKey(true);
+        if (confirmedKey !== connectionKey || verified?.stillCurrent() !== true) {
+          verified = void 0;
+          callbacks.onUnknown("worker");
+          callbacks.onUnknown("worker-connection");
+          return;
+        }
         try {
           localStorage.setItem(connectionKey, "1");
           connectionRemembered = true;
@@ -2770,19 +2819,29 @@ ${button.innerHTML}`)
           const socket = Reflect.construct(target, args, newTarget);
           const rawUrl = args[0];
           if (!isMessengerRealtimeUrl(String(rawUrl || ""), location.href)) return socket;
-          watchdog.created(socket, Date.now());
+          accountKey(true);
+          const socketWatchdog = watchdog;
+          socketWatchdog.created(socket, Date.now());
           socket.addEventListener("open", () => {
-            watchdog.opened(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
+            socketWatchdog.opened(socket, Date.now());
             callbacks.onHealthy("socket");
           });
           socket.addEventListener("message", () => {
-            watchdog.received(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
+            socketWatchdog.received(socket, Date.now());
             callbacks.onHealthy("socket");
           });
-          const failed = () => nativeSetTimeout5(checkSockets, 1e3);
+          const failed = () => {
+            if (socketWatchdog !== watchdog) return;
+            nativeSetTimeout5(() => {
+              if (socketWatchdog === watchdog) checkSockets();
+            }, 1e3);
+          };
           socket.addEventListener("error", failed);
           socket.addEventListener("close", () => {
-            watchdog.closed(socket, Date.now());
+            socketWatchdog.closed(socket, Date.now());
+            if (socketWatchdog !== watchdog) return;
             failed();
           });
           return socket;
@@ -2796,11 +2855,22 @@ ${button.innerHTML}`)
     } catch (_) {
       diag("sync.monitor", "could not observe Messenger realtime WebSockets");
     }
-    verifiedConnection = () => verified?.stillCurrent() === true && now() - verified.at < REALTIME_CONNECT_GRACE_MS && workerIsConnected() === true && workerSetupState() === "ready";
+    const workerHealthy = (revalidate = true) => {
+      accountKey(revalidate);
+      if (!verified) return false;
+      if (!verified.stillCurrent()) {
+        verified = void 0;
+        callbacks.onUnknown("worker");
+        callbacks.onUnknown("worker-connection");
+        return false;
+      }
+      return now() - verified.at < REALTIME_CONNECT_GRACE_MS && workerIsConnected() === true && workerSetupState() === "ready";
+    };
+    verifiedConnection = workerHealthy;
     return {
       check,
       isVerifiedHealthy: verifiedConnection,
-      isRecoveryHealthy: () => verifiedConnection() || !expectsEncryptedWorker() && watchdog.health(Date.now()) === "healthy"
+      isRecoveryHealthy: (revalidate) => workerHealthy(revalidate) || !expectsEncryptedWorker() && watchdog.health(Date.now()) === "healthy"
     };
   }
 
@@ -3035,6 +3105,9 @@ ${button.innerHTML}`)
     };
     const tick = () => {
       lastTickAt = wallNow();
+      const needed = options.needsRecovery();
+      if (!needed && unverifiedSince === void 0 && budget.attemptCount === 0 && networkRestoredAt === void 0 && !manualRequested && !running && !failed)
+        return;
       const currentScope = accountScope();
       if (currentScope !== scope) {
         scope = currentScope;
@@ -3050,7 +3123,6 @@ ${button.innerHTML}`)
         networkRestoredAt = void 0;
         showFailure(false);
       }
-      const needed = options.needsRecovery();
       const healthy = options.isHealthy();
       if (needed) unverifiedSince ?? (unverifiedSince = now());
       if (healthy && !needed && unverifiedSince !== void 0) {
@@ -3282,8 +3354,8 @@ ${button.innerHTML}`)
         else this.failed++;
       }
     }
-    sample(at, active) {
-      this.syncScope();
+    sample(at, active, verifyScope = true) {
+      if (verifyScope || this.pending.size > 0) this.syncScope();
       const previous = this.lastSample;
       const delta = previous ? at - previous.at : 0;
       if (active && previous?.active && delta > 0 && delta <= MAX_SAMPLE_GAP_MS) {
@@ -3314,8 +3386,8 @@ ${button.innerHTML}`)
   var syncProcessingStalled = false;
   var failures = 0;
   var epoch = 0;
-  function sampleSyncProcessing(active) {
-    const snapshot = syncProcessing.sample(performance.now(), active);
+  function sampleSyncProcessing(active, capture = false) {
+    const snapshot = syncProcessing.sample(performance.now(), active, capture);
     if (snapshot.epoch !== epoch) {
       epoch = snapshot.epoch;
       failures = 0;
@@ -3423,12 +3495,14 @@ ${button.innerHTML}`)
     let rateLimitRetryGrantUntil = 0;
     let silentRecoveryFailed = false;
     let recoveryHealthy = () => false;
+    let lastReportHealthy = false;
     const realtimeReport = () => {
       const status = realtimeStatus();
       const workerMutationPending = workerRecovery.phase === "dedicated-termination" || workerRecovery.phase === "shared-shutdown";
+      lastReportHealthy = status === "ok" && recoveryHealthy(!lastReportHealthy || silentRecoveryFailed);
       return nativeRealtimeStatus(
         status,
-        recoveryHealthy(),
+        lastReportHealthy,
         silentRecoveryFailed,
         workerMutationPending
       );
@@ -3484,7 +3558,7 @@ ${button.innerHTML}`)
     emitHeartbeat();
     const processingActive = () => !systemSleeping && !document.hidden && navigator.onLine && rateLimitRemainingMs() <= 0 && isMessengerContentPath(location.pathname);
     const captureRecovery = async () => {
-      const processing = sampleSyncProcessing(processingActive());
+      const processing = sampleSyncProcessing(processingActive(), true);
       const snapshot = `age=${Math.round(nativeNow2())} ready=${document.readyState} visible=${!document.hidden} focused=${document.hasFocus()} nodes=${document.getElementsByTagName("*").length} articles=${document.querySelectorAll('[role="article"]').length} protected=${heartbeatProtection()} realtime=${realtimeStatus()} processing=${JSON.stringify(processing)}`;
       await Promise.race([
         invoke("plugin:event|emit", {
@@ -3601,7 +3675,8 @@ ${button.innerHTML}`)
     const silentRecovery = createSilentRecovery({
       blocked: (manual) => !manual && !!window.__CHATPANE_SETTINGS__?.hold_failures || systemSleeping || !navigator.onLine || heartbeatProtection() || rateLimitRemainingMs() > 0 || !isMessengerContentPath(location.pathname) || onFacebookErrorPage(),
       needsRecovery: () => ["stale", "never"].includes(realtimeStatus()),
-      isHealthy: () => realtimeStatus() === "ok" && realtime.isRecoveryHealthy(),
+      // Refresh the account before consulting potentially stale transport evidence.
+      isHealthy: () => realtime.isRecoveryHealthy() && realtimeStatus() === "ok",
       check: () => realtime.check(),
       reload: () => {
         if (!pending) schedule2(0, "worker-stuck");
@@ -4008,6 +4083,11 @@ ${button.innerHTML}`)
   // inject/src/messenger/lib/emoji-images.ts
   var FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
   var isFacebookEmojiImage = (value) => typeof value === "string" && value.includes(FACEBOOK_EMOJI_PATH);
+  function shouldUseAsyncImageDecoding(value) {
+    if (typeof value !== "string") return false;
+    const normalized = value.trim().replace(/[\t\r\n]/g, "");
+    return normalized !== "" && !/^data:/i.test(normalized);
+  }
   function hasImageArea(rect) {
     return rect.right > rect.left && rect.bottom > rect.top;
   }
@@ -7201,6 +7281,8 @@ ${button.innerHTML}`)
   // inject/src/messenger/features/emoji-images.ts
   var PREFETCH_MARGIN = 80;
   var SCAN_DELAY_MS = 50;
+  var SCROLL_LISTENER_OPTIONS = { capture: true, passive: true };
+  var RESIZE_LISTENER_OPTIONS = { passive: true };
   function rectOf2(element2) {
     const rect = element2.getBoundingClientRect();
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
@@ -7230,13 +7312,33 @@ ${button.innerHTML}`)
     const nativeSetAttribute2 = HTMLImageElement.prototype.setAttribute;
     if (!sourceDescriptor?.set) return;
     const pending = /* @__PURE__ */ new Set();
+    const previousLoading = /* @__PURE__ */ new WeakMap();
     let scanTimer2;
+    let watching = false;
+    const applyLoading = (image, applied2) => {
+      const entry = previousLoading.get(image);
+      const current2 = image.getAttribute("loading");
+      if (!entry || entry.applied !== current2) {
+        previousLoading.set(image, { original: current2, applied: applied2 });
+      } else {
+        entry.applied = applied2;
+      }
+      image.loading = applied2;
+    };
     const promote = (image) => {
-      image.loading = "eager";
-      const source = image.currentSrc || image.getAttribute("src") || image.src;
-      if (source) sourceDescriptor.set?.call(image, source);
+      const source = image.getAttribute("src");
+      if (!isFacebookEmojiImage(source)) return restoreNonEmoji(image);
+      applyLoading(image, "eager");
+      sourceDescriptor.set?.call(image, source);
       pending.delete(image);
     };
+    const observer = new MutationObserver((records) => {
+      if (!records.some((record4) => record4.removedNodes.length > 0)) return;
+      for (const image of pending) {
+        if (!image.isConnected) pending.delete(image);
+      }
+      syncWatchers();
+    });
     const scan = () => {
       scanTimer2 = void 0;
       for (const image of pending) {
@@ -7249,15 +7351,60 @@ ${button.innerHTML}`)
           promote(image);
         }
       }
+      syncWatchers();
     };
     const scheduleScan = () => {
-      if (scanTimer2 !== void 0) return;
+      if (pending.size === 0 || scanTimer2 !== void 0) return;
       scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
+    const startWatching = () => {
+      if (watching) return;
+      watching = true;
+      document.addEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+      window.addEventListener("resize", scheduleScan, RESIZE_LISTENER_OPTIONS);
+      observer.observe(document.documentElement ?? document, { childList: true, subtree: true });
+    };
+    const stopWatching = () => {
+      if (!watching) return;
+      watching = false;
+      document.removeEventListener("scroll", scheduleScan, SCROLL_LISTENER_OPTIONS);
+      window.removeEventListener("resize", scheduleScan);
+      observer.disconnect();
+      if (scanTimer2 !== void 0) {
+        clearTimeout(scanTimer2);
+        scanTimer2 = void 0;
+      }
+    };
+    const syncWatchers = () => {
+      if (pending.size > 0) startWatching();
+      else stopWatching();
+    };
     const defer = (image) => {
-      image.loading = "lazy";
+      applyLoading(image, "lazy");
       pending.add(image);
+      syncWatchers();
       scheduleScan();
+    };
+    const restoreNonEmoji = (image) => {
+      const wasPending = pending.delete(image);
+      const entry = previousLoading.get(image);
+      if (entry) {
+        previousLoading.delete(image);
+        if (image.getAttribute("loading") === entry.applied) {
+          if (entry.original === null) image.removeAttribute("loading");
+          else nativeSetAttribute2.call(image, "loading", entry.original);
+        }
+      }
+      if (wasPending) syncWatchers();
+    };
+    const prepareSource = (image, value) => {
+      const source = `${value}`;
+      if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
+        image.decoding = "async";
+      }
+      if (isFacebookEmojiImage(source)) defer(image);
+      else restoreNonEmoji(image);
+      return source;
     };
     try {
       Object.defineProperty(HTMLImageElement.prototype, "src", {
@@ -7265,38 +7412,16 @@ ${button.innerHTML}`)
         enumerable: sourceDescriptor.enumerable,
         get: sourceDescriptor.get,
         set(value) {
-          if (isFacebookEmojiImage(value)) defer(this);
-          return sourceDescriptor.set?.call(this, value);
+          return sourceDescriptor.set?.call(this, prepareSource(this, value));
         }
       });
       HTMLImageElement.prototype.setAttribute = function(name, value) {
-        const emoji = name.toLowerCase() === "src" && isFacebookEmojiImage(value);
-        if (emoji) defer(this);
-        const result = nativeSetAttribute2.call(this, name, value);
-        if (emoji) scheduleScan();
-        return result;
+        const next = name.toLowerCase() === "src" ? prepareSource(this, value) : value;
+        return nativeSetAttribute2.call(this, name, next);
       };
     } catch (_) {
       return;
     }
-    document.addEventListener("scroll", scheduleScan, true);
-    window.addEventListener("resize", scheduleScan);
-    new MutationObserver((records) => {
-      if (pending.size === 0) return;
-      for (const record4 of records) {
-        for (const removed of record4.removedNodes) {
-          if (removed instanceof HTMLImageElement) {
-            pending.delete(removed);
-          } else if (removed instanceof Element) {
-            for (const image of removed.querySelectorAll(
-              `img[src*="${FACEBOOK_EMOJI_PATH}"]`
-            )) {
-              pending.delete(image);
-            }
-          }
-        }
-      }
-    }).observe(document.documentElement, { childList: true, subtree: true });
   }
 
   // inject/src/messenger/lib/nicknames.ts
@@ -8049,9 +8174,27 @@ ${button.innerHTML}`)
     if (!insideMain || insideForm) return false;
     return type === "search" || role === "searchbox" || type === "text" && role === null && hasAccessibleName;
   }
+  function isMediaRestoreTrigger({
+    ariaExpanded,
+    insideComposer,
+    insideDetails,
+    insideLog,
+    insideMain,
+    isInteractive,
+    isTextInput
+  }) {
+    if (!isInteractive || isTextInput) return false;
+    if (insideDetails) return true;
+    return insideMain && !insideLog && !insideComposer && ariaExpanded === "false";
+  }
+  function opensConversationInfo(ariaExpanded, detailsOpen) {
+    return ariaExpanded === null ? !detailsOpen : ariaExpanded === "false";
+  }
   var NULL_COMPONENT_MODULES = /* @__PURE__ */ new Set([
-    // Chatpane's CSS already hides this entire Facebook-wide header tree. Removing
-    // the React root prevents its search, notification, account, and portal work.
+    // Chatpane's CSS already hides this entire Facebook-wide header tree. Stubbing
+    // the React roots with zero dependencies skips loading their transitive
+    // search, notification, account, and portal modules.
+    "CometAppLoggedInNavigation.react",
     "CometBaseAppNavigation.react",
     // Messenger's server-driven promotion banner is not part of messaging.
     "MWInboxQuickPromotionWrapper.react",
@@ -8065,102 +8208,239 @@ ${button.innerHTML}`)
     // Casting is Facebook-wide video chrome, not Messenger media playback.
     "CometCastingMiniplayerRoot.react"
   ]);
+  var NULL_COMPONENT_NAMED_EXPORTS = /* @__PURE__ */ new Map([
+    ["MWThreadListQP.react", ["MWThreadListQP"]]
+  ]);
   var TELEMETRY_MODULES = /* @__PURE__ */ new Set([
     "Banzai",
+    "BanzaiLazyQueue",
+    "DOMMutationTracker",
     "FalcoLoggerInternal",
+    "ImageMutationTracker",
     "ODS",
+    "RSTWebWorkerClientMainThreadImpl",
+    "ResponsiveTrackerMainThread",
+    "ScrollPerfTracker",
     "TimeSpentImmediateActiveSecondsLogger",
-    "TimeSpentImmediateActiveSecondsLoggerComet"
+    "TimeSpentImmediateActiveSecondsLoggerComet",
+    "TypingPerfMetric",
+    "ZenonLSLogsUploader",
+    "hyperionAutoLogging"
   ]);
   var BACKGROUND_SERVICE_MODULES = /* @__PURE__ */ new Set(["MAWFTSRestoreSync"]);
   var ODS_METHODS = ["bumpEntityKey", "bumpFraction", "flush", "setEntitySample"];
   var FALCO_METHODS = ["log", "logAsync", "logCritical", "logImmediately"];
-  var wrappedTelemetryMethods = /* @__PURE__ */ new WeakSet();
+  var HYPERION_METHODS = ["init", "initSurfaces"];
+  var TYPING_PERF_METHODS = ["init", "track", "start", "measure"];
+  var NICKNAME_DEPS = ["react", "I64", "LSMessagingThreadTypeUtil"];
+  var NICKNAME_SNIPPET_DEPS = [
+    "react",
+    "I64",
+    "LSMessagingThreadTypeUtil",
+    "ReStoreVaulting"
+  ];
+  var returnUndefined = () => void 0;
+  var returnTrue = () => true;
+  var returnFalse = () => false;
+  var returnEmptyArray = () => [];
+  var returnResolvedPromise = () => Promise.resolve();
+  var noop = () => {
+  };
+  var returnNoop = () => noop;
+  var DEFERRED_PREWARM_METHOD_SPECS = /* @__PURE__ */ new Map([
+    ["WAMediaWasmWorkerClient", [["prewarmMediaWasmWorker", returnResolvedPromise]]],
+    ["WAPrewarmMediaValidate", [["prewarmMediaValidate", returnResolvedPromise]]]
+  ]);
+  var TYPING_PERF_SPECS = TYPING_PERF_METHODS.map(
+    (method2) => [method2, returnNoop]
+  );
+  var TELEMETRY_METHOD_SPECS = /* @__PURE__ */ new Map([
+    ["Banzai", [["post", returnUndefined]]],
+    ["ODS", ODS_METHODS.map((method2) => [method2, returnUndefined])],
+    ["TimeSpentImmediateActiveSecondsLogger", [["maybeReportActiveSecond", returnUndefined]]],
+    ["TimeSpentImmediateActiveSecondsLoggerComet", [["maybeReportActiveSecond", returnUndefined]]],
+    ["RSTWebWorkerClientMainThreadImpl", [["startRSTFromMainThread", returnUndefined]]],
+    [
+      "ResponsiveTrackerMainThread",
+      ["init", "postEvent", "postEventLightweight", "start"].map(
+        (method2) => [method2, returnUndefined]
+      )
+    ],
+    ["DOMMutationTracker", [["init", returnUndefined]]],
+    ["ImageMutationTracker", [["init", returnUndefined]]],
+    ["ScrollPerfTracker", [["init", returnUndefined]]],
+    ["TypingPerfMetric", TYPING_PERF_SPECS],
+    [
+      "BanzaiLazyQueue",
+      [
+        ["queuePost", returnUndefined],
+        ["flushQueue", returnEmptyArray]
+      ]
+    ],
+    [
+      "ZenonLSLogsUploader",
+      [
+        "logCallStartEvents",
+        "uploadLogs",
+        "uploadLSLogs",
+        "uploadPendingLogs",
+        "maybeUploadLogs",
+        "upload",
+        "startUploadingLogs"
+      ].map((method2) => [method2, returnResolvedPromise])
+    ]
+  ]);
+  var wrappedPatchedMethods = /* @__PURE__ */ new WeakSet();
   var wrappedFalcoFactories = /* @__PURE__ */ new WeakSet();
+  var wrappedRestoreSyncGetters = /* @__PURE__ */ new WeakSet();
   function nullComponent() {
     return null;
   }
   Object.defineProperty(nullComponent, "displayName", {
     value: "ChatpaneNullFacebookComponent"
   });
-  function replaceFunctionExport(value, replacement) {
-    if (typeof value === "function") return replacement;
-    if (!value || typeof value !== "object") return value;
-    const record4 = value;
-    if (typeof record4.default === "function") {
+  Object.defineProperty(nullComponent, "default", {
+    enumerable: true,
+    value: nullComponent
+  });
+  var HASTE_ES_MODULE_EXPORTS = 64;
+  function isHasteESModule(flags) {
+    return typeof flags === "number" && (flags & HASTE_ES_MODULE_EXPORTS) !== 0;
+  }
+  function createNullComponentFactory(factory, esModule, namedExports = []) {
+    const stub = function(...factoryArgs) {
+      let module;
+      let namespace;
+      for (const candidate of factoryArgs.slice(-2)) {
+        if (!candidate || typeof candidate !== "object") continue;
+        const record4 = candidate;
+        if (Object.prototype.hasOwnProperty.call(record4, "exports")) module = record4;
+        else namespace = record4;
+      }
       try {
-        record4.default = replacement;
+        if (namespace && (esModule || !module)) {
+          namespace.default = nullComponent;
+          for (const name of namedExports) namespace[name] = nullComponent;
+        } else if (module) {
+          if (namedExports.length > 0) {
+            const exportsValue = () => null;
+            Object.defineProperty(exportsValue, "default", {
+              enumerable: true,
+              value: nullComponent
+            });
+            for (const name of namedExports) {
+              Object.defineProperty(exportsValue, name, {
+                enumerable: true,
+                value: nullComponent
+              });
+            }
+            module.exports = exportsValue;
+          } else {
+            module.exports = nullComponent;
+          }
+        }
       } catch (_) {
       }
-    }
-    return value;
+      return void 0;
+    };
+    return preserveArity(stub, factory);
   }
-  function replaceComponentExports(result, factoryArgs, replacement) {
-    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
-    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
-      const candidate = factoryArgs[index];
-      if (!candidate || typeof candidate !== "object") continue;
-      const record4 = candidate;
-      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
-        try {
-          record4.exports = replaceFunctionExport(record4.exports, replacement);
-        } catch (_) {
-        }
-      }
-      replaceFunctionExport(record4, replacement);
-    }
-    return replaceFunctionExport(result, replacement);
+  var RESTORE_SYNC_GETTERS = [
+    ["getFTSRestoreSync", "fts"],
+    ["getMediaRestoreSync", "media"]
+  ];
+  function isFacebookFTSRestoreSync(value) {
+    if (!value || typeof value !== "object") return false;
+    const restore2 = value;
+    return typeof readProperty(restore2, "setKeepWhileLoop_FOR_TESTING_ONLY") === "function" && typeof readProperty(restore2, "setIsStarted") === "function" && typeof readProperty(restore2, "startSyncingLoop") === "function";
   }
-  function findFTSRestoreSync(value, seen) {
-    if (!value || typeof value !== "object" || seen.has(value)) return void 0;
+  function collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync) {
+    if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
     const record4 = value;
-    const getter = record4.getFTSRestoreSync;
-    if (typeof getter === "function") {
+    const notify = (candidate, kind) => {
+      if (!isFacebookFTSRestoreSync(candidate)) return;
+      if (emitted.get("fts") === candidate || emitted.get("media") === candidate) return;
+      emitted.set(kind, candidate);
       try {
-        const restore2 = Reflect.apply(getter, value, []);
-        if (restore2 && typeof restore2.setKeepWhileLoop_FOR_TESTING_ONLY === "function" && typeof restore2.setIsStarted === "function" && typeof restore2.startSyncingLoop === "function") {
-          return restore2;
-        }
+        onFTSRestoreSync(candidate, kind);
       } catch (_) {
       }
+    };
+    for (const [getterName, kind] of RESTORE_SYNC_GETTERS) {
+      const getter = readProperty(record4, getterName);
+      if (typeof getter !== "function") continue;
+      try {
+        notify(Reflect.apply(getter, value, []), kind);
+      } catch (_) {
+      }
+      if (!wrappedRestoreSyncGetters.has(getter)) {
+        const originalGetter = getter;
+        const wrappedGetter = preserveArity(function(...args) {
+          const restore2 = Reflect.apply(originalGetter, this, args);
+          notify(restore2, kind);
+          return restore2;
+        }, originalGetter);
+        wrappedRestoreSyncGetters.add(wrappedGetter);
+        assignMethod(record4, getterName, wrappedGetter, true);
+      }
     }
-    return findFTSRestoreSync(record4.default, seen);
+    collectRestoreSyncs(readProperty(record4, "default"), seen, emitted, onFTSRestoreSync);
   }
   function captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync) {
     const seen = /* @__PURE__ */ new WeakSet();
+    const emitted = /* @__PURE__ */ new Map();
     const inspect2 = (value) => {
-      const restore2 = findFTSRestoreSync(value, seen);
-      if (restore2) onFTSRestoreSync(restore2);
+      collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync);
     };
     inspect2(result);
-    for (let index = 4; index < factoryArgs.length; index++) {
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
       const candidate = factoryArgs[index];
       inspect2(candidate);
-      if (candidate && typeof candidate === "object") {
-        inspect2(candidate.exports);
+      if (!candidate || typeof candidate !== "object") continue;
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        inspect2(readProperty(record4, "exports"));
       }
     }
   }
   var FacebookFTSIdleCoordinator = class {
     constructor() {
       __publicField(this, "active", false);
-      __publicField(this, "restores", /* @__PURE__ */ new Set());
+      __publicField(this, "current");
+      __publicField(this, "wrapped", /* @__PURE__ */ new WeakSet());
     }
     register(restore2) {
-      if (this.restores.has(restore2)) return;
-      this.restores.add(restore2);
+      if (this.current === restore2) return;
+      const previous = this.current;
+      this.current = restore2;
+      if (previous && this.active) this.stop(previous);
+      if (!this.wrapped.has(restore2)) this.wrapStartSyncingLoop(restore2);
       if (this.active) this.start(restore2);
       else this.stop(restore2);
     }
     wake() {
       if (this.active) return;
       this.active = true;
-      for (const restore2 of this.restores) this.start(restore2);
+      if (this.current) this.start(this.current);
     }
     pause() {
       this.active = false;
-      for (const restore2 of this.restores) this.stop(restore2);
+      if (this.current) this.stop(this.current);
+    }
+    wrapStartSyncingLoop(restore2) {
+      const original = restore2.startSyncingLoop;
+      const isActive = () => this.active && this.current === restore2;
+      const wrapped3 = preserveArity(function(...args) {
+        if (!isActive()) return Promise.resolve();
+        return Reflect.apply(original, this, args);
+      }, original);
+      try {
+        restore2.startSyncingLoop = wrapped3;
+        this.wrapped.add(restore2);
+      } catch (_) {
+      }
     }
     start(restore2) {
       try {
@@ -8181,28 +8461,71 @@ ${button.innerHTML}`)
       }
     }
   };
-  function wrapTelemetryMethod(record4, key, shouldBlockTelemetry) {
-    const original = record4[key];
-    if (typeof original !== "function" || wrappedTelemetryMethods.has(original)) return;
-    const wrapped3 = function(...args) {
-      if (shouldBlockTelemetry()) return void 0;
-      return Reflect.apply(original, this, args);
-    };
-    wrappedTelemetryMethods.add(wrapped3);
+  function preserveArity(wrapper, original) {
     try {
-      record4[key] = wrapped3;
+      Object.defineProperty(wrapper, "length", { value: original.length });
     } catch (_) {
     }
+    return wrapper;
+  }
+  function readProperty(record4, key) {
+    try {
+      return record4[key];
+    } catch (_) {
+      return void 0;
+    }
+  }
+  function assignMethod(record4, key, value, allowGetterFallback = false) {
+    try {
+      record4[key] = value;
+      if (readProperty(record4, key) === value) return true;
+    } catch (_) {
+    }
+    if (!allowGetterFallback) return false;
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(record4, key);
+      if (descriptor?.configurable && typeof descriptor.get === "function" && !descriptor.set) {
+        Object.defineProperty(record4, key, {
+          configurable: true,
+          enumerable: descriptor.enumerable ?? true,
+          value,
+          writable: true
+        });
+        return readProperty(record4, key) === value;
+      }
+    } catch (_) {
+    }
+    return false;
+  }
+  function wrapPatchedFunction(original, shouldPatch, blockedResult) {
+    if (wrappedPatchedMethods.has(original)) return original;
+    const wrapped3 = preserveArity(function(...args) {
+      if (shouldPatch()) return blockedResult();
+      return Reflect.apply(original, this, args);
+    }, original);
+    wrappedPatchedMethods.add(wrapped3);
+    return wrapped3;
+  }
+  function wrapPatchedMethod(record4, key, shouldPatch, blockedResult = returnUndefined, allowGetterFallback = false) {
+    const original = readProperty(record4, key);
+    if (typeof original !== "function") return false;
+    if (wrappedPatchedMethods.has(original)) return true;
+    const wrapped3 = wrapPatchedFunction(
+      original,
+      shouldPatch,
+      blockedResult
+    );
+    return assignMethod(record4, key, wrapped3, allowGetterFallback);
   }
   function patchFalcoLogger(value, shouldBlockTelemetry) {
     if (!value || typeof value !== "object") return;
     const logger = value;
     for (const method2 of FALCO_METHODS) {
-      wrapTelemetryMethod(logger, method2, shouldBlockTelemetry);
+      wrapPatchedMethod(logger, method2, shouldBlockTelemetry);
     }
   }
   function wrapFalcoFactory(record4, shouldBlockTelemetry) {
-    const original = record4.create;
+    const original = readProperty(record4, "create");
     if (typeof original !== "function" || wrappedFalcoFactories.has(original)) return;
     const wrapped3 = function(...args) {
       const logger = Reflect.apply(original, this, args);
@@ -8215,38 +8538,152 @@ ${button.innerHTML}`)
     } catch (_) {
     }
   }
-  function patchTelemetryValue(moduleName, value, shouldBlockTelemetry) {
-    if (!value || typeof value !== "object") return;
+  function patchHyperionAutoLogging(record4, shouldBlockTelemetry) {
+    const autoLogging = readProperty(record4, "AutoLogging");
+    if (!autoLogging || typeof autoLogging !== "object") return;
+    const target = autoLogging;
+    let needsProxy = false;
+    for (const method2 of HYPERION_METHODS) {
+      if (typeof readProperty(target, method2) === "function" && !wrapPatchedMethod(target, method2, shouldBlockTelemetry, returnFalse)) {
+        needsProxy = true;
+      }
+    }
+    if (!needsProxy) return;
+    try {
+      const overrides = /* @__PURE__ */ new Map();
+      for (const method2 of HYPERION_METHODS) {
+        const original = readProperty(target, method2);
+        if (typeof original !== "function" || wrappedPatchedMethods.has(original)) continue;
+        const wrapped3 = function(...args) {
+          if (shouldBlockTelemetry()) return false;
+          return Reflect.apply(original, this === proxy ? target : this, args);
+        };
+        wrappedPatchedMethods.add(wrapped3);
+        overrides.set(method2, wrapped3);
+      }
+      if (overrides.size === 0) return;
+      const boundMethods = /* @__PURE__ */ new WeakMap();
+      const wrapMethod = (fn) => {
+        let bound = boundMethods.get(fn);
+        if (!bound) {
+          bound = function(...args) {
+            return Reflect.apply(fn, this === proxy ? target : this, args);
+          };
+          boundMethods.set(fn, bound);
+        }
+        return bound;
+      };
+      const shadow = Object.create(Object.getPrototypeOf(target));
+      const read = (prop) => {
+        const overridden = overrides.get(prop);
+        if (overridden !== void 0) return overridden;
+        const value = Reflect.get(target, prop, target);
+        return typeof value === "function" ? wrapMethod(value) : value;
+      };
+      for (const prop of Reflect.ownKeys(target)) {
+        Object.defineProperty(shadow, prop, {
+          enumerable: Object.getOwnPropertyDescriptor(target, prop)?.enumerable,
+          get: () => read(prop)
+        });
+      }
+      const proxy = new Proxy(shadow, {
+        get: (_, prop) => read(prop)
+      });
+      if (!Object.isExtensible(target)) Object.preventExtensions(shadow);
+      record4.AutoLogging = proxy;
+    } catch (_) {
+    }
+  }
+  function patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback) {
+    for (const [method2, blockedResult] of specs) {
+      wrapPatchedMethod(record4, method2, shouldPatch, blockedResult, allowGetterFallback);
+    }
+  }
+  function patchMethodTarget(value, specs, shouldPatch, seen, namedExportKey, allowGetterFallback = false) {
+    if (!value || typeof value !== "object" && typeof value !== "function") return;
+    if (seen.has(value)) return;
+    seen.add(value);
+    const record4 = value;
+    patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback);
+    if (typeof value === "function") {
+      const proto = readProperty(record4, "prototype");
+      if (proto && typeof proto === "object" && !seen.has(proto)) {
+        seen.add(proto);
+        patchMethodsOnObject(
+          proto,
+          specs,
+          shouldPatch,
+          allowGetterFallback
+        );
+      }
+      return;
+    }
+    const defaultExport2 = readProperty(record4, "default");
+    if (defaultExport2 !== void 0 && defaultExport2 !== value) {
+      patchMethodTarget(defaultExport2, specs, shouldPatch, seen, namedExportKey, allowGetterFallback);
+    }
+    if (namedExportKey) {
+      const namedExport = readProperty(record4, namedExportKey);
+      if (namedExport !== void 0 && namedExport !== value) {
+        patchMethodTarget(namedExport, specs, shouldPatch, seen, void 0, allowGetterFallback);
+      }
+    }
+  }
+  function patchMethodExports(moduleName, result, factoryArgs, specs, shouldPatch) {
+    const seen = /* @__PURE__ */ new WeakSet();
+    const patch = (value) => patchMethodTarget(value, specs, shouldPatch, seen, moduleName, true);
+    patch(result);
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
+      const candidate = factoryArgs[index];
+      patch(candidate);
+      if (!candidate || typeof candidate !== "object") continue;
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        patch(readProperty(record4, "exports"));
+      }
+    }
+    return result;
+  }
+  function patchTelemetryValue(moduleName, value, shouldBlockTelemetry, seen) {
+    const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
+    if (specs) {
+      patchMethodTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+      return;
+    }
+    if (!value || typeof value !== "object" || seen.has(value)) return;
+    seen.add(value);
     const record4 = value;
     if (moduleName === "FalcoLoggerInternal") {
       wrapFalcoFactory(record4, shouldBlockTelemetry);
-    } else {
-      const methods = moduleName === "Banzai" ? ["post"] : moduleName === "ODS" ? ODS_METHODS : ["maybeReportActiveSecond"];
-      for (const method2 of methods) wrapTelemetryMethod(record4, method2, shouldBlockTelemetry);
+    } else if (moduleName === "hyperionAutoLogging") {
+      patchHyperionAutoLogging(record4, shouldBlockTelemetry);
     }
-    if (record4.default && record4.default !== value && typeof record4.default === "object") {
-      patchTelemetryValue(moduleName, record4.default, shouldBlockTelemetry);
+    const defaultExport2 = readProperty(record4, "default");
+    if (defaultExport2 && defaultExport2 !== value && typeof defaultExport2 === "object") {
+      patchTelemetryValue(moduleName, defaultExport2, shouldBlockTelemetry, seen);
     }
   }
   function patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry) {
-    patchTelemetryValue(moduleName, result, shouldBlockTelemetry);
-    for (let index = 4; index < factoryArgs.length; index++) {
+    const seen = /* @__PURE__ */ new WeakSet();
+    patchTelemetryValue(moduleName, result, shouldBlockTelemetry, seen);
+    const firstExportIndex = Math.max(0, factoryArgs.length - 2);
+    for (let index = firstExportIndex; index < factoryArgs.length; index++) {
       const candidate = factoryArgs[index];
-      patchTelemetryValue(moduleName, candidate, shouldBlockTelemetry);
+      patchTelemetryValue(moduleName, candidate, shouldBlockTelemetry, seen);
       if (!candidate || typeof candidate !== "object") continue;
-      patchTelemetryValue(
-        moduleName,
-        candidate.exports,
-        shouldBlockTelemetry
-      );
+      const record4 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
+        patchTelemetryValue(moduleName, readProperty(record4, "exports"), shouldBlockTelemetry, seen);
+      }
     }
     return result;
   }
   function wrapFactory(moduleName, factory, shouldBlockTelemetry, onFTSRestoreSync, onFacebookError, onWorkerSetup, onProcessingLogger, onWorkerLifecycle, nicknamePreference) {
     const wrapped3 = function(...factoryArgs) {
       const result = Reflect.apply(factory, this, factoryArgs);
-      if ((moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && nicknamePreference) {
-        try {
+      try {
+        if ((moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && nicknamePreference) {
           if (moduleName === "MWThreadSnippetForDisplay.react") {
             nativeSnippetPrefixes.draftLabel = readDraftLabel(
               Function.prototype.toString.call(factory)
@@ -8274,90 +8711,131 @@ ${button.innerHTML}`)
               }
             }
           }
-        } catch (_) {
+          return result;
         }
-        return result;
-      }
-      if (moduleName === "MAWSetupWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWBridgeUIEventQueueQPLLogger") {
-        const observe = moduleName === "MAWSetupWorker" ? onWorkerSetup : moduleName === "MAWWebWorkerSingleton" ? onWorkerLifecycle : moduleName === "shouldUseMAWSharedWorker" ? preferDedicatedWorkerExports : onProcessingLogger;
-        for (const candidate of [result, ...factoryArgs.slice(-2)]) {
-          try {
-            observe(candidate);
-            if (candidate && typeof candidate === "object") {
-              observe(candidate.exports);
+        if (moduleName === "MAWSetupWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWBridgeUIEventQueueQPLLogger") {
+          const observe = moduleName === "MAWSetupWorker" ? onWorkerSetup : moduleName === "MAWWebWorkerSingleton" ? onWorkerLifecycle : moduleName === "shouldUseMAWSharedWorker" ? preferDedicatedWorkerExports : onProcessingLogger;
+          for (const candidate of [result, ...factoryArgs.slice(-2)]) {
+            try {
+              observe(candidate);
+              if (candidate && typeof candidate === "object") {
+                observe(candidate.exports);
+              }
+            } catch (_) {
             }
-          } catch (_) {
           }
+          return result;
         }
+        if (moduleName === "ErrorPubSub") {
+          observeFacebookErrors(result, factoryArgs, onFacebookError);
+          return result;
+        }
+        const prewarmSpecs = DEFERRED_PREWARM_METHOD_SPECS.get(moduleName);
+        if (prewarmSpecs) {
+          return patchMethodExports(moduleName, result, factoryArgs, prewarmSpecs, returnTrue);
+        }
+        if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
+          captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
+          return result;
+        }
+        return patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry);
+      } catch (_) {
         return result;
       }
-      if (moduleName === "ErrorPubSub") {
-        observeFacebookErrors(result, factoryArgs, onFacebookError);
-        return result;
-      }
-      if (NULL_COMPONENT_MODULES.has(moduleName)) {
-        return replaceComponentExports(result, factoryArgs, nullComponent);
-      }
-      if (BACKGROUND_SERVICE_MODULES.has(moduleName)) {
-        captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync);
-        return result;
-      }
-      return patchTelemetryExports(moduleName, result, factoryArgs, shouldBlockTelemetry);
     };
-    try {
-      Object.defineProperty(wrapped3, "length", { value: factory.length });
-    } catch (_) {
-    }
-    return wrapped3;
+    return preserveArity(wrapped3, factory);
   }
   function interceptOnce(define, intercept, intercepted) {
-    const chain = intercept(
-      new Proxy(define, {
-        apply(target, thisArg, args) {
-          if (typeof args[2] === "function") intercepted.add(args[2]);
-          return Reflect.apply(target, thisArg, args);
-        }
-      })
-    );
-    return new Proxy(define, {
-      apply(target, thisArg, args) {
-        const replayed = typeof args[2] === "function" && intercepted.has(args[2]);
-        return Reflect.apply(replayed ? target : chain, thisArg, args);
+    const record4 = preserveArity(function(...args) {
+      const factory = args[2];
+      if (typeof factory === "function") intercepted.add(factory);
+      return Reflect.apply(define, this, args);
+    }, define);
+    const chain = intercept(record4);
+    return preserveArity(function(...args) {
+      const factory = args[2];
+      if (typeof factory === "function" && intercepted.has(factory)) {
+        return Reflect.apply(define, this, args);
       }
-    });
+      return Reflect.apply(chain, this, args);
+    }, define);
   }
   function createFacebookModuleDefineInterceptor(define, shouldBlockTelemetry, onFTSRestoreSync = () => {
   }, onFacebookError = () => {
   }, onWorkerSetup = () => {
   }, onProcessingLogger = () => {
   }, onWorkerLifecycle = () => {
-  }, preferDedicatedWorker = false, nicknamePreference) {
-    return new Proxy(define, {
-      apply(target, thisArg, args) {
-        const moduleName = args[0];
-        const factory = args[2];
-        if (typeof moduleName === "string" && typeof factory === "function" && (moduleName === "MAWSetupWorker" || nicknamePreference !== void 0 && (moduleName === "MWPContactContext.react" || moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") || preferDedicatedWorker && moduleName === "shouldUseMAWSharedWorker" || moduleName === "MAWWebWorkerSingleton" || moduleName === "MAWBridgeUIEventQueueQPLLogger" || moduleName === "ErrorPubSub" || NULL_COMPONENT_MODULES.has(moduleName) || TELEMETRY_MODULES.has(moduleName) || BACKGROUND_SERVICE_MODULES.has(moduleName))) {
-          if ((moduleName === "useLSGetThreadTitle.react" || moduleName === "MWPThreadCapabilitiesContext" || moduleName === "MWThreadSnippetForDisplay.react" || moduleName === "useMWReplySnippetContent") && Array.isArray(args[1])) {
-            args[1] = [.../* @__PURE__ */ new Set([...args[1], "react", "I64", "LSMessagingThreadTypeUtil"])];
-          }
-          if (moduleName === "MWThreadSnippetForDisplay.react" && Array.isArray(args[1])) {
-            args[1] = [.../* @__PURE__ */ new Set([...args[1], "ReStoreVaulting"])];
-          }
-          args[2] = wrapFactory(
-            moduleName,
-            factory,
-            shouldBlockTelemetry,
-            onFTSRestoreSync,
-            onFacebookError,
-            onWorkerSetup,
-            onProcessingLogger,
-            onWorkerLifecycle,
-            nicknamePreference
-          );
+  }, preferDedicatedWorker = false, nicknamePreference, externalDefines) {
+    const dispatch = /* @__PURE__ */ new Map();
+    const targetFor = (moduleName) => externalDefines?.get(moduleName) ?? define;
+    const registerWrapped = (moduleName, extraDeps) => {
+      const nextDefine = targetFor(moduleName);
+      dispatch.set(moduleName, (thisArg, args) => {
+        if (extraDeps && Array.isArray(args[1])) {
+          args[1] = [.../* @__PURE__ */ new Set([...args[1], ...extraDeps])];
         }
-        return Reflect.apply(target, thisArg, args);
+        args[2] = wrapFactory(
+          moduleName,
+          args[2],
+          shouldBlockTelemetry,
+          onFTSRestoreSync,
+          onFacebookError,
+          onWorkerSetup,
+          onProcessingLogger,
+          onWorkerLifecycle,
+          nicknamePreference
+        );
+        return Reflect.apply(nextDefine, thisArg, args);
+      });
+    };
+    const registerNullComponent = (moduleName) => {
+      const nextDefine = targetFor(moduleName);
+      const namedExports = NULL_COMPONENT_NAMED_EXPORTS.get(moduleName);
+      dispatch.set(moduleName, (thisArg, args) => {
+        if (Array.isArray(args[1])) {
+          args[1] = [];
+        }
+        args[2] = createNullComponentFactory(
+          args[2],
+          isHasteESModule(args[3]),
+          namedExports
+        );
+        return Reflect.apply(nextDefine, thisArg, args);
+      });
+    };
+    if (nicknamePreference !== void 0) {
+      registerWrapped("MWPContactContext.react");
+      registerWrapped("useLSGetThreadTitle.react", NICKNAME_DEPS);
+      registerWrapped("MWPThreadCapabilitiesContext", NICKNAME_DEPS);
+      registerWrapped("MWThreadSnippetForDisplay.react", NICKNAME_SNIPPET_DEPS);
+      registerWrapped("useMWReplySnippetContent", NICKNAME_DEPS);
+    }
+    if (preferDedicatedWorker) registerWrapped("shouldUseMAWSharedWorker");
+    registerWrapped("MAWSetupWorker");
+    registerWrapped("MAWWebWorkerSingleton");
+    registerWrapped("MAWBridgeUIEventQueueQPLLogger");
+    registerWrapped("ErrorPubSub");
+    for (const moduleName of NULL_COMPONENT_MODULES) registerNullComponent(moduleName);
+    for (const moduleName of DEFERRED_PREWARM_METHOD_SPECS.keys()) registerWrapped(moduleName);
+    for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);
+    for (const moduleName of TELEMETRY_MODULES) registerWrapped(moduleName);
+    if (externalDefines) {
+      for (const [moduleName, externalDefine] of externalDefines) {
+        if (!dispatch.has(moduleName)) {
+          dispatch.set(moduleName, (thisArg, args) => Reflect.apply(externalDefine, thisArg, args));
+        }
       }
-    });
+    }
+    return preserveArity(function(...args) {
+      const moduleName = args[0];
+      if (typeof moduleName === "string") {
+        const handle = dispatch.get(moduleName);
+        if (handle !== void 0 && typeof args[2] === "function") {
+          return handle(this, args);
+        }
+      }
+      return Reflect.apply(define, this, args);
+    }, define);
   }
   var dedicatedWorkerGates = /* @__PURE__ */ new WeakSet();
   function preferDedicatedWorkerExports(value) {
@@ -8658,29 +9136,53 @@ ${button.innerHTML}`)
     source.start();
   }
   var playbackInstalled = false;
+  var soundRequests = /* @__PURE__ */ new WeakMap();
+  function trackSound(element2) {
+    if (soundRequests.has(element2)) return;
+    soundRequests.set(element2, null);
+    element2.addEventListener("play", () => {
+      if (soundRequests.get(element2) || element2.paused) return;
+      diag("sound.unrequested", "paused a Messenger sound the system replayed");
+      element2.pause();
+    });
+    const clearStopped = () => {
+      if (element2.paused) soundRequests.set(element2, null);
+    };
+    element2.addEventListener("pause", clearStopped);
+    element2.addEventListener("ended", clearStopped);
+  }
   function installMessengerSoundPlayback() {
     if (playbackInstalled) return;
     playbackInstalled = true;
     const proto = HTMLMediaElement.prototype;
     const nativePlay = proto.play;
     const nativePause = proto.pause;
-    proto.play = function() {
-      const isSound = soundPlayerCalls > 0 && this instanceof HTMLAudioElement && Boolean(this.src) && !this.loop && !this.srcObject;
-      if (!isSound) {
-        unquiet(this);
-        return nativePlay.call(this);
+    const playElement = (element2) => {
+      unquiet(element2);
+      const request3 = nativePlay.call(element2);
+      if (soundRequests.has(element2)) {
+        soundRequests.set(element2, request3);
+        request3.catch(() => {
+          if (soundRequests.get(element2) === request3) soundRequests.set(element2, null);
+        });
       }
+      return request3;
+    };
+    proto.play = function() {
+      if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
+      trackSound(this);
+      if (!this.src || this.loop || this.srcObject) return playElement(this);
       quiet(this);
       if (notificationsGloballyMuted(window.__CHATPANE_SETTINGS__)) return Promise.resolve();
       const pausesAtStart = pausesOf(this);
       return playThroughWebAudio(this).catch(() => {
         diag("sound.web-audio", "Web Audio could not play a Messenger sound; using the element");
         if (pausesOf(this) !== pausesAtStart) return void 0;
-        unquiet(this);
-        return nativePlay.call(this);
+        return playElement(this);
       });
     };
     proto.pause = function() {
+      if (soundRequests.has(this)) soundRequests.set(this, null);
       if (this instanceof HTMLAudioElement) {
         pauses.set(this, pausesOf(this) + 1);
         for (const source of sources.get(this) ?? []) {
@@ -8720,8 +9222,6 @@ ${button.innerHTML}`)
       };
     }
     exports.play = function(...args) {
-      const loop = args[1]?.loop === true;
-      if (loop) return Reflect.apply(play, this, args);
       soundPlayerCalls += 1;
       try {
         return Reflect.apply(play, this, args);
@@ -9271,12 +9771,23 @@ ${time}`;
 
   // inject/src/messenger/features/facebook-modules.ts
   var SEARCH_INDEX_WAKE_MS = 5 * 6e4;
+  var WAKE_RENEW_THROTTLE_MS = 1e4;
+  var UNSENT_MESSAGE_MODULES = [
+    "LSUpsertMessage",
+    "LSDeleteThenInsertMessage",
+    "MAWBridgeDeleteMessagesHandler",
+    "MAWBridgeNewMsgHandler",
+    "MAWUpdateMsg",
+    "MWV2ChatUnsentMessage.react"
+  ];
+  var SOUND_MODULES = ["SoundPlayer", "MWLSChatPopperCommon"];
   function initFacebookModuleInterception() {
     const page2 = window;
     const shouldBlockTelemetry = () => window.__CHATPANE_SETTINGS__?.block_telemetry === true;
     const wrappedDefines = /* @__PURE__ */ new WeakSet();
     const interceptedFactories = /* @__PURE__ */ new WeakSet();
     const searchIndex = new FacebookFTSIdleCoordinator();
+    const mediaIndex = new FacebookFTSIdleCoordinator();
     const nicknamePreference = {
       getSnapshot: () => nicknameMode(window.__CHATPANE_SETTINGS__),
       subscribe: (listener) => {
@@ -9284,16 +9795,24 @@ ${time}`;
         return () => window.removeEventListener("chatpane:settings", listener);
       }
     };
-    let pauseTimer;
     installMessengerSoundPlayback();
-    const wakeSearchIndex = () => {
-      searchIndex.wake();
-      if (pauseTimer !== void 0) clearTimeout(pauseTimer);
-      pauseTimer = setTimeout(() => {
-        pauseTimer = void 0;
-        searchIndex.pause();
-      }, SEARCH_INDEX_WAKE_MS);
+    const createTimedWake = (coordinator) => {
+      let pauseTimer;
+      let armedAt = 0;
+      return (throttle = false) => {
+        const now = performance.now();
+        if (throttle && pauseTimer !== void 0 && now - armedAt < WAKE_RENEW_THROTTLE_MS) return;
+        coordinator.wake();
+        if (pauseTimer !== void 0) clearTimeout(pauseTimer);
+        armedAt = now;
+        pauseTimer = setTimeout(() => {
+          pauseTimer = void 0;
+          coordinator.pause();
+        }, SEARCH_INDEX_WAKE_MS);
+      };
     };
+    const wakeSearchIndex = createTimedWake(searchIndex);
+    const wakeMediaIndex = createTimedWake(mediaIndex);
     window.__chatpaneWakeSearchIndex = wakeSearchIndex;
     document.addEventListener(
       "focusin",
@@ -9311,32 +9830,107 @@ ${time}`;
       },
       true
     );
+    const isInsideDetailsPane = (el) => {
+      if (el.closest('[role="complementary"], [data-chatpane-ui="details"]') !== null) {
+        return true;
+      }
+      const chatRow = el.closest("[data-chatpane-chat-row]");
+      const detailsPane = chatRow?.children[1];
+      return detailsPane?.contains(el) === true && detailsPane.querySelector('[role="log"]') === null;
+    };
+    const isDetailsPaneOpen = () => {
+      if (document.querySelector('[role="complementary"], [data-chatpane-ui="details"]')) return true;
+      const detailsPane = document.querySelector("[data-chatpane-chat-row]")?.children[1];
+      return detailsPane !== void 0 && detailsPane.querySelector('[role="log"]') === null;
+    };
+    window.__chatpaneWakeMediaRestore = (infoButton) => {
+      if (opensConversationInfo(infoButton.getAttribute("aria-expanded"), isDetailsPaneOpen())) {
+        wakeMediaIndex();
+      }
+    };
+    const isInsideComposer = (el) => {
+      if (el.closest('[data-chatpane-ui="composer"]') !== null) return true;
+      const region = el.closest('[role="region"]');
+      return region !== null && region.querySelector('[role="log"]') === null && region.querySelector('[role="textbox"][contenteditable="true"]') !== null;
+    };
+    const maybeWakeMediaIndex = (event) => {
+      if (!event.isTrusted) return;
+      const target = event.target instanceof Element ? event.target : event.target instanceof Node ? event.target.parentElement : null;
+      if (!target) return;
+      const control = target.closest(
+        'button, a, [role="button"], [role="tab"], [role="link"], [role="menuitem"]'
+      );
+      const anchor = control ?? target;
+      if (isMediaRestoreTrigger({
+        ariaExpanded: control?.getAttribute("aria-expanded") ?? null,
+        insideComposer: isInsideComposer(anchor),
+        insideDetails: isInsideDetailsPane(anchor),
+        insideLog: anchor.closest('[role="log"]') !== null,
+        insideMain: anchor.closest('[role="main"]') !== null,
+        isInteractive: control !== null,
+        isTextInput: target.closest('input, textarea, [role="searchbox"], [role="textbox"]') !== null
+      })) {
+        wakeMediaIndex();
+      }
+    };
+    document.addEventListener("click", maybeWakeMediaIndex, true);
+    document.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key === "Enter" || event.key === " ") maybeWakeMediaIndex(event);
+      },
+      true
+    );
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (event.isTrusted && event.target instanceof Element && isInsideDetailsPane(event.target)) {
+          wakeMediaIndex(true);
+        }
+      },
+      { capture: true, passive: true }
+    );
     const wrap = (value) => {
       if (typeof value !== "function" || wrappedDefines.has(value)) return value;
       const wrapped3 = interceptOnce(
         value,
-        (define) => createFacebookModuleDefineInterceptor(
-          interceptUnsentMessageModules(
-            interceptPinnedChatModules(
-              interceptNotificationModules(interceptErrorBlock(interceptSoundModules(define)))
-            )
-          ),
-          shouldBlockTelemetry,
-          (restore2) => searchIndex.register(restore2),
-          (error) => {
-            if (isFacebookRateLimitError(error)) reportRateLimit("graphql-1675004");
-          },
-          (exports) => workerRecovery.observeSetupExports(exports),
-          (exports) => syncProcessing.observeLogger(exports),
-          (exports) => {
-            workerRecovery.observeLifecycleExports(exports);
-            workerReplacement.observeLifecycleExports(exports);
-          },
-          // macOS keeps Messenger's encrypted engine per window (#295), unless a
-          // second window moved the session onto Facebook's shared engine.
-          /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
-          nicknamePreference
-        ),
+        (define) => {
+          const unsent = interceptUnsentMessageModules(define);
+          const pinned = interceptPinnedChatModules(define);
+          const notifications = interceptNotificationModules(define);
+          const errorBlock = interceptErrorBlock(define);
+          const sounds = interceptSoundModules(define);
+          const externalDefines = new Map([
+            ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent]),
+            [THREAD_LIST_MODULE, pinned],
+            [CHAT_POPPER_MODULE, notifications],
+            [DESKTOP_NOTIFICATIONS_MODULE, notifications],
+            [ERROR_BLOCK_MODULE, errorBlock],
+            ...SOUND_MODULES.map((name) => [name, sounds])
+          ]);
+          return createFacebookModuleDefineInterceptor(
+            define,
+            shouldBlockTelemetry,
+            (restore2, kind) => {
+              if (kind === "media") mediaIndex.register(restore2);
+              else searchIndex.register(restore2);
+            },
+            (error) => {
+              if (isFacebookRateLimitError(error)) reportRateLimit("graphql-1675004");
+            },
+            (exports) => workerRecovery.observeSetupExports(exports),
+            (exports) => syncProcessing.observeLogger(exports),
+            (exports) => {
+              workerRecovery.observeLifecycleExports(exports);
+              workerReplacement.observeLifecycleExports(exports);
+            },
+            // macOS keeps Messenger's encrypted engine per window (#295), unless a
+            // second window moved the session onto Facebook's shared engine.
+            /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
+            nicknamePreference,
+            externalDefines
+          );
+        },
         interceptedFactories
       );
       wrappedDefines.add(wrapped3);
@@ -10855,6 +11449,12 @@ ${time}`;
 
   // inject/src/messenger/lib/media-autoplay.ts
   var MEDIA_ACTIVATION_GRACE_MS = 1500;
+  function isOffscreenPausableVideo(video) {
+    return video.muted === true && video.loop === true && video.srcObject == null;
+  }
+  function isVideoRectVisible(rect, viewportWidth, viewportHeight) {
+    return rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0 && rect.top < viewportHeight && rect.left < viewportWidth;
+  }
   function shouldSuppressMediaPlay(enabled3, lastActivationAt, now, graceMs = MEDIA_ACTIVATION_GRACE_MS) {
     if (!enabled3) return false;
     if (!Number.isFinite(lastActivationAt) || !Number.isFinite(now) || !Number.isFinite(graceMs) || graceMs < 0 || lastActivationAt > now) {
@@ -10869,14 +11469,96 @@ ${time}`;
     const on2 = () => window.__CHATPANE_SETTINGS__?.stop_media_autoplay === true;
     let lastActivationAt = Number.NEGATIVE_INFINITY;
     let observer = null;
+    let autoPaused = /* @__PURE__ */ new WeakSet();
+    const knownIntersection = /* @__PURE__ */ new WeakMap();
+    const observedRefByVideo = /* @__PURE__ */ new WeakMap();
+    const observedRefs = /* @__PURE__ */ new Set();
+    let originalPlay = null;
+    let patchedPlay = null;
     const noteActivation = (event) => {
       if (event.isTrusted) lastActivationAt = performance.now();
     };
     window.addEventListener("pointerdown", noteActivation, true);
     window.addEventListener("keydown", noteActivation, true);
     const shouldSuppress = () => shouldSuppressMediaPlay(on2(), lastActivationAt, performance.now());
+    const unobserveVideo = (video) => {
+      intersectionObserver?.unobserve(video);
+      const ref = observedRefByVideo.get(video);
+      if (ref) {
+        observedRefs.delete(ref);
+        observedRefByVideo.delete(video);
+      }
+      knownIntersection.delete(video);
+      autoPaused.delete(video);
+    };
+    const pruneDisconnected = () => {
+      for (const ref of observedRefs) {
+        const video = ref.deref();
+        if (!video) {
+          observedRefs.delete(ref);
+          continue;
+        }
+        if (!video.isConnected) {
+          unobserveVideo(video);
+        }
+      }
+    };
+    const pauseForOffscreen = (video) => {
+      if (!isOffscreenPausableVideo(video)) {
+        unobserveVideo(video);
+        return;
+      }
+      autoPaused.add(video);
+      if (!video.paused) video.pause();
+    };
+    const resumeAutoPaused = (video) => {
+      if (!autoPaused.has(video)) return;
+      autoPaused.delete(video);
+      if (document.hidden || !video.isConnected || !isOffscreenPausableVideo(video)) return;
+      if (!video.paused) return;
+      try {
+        const play = video.play === patchedPlay && originalPlay ? originalPlay : video.play;
+        void Promise.resolve(play.call(video)).catch(() => {
+        });
+      } catch (_) {
+      }
+    };
+    const intersectionObserver = typeof IntersectionObserver === "function" ? new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const target = entry.target;
+          if (!(target instanceof HTMLVideoElement)) continue;
+          if (!target.isConnected) {
+            unobserveVideo(target);
+            continue;
+          }
+          if (entry.isIntersecting) {
+            knownIntersection.set(target, true);
+            if (!document.hidden && autoPaused.has(target)) {
+              resumeAutoPaused(target);
+            }
+          } else {
+            knownIntersection.set(target, false);
+            if (!isOffscreenPausableVideo(target)) {
+              unobserveVideo(target);
+            } else if (!target.paused) {
+              pauseForOffscreen(target);
+            }
+          }
+        }
+      },
+      { threshold: 0 }
+    ) : null;
+    const observeVideo = (video) => {
+      if (!intersectionObserver || !video.isConnected || observedRefByVideo.has(video)) return;
+      const ref = new WeakRef(video);
+      observedRefByVideo.set(video, ref);
+      observedRefs.add(ref);
+      intersectionObserver.observe(video);
+    };
     const suppress = (video, force = false) => {
       if (!on2() || !force && !shouldSuppress()) return;
+      autoPaused.delete(video);
       video.autoplay = false;
       video.removeAttribute("autoplay");
       if (!video.paused) video.pause();
@@ -10892,20 +11574,72 @@ ${time}`;
       }
     };
     try {
-      const originalPlay = HTMLMediaElement.prototype.play;
-      HTMLMediaElement.prototype.play = function() {
-        if (this instanceof HTMLVideoElement && shouldSuppress()) {
-          this.autoplay = false;
-          this.removeAttribute("autoplay");
-          this.pause();
-          diag("media.autoplay", "automatic video or GIF playback suppressed");
-          return Promise.resolve();
+      originalPlay = HTMLMediaElement.prototype.play;
+      const nativePlay = originalPlay;
+      patchedPlay = function() {
+        if (this instanceof HTMLVideoElement) {
+          if (shouldSuppress()) {
+            autoPaused.delete(this);
+            this.autoplay = false;
+            this.removeAttribute("autoplay");
+            this.pause();
+            diag("media.autoplay", "automatic video or GIF playback suppressed");
+            return Promise.resolve();
+          }
+          if (isOffscreenPausableVideo(this)) {
+            pruneDisconnected();
+            observeVideo(this);
+            if (document.hidden || knownIntersection.get(this) === false) {
+              pauseForOffscreen(this);
+              return Promise.resolve();
+            }
+            autoPaused.delete(this);
+          }
         }
-        return originalPlay.call(this);
+        return nativePlay.call(this);
       };
+      HTMLMediaElement.prototype.play = patchedPlay;
     } catch (_) {
       diag("media.autoplay.patch", "could not install media playback guard");
     }
+    document.addEventListener(
+      "play",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof HTMLVideoElement) || target.paused || !isOffscreenPausableVideo(target))
+          return;
+        pruneDisconnected();
+        observeVideo(target);
+        if (document.hidden || knownIntersection.get(target) === false) {
+          pauseForOffscreen(target);
+        } else {
+          autoPaused.delete(target);
+        }
+      },
+      true
+    );
+    document.addEventListener("visibilitychange", () => {
+      pruneDisconnected();
+      const videos = document.querySelectorAll(VIDEO_SELECTOR);
+      if (document.hidden) {
+        for (const video of videos) {
+          if (!isOffscreenPausableVideo(video) || video.paused) continue;
+          observeVideo(video);
+          pauseForOffscreen(video);
+        }
+        return;
+      }
+      for (const video of videos) {
+        if (!autoPaused.has(video)) continue;
+        if (!isOffscreenPausableVideo(video)) {
+          autoPaused.delete(video);
+          unobserveVideo(video);
+          continue;
+        }
+        const visible = knownIntersection.get(video) ?? isVideoRectVisible(video.getBoundingClientRect(), window.innerWidth, window.innerHeight);
+        if (visible) resumeAutoPaused(video);
+      }
+    });
     const start2 = () => {
       if (observer) return;
       observer = new MutationObserver((mutations) => {
@@ -10923,13 +11657,22 @@ ${time}`;
     const apply2 = () => {
       if (on2()) {
         start2();
-        if (!enabled3) scan(document, true);
+        if (!enabled3) {
+          autoPaused = /* @__PURE__ */ new WeakSet();
+          scan(document, true);
+        }
       } else {
         stop();
       }
       enabled3 = on2();
     };
     apply2();
+    for (const video of document.querySelectorAll(VIDEO_SELECTOR)) {
+      if (isOffscreenPausableVideo(video) && !video.paused) {
+        observeVideo(video);
+        if (document.hidden) pauseForOffscreen(video);
+      }
+    }
     window.addEventListener("chatpane:settings", apply2);
   }
 
@@ -16587,19 +17330,38 @@ ${text2}`)) {
    */
   var READ_AHEAD = {
     /** Chats read ahead per round. */
-    chats: 12,
+    chats: 6,
     /** Rows read from the thread index to find them (some are plain or archived). */
     rowsRead: 36,
-    /** Messages per chat: a window's worth, and some to scroll up through. */
-    messages: 40,
+    /** Messages per chat: a viewport's worth, plus a little headroom for scrolling up. */
+    messages: 20,
     /** Rounds start at most this often, however often they are asked for. */
     minGapMs: 2e4,
     /** Between chats; the worker reads its own store. */
     chatGapMs: 200,
     /** One chat's preload may take this long before the round moves on. */
-    chatTimeoutMs: 15e3
+    chatTimeoutMs: 15e3,
+    /** Initial delay before checking whether the chat list has mounted. */
+    startupBaseDelayMs: 1e3,
+    /** Maximum backoff delay while waiting for initial chat rows. */
+    startupMaxDelayMs: 3e4,
+    /** Stop startup polling after this many attempts until visibility/focus/online retries. */
+    startupMaxAttempts: 12
   };
   var AUTHORITATIVE = "80";
+  function parseActivityTimestampMs(value, toId) {
+    if (typeof value === "number") return Number.isSafeInteger(value) ? value : null;
+    if (typeof value === "string") {
+      if (!/^-?\d+$/.test(value)) return null;
+      const parsed2 = Number(value);
+      return Number.isSafeInteger(parsed2) ? parsed2 : null;
+    }
+    if (value == null) return null;
+    const raw = toId(value);
+    if (!raw || !/^-?\d+$/.test(raw)) return null;
+    const parsed = Number(raw);
+    return Number.isSafeInteger(parsed) ? parsed : null;
+  }
   function selectReadAheadThreads(rows, types, toId, openThreadId, limit = READ_AHEAD.chats) {
     const out = [];
     const seen = /* @__PURE__ */ new Set();
@@ -16615,9 +17377,32 @@ ${text2}`)) {
       const id = toId(thread2.threadKey);
       if (!id || !/^\d+$/.test(id) || id === openThreadId || seen.has(id)) continue;
       seen.add(id);
-      out.push({ id, threadKey: thread2.threadKey, authorityLevel: thread2.authorityLevel });
+      out.push({
+        id,
+        threadKey: thread2.threadKey,
+        authorityLevel: thread2.authorityLevel,
+        lastActivityTimestampMs: parseActivityTimestampMs(thread2.lastActivityTimestampMs, toId)
+      });
     }
     return out;
+  }
+  function shouldPreloadThread(preloadedAt, thread2) {
+    if (thread2.lastActivityTimestampMs === null) return true;
+    return preloadedAt.get(thread2.id) !== thread2.lastActivityTimestampMs;
+  }
+  function prunePreloadedThreads(preloadedAt, activeThreadIds) {
+    for (const id of preloadedAt.keys()) {
+      if (!activeThreadIds.has(id)) preloadedAt.delete(id);
+    }
+  }
+  function readAheadStartupDelay(attempt) {
+    if (!Number.isInteger(attempt) || attempt < 0 || attempt >= READ_AHEAD.startupMaxAttempts) {
+      return null;
+    }
+    return Math.min(
+      READ_AHEAD.startupMaxDelayMs,
+      READ_AHEAD.startupBaseDelayMs * 2 ** Math.min(attempt, 5)
+    );
   }
   function readAheadWait(lastRunAt, now) {
     return lastRunAt === null ? 0 : Math.max(0, lastRunAt + READ_AHEAD.minGapMs - now);
@@ -16636,16 +17421,33 @@ ${text2}`)) {
     if (window.opener) return;
     let unloading = false;
     let recoveryFailed = false;
+    let timer2 = 0;
+    let startTimer = 0;
+    let chatListReady = false;
+    let subscriptionStarted = false;
+    let startupAttempt = 0;
+    let lastRunAt = null;
+    const cancelPending = () => {
+      if (!timer2) return;
+      clearTimeout(timer2);
+      timer2 = 0;
+    };
+    const cancelStartup = () => {
+      if (!startTimer) return;
+      clearTimeout(startTimer);
+      startTimer = 0;
+    };
     window.addEventListener("beforeunload", () => {
       unloading = true;
+      cancelPending();
+      cancelStartup();
     });
     window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, () => {
       unloading = true;
+      cancelPending();
+      cancelStartup();
     });
-    window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
-      recoveryFailed = event.detail === true;
-    });
-    const allowed = () => !unloading && !recoveryFailed && navigator.onLine && !hasRateLimitEpisode() && accountId(document.cookie) !== null && isMessengerContentPath(location.pathname);
+    const allowed = () => !unloading && !recoveryFailed && !document.hidden && navigator.onLine && !hasRateLimitEpisode() && isMessengerContentPath(location.pathname);
     let reported = false;
     const report = (detail) => {
       if (reported) return;
@@ -16653,11 +17455,20 @@ ${text2}`)) {
       diag("read-ahead", detail);
     };
     const openThreadId = () => threadIdFromHref(location.pathname);
+    const preloadedAt = /* @__PURE__ */ new Map();
+    let lastAccount = null;
     let running = false;
+    let rerun = false;
     const round = async () => {
-      if (running || !allowed()) return;
       running = true;
       try {
+        const currentAccount = accountId(document.cookie);
+        if (!currentAccount) return;
+        const stillAllowed = () => allowed() && accountId(document.cookie) === currentAccount;
+        if (currentAccount !== lastAccount) {
+          lastAccount = currentAccount;
+          preloadedAt.clear();
+        }
         const [q, singleton, types, i64, secure] = await loadFacebookModules(
           pageRequire(),
           MODULES
@@ -16669,23 +17480,34 @@ ${text2}`)) {
           return;
         }
         const toId = (value) => {
-          const id = i64.to_string(value);
-          return typeof id === "string" ? id : null;
+          try {
+            const id = i64.to_string(value);
+            return typeof id === "string" ? id : null;
+          } catch {
+            return null;
+          }
         };
         const rows = await q.toArrayAsync(
           q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(READ_AHEAD.rowsRead)
         );
         if (!Array.isArray(rows)) return report("Messenger's thread APIs changed");
-        const threads = selectReadAheadThreads(rows, types, toId, openThreadId());
-        let mappedCount = 0;
-        let loaded = 0;
-        for (const thread2 of threads) {
-          if (!allowed() || thread2.id === openThreadId()) break;
+        const currentOpen = openThreadId();
+        const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
+        const activeIds = new Set(threads.map((thread2) => thread2.id));
+        if (currentOpen) activeIds.add(currentOpen);
+        prunePreloadedThreads(preloadedAt, activeIds);
+        const pending = threads.filter((thread2) => shouldPreloadThread(preloadedAt, thread2));
+        for (let i = 0; i < pending.length; i += 1) {
+          const thread2 = pending[i];
+          if (!stillAllowed()) break;
+          if (thread2.id === openThreadId()) continue;
           const mapped = await q.firstAsync(
             q.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(thread2.threadKey)
           );
           if (!mapped) continue;
-          mappedCount += 1;
+          if (!stillAllowed()) break;
+          if (thread2.id === openThreadId()) continue;
+          let chatTimeout = 0;
           const done = await Promise.race([
             Promise.resolve(
               preload(db, thread2.threadKey, READ_AHEAD.messages, thread2.authorityLevel)
@@ -16693,44 +17515,141 @@ ${text2}`)) {
               () => true,
               () => false
             ),
-            pause2(READ_AHEAD.chatTimeoutMs).then(() => false)
-          ]);
-          if (done) loaded += 1;
-          await pause2(READ_AHEAD.chatGapMs);
+            new Promise((resolve) => {
+              chatTimeout = setTimeout(() => resolve(false), READ_AHEAD.chatTimeoutMs);
+            })
+          ]).finally(() => {
+            if (chatTimeout) clearTimeout(chatTimeout);
+          });
+          if (done && thread2.lastActivityTimestampMs !== null) {
+            preloadedAt.set(thread2.id, thread2.lastActivityTimestampMs);
+          }
+          if (i + 1 < pending.length) await pause2(READ_AHEAD.chatGapMs);
         }
-        diag("read-ahead.round", `chats=${threads.length} mapped=${mappedCount} loaded=${loaded}`);
       } catch (error) {
         report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
       } finally {
         running = false;
+        if (rerun) {
+          rerun = false;
+          schedule2(0);
+        }
       }
     };
-    let timer2 = 0;
-    let lastRunAt = null;
     const schedule2 = (delay) => {
-      if (timer2) return;
+      if (timer2 || rerun || !allowed()) return;
       timer2 = setTimeout(() => {
         timer2 = 0;
+        if (!allowed()) return;
+        if (running) {
+          rerun = true;
+          return;
+        }
         const wait = readAheadWait(lastRunAt, Date.now());
         if (wait > 0) return schedule2(wait);
         lastRunAt = Date.now();
         void round();
       }, delay);
     };
-    const start2 = setInterval(() => {
-      if (!chatRows().length) return;
-      clearInterval(start2);
-      schedule2(8e3);
-      window.addEventListener("blur", () => schedule2(2e3));
-      setInterval(() => schedule2(0), 4 * 6e4);
+    const activate = () => {
+      if (subscriptionStarted) return;
+      subscriptionStarted = true;
+      cancelStartup();
+      const retry = chatListReady;
+      chatListReady = true;
+      if (!retry) {
+        startupAttempt = 0;
+        schedule2(8e3);
+      }
       loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"]).then(async ([q, singleton]) => {
         const db = await singleton?.LSDatabaseSingleton;
         const threads = db && q.fromTableAscending(db.tables.threads);
-        if (typeof threads?.subscribe !== "function") return;
+        if (typeof threads?.subscribe !== "function") {
+          throw new Error("Messenger's thread subscription is unavailable");
+        }
         threads.subscribe(() => schedule2(5e3));
+        if (retry) schedule2(2e3);
       }).catch(() => {
+        subscriptionStarted = false;
+        scheduleStartup();
       });
-    }, 1e3);
+    };
+    const canStart = () => !subscriptionStarted && !unloading && !document.hidden && isMessengerContentPath(location.pathname);
+    const scheduleStartup = () => {
+      if (startTimer || !canStart()) return;
+      const delay = readAheadStartupDelay(startupAttempt);
+      if (delay === null) return;
+      startupAttempt += 1;
+      startTimer = setTimeout(() => {
+        startTimer = 0;
+        if (!canStart()) return;
+        if (chatListReady || chatRows().length > 0) {
+          activate();
+          return;
+        }
+        scheduleStartup();
+      }, delay);
+    };
+    const onVisibleOrActive = () => {
+      if (document.hidden || unloading) return;
+      if (chatListReady) schedule2(2e3);
+      if (!startTimer && canStart()) {
+        startupAttempt = 0;
+        scheduleStartup();
+      }
+    };
+    let lastMessengerRoute = isMessengerContentPath(location.pathname);
+    const onRouteChange = () => {
+      const isMessengerRoute = isMessengerContentPath(location.pathname);
+      const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
+      lastMessengerRoute = isMessengerRoute;
+      if (unloading || document.hidden) return;
+      if (!isMessengerRoute) {
+        cancelPending();
+        cancelStartup();
+        return;
+      }
+      if (enteredMessengerRoute && !startTimer) {
+        if (!chatListReady && chatRows().length > 0) activate();
+        else onVisibleOrActive();
+      }
+    };
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        cancelPending();
+        cancelStartup();
+        return;
+      }
+      onVisibleOrActive();
+    });
+    window.addEventListener("focus", onVisibleOrActive);
+    window.addEventListener("online", onVisibleOrActive);
+    window.addEventListener(RATE_LIMIT_EVENT, () => {
+      if (chatListReady && !hasRateLimitEpisode()) schedule2(2e3);
+    });
+    window.addEventListener(SILENT_RECOVERY_EVENT, (event) => {
+      recoveryFailed = event.detail === true;
+      if (chatListReady && !recoveryFailed) schedule2(2e3);
+    });
+    window.addEventListener("popstate", onRouteChange);
+    try {
+      if (typeof history !== "undefined") {
+        for (const method2 of ["pushState", "replaceState"]) {
+          const original = history[method2];
+          if (typeof original !== "function") continue;
+          history[method2] = function(...args) {
+            const result = original.apply(this, args);
+            onRouteChange();
+            return result;
+          };
+        }
+      }
+    } catch (_) {
+    }
+    if (!document.hidden && isMessengerContentPath(location.pathname)) {
+      if (chatRows().length > 0) activate();
+      else scheduleStartup();
+    }
   }
 
   // inject/src/messenger/lib/recent-threads.ts
@@ -18328,6 +19247,7 @@ ${text2}`)) {
     window.__chatpaneToggleInfo = () => {
       const btn = conversationInfoButton();
       if (btn) {
+        window.__chatpaneWakeMediaRestore?.(btn);
         btn.click();
         return true;
       }
@@ -19331,6 +20251,90 @@ ${text2}`)) {
       // browser JS-error reporting
     ].join("|")
   );
+  var RESOURCE_TIMING_BUFFER_CAP = 50;
+  function installResourceTimingBufferCap(perf, shouldBlockTelemetry, onSettingsChange) {
+    if (!perf) return () => {
+    };
+    let appliedCap = false;
+    let clearedOnce = false;
+    let clearPending = false;
+    let requestedSize;
+    const hasOwnSetSize = Object.prototype.hasOwnProperty.call(perf, "setResourceTimingBufferSize");
+    const proto = Object.getPrototypeOf(perf);
+    const patchTarget = hasOwnSetSize && typeof perf.setResourceTimingBufferSize === "function" ? perf : proto && proto !== Object.prototype && // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
+    Object.prototype.hasOwnProperty.call(proto, "setResourceTimingBufferSize") && typeof proto.setResourceTimingBufferSize === "function" ? proto : perf;
+    const nativeSetSize = typeof patchTarget.setResourceTimingBufferSize === "function" ? patchTarget.setResourceTimingBufferSize : typeof perf.setResourceTimingBufferSize === "function" ? perf.setResourceTimingBufferSize : void 0;
+    const resize = (size, blocked) => {
+      if (!nativeSetSize) return;
+      const effective = blocked ? Math.min(size, RESOURCE_TIMING_BUFFER_CAP) : size;
+      Reflect.apply(nativeSetSize, perf, [effective]);
+      requestedSize = size;
+      appliedCap = effective !== size;
+    };
+    if (nativeSetSize) {
+      try {
+        patchTarget.setResourceTimingBufferSize = function(...args) {
+          if (this !== perf || args.length === 0) return Reflect.apply(nativeSetSize, this, args);
+          const requested = +args[0] >>> 0;
+          let blocked = false;
+          try {
+            blocked = shouldBlockTelemetry();
+          } catch (_) {
+          }
+          resize(requested, blocked);
+        };
+      } catch (_) {
+      }
+    }
+    const sync2 = () => {
+      let blocked = false;
+      try {
+        blocked = shouldBlockTelemetry();
+      } catch (_) {
+        return;
+      }
+      if (requestedSize !== void 0 && requestedSize > RESOURCE_TIMING_BUFFER_CAP && blocked !== appliedCap) {
+        try {
+          resize(requestedSize, blocked);
+        } catch (_) {
+        }
+      }
+      if (!blocked) clearedOnce = false;
+      else if (!clearedOnce && requestedSize !== 0) {
+        try {
+          perf.clearResourceTimings?.();
+          clearedOnce = true;
+        } catch (_) {
+        }
+      }
+    };
+    try {
+      perf.addEventListener?.("resourcetimingbufferfull", (event) => {
+        try {
+          if (!event.isTrusted || clearPending || requestedSize === 0 || !shouldBlockTelemetry())
+            return;
+          if (requestedSize === void 0) {
+            const capacity = perf.getEntriesByType?.("resource").length;
+            if (capacity) requestedSize = capacity;
+          }
+          clearPending = true;
+          setTimeout(() => {
+            clearPending = false;
+            clearedOnce = false;
+            sync2();
+          }, 0);
+        } catch (_) {
+        }
+      });
+    } catch (_) {
+    }
+    sync2();
+    try {
+      onSettingsChange?.(sync2);
+    } catch (_) {
+    }
+    return sync2;
+  }
   function isBlockedTelemetryUrl(raw, base) {
     let u;
     try {
@@ -19407,6 +20411,14 @@ ${text2}`)) {
         }
         return origBeacon.apply(this, args);
       };
+    } catch (_) {
+    }
+    try {
+      installResourceTimingBufferCap(
+        typeof performance !== "undefined" ? performance : void 0,
+        on2,
+        (listener) => window.addEventListener("chatpane:settings", listener)
+      );
     } catch (_) {
     }
   }
