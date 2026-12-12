@@ -275,17 +275,16 @@ impl Store {
     }
 
     /// Expire overdue items, mark unnotified failures, and return whether to
-    /// show a warning plus how long the watcher may sleep before the next
-    /// deadline (`None` when nothing pending can expire).
-    fn sweep(&mut self, now: u64) -> (bool, Option<Duration>) {
+    /// show a warning.
+    fn sweep(&mut self, now: u64) -> bool {
         if self.unavailable {
-            return (false, None);
+            return false;
         }
         let needs_work = self
             .items
             .iter()
             .any(|item| item.needs_expire(now) || item.needs_warning());
-        let warn = if needs_work {
+        if needs_work {
             let mut items = self.items.clone();
             let mut changed = false;
             let mut warn = false;
@@ -302,8 +301,7 @@ impl Store {
             changed && self.commit(items).is_ok() && warn
         } else {
             false
-        };
-        (warn, self.next_watch_wait(now))
+        }
     }
 
     fn apply(
@@ -519,10 +517,12 @@ async fn watch_loop(
     on_warn: impl Fn(),
 ) {
     loop {
-        let (warn, next_wait) = store.lock().unwrap().sweep(now());
+        let warn = store.lock().unwrap().sweep(now());
         if warn {
             on_warn();
         }
+        // Persistence and warning delivery may have consumed the remaining wait.
+        let next_wait = store.lock().unwrap().next_watch_wait(now());
         match next_wait {
             None => wake.notified().await,
             Some(wait) => {
@@ -952,21 +952,24 @@ mod tests {
         let mut store = Store::load(dir.join("messages.json"));
 
         // Empty queue needs no timer at all.
-        assert_eq!(store.sweep(1_000), (false, None));
+        assert!(!store.sweep(1_000));
+        assert_eq!(store.next_watch_wait(1_000), None);
 
         // Far-future item clamps sleep to MAX_WATCH_SLEEP for clock-jump resilience.
         let mut far = message();
         far.due = 10_000_000;
         store.commit(vec![far]).unwrap();
-        assert_eq!(store.sweep(1_000), (false, Some(MAX_WATCH_SLEEP)));
+        assert!(!store.sweep(1_000));
+        assert_eq!(store.next_watch_wait(1_000), Some(MAX_WATCH_SLEEP));
 
         // Near-term item sleeps until due + GRACE_MS + 1.
         let mut near = message();
         near.due = 1_000;
         store.commit(vec![near]).unwrap();
+        assert!(!store.sweep(120_000));
         assert_eq!(
-            store.sweep(120_000),
-            (false, Some(Duration::from_millis(1_001)))
+            store.next_watch_wait(120_000),
+            Some(Duration::from_millis(1_001))
         );
 
         // In-flight Sending item sleeps until due + GRACE_MS + 15_000 + 1.
@@ -974,17 +977,69 @@ mod tests {
         sending.due = 1_000;
         sending.status = Status::Sending;
         store.commit(vec![sending]).unwrap();
+        assert!(!store.sweep(130_000));
         assert_eq!(
-            store.sweep(130_000),
-            (false, Some(Duration::from_millis(6_001)))
+            store.next_watch_wait(130_000),
+            Some(Duration::from_millis(6_001))
         );
 
         // Once expired and notified, no further wakeups are needed.
-        assert_eq!(store.sweep(136_001), (true, None));
+        assert!(store.sweep(136_001));
+        assert_eq!(store.next_watch_wait(136_001), None);
         assert_eq!(store.items[0].status, Status::Uncertain);
         assert!(store.items[0].notified);
-        assert_eq!(store.sweep(200_000), (false, None));
+        assert!(!store.sweep(200_000));
+        assert_eq!(store.next_watch_wait(200_000), None);
 
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn watcher_rechecks_deadlines_after_warning_delivery() {
+        use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+
+        let dir =
+            std::env::temp_dir().join(format!("chatpane-schedule-test-{}", uuid::Uuid::new_v4()));
+        let mut store = Store::load(dir.join("messages.json"));
+        let mut expired = message();
+        expired.due = 1;
+        let mut next = message();
+        next.id = "next".into();
+        next.due = 83_000;
+        store.commit(vec![expired, next]).unwrap();
+        let store = Arc::new(Mutex::new(store));
+        let clock = Arc::new(AtomicU64::new(200_000));
+        let warnings = Arc::new(AtomicUsize::new(0));
+        let warned = Arc::new(tokio::sync::Notify::new());
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let read_clock = Arc::clone(&clock);
+            let loop_warnings = Arc::clone(&warnings);
+            let loop_warned = Arc::clone(&warned);
+            let task = tokio::spawn(watch_loop(
+                Arc::clone(&store),
+                Arc::new(tokio::sync::Notify::new()),
+                move || read_clock.load(Ordering::SeqCst),
+                move || {
+                    // Simulate persistence/warning work crossing the next deadline.
+                    clock.store(205_000, Ordering::SeqCst);
+                    if loop_warnings.fetch_add(1, Ordering::SeqCst) == 1 {
+                        loop_warned.notify_one();
+                    }
+                },
+            ));
+
+            tokio::time::timeout(Duration::from_millis(500), warned.notified())
+                .await
+                .expect("the next message should expire without another 3001ms sleep");
+            assert_eq!(warnings.load(Ordering::SeqCst), 2);
+            assert_eq!(store.lock().unwrap().items[1].status, Status::Missed);
+            task.abort();
+        });
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -996,7 +1051,7 @@ mod tests {
             std::env::temp_dir().join(format!("chatpane-schedule-test-{}", uuid::Uuid::new_v4()));
         let store = Arc::new(Mutex::new(Store::load(dir.join("messages.json"))));
         let wake = Arc::new(tokio::sync::Notify::new());
-        let sweeps = Arc::new(AtomicUsize::new(0));
+        let clock_reads = Arc::new(AtomicUsize::new(0));
         let warnings = Arc::new(AtomicUsize::new(0));
         let warned = Arc::new(tokio::sync::Notify::new());
 
@@ -1008,14 +1063,14 @@ mod tests {
         rt.block_on(async {
             let loop_store = Arc::clone(&store);
             let loop_wake = Arc::clone(&wake);
-            let loop_sweeps = Arc::clone(&sweeps);
+            let loop_clock_reads = Arc::clone(&clock_reads);
             let loop_warnings = Arc::clone(&warnings);
             let loop_warned = Arc::clone(&warned);
             let task = tokio::spawn(watch_loop(
                 loop_store,
                 loop_wake,
                 move || {
-                    loop_sweeps.fetch_add(1, Ordering::SeqCst);
+                    loop_clock_reads.fetch_add(1, Ordering::SeqCst);
                     now_ms()
                 },
                 move || {
@@ -1026,7 +1081,7 @@ mod tests {
 
             // 1. Empty queue runs one initial sweep and then parks without polling.
             tokio::time::sleep(Duration::from_millis(80)).await;
-            assert_eq!(sweeps.load(Ordering::SeqCst), 1);
+            assert_eq!(clock_reads.load(Ordering::SeqCst), 2);
             assert_eq!(warnings.load(Ordering::SeqCst), 0);
 
             // 2. Queueing a far-future message schedules a long sleep; adding an
