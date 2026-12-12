@@ -136,11 +136,24 @@ pub(crate) fn enable_app_region(window: &tauri::WebviewWindow) {
 /// it shows. Scripts keep running at the low target, unlike a suspended
 /// webview, so Messenger still syncs and notifies.
 #[cfg(target_os = "windows")]
-pub(crate) fn set_low_memory_target(window: &tauri::WebviewWindow, low: bool) {
+pub(crate) fn set_low_memory_target(
+    window: &tauri::WebviewWindow,
+    low: bool,
+    applied: impl FnOnce(crate::webview_memory::MemoryTarget) + Send + 'static,
+) {
+    use crate::webview_memory::MemoryTarget;
     let result = window.with_webview(move |webview| {
         // SAFETY: wry hands over the live controller on the main thread.
-        if let Err(error) = unsafe { memory_target(&webview.controller(), low) } {
-            log::warn!("could not set WebView2's memory target: {error}");
+        match unsafe { memory_target(&webview.controller(), low) } {
+            Ok(()) => applied(if low {
+                MemoryTarget::Low
+            } else {
+                MemoryTarget::Normal
+            }),
+            Err(error) if error.code() == windows::Win32::Foundation::E_NOINTERFACE => {
+                applied(MemoryTarget::Unsupported);
+            }
+            Err(error) => log::warn!("could not set WebView2's memory target: {error}"),
         }
     });
     if let Err(error) = result {
@@ -151,11 +164,20 @@ pub(crate) fn set_low_memory_target(window: &tauri::WebviewWindow, low: bool) {
 /// Settings stays loaded once closed, since rebuilding WebView2 leaks handles
 /// (window.rs). Hidden, it does nothing, so suspend it until it reopens.
 #[cfg(target_os = "windows")]
-pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow) {
+pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow, closed: u64) {
+    try_suspend_settings(window, closed, true);
+}
+
+#[cfg(target_os = "windows")]
+fn try_suspend_settings(window: &tauri::WebviewWindow, closed: u64, can_retry: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use webview2_com::TrySuspendCompletedHandler;
     use windows::core::Interface;
-    let result = window.with_webview(|webview| {
+    let target = window.clone();
+    let result = window.with_webview(move |webview| {
+        if closed != crate::window::settings_generation() || target.is_visible().unwrap_or(true) {
+            return;
+        }
         let controller = webview.controller();
         // SAFETY: wry hands over the live controller on the main thread.
         // WebView2 suspends only a webview its host has made invisible. Each
@@ -166,7 +188,22 @@ pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow) {
                 return;
             }
             let _ = memory_target(&controller, true);
-            let handler = TrySuspendCompletedHandler::create(Box::new(|_, _| Ok(())));
+            let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+                if result.is_ok() && suspended {
+                    return Ok(());
+                }
+                if can_retry && closed == crate::window::settings_generation() {
+                    // WebView2 may refuse suspension with S_OK. Retry once,
+                    // rechecking this close and native visibility on the UI thread.
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        try_suspend_settings(&target, closed, false);
+                    });
+                } else if closed == crate::window::settings_generation() {
+                    log::warn!("WebView2 did not suspend Settings: {result:?}");
+                }
+                Ok(())
+            }));
             let suspended = controller
                 .CoreWebView2()
                 .and_then(|core| core.cast::<ICoreWebView2_3>())
@@ -186,24 +223,10 @@ pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow) {
 /// between resuming the WebView2 controller and showing the native window.
 #[cfg(target_os = "windows")]
 pub(crate) fn show_settings(window: &tauri::WebviewWindow) {
-    let target = window.clone();
-    let result = window.run_on_main_thread(move || {
-        // Already on the UI thread: `with_webview`, `show`, and `set_focus`
-        // all execute synchronously inline without queuing another dispatch.
-        resume_settings_on_main_thread(&target);
-        let _ = target.show();
-        let _ = target.set_focus();
-    });
-    if let Err(error) = result {
-        log::warn!("could not schedule reopening Settings: {error}");
-    }
-}
-
-#[cfg(target_os = "windows")]
-fn resume_settings_on_main_thread(window: &tauri::WebviewWindow) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use windows::core::Interface;
-    let result = window.with_webview(|webview| {
+    let target = window.clone();
+    let result = window.with_webview(move |webview| {
         let controller = webview.controller();
         // SAFETY: wry hands over the live controller on the main thread.
         // Showing the webview resumes it too; Resume covers a runtime where
@@ -218,8 +241,12 @@ fn resume_settings_on_main_thread(window: &tauri::WebviewWindow) {
             let _ = memory_target(&controller, false);
             if let Err(error) = controller.SetIsVisible(true) {
                 log::warn!("could not show the Settings webview again: {error}");
+                return;
             }
         }
+        // Keep the parent hidden if WebView2 failed. The next open retries.
+        let _ = target.show();
+        let _ = target.set_focus();
     });
     if let Err(error) = result {
         log::warn!("could not reach WebView2 to resume Settings: {error}");

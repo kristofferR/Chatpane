@@ -17,9 +17,20 @@ const TRIM_AFTER_HIDDEN: Duration = Duration::from_secs(5 * 60);
 /// At most one trim per window this often.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 const TRIM_INTERVAL: Duration = Duration::from_secs(15 * 60);
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+const TRIM_RETRY: Duration = Duration::from_secs(60);
 /// Hidden this long before WebView2 aims for a low footprint.
 #[cfg(any(target_os = "windows", test))]
 const LOW_TARGET_AFTER_HIDDEN: Duration = Duration::from_secs(60);
+
+#[cfg(any(target_os = "windows", test))]
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) enum MemoryTarget {
+    #[default]
+    Normal,
+    Low,
+    Unsupported,
+}
 
 /// When a Messenger window's caches may go, from its watchdog's view.
 #[derive(Debug, Default)]
@@ -29,9 +40,11 @@ pub(crate) struct IdleTrim {
     healthy: bool,
     hidden_since: Option<Duration>,
     #[cfg(any(target_os = "linux", target_os = "macos", test))]
-    last_trim_at: Option<Duration>,
+    next_trim_at: Duration,
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    trim_in_flight: bool,
     #[cfg(any(target_os = "windows", test))]
-    low_target: bool,
+    pub(crate) memory_target: MemoryTarget,
 }
 
 impl IdleTrim {
@@ -70,20 +83,26 @@ impl IdleTrim {
     /// is actually ready to run on the UI thread.
     #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(crate) fn wants_trim(&self, now: Duration) -> bool {
-        let recent = self
-            .last_trim_at
-            .is_some_and(|at| now.saturating_sub(at) < TRIM_INTERVAL);
-        self.healthy && !recent && self.hidden_for(now, TRIM_AFTER_HIDDEN)
+        self.healthy
+            && !self.trim_in_flight
+            && now >= self.next_trim_at
+            && self.hidden_for(now, TRIM_AFTER_HIDDEN)
     }
 
-    /// Whether to drop the memory cache now. A true answer counts as the trim.
+    /// Reserve one clear until WebKit reports its result.
     #[cfg(any(target_os = "linux", target_os = "macos", test))]
     pub(crate) fn trim_due(&mut self, now: Duration) -> bool {
         let due = self.wants_trim(now);
         if due {
-            self.last_trim_at = Some(now);
+            self.trim_in_flight = true;
         }
         due
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", test))]
+    pub(crate) fn trim_finished(&mut self, now: Duration, success: bool) {
+        self.trim_in_flight = false;
+        self.next_trim_at = now + if success { TRIM_INTERVAL } else { TRIM_RETRY };
     }
 
     /// Whether the window's idle clock currently wants a WebView2 memory
@@ -91,30 +110,29 @@ impl IdleTrim {
     /// When already in `LOW` while a sibling Messenger or popup window exists
     /// (`has_sibling`), returns `Some(false)` so the UI thread reconciles
     /// sibling visibility and restores `NORMAL` if any sibling is showing.
-    /// Does not record the transition; [`Self::apply_low_target`] records it
-    /// on the UI thread immediately before invoking COM so focus cannot race
-    /// ahead of a queued `LOW` request.
+    /// The UI thread rechecks before writing and records only accepted writes.
     #[cfg(any(target_os = "windows", test))]
     pub(crate) fn wants_low_target(&self, now: Duration, has_sibling: bool) -> Option<bool> {
-        let hidden = self.hidden_for(now, LOW_TARGET_AFTER_HIDDEN);
-        if self.low_target {
-            (!hidden || has_sibling).then_some(false)
-        } else {
-            hidden.then_some(true)
+        let idle = self.healthy && self.hidden_for(now, LOW_TARGET_AFTER_HIDDEN);
+        match self.memory_target {
+            MemoryTarget::Unsupported => None,
+            MemoryTarget::Low => (!idle || has_sibling).then_some(false),
+            MemoryTarget::Normal => idle.then_some(true),
         }
     }
 
-    /// Decide and record a WebView2 memory target transition on the UI thread
+    /// Decide a WebView2 memory target transition on the UI thread
     /// immediately before invoking COM. Entering `LOW` also requires
     /// `may_lower` (no Messenger window is visible or focused and the watchdog
     /// is idle), discarding stale `LOW` requests from earlier worker ticks.
     #[cfg(any(target_os = "windows", test))]
-    pub(crate) fn apply_low_target(&mut self, now: Duration, may_lower: bool) -> Option<bool> {
-        let target = self.hidden_for(now, LOW_TARGET_AFTER_HIDDEN) && may_lower;
-        (target != self.low_target).then(|| {
-            self.low_target = target;
-            target
-        })
+    pub(crate) fn low_target_change(&self, now: Duration, may_lower: bool) -> Option<bool> {
+        let low = self.healthy && may_lower && self.hidden_for(now, LOW_TARGET_AFTER_HIDDEN);
+        match self.memory_target {
+            MemoryTarget::Normal if low => Some(true),
+            MemoryTarget::Low if !low => Some(false),
+            _ => None,
+        }
     }
 }
 
@@ -155,33 +173,32 @@ pub(crate) fn configure_network_process(app: &tauri::AppHandle) {
 /// reloads from the disk cache when needed. WebView2 has no such call; its
 /// windows get the low memory target instead.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-pub(crate) fn trim(window: &WebviewWindow) {
+pub(crate) fn trim(
+    window: &WebviewWindow,
+    finished: impl Fn(bool) + Send + 'static,
+) -> tauri::Result<()> {
     #[cfg(target_os = "linux")]
-    let result = window.with_webview(|webview| {
+    let result = window.with_webview(move |webview| {
         use webkit2gtk::{WebViewExt, WebsiteDataManagerExtManual, WebsiteDataTypes, glib};
         let Some(manager) = webview.inner().website_data_manager() else {
-            return;
+            return finished(false);
         };
         manager.clear(
             WebsiteDataTypes::MEMORY_CACHE,
             glib::TimeSpan::from_seconds(0),
             None::<&webkit2gtk::gio::Cancellable>,
-            |result| {
-                if let Err(error) = result {
+            move |result| {
+                if let Err(error) = &result {
                     log::warn!("could not drop WebKit's memory cache: {error}");
                 }
+                finished(result.is_ok());
             },
         );
     });
     #[cfg(target_os = "macos")]
-    let result = window.with_webview(|webview| macos::remove_memory_cache(webview.inner().cast()));
-    match result {
-        Ok(()) => log::debug!("dropped the memory cache of hidden {}", window.label()),
-        Err(error) => log::warn!(
-            "could not reach {} to drop its cache: {error}",
-            window.label()
-        ),
-    }
+    let result = window
+        .with_webview(move |webview| macos::remove_memory_cache(webview.inner().cast(), finished));
+    result
 }
 
 #[cfg(target_os = "macos")]
@@ -198,9 +215,9 @@ mod macos {
 
     /// `-[WKWebsiteDataStore removeDataOfTypes:modifiedSince:completionHandler:]`
     /// on the webview's own store, for the memory cache only.
-    pub(super) fn remove_memory_cache(webview: *mut AnyObject) {
+    pub(super) fn remove_memory_cache(webview: *mut AnyObject, finished: impl Fn(bool) + 'static) {
         if webview.is_null() {
-            return;
+            return finished(false);
         }
         // SAFETY: with_webview supplies the live WKWebView on the main thread.
         // Each message matches its documented signature; WebKit calls the
@@ -208,16 +225,16 @@ mod macos {
         unsafe {
             let configuration: Option<Retained<AnyObject>> = msg_send![webview, configuration];
             let Some(configuration) = configuration else {
-                return;
+                return finished(false);
             };
             let store: Option<Retained<AnyObject>> = msg_send![&*configuration, websiteDataStore];
             let Some(store) = store else {
-                return;
+                return finished(false);
             };
             let types: Retained<AnyObject> =
                 msg_send![class!(NSSet), setWithObject: WKWebsiteDataTypeMemoryCache];
             let since: Retained<AnyObject> = msg_send![class!(NSDate), distantPast];
-            let done = block2::RcBlock::new(|| {});
+            let done = block2::RcBlock::new(move || finished(true));
             let _: () = msg_send![
                 &*store,
                 removeDataOfTypes: &*types,
@@ -249,8 +266,21 @@ mod tests {
         assert!(trim.trim_due(at(300)));
         assert!(!trim.wants_trim(at(301)));
         assert!(!trim.trim_due(at(301)));
-        assert!(!trim.trim_due(at(300 + 899)));
-        assert!(trim.trim_due(at(300 + 900)));
+        trim.trim_finished(at(302), true);
+        assert!(!trim.trim_due(at(302 + 899)));
+        assert!(trim.trim_due(at(302 + 900)));
+    }
+
+    #[test]
+    fn pending_trims_never_overlap_and_failed_clears_retry_early() {
+        let mut trim = IdleTrim::default();
+        trim.heartbeat(true);
+        trim.window(at(0), false);
+        assert!(trim.trim_due(at(300)));
+        assert!(!trim.trim_due(at(1250)));
+        trim.trim_finished(at(1250), false);
+        assert!(!trim.trim_due(at(1309)));
+        assert!(trim.trim_due(at(1310)));
     }
 
     #[test]
@@ -282,23 +312,35 @@ mod tests {
     fn low_memory_target_follows_a_minute_hidden_and_restores_on_show() {
         let mut trim = IdleTrim::default();
         trim.window(at(0), false);
+        assert_eq!(trim.wants_low_target(at(60), false), None);
+        trim.heartbeat(true);
         assert_eq!(trim.wants_low_target(at(59), false), None);
         assert_eq!(trim.wants_low_target(at(60), false), Some(true));
         // Worker peek does not record LOW before the UI thread applies it.
         assert_eq!(trim.wants_low_target(at(60), false), Some(true));
-        assert_eq!(trim.apply_low_target(at(60), true), Some(true));
+        assert_eq!(trim.low_target_change(at(60), true), Some(true));
+        trim.memory_target = MemoryTarget::Low;
         assert_eq!(trim.wants_low_target(at(65), false), None);
-        assert_eq!(trim.apply_low_target(at(65), true), None);
+        assert_eq!(trim.low_target_change(at(65), true), None);
 
         trim.window(at(70), true);
         assert_eq!(trim.wants_low_target(at(70), false), Some(false));
-        assert_eq!(trim.apply_low_target(at(70), false), Some(false));
+        assert_eq!(trim.low_target_change(at(70), false), Some(false));
+        // A failed NORMAL write leaves LOW recorded and the next tick retries.
+        assert_eq!(trim.wants_low_target(at(75), false), Some(false));
+        assert_eq!(trim.low_target_change(at(75), false), Some(false));
+        trim.memory_target = MemoryTarget::Normal;
         assert_eq!(trim.wants_low_target(at(75), false), None);
+        trim.memory_target = MemoryTarget::Unsupported;
+        trim.window(at(80), false);
+        assert_eq!(trim.wants_low_target(at(150), false), None);
+        assert_eq!(trim.low_target_change(at(150), true), None);
     }
 
     #[test]
     fn stale_low_target_request_is_discarded_after_focus_or_visible_sibling() {
         let mut trim = IdleTrim::default();
+        trim.heartbeat(true);
         trim.window(at(0), false);
         // Background tick sees LOW is due and queues a UI-thread transition.
         assert_eq!(trim.wants_low_target(at(60), false), Some(true));
@@ -311,21 +353,23 @@ mod tests {
         // Even if the window is re-hidden before the queued callback runs,
         // the fresh hidden clock discards the stale LOW request.
         trim.window(at(60), false);
-        assert_eq!(trim.apply_low_target(at(60), true), None);
+        assert_eq!(trim.low_target_change(at(60), true), None);
 
         // Another Messenger window visible on the UI thread (may_lower=false)
         // also discards a queued LOW request without sticking low_target=true.
         assert_eq!(trim.wants_low_target(at(120), true), Some(true));
-        assert_eq!(trim.apply_low_target(at(120), false), None);
+        assert_eq!(trim.low_target_change(at(120), false), None);
         assert_eq!(trim.wants_low_target(at(120), true), Some(true));
-        assert_eq!(trim.apply_low_target(at(120), true), Some(true));
+        assert_eq!(trim.low_target_change(at(120), true), Some(true));
     }
 
     #[test]
     fn opening_a_sibling_or_popup_reconciles_a_low_view_back_to_normal() {
         let mut trim = IdleTrim::default();
+        trim.heartbeat(true);
         trim.window(at(0), false);
-        assert_eq!(trim.apply_low_target(at(60), true), Some(true));
+        assert_eq!(trim.low_target_change(at(60), true), Some(true));
+        trim.memory_target = MemoryTarget::Low;
         // Alone and still hidden: no reconcile needed on idle ticks.
         assert_eq!(trim.wants_low_target(at(65), false), None);
 
@@ -333,10 +377,11 @@ mod tests {
         // hidden: watchdog tick schedules a reconcile, and UI-thread visibility
         // (may_lower = false) restores NORMAL.
         assert_eq!(trim.wants_low_target(at(65), true), Some(false));
-        assert_eq!(trim.apply_low_target(at(65), false), Some(false));
+        assert_eq!(trim.low_target_change(at(65), false), Some(false));
+        trim.memory_target = MemoryTarget::Normal;
         // While the sibling remains visible, repeated reconciles stay NORMAL.
-        assert_eq!(trim.apply_low_target(at(70), false), None);
+        assert_eq!(trim.low_target_change(at(70), false), None);
         // Once every sibling hides again, this already-hidden view can re-enter LOW.
-        assert_eq!(trim.apply_low_target(at(75), true), Some(true));
+        assert_eq!(trim.low_target_change(at(75), true), Some(true));
     }
 }

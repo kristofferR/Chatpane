@@ -45,6 +45,8 @@ pub(crate) struct RendererMemory {
     hidden_since: Option<Duration>,
     unfocused_since: Option<Duration>,
     last_sample_at: Option<Duration>,
+    #[cfg(target_os = "linux")]
+    fast_samples_left: u8,
 }
 
 impl RendererMemory {
@@ -52,7 +54,13 @@ impl RendererMemory {
         self.document_epoch_ms
     }
 
-    pub(crate) fn baseline(&self) -> Option<u64> {
+    /// A child exit can hide a surviving sibling even in an apparently
+    /// complete walk. Force a PPid scan at least every fifth accepted sample.
+    pub(crate) fn sampling_baseline(&self) -> Option<u64> {
+        #[cfg(target_os = "linux")]
+        if self.fast_samples_left == 0 {
+            return None;
+        }
         self.baseline
     }
 
@@ -130,6 +138,14 @@ impl RendererMemory {
             return None;
         }
         self.last_sample_at = Some(now);
+        #[cfg(target_os = "linux")]
+        {
+            self.fast_samples_left = if self.sampling_baseline().is_none() {
+                4
+            } else {
+                self.fast_samples_left - 1
+            };
+        }
         // A later sample can be smaller than the first, after a cache trim or
         // once the page has released its startup work: follow it down.
         let baseline = *self.baseline.insert(
@@ -644,6 +660,25 @@ mod tests {
     }
 
     #[test]
+    #[cfg(target_os = "linux")]
+    fn linux_periodically_checks_for_workers_missing_from_growing_samples() {
+        let mut memory = settled_hidden_renderer(800 * MIB);
+        for minute in 15..=19 {
+            let sample = linux::resolve_footprint(
+                memory.sampling_baseline(),
+                || linux::ChildrenWalk::Complete(Some(900 * MIB)),
+                || Some(1100 * MIB),
+            )
+            .unwrap();
+            assert_eq!(
+                memory.sampled(at(minute), 1, sample),
+                (minute == 19).then_some(800 * MIB)
+            );
+        }
+        assert_eq!(memory.sampling_baseline(), Some(800 * MIB));
+    }
+
+    #[test]
     fn linux_lower_baseline_is_verified_against_proc_scan() {
         // Steady or growing sample above baseline uses children directly without
         // scanning /proc.
@@ -677,13 +712,13 @@ mod tests {
         // the baseline.
         let mut memory = settled_hidden_renderer(800 * MIB);
         let dropped = linux::resolve_footprint(
-            memory.baseline(),
+            memory.sampling_baseline(),
             || linux::ChildrenWalk::Complete(Some(600 * MIB)),
             || Some(600 * MIB),
         );
         assert_eq!(dropped, Some(600 * MIB));
         assert_eq!(memory.sampled(at(16), 1, dropped.unwrap()), None);
-        assert_eq!(memory.baseline(), Some(600 * MIB));
+        assert_eq!(memory.baseline, Some(600 * MIB));
 
         // Initial baseline (None) always uses the authoritative /proc scan.
         let mut initial_scanned = false;

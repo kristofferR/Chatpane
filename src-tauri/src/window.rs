@@ -1409,9 +1409,13 @@ pub(crate) fn recreate_messenger_window(
 #[cfg(not(target_os = "windows"))]
 const SETTINGS_KEPT_FOR: std::time::Duration = std::time::Duration::from_secs(45);
 
-/// Bumped on every Settings open and close, so a release only happens while
-/// the close that scheduled it is the latest.
+/// Delayed release and suspension retries belong to a single Settings close.
 static SETTINGS_GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+#[cfg(target_os = "windows")]
+pub(crate) fn settings_generation() -> u64 {
+    SETTINGS_GENERATION.load(std::sync::atomic::Ordering::SeqCst)
+}
 
 /// Destroy a closed Settings window once it has stayed closed for
 /// [`SETTINGS_KEPT_FOR`].
@@ -1544,11 +1548,19 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
             window.on_window_event(move |event| {
                 if let WindowEvent::CloseRequested { api, .. } = event {
                     api.prevent_close();
-                    let _ = close_window.hide();
+                    if let Err(error) = close_window.hide() {
+                        log::warn!("could not hide Settings: {error}");
+                        return;
+                    }
                     #[cfg(not(target_os = "windows"))]
                     release_settings_later(close_window.clone());
                     #[cfg(target_os = "windows")]
-                    crate::windows::webview2::suspend_closed_settings(&close_window);
+                    {
+                        let closed = SETTINGS_GENERATION
+                            .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+                            .wrapping_add(1);
+                        crate::windows::webview2::suspend_closed_settings(&close_window, closed);
+                    }
                 }
             });
             #[cfg(target_os = "macos")]
