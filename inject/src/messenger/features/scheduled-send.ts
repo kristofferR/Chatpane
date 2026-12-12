@@ -18,6 +18,9 @@ import {
   localScheduleTime,
   MAX_SCHEDULED_CHARS,
   nextDueMessage,
+  nextScheduledPollDelay,
+  SCHEDULE_POLL_DUE_RETRY_MS,
+  SCHEDULE_POLL_MAX_SLEEP_MS,
   type ScheduledMessage,
   type ScheduleRequest,
   type ScheduleResponse,
@@ -52,7 +55,11 @@ onRouteChange((kind) => {
   if (kind === "popstate" || current !== trackedThread) {
     trackedThread = current;
     routeChanged = true;
-    for (const listener of routeListeners) listener();
+    for (const listener of routeListeners) {
+      try {
+        listener();
+      } catch (_) {}
+    }
   }
 });
 const pause = () => new Promise<void>((resolve) => setTimeout(resolve, 100));
@@ -243,11 +250,18 @@ export function initScheduledSend() {
 
 function startScheduledSend() {
   let rows: ScheduledMessage[] = [];
-  let owner: string | null = null;
+  let owner = account();
+  let syncedAccount: string | null = null;
+  let consecutivePollFailures = 0;
+  let retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+  let pollTimer: ReturnType<typeof setTimeout> | undefined;
+  let pollQueued = false;
+  let mutationVersion = 0;
   let polling = false;
   let opening = false;
   let busy = false;
   let panel: HTMLDivElement | null = null;
+  let panelAccount: string | null = null;
   let panelThread: string | null = null;
   let page: Page = "main";
   /** The scheduled message the custom page reschedules, if any. */
@@ -262,6 +276,56 @@ function startScheduledSend() {
   let framePending = false;
   let needsColorSync = true;
   let canDeliver = false;
+  let started = false;
+
+  const SYNC_CHANNEL_NAME = "chatpane:scheduled-send-sync";
+  const SYNC_STORAGE_KEY = "__chatpane_scheduled_send_sync__";
+  let syncChannel: BroadcastChannel | null = null;
+  try {
+    if (typeof BroadcastChannel === "function") {
+      syncChannel = new BroadcastChannel(SYNC_CHANNEL_NAME);
+    }
+  } catch (_) {
+    syncChannel = null;
+  }
+  const notifySiblingWindows = (currentAccount: string) => {
+    const stamp = `${currentAccount}:${Date.now()}:${mutationVersion}`;
+    try {
+      syncChannel?.postMessage(stamp);
+    } catch (_) {}
+    try {
+      localStorage.setItem(SYNC_STORAGE_KEY, stamp);
+    } catch (_) {}
+  };
+  const onSiblingChange = () => {
+    // A list opened from the clock can still be in flight independently of
+    // the poll. Don't let it overwrite this refresh when it eventually lands.
+    mutationVersion++;
+    void poll();
+  };
+
+  const clearPollTimer = () => {
+    if (pollTimer !== undefined) {
+      clearTimeout(pollTimer);
+      pollTimer = undefined;
+    }
+  };
+  const scheduleNextPoll = () => {
+    clearPollTimer();
+    const current = account();
+    if (!current || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) return;
+    const delay = nextScheduledPollDelay(rows, Date.now(), {
+      synced: syncedAccount === current,
+      retryDelayMs,
+      canDeliver,
+      hidden: document.hidden,
+    });
+    if (delay === null) return;
+    pollTimer = setTimeout(() => {
+      pollTimer = undefined;
+      void poll();
+    }, delay);
+  };
 
   const close = (focus = false) => {
     if (panel) scheduleMount();
@@ -271,25 +335,69 @@ function startScheduledSend() {
     sourceBox = null;
     sourceText = "";
     panelThread = null;
+    panelAccount = null;
     button?.setAttribute("aria-expanded", "false");
     if (focus) button?.focus();
+  };
+  const resetChangedAccount = (current: string | null) => {
+    if (panel && panelAccount !== current) close();
+    if (owner === current) return;
+    mutationVersion++;
+    if (rows.length && button?.isConnected) scheduleMount();
+    rows = [];
+    owner = current;
+    canDeliver = false;
+    syncedAccount = null;
+    consecutivePollFailures = 0;
+    retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+    clearPollTimer();
   };
   const request = async (
     operation: Omit<ScheduleRequest, "account">,
   ): Promise<ScheduleResponse> => {
     const current = account();
+    resetChangedAccount(current);
     if (!current) throw new Error(t("page.schedule.sign_in"));
-    const response = await chatpaneScheduledSend({ ...operation, account: current });
+    const version = mutationVersion;
+    let response: ScheduleResponse;
+    try {
+      response = await chatpaneScheduledSend({ ...operation, account: current });
+    } catch (error) {
+      // The store may have committed before we lost the signed reply. Refresh
+      // in every window, even if our last known queue was empty.
+      if (operation.op !== "list") {
+        mutationVersion++;
+        syncedAccount = null;
+        scheduleNextPoll();
+        notifySiblingWindows(current);
+      }
+      throw error;
+    }
     if (account() !== current) throw new Error(t("page.schedule.account_changed"));
     if (response.error) throw new Error(response.error);
-    const prevOwner = owner;
+    // A poll can finish after a save or cancellation. Keep the newer queue
+    // and its wakeup, including a retry for a mutation with a lost reply.
+    if (operation.op === "list" && version !== mutationVersion) {
+      return { ...response, items: rows, can_deliver: canDeliver };
+    }
     const prevCount = rows.length;
-    owner = current;
+    // Overlapping mutations still need their individual acknowledgements,
+    // but only a fresh list can order their snapshots.
+    syncedAccount = version === mutationVersion ? current : null;
+    consecutivePollFailures = 0;
+    retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
     rows = response.items;
     canDeliver = response.can_deliver;
-    if (prevOwner !== current || prevCount !== rows.length || (panel && rows.length === 0)) {
+    if (operation.op !== "list") {
+      mutationVersion++;
+      // A claim can be refused or deferred. Broadcasting these transient
+      // states lets two windows wake each other repeatedly for the same job.
+      if (operation.op !== "claim" && operation.op !== "defer") notifySiblingWindows(current);
+    }
+    if (prevCount !== rows.length || (panel && rows.length === 0)) {
       ensureButton();
     }
+    scheduleNextPoll();
     return response;
   };
   const failed = (error: unknown) => {
@@ -333,7 +441,7 @@ function startScheduledSend() {
   const save = async (due: number) => {
     if (busy) return;
     const current = account();
-    if (!current || current !== owner || thread() !== panelThread) {
+    if (!current || current !== panelAccount || current !== owner || thread() !== panelThread) {
       close();
       return;
     }
@@ -468,6 +576,12 @@ function startScheduledSend() {
       failed(error);
     } finally {
       busy = false;
+      if (pollQueued) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const hasDraft = () => sourceText.trim() !== "";
@@ -704,8 +818,9 @@ function startScheduledSend() {
       return;
     }
     const box = findComposer();
+    const current = account();
     const currentThread = thread();
-    if (!box || hasComposerMedia(box) || !currentThread) return;
+    if (!box || hasComposerMedia(box) || !currentThread || !current) return;
     const draft = composerText(box);
     opening = true;
     try {
@@ -716,10 +831,17 @@ function startScheduledSend() {
     } finally {
       opening = false;
     }
-    if (findComposer() !== box || thread() !== currentThread || hasComposerMedia(box)) return;
+    if (
+      account() !== current ||
+      findComposer() !== box ||
+      thread() !== currentThread ||
+      hasComposerMedia(box)
+    )
+      return;
     sourceBox = box;
     sourceText = draft;
     panelThread = currentThread;
+    panelAccount = current;
     panel = element("div", "chatpane-schedule-panel");
     panel.id = "chatpane-schedule-panel";
     panel.setAttribute("role", "dialog");
@@ -748,6 +870,7 @@ function startScheduledSend() {
     observedRegion.contains(emoji) &&
     !panel &&
     mountedThread === thread() &&
+    owner === account() &&
     hasComposerText(cachedBox) &&
     !cachedBox.querySelector('img, video, [contenteditable="false"]');
   const isTextOnlyComposerMutation = (record: MutationRecord): boolean => {
@@ -822,12 +945,17 @@ function startScheduledSend() {
     if (emoji && !emoji.isConnected) emoji = null;
     if (cachedBox && !cachedBox.isConnected) cachedBox = null;
     if (observedRegion && !observedRegion.isConnected) watchRegion(null);
-    const currentAccount = account();
-    if (owner && owner !== currentAccount) {
-      rows = [];
-      owner = null;
-      close();
-      if (currentAccount && location.pathname.startsWith("/messages")) void poll();
+    const current = account();
+    resetChangedAccount(current);
+    if (
+      started &&
+      current &&
+      syncedAccount !== current &&
+      !polling &&
+      !busy &&
+      pollTimer === undefined
+    ) {
+      void poll();
     }
     const currentThread = thread();
     if (!currentThread) {
@@ -929,11 +1057,25 @@ function startScheduledSend() {
     }
   }
   const poll = async () => {
-    if (polling || busy || !account() || window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false)
+    if (window.__CHATPANE_SCHEDULED_SEND_AVAILABLE__ === false) {
+      clearPollTimer();
       return;
+    }
+    const current = account();
+    resetChangedAccount(current);
+    if (!current) {
+      clearPollTimer();
+      return;
+    }
+    if (busy || polling) {
+      pollQueued = true;
+      return;
+    }
+    clearPollTimer();
     polling = true;
     try {
       await request({ op: "list" });
+      if (busy || pollQueued) return;
       await warning();
       while (canDeliver && ready()) {
         const due = nextDueMessage(rows, Date.now());
@@ -970,9 +1112,21 @@ function startScheduledSend() {
         if (!finished) break;
       }
     } catch {
+      syncedAccount = null;
+      consecutivePollFailures++;
+      retryDelayMs = Math.min(
+        SCHEDULE_POLL_MAX_SLEEP_MS,
+        SCHEDULE_POLL_DUE_RETRY_MS * 2 ** (consecutivePollFailures - 1),
+      );
       diag("scheduled-send.poll", "schedule check failed");
     } finally {
       polling = false;
+      if (pollQueued && !busy) {
+        pollQueued = false;
+        void poll();
+      } else {
+        scheduleNextPoll();
+      }
     }
   };
   const scheduleMount = (refreshColors = false) => {
@@ -1009,7 +1163,11 @@ function startScheduledSend() {
     routeListeners.add(() => {
       scheduleMount(true);
       const current = account();
-      if (current && current !== owner && location.pathname.startsWith("/messages")) void poll();
+      if (
+        location.pathname.startsWith("/messages") &&
+        (rows.length > 0 || syncedAccount !== current)
+      )
+        void poll();
     });
     document.addEventListener("change", onComposerInput, true);
     document.addEventListener("input", onComposerInput, true);
@@ -1040,15 +1198,28 @@ function startScheduledSend() {
     window.addEventListener("online", () => {
       void poll();
     });
+    window.addEventListener("focus", () => {
+      void poll();
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         if (cachedBox && !cachedBox.isConnected) cachedBox = null;
         if (emoji && !emoji.isConnected) emoji = null;
         if (observedRegion && !observedRegion.isConnected) watchRegion(null);
+        if (owner !== account()) void poll();
         return;
       }
       if (!observedRegion?.isConnected || !cachedBox?.isConnected) scheduleMount();
       void poll();
+    });
+    window.addEventListener("storage", (event) => {
+      if (event.key === SYNC_STORAGE_KEY) onSiblingChange();
+    });
+    syncChannel?.addEventListener("message", onSiblingChange);
+    window.addEventListener("chatpane:protection-change", () => {
+      // Our own composer acquisition and release also emit this event. A
+      // blocked delivery must wait for its retry timer instead of re-entering.
+      if (!polling && nextDueMessage(rows, Date.now())) void poll();
     });
     window.addEventListener("chatpane:settings", () => scheduleMount(true));
     new MutationObserver(() => {
@@ -1057,11 +1228,7 @@ function startScheduledSend() {
       attributes: true,
       attributeFilter: ["class", "style"],
     });
-    // Delivery poll stays decoupled from composer mounting so steady-state
-    // polling never forces extra composer DOM/layout scans.
-    setInterval(() => {
-      void poll();
-    }, 5_000);
+    started = true;
     void poll();
   };
   if (document.readyState === "loading")

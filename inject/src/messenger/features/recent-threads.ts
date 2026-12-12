@@ -5,33 +5,24 @@
 // database; the chat-list scrape is the fallback when the database is
 // unavailable. The list lives in memory only — nothing is persisted to disk.
 import { invoke } from "../bridge";
+import { sharedChatListCache } from "../lib/chat-list-cache";
 import { nicknameMode } from "../lib/nicknames";
 import { hidesNames } from "../lib/privacy";
 import { readRecentThreads } from "../lib/recent-threads";
-import { accountId, threadIdFromHref } from "../lib/threads";
-import { chatRowName, chatRows } from "./conversation-actions";
+import { accountId } from "../lib/threads";
 
 export function initRecentThreads() {
   if (!window.__TAURI_INTERNALS__) return;
 
   const MAX_THREADS = 9;
   const EMPTY_GRACE_MS = 15000;
-
-  const chatListScrolledFromTop = (rows: HTMLAnchorElement[]) => {
-    const first = rows[0];
-    if (!first) return false;
-    for (let el = first.parentElement; el && el !== document.body; el = el.parentElement) {
-      if (el.scrollHeight > el.clientHeight + 16) return el.scrollTop > 8;
-    }
-    return false;
-  };
+  const chatList = sharedChatListCache();
 
   // Rendered row names by thread id, for chats the database cannot name.
   const rowNames = () => {
     const names = new Map<string, string>();
-    for (const a of chatRows()) {
-      const id = threadIdFromHref(a.getAttribute("href"));
-      if (id && !names.has(id)) names.set(id, chatRowName(a));
+    for (const entry of chatList.snapshot().rows) {
+      if (!names.has(entry.id)) names.set(entry.id, entry.scrape().name);
     }
     return names;
   };
@@ -50,17 +41,16 @@ export function initRecentThreads() {
   // virtualized list is at the top; after a manual scroll, visible rows no
   // longer equal Messenger's most recent conversations.
   const scan = () => {
-    const rows = chatRows();
-    if (chatListScrolledFromTop(rows)) return null;
+    const snapshot = chatList.snapshot();
+    if (snapshot.scrolledContainer()) return null;
     const seen = new Set<string>();
     const out: { name: string; href: string }[] = [];
-    for (const a of rows) {
-      const id = threadIdFromHref(a.getAttribute("href"));
-      if (!id || seen.has(id)) continue;
-      const name = chatRowName(a);
+    for (const entry of snapshot.rows) {
+      if (seen.has(entry.id)) continue;
+      const name = entry.scrape().name;
       if (!name) continue;
-      seen.add(id);
-      out.push({ name, href: `/t/${id}/` });
+      seen.add(entry.id);
+      out.push({ name, href: `/t/${entry.id}/` });
       if (out.length >= MAX_THREADS) break;
     }
     return out;
@@ -117,20 +107,27 @@ export function initRecentThreads() {
     );
   };
 
-  // The list reorders when messages arrive or are read — moments the unread
-  // badge already refreshes on — so a slow poll plus the settings/visibility
-  // hooks keeps the menus fresh without another DOM-wide observer. Emits only
-  // on actual change, so the steady-state cost is one database read per tick.
+  // The list reorders when messages arrive or are read, so drive refreshes
+  // from the shared chat-list observer plus settings/visibility hooks, with a
+  // slow background fallback for updates that happen while scrolled or hidden.
+  let pushTimer: ReturnType<typeof setTimeout> | undefined;
+  const schedulePush = () => {
+    if (pushTimer !== undefined) return;
+    pushTimer = setTimeout(() => {
+      pushTimer = undefined;
+      void push();
+    }, 500);
+  };
+  chatList.subscribe(schedulePush);
   let timer: number | undefined;
   const startPoll = () => {
     clearInterval(timer);
-    timer = setInterval(push, document.hidden ? 60000 : 10000);
+    timer = setInterval(push, 60_000);
   };
   document.addEventListener("visibilitychange", () => {
-    startPoll();
-    if (!document.hidden) push();
+    if (!document.hidden) void push();
   });
-  window.addEventListener("chatpane:settings", push);
+  window.addEventListener("chatpane:settings", () => void push());
   startPoll();
   setTimeout(push, 1500);
   setTimeout(push, 4000);

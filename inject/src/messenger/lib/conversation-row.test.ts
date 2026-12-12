@@ -6,6 +6,7 @@ import {
   conversationTextParts,
   hasCandidateTextChild,
   isUnreadConversationText,
+  scrapeConversationRow,
 } from "./conversation-row";
 
 const textNode = (value: string): ConversationTextNode => ({ nodeType: 3, nodeValue: value });
@@ -211,5 +212,88 @@ describe("isUnreadConversationText", () => {
     expect(isUnreadConversationText("bold", "Jane")).toBe(false);
     expect(isUnreadConversationText("700", " ")).toBe(false);
     expect(isUnreadConversationText("700", "·")).toBe(false);
+  });
+});
+
+describe("scrapeConversationRow", () => {
+  // A span as the row scrape reads it: its box, weight and place in the row.
+  interface FakeSpan extends ConversationTextNode {
+    box: { x: number; y: number; width: number; height: number };
+    weight: number;
+    inAbbreviation: boolean;
+    closest(selector: string): unknown;
+    getBoundingClientRect(): FakeSpan["box"];
+  }
+  const span = (
+    children: ConversationTextNode[],
+    options: {
+      y?: number;
+      width?: number;
+      weight?: number;
+      attributes?: Record<string, string>;
+      inAbbreviation?: boolean;
+    } = {},
+  ): FakeSpan => {
+    const node: FakeSpan = {
+      ...element("SPAN", options.attributes ?? {}, children),
+      box: { x: 0, y: options.y ?? 0, width: options.width ?? 100, height: 20 },
+      weight: options.weight ?? 400,
+      inAbbreviation: options.inAbbreviation ?? false,
+      closest: (selector) => (selector === "abbr" && node.inAbbreviation ? {} : null),
+      getBoundingClientRect: () => node.box,
+    };
+    return node;
+  };
+  const scrape = (spans: FakeSpan[]) => {
+    const row = { querySelectorAll: () => spans } as unknown as Element;
+    const original = globalThis.getComputedStyle;
+    globalThis.getComputedStyle = ((el: FakeSpan) => ({
+      fontWeight: String(el.weight),
+    })) as unknown as typeof getComputedStyle;
+    try {
+      return scrapeConversationRow(row);
+    } finally {
+      globalThis.getComputedStyle = original;
+    }
+  };
+
+  const title = span([textNode("Jane")], { weight: 700 });
+  const preview = span([textNode("Kim: "), emojiSprite("😢")], { y: 20 });
+  const wrapper = span([title, preview]);
+  const time = span([textNode("5m")], { y: 20, inAbbreviation: true });
+  const hidden = span([textNode("Active")], { attributes: { "aria-hidden": "true" } });
+  const collapsed = span([textNode("Seen")], { width: 0 });
+  const spans = [wrapper, title, preview, time, hidden, collapsed];
+
+  test("display names skip aria-only icons while previews keep their emoji", () => {
+    const icon = span([], { attributes: { "aria-label": "😢" } });
+    const name = span([textNode("Jane "), emojiSprite("🎉")]);
+    const row = scrape([icon, name]);
+    expect(row.name).toBe("Jane 🎉");
+    expect(row.candidates[0]?.text).toBe("😢");
+  });
+
+  test("keeps exactly the surfaces conversationTextParts would", () => {
+    // What callers used to build: every span, flagged, for the parts to filter.
+    const every = spans.map((node) => ({
+      node,
+      text: conversationNodeText(node),
+      ...node.box,
+      ariaHidden: node.getAttribute?.("aria-hidden") === "true",
+      inAbbreviation: node.inAbbreviation,
+      hasTextChild: hasCandidateTextChild(node),
+    }));
+    const { candidates } = scrape(spans);
+    expect(candidates.map(({ node }) => node)).toEqual([title, preview]);
+    expect(conversationTextParts(candidates)).toEqual(conversationTextParts(every));
+    expect(conversationTextParts(candidates)).toEqual({ title: "Jane", body: "Kim: 😢" });
+  });
+
+  test("reads a row as unread from any bold span with text", () => {
+    expect(scrape(spans).unread).toBe(true);
+    title.weight = 400;
+    expect(scrape(spans).unread).toBe(false);
+    // One bold character is a badge or a glyph, not an unread line.
+    expect(scrape([span([textNode("•")], { weight: 700 })]).unread).toBe(false);
   });
 });

@@ -723,15 +723,36 @@ async function runScheduledSendRectsFixture(init: typeof initScheduledSend) {
     await settle();
     assert("clearing display:none on region restores clock", !!clock());
 
-    // Failed startup list retries on the 5 s delivery poll without forcing extra
-    // composer rect reads once steady.
+    // A failed startup list retries once. An empty queue should then stay idle.
     await settle(5_500);
     assert(`failed startup list retried (${listCalls} calls)`, listCalls >= 2);
+    const settledCalls = listCalls;
     rectReads = 0;
     await settle(5_500);
     assert(`steady delivery poll triggered ${rectReads} rect reads`, rectReads === 0);
-    assert("steady delivery poll kept running", listCalls >= 3);
+    assert("empty queue stopped polling", listCalls === settledCalls);
     Element.prototype.getBoundingClientRect = realRect;
+
+    const changeAccount = (id: string) => {
+      // biome-ignore lint/suspicious/noDocumentCookie: Switch accounts without remounting the editor.
+      document.cookie = `c_user=${id}; path=/`;
+    };
+    changeAccount("456");
+    box.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    await settle();
+    assert("input checks ownership on a mounted clock", listCalls === settledCalls + 1);
+    changeAccount("789");
+    (box.firstChild as Text).data = "Edited draft";
+    await settle();
+    assert("a text-only change also checks ownership", listCalls === settledCalls + 2);
+    changeAccount("123");
+    Object.defineProperty(document, "hidden", { value: true, configurable: true });
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
+    assert("hiding refreshes a changed account", listCalls === settledCalls + 3);
+    Reflect.deleteProperty(document, "hidden");
+    document.dispatchEvent(new Event("visibilitychange"));
+    await settle();
 
     const emojiPath = document.querySelector("#emoji-wrapper path")!;
     emojiPath.setAttribute("fill", "rgb(255, 0, 0)");

@@ -12,7 +12,7 @@ import {
   type Reaction,
   ReactionAnnouncements,
 } from "../lib/reaction-notifications";
-import { accountId } from "../lib/threads";
+import { accountId, isMessengerContentPath } from "../lib/threads";
 import { chatRows } from "./conversation-actions";
 
 interface Query {
@@ -33,6 +33,10 @@ interface Database {
 }
 
 const TRACE = "ChatpaneReactionNotifications";
+// Waiting for the chat list: every second on a chats page, backing off to
+// this off them (login, checkpoint), where it may never come.
+const LIST_POLL_MS = 1_000;
+const LIST_POLL_MAX_MS = 30_000;
 
 /**
  * Call `announce` with each new reaction to one of the account's messages,
@@ -41,38 +45,52 @@ const TRACE = "ChatpaneReactionNotifications";
 export function watchReactions(announce: (reaction: Reaction, text: string | null) => void) {
   // Call windows share the session; notifications belong to the main window.
   if (window.opener) return;
-  const start = window.setInterval(() => {
-    if (!chatRows().length) return;
-    window.clearInterval(start);
-    loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton", "I64"])
-      .then(async ([q, singleton]) => {
-        const load = pageRequire();
-        const db = (await (singleton as { LSDatabaseSingleton?: Promise<unknown> })
-          ?.LSDatabaseSingleton) as Database | undefined;
-        const table = db?.tables?.reactions;
-        const reactions = table ? (q as ReQL).fromTableAscending(table) : undefined;
-        if (
-          typeof reactions?.subscribe !== "function" ||
-          typeof db?.runInTransaction !== "function"
-        ) {
-          diag("notify.reactions", "Messenger's reaction APIs changed");
-          return;
-        }
-        const now = () => serverNowMs(load) ?? Date.now();
-        const announcements = new ReactionAnnouncements(now());
-        reactions.subscribe((_event, change) => {
-          const reaction = changedReaction(change, load);
-          const account = accountId(document.cookie);
-          if (!reaction || !account || !announcements.first(reaction, account, now())) return;
-          ownMessageText(db, load, reaction, account)
-            .then((text) => {
-              if (text !== undefined) announce(reaction, text);
-            })
-            .catch(() => {});
-        });
-      })
-      .catch(() => diag("notify.reactions", "Messenger's reaction APIs did not load"));
-  }, 1_000);
+  let wait = LIST_POLL_MS;
+  const waitForList = () => {
+    if (!isMessengerContentPath(location.pathname)) {
+      wait = Math.min(wait * 2, LIST_POLL_MAX_MS);
+      window.setTimeout(waitForList, wait);
+      return;
+    }
+    wait = LIST_POLL_MS;
+    if (!chatRows().length) {
+      window.setTimeout(waitForList, wait);
+      return;
+    }
+    subscribe(announce);
+  };
+  window.setTimeout(waitForList, LIST_POLL_MS);
+}
+
+function subscribe(announce: (reaction: Reaction, text: string | null) => void) {
+  loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton", "I64"])
+    .then(async ([q, singleton]) => {
+      const load = pageRequire();
+      const db = (await (singleton as { LSDatabaseSingleton?: Promise<unknown> })
+        ?.LSDatabaseSingleton) as Database | undefined;
+      const table = db?.tables?.reactions;
+      const reactions = table ? (q as ReQL).fromTableAscending(table) : undefined;
+      if (
+        typeof reactions?.subscribe !== "function" ||
+        typeof db?.runInTransaction !== "function"
+      ) {
+        diag("notify.reactions", "Messenger's reaction APIs changed");
+        return;
+      }
+      const now = () => serverNowMs(load) ?? Date.now();
+      const announcements = new ReactionAnnouncements(now());
+      reactions.subscribe((_event, change) => {
+        const reaction = changedReaction(change, load);
+        const account = accountId(document.cookie);
+        if (!reaction || !account || !announcements.first(reaction, account, now())) return;
+        ownMessageText(db, load, reaction, account)
+          .then((text) => {
+            if (text !== undefined) announce(reaction, text);
+          })
+          .catch(() => {});
+      });
+    })
+    .catch(() => diag("notify.reactions", "Messenger's reaction APIs did not load"));
 }
 
 /**

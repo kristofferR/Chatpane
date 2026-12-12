@@ -70,7 +70,7 @@ test.skipIf(!chromium)(
           scheduleItems.forEach(item=>{if(item.id===request.id)item.status='scheduled';});
           if(loseArmReply) throw new Error('reply lost after commit');
         }
-        if(request.op==='list') return {items:scheduleItems,claimed:null,saved:null,error:null,can_deliver:false};
+        if(request.op==='list') return {items:structuredClone(scheduleItems),claimed:null,saved:null,error:null,can_deliver:false};
         if(request.op==='seen') {scheduleItems.forEach(item=>{if(item.id===request.id)item.toast_seen=true;});}
         return {items:scheduleItems,claimed:null,saved:saved,error:null,can_deliver:false};
       };
@@ -95,7 +95,7 @@ test.skipIf(!chromium)(
             // The confirm button follows the locale's clock: pin it.
             "--lang=en-US",
             `--user-data-dir=${join(directory, "profile")}`,
-            "--virtual-time-budget=20000",
+            "--virtual-time-budget=30000",
             "--dump-dom",
             new URL("/messages/t/456/", server.url).href,
           ],
@@ -518,6 +518,25 @@ async function fixtures(
       "quick choices open",
       document.querySelectorAll(".chatpane-schedule-preset").length >= 3,
     );
+    const previousPreset = document.querySelector<HTMLButtonElement>(".chatpane-schedule-preset")!;
+    const switchAccount = async (id: string) => {
+      // biome-ignore lint/suspicious/noDocumentCookie: Simulate a login change without a DOM mutation.
+      document.cookie = `c_user=${id}; path=/`;
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+    };
+    await switchAccount("999");
+    assert("focus refresh closes the old account's schedule", !previousPreset.isConnected);
+    const afterSwitch = page.scheduleOps.length;
+    previousPreset.click();
+    await settle();
+    assert(
+      "the stale draft cannot be saved as the new account",
+      !page.scheduleOps.slice(afterSwitch).includes("save"),
+    );
+    await switchAccount("123");
+    icon()?.click();
+    await settle();
     openPage("custom");
     assert(
       "custom picker defaults to ten minutes ahead in 24h format",
@@ -577,6 +596,33 @@ async function fixtures(
     assert("Escape closes", !document.querySelector(".chatpane-schedule-panel"));
     icon()?.click();
     await settle();
+    page.loseSaveReply = true;
+    document.querySelector<HTMLButtonElement>(".chatpane-schedule-preset")?.click();
+    await settle(5100);
+    assert(
+      "lost new save reply refreshes the empty queue without clearing or arming",
+      page.scheduleOps.slice(-2).join(",") === "save,list" &&
+        page.scheduleItems[0]?.status === "draft" &&
+        box.innerText === "Schedule UI test" &&
+        icon()?.dataset.queued === "true",
+    );
+    page.loseSaveReply = false;
+    page.scheduleItems = [];
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    icon()?.click();
+    await settle();
+    // The poll captured an empty queue. Let it return only after save and arm.
+    const sendRequest = page.chatpaneScheduledSend;
+    let releasePoll!: () => void;
+    const holdPoll = new Promise<void>((resolve) => {
+      releasePoll = resolve;
+    });
+    page.chatpaneScheduledSend = async (request) => {
+      const response = await sendRequest(request);
+      if (request.op === "list") await holdPoll;
+      return response;
+    };
+    window.dispatchEvent(new Event("focus"));
     const nativeExecCommand = document.execCommand.bind(document);
     document.execCommand = (command, showUI, value) => {
       if (command === "delete") {
@@ -588,13 +634,19 @@ async function fixtures(
     document.querySelector<HTMLButtonElement>(".chatpane-schedule-preset")?.click();
     await settle(250);
     document.execCommand = nativeExecCommand;
+    page.chatpaneScheduledSend = sendRequest;
+    releasePoll();
+    await settle();
     assert(
       "scheduling waits for the editor to clear before arming automatic delivery",
       page.scheduleOps.indexOf("save") < page.scheduleOps.indexOf("arm") &&
         page.scheduleItems[0]?.status === "scheduled" &&
         !box.innerText.trim(),
     );
-    assert("saved messages keep the clock available with an empty composer", !!icon());
+    assert(
+      "a stale empty poll cannot erase the newly armed message",
+      icon()?.dataset.queued === "true",
+    );
     box.textContent = "Another draft";
     await settle();
     icon()?.click();

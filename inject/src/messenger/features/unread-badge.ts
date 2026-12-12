@@ -5,14 +5,15 @@
 // unread *conversations* (chats in the list rendered bold), per `badge_mode`.
 import { diag, invoke } from "../bridge";
 import {
-  conversationNodeText,
-  conversationTextParts,
-  hasCandidateTextChild,
-  isUnreadConversationText,
-} from "../lib/conversation-row";
+  CHAT_LIST_TOP_TOLERANCE,
+  type ChatListSnapshot,
+  sharedChatListCache,
+} from "../lib/chat-list-cache";
+import { conversationTextParts } from "../lib/conversation-row";
 import {
   badgeIgnoresMutedConversations,
-  observeConversationMute,
+  mutedThreads,
+  observeConversationMuteSignal,
   observeDatabaseMute,
 } from "../lib/mute";
 import { pageReloadSafeStorage } from "../lib/reload-safe-storage";
@@ -28,7 +29,6 @@ import {
   UnreadListReadiness,
   unreadCountFromTitle,
 } from "../lib/unread";
-import { chatRows } from "./conversation-actions";
 import { RATE_LIMIT_EVENT, rateLimitRemainingMs } from "./rate-limit";
 
 export function initUnreadBadge() {
@@ -45,6 +45,7 @@ export function initUnreadBadge() {
   const THREAD_STATE_LIMIT = 500;
   const threadStates = new Map<string, ThreadState>();
   let refreshingStates = false;
+  let pendingStateIds: string[] | null = null;
   let statesFailing = false;
   // Bumped by an explicit mute action, so a read that started before it
   // cannot restore the old state. Messenger may also take a moment to write
@@ -60,7 +61,12 @@ export function initUnreadBadge() {
     return muted;
   };
   const refreshThreadStates = (ids: string[]) => {
-    if (refreshingStates || !ids.length) return;
+    if (refreshingStates) {
+      // Each request covers the whole mounted list. Only the latest matters.
+      pendingStateIds = ids;
+      return;
+    }
+    if (!ids.length) return;
     refreshingStates = true;
     const epoch = stateEpoch;
     readThreadStates(ids, (window as unknown as { require?: unknown }).require, Date.now())
@@ -75,87 +81,102 @@ export function initUnreadBadge() {
         let changed = false;
         for (const id of ids) {
           const read = states?.get(id);
-          const state = read && { ...read, muted: heldMute(id, read.muted) };
+          const held = read ? heldMute(id, read.muted) : false;
+          const state: ThreadState | undefined = read
+            ? {
+                unread: read.unread,
+                muted: held,
+                ...(held && read.muteUntil !== undefined ? { muteUntil: read.muteUntil } : {}),
+              }
+            : undefined;
           const old = threadStates.get(id);
           if (!state) {
             if (threadStates.delete(id)) changed = true;
             continue;
           }
-          if (old?.unread !== state.unread || old?.muted !== state.muted) changed = true;
+          if (
+            old?.unread !== state.unread ||
+            old?.muted !== state.muted ||
+            old?.muteUntil !== state.muteUntil
+          ) {
+            changed = true;
+          }
           threadStates.delete(id);
           threadStates.set(id, state);
           if (threadStates.size > THREAD_STATE_LIMIT) {
             threadStates.delete(threadStates.keys().next().value!);
           }
         }
-        if (changed) apply(true);
+        if (changed) apply(true, false);
       })
       .finally(() => {
         refreshingStates = false;
+        if (pendingStateIds) {
+          const pending = pendingStateIds;
+          pendingStateIds = null;
+          refreshThreadStates(pending);
+        }
       });
+  };
+
+  const chatList = sharedChatListCache();
+  let scrolledList: Element | null = null;
+  const onScroll = () => {
+    if (scrolledList && scrolledList.scrollTop <= CHAT_LIST_TOP_TOLERANCE) schedule();
   };
 
   // Unread conversations: Facebook renders a chat's name/preview bold only
   // while it has unread messages. The class names are hashed and unstable, so
-  // we key off the computed font-weight of each list row instead. Rows are the
-  // visible links in the navigation list (`/t/<id>`), excluding duplicate or
-  // unrelated thread links elsewhere in the page.
-  const unreadConversationState = () => {
+  // we key off the computed font-weight of each list row instead. Rows come
+  // from the shared observer-backed chat-list snapshot cache.
+  const unreadConversationState = (snapshot: ChatListSnapshot, skipScrollCheck = false) => {
+    const now = Date.now();
+    const resolveKnownState = (id: string): ThreadState | undefined => {
+      const known = threadStates.get(id);
+      if (!known) return undefined;
+      if (known.muted && known.muteUntil !== undefined && known.muteUntil <= now) {
+        const expired: ThreadState = { unread: known.unread, muted: heldMute(id, false) };
+        threadStates.set(id, expired);
+        return expired;
+      }
+      return known;
+    };
     const ignoreMuted = badgeIgnoresMutedConversations(window.__CHATPANE_SETTINGS__);
     // The open chat is read from the database even when its row is not
     // mounted, so a mute changed there reaches the cache too.
     const openId = threadIdFromHref(location.pathname);
     if (openId) {
-      const known = threadStates.get(openId);
+      const known = resolveKnownState(openId);
       if (known) observeDatabaseMute(openId, known.muted);
     }
-    const links = chatRows();
     const listedIds: string[] = [];
     const seen = new Set<string>();
     let count = 0;
     const rowObservations: (MutedUnreadObservation & { hasTitle: boolean })[] = [];
-    for (const a of links) {
-      const id = threadIdFromHref(a.getAttribute("href"));
-      if (!id || seen.has(id)) continue;
+    for (const entry of snapshot.rows) {
+      const { id } = entry;
+      if (seen.has(id)) continue;
       seen.add(id);
       listedIds.push(id);
-      const known = threadStates.get(id);
-      const row = a.closest('[role="row"]') || a;
-      const spans = [...row.querySelectorAll<HTMLElement>("span")];
-      let unread = known?.unread ?? false;
-      for (const span of known ? [] : spans) {
-        if (
-          isUnreadConversationText(getComputedStyle(span).fontWeight, conversationNodeText(span))
-        ) {
-          unread = true;
-          break;
-        }
+      const known = resolveKnownState(id);
+      let unread: boolean;
+      let hydrated: boolean;
+      let hasTitle: boolean;
+      let muted: boolean;
+      if (known) {
+        // Messenger's database already answered authoritatively for this chat;
+        // skip DOM span geometry and computed-style fallback sweeps.
+        unread = known.unread;
+        hydrated = true;
+        hasTitle = true;
+        muted = observeDatabaseMute(id, known.muted);
+      } else {
+        const scraped = entry.scrape();
+        unread = scraped.unread;
+        hydrated = conversationTextParts(scraped.candidates).body.length > 0;
+        hasTitle = scraped.candidates.length > 0;
+        muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
       }
-      const candidates = spans.map((span) => {
-        const rect = span.getBoundingClientRect();
-        return {
-          node: span,
-          text: conversationNodeText(span),
-          x: rect.x,
-          y: rect.y,
-          width: rect.width,
-          height: rect.height,
-          ariaHidden: span.getAttribute("aria-hidden") === "true",
-          inAbbreviation: !!span.closest("abbr"),
-          hasTextChild: hasCandidateTextChild(span),
-        };
-      });
-      const hydrated = conversationTextParts(candidates).body.length > 0;
-      const hasTitle = candidates.some(
-        (candidate) =>
-          !candidate.ariaHidden &&
-          !candidate.inAbbreviation &&
-          !candidate.hasTextChild &&
-          candidate.width > 1 &&
-          candidate.height > 1 &&
-          candidate.text.trim().length > 0,
-      );
-      const muted = known ? observeDatabaseMute(id, known.muted) : observeConversationMute(id, row);
       rowObservations.push({ id, unread, muted, hydrated, hasTitle });
       if (!unread) continue;
       if (ignoreMuted && muted) continue;
@@ -165,19 +186,20 @@ export function initUnreadBadge() {
     // A virtualized list only represents the newest chats while it is at the
     // top. Do not let a user scrolling through older rows invalidate the title
     // count merely because the unread rows are temporarily outside the DOM.
-    let scrolledFromTop = false;
-    const first = links[0];
-    for (let el = first?.parentElement; el && el !== document.body; el = el.parentElement) {
-      if (el.scrollHeight <= el.clientHeight + 16) continue;
-      scrolledFromTop = el.scrollTop > 8;
-      break;
+    // A return to the top need not change which rows are mounted. Listen
+    // only while we're retaining a baseline because the list is scrolled.
+    const scrolled = skipScrollCheck ? null : snapshot.scrolledContainer();
+    if (scrolled !== scrolledList) {
+      scrolledList?.removeEventListener("scroll", onScroll);
+      scrolledList = scrolled;
+      scrolledList?.addEventListener("scroll", onScroll, { passive: true });
     }
-    refreshThreadStates(openId && !seen.has(openId) ? [...listedIds, openId] : listedIds);
     const listHydrated =
       rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
     const ready = listReadiness.observe(rowObservations);
     return {
       count,
+      stateIds: openId && !seen.has(openId) ? [...listedIds, openId] : listedIds,
       // Settled title-only rows can drive the badge, but keep the stricter
       // preview requirement before retiring persisted muted-unread evidence.
       muteObservations: rowObservations.map((observation) => ({
@@ -185,7 +207,7 @@ export function initUnreadBadge() {
         hydrated: listHydrated,
       })),
       ready,
-      trustworthy: ready && !scrolledFromTop,
+      trustworthy: ready && !scrolled,
     };
   };
 
@@ -235,23 +257,109 @@ export function initUnreadBadge() {
     markUnread(n);
   };
 
+  const MAX_TIMEOUT_MS = 2_147_483_647;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let lastAppliedVersion = -1;
+  let lastAppliedBadgeOff = false;
+
+  const hasExpiredDbMute = (mountedIds: ReadonlySet<string>, now: number): boolean => {
+    for (const id of mountedIds) {
+      const state = threadStates.get(id);
+      if (state?.unread && state.muted && state.muteUntil !== undefined && state.muteUntil <= now) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const nextMuteExpiryDelay = (
+    mountedIds: ReadonlySet<string>,
+    now: number,
+    badgeDisabled: boolean,
+    ignoreMuted: boolean,
+  ): number | null => {
+    if (badgeDisabled && knownMutedUnreads.size === 0) return null;
+    if (!badgeDisabled && !ignoreMuted && knownMutedUnreads.size === 0) return null;
+    let soonest = Number.POSITIVE_INFINITY;
+    for (const id of mountedIds) {
+      const state = threadStates.get(id);
+      if (!state?.unread || !state.muted || state.muteUntil === undefined) continue;
+      const remaining = state.muteUntil - now;
+      soonest = Math.min(soonest, remaining <= 0 ? 50 : remaining + 50);
+    }
+    return Number.isFinite(soonest) ? Math.min(MAX_TIMEOUT_MS, soonest) : null;
+  };
+
+  // Bounded retries run only while a time-gated confirmation or finite DB mute
+  // expiry is in flight for a currently mounted row (title-only settling,
+  // persisted muted-unread clearing, mute-icon absence confirmation, or a
+  // finite unread mute expiring). Once settled, an idle list runs zero timers.
+  const syncRetryTimer = (
+    badgeDisabled: boolean,
+    ignoreMuted: boolean,
+    mountedIds: ReadonlySet<string>,
+  ) => {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    const now = Date.now();
+    const clearDelay = knownMutedUnreads.nextClearCheckDelay(now, mountedIds);
+    const settleDelay = badgeDisabled ? null : listReadiness.nextSettleDelay(now);
+    const absenceDelay = mutedThreads.nextAbsenceCheckDelay(mountedIds, now);
+    const muteExpiryDelay = nextMuteExpiryDelay(mountedIds, now, badgeDisabled, ignoreMuted);
+    let delay: number | null = null;
+    for (const candidate of [clearDelay, settleDelay, absenceDelay, muteExpiryDelay]) {
+      if (candidate !== null && (delay === null || candidate < delay)) {
+        delay = candidate;
+      }
+    }
+    if (delay !== null) {
+      retryTimer = setTimeout(() => {
+        retryTimer = undefined;
+        apply(false);
+      }, delay);
+    }
+  };
+
   // `force` re-applies even when the count is unchanged — used for the initial
   // applications, which must survive the async macOS badge-authorization grant
   // (it lands shortly after launch) and the chat list's first render.
-  const apply = (force: boolean) => {
+  const apply = (force: boolean, refreshStates = true) => {
     const s = window.__CHATPANE_SETTINGS__ || {};
+    const badgeDisabled = s.unread_badge === false;
     const ignoreMuted = badgeIgnoresMutedConversations(s);
     if (didMutedFilterPolicyChange(ignoreMutedPolicy, ignoreMuted)) {
       filteredUnreadBaseline = null;
     }
     ignoreMutedPolicy = ignoreMuted;
-    const conversations = unreadConversationState();
+    const snapshot = chatList.snapshot();
+    const mountedIds = new Set(snapshot.rows.map((entry) => entry.id));
+    const now = Date.now();
+    if (
+      badgeDisabled &&
+      !force &&
+      lastAppliedBadgeOff &&
+      lastAppliedVersion === snapshot.version &&
+      knownMutedUnreads.nextClearCheckDelay(now, mountedIds) === null &&
+      mutedThreads.nextAbsenceCheckDelay(mountedIds, now) === null &&
+      !hasExpiredDbMute(mountedIds, now)
+    ) {
+      setBadge(0, false);
+      syncRetryTimer(true, ignoreMuted, mountedIds);
+      return;
+    }
+    const conversations = unreadConversationState(snapshot, badgeDisabled);
+    if (refreshStates) refreshThreadStates(conversations.stateIds);
+    lastAppliedVersion = snapshot.version;
+    lastAppliedBadgeOff = badgeDisabled;
     // Persisted evidence remains an account-level fact even while the badge UI
     // is disabled. Keep mounted-row read/unmute confirmation current so a
     // later re-enable cannot resurrect stale virtualized state.
     knownMutedUnreads.reconcile(conversations.muteObservations);
-    if (s.unread_badge === false) {
+    if (badgeDisabled) {
       setBadge(0, force);
+      syncRetryTimer(true, ignoreMuted, mountedIds);
       return;
     }
     const titleCount = unreadCountFromTitle(document.title || "");
@@ -286,9 +394,11 @@ export function initUnreadBadge() {
       if (isMac && rateLimitRemainingMs() > 0) setBadge(last ?? 0, force);
       // The badge keeps its last count; the page's copy follows a mode change.
       else if (last !== null) markUnread(last);
+      syncRetryTimer(false, ignoreMuted, mountedIds);
       return;
     }
     setBadge(n, force);
+    syncRetryTimer(false, ignoreMuted, mountedIds);
   };
 
   window.addEventListener("chatpane:thread-mute", (event) => {
@@ -302,12 +412,21 @@ export function initUnreadBadge() {
       muteActions.delete(muteActions.keys().next().value!);
     }
     const cached = threadStates.get(detail.id);
-    if (cached) threadStates.set(detail.id, { ...cached, muted: detail.muted });
+    if (cached) {
+      threadStates.set(detail.id, {
+        unread: cached.unread,
+        muted: detail.muted,
+        ...(detail.muted && cached.muteUntil !== undefined ? { muteUntil: cached.muteUntil } : {}),
+      });
+    }
     // The click is captured before Messenger updates aria-checked/the row icon.
     // Repaint both directions after that render: the old glyph must not add an
     // explicitly unmuted identity back, and muting does not change the title
     // count that normally drives badge updates.
     setTimeout(() => apply(true), 500);
+    // A database write can arrive after the first repaint. Once the local
+    // override expires, pick up the actual mute duration even on an idle row.
+    setTimeout(() => apply(true), MUTE_ACTION_HOLD_MS);
   });
 
   // Re-evaluate whenever the title changes — Facebook updates "(N)" the moment a
@@ -316,20 +435,38 @@ export function initUnreadBadge() {
   // Observe <head> (not the <title> node directly) so it survives Facebook
   // replacing the element.
   let pending = false;
-  const schedule = () => {
+  let followUpRequested = false;
+  let followUpTimer: ReturnType<typeof setTimeout> | undefined;
+  const schedule = (withFollowUp = false) => {
+    followUpRequested ||= withFollowUp;
     if (pending) return;
     pending = true;
     setTimeout(() => {
       pending = false;
       apply(false); // snappy
-      // Re-check shortly after: in conversation mode the (un)bolding of a row
-      // can lag the title change by a frame or two.
-      setTimeout(() => apply(false), 800);
+      if (followUpRequested) {
+        followUpRequested = false;
+        // Re-check shortly after a title change: in conversation mode the
+        // (un)bolding of a row can lag the title change by a frame or two.
+        if (followUpTimer !== undefined) clearTimeout(followUpTimer);
+        followUpTimer = setTimeout(() => {
+          followUpTimer = undefined;
+          apply(false);
+        }, 800);
+      }
     }, 120);
   };
   // This runs at document-start, where <head> may not exist yet; if so, wait
-  // for it rather than permanently falling back to the interval.
-  const headObserver = new MutationObserver(schedule);
+  // for it rather than permanently falling back to an interval. Ignore
+  // <script>/<style>/<link> injections in <head> that leave document.title
+  // unchanged.
+  let lastObservedTitle = document.title || "";
+  const headObserver = new MutationObserver(() => {
+    const title = document.title || "";
+    if (title === lastObservedTitle) return;
+    lastObservedTitle = title;
+    schedule(true);
+  });
   const observeHead = () => {
     if (!document.head) return false;
     headObserver.observe(document.head, { childList: true, subtree: true, characterData: true });
@@ -339,24 +476,21 @@ export function initUnreadBadge() {
     const waitForHead = new MutationObserver(() => {
       if (observeHead()) waitForHead.disconnect();
     });
-    waitForHead.observe(document.documentElement, { childList: true, subtree: true });
+    waitForHead.observe(document.documentElement, { childList: true });
   }
+  chatList.subscribe(() => schedule(false));
   window.addEventListener(RATE_LIMIT_EVENT, () => apply(true));
   window.addEventListener("chatpane:settings", () => apply(true));
-  // Fallback poll behind the title observer above (which stays armed while
-  // hidden — badge freshness in the background is the feature). Poll slowly
-  // when the window is hidden, snappily when visible, and catch up the moment
-  // it's shown again.
-  let pollTimer: number | undefined;
-  const startPoll = () => {
-    clearInterval(pollTimer);
-    pollTimer = setInterval(() => apply(false), document.hidden ? 60000 : 5000);
-  };
+  window.addEventListener("focus", () => apply(false));
+  if (document.readyState !== "complete") {
+    window.addEventListener("load", () => apply(false), { once: true });
+  }
   document.addEventListener("visibilitychange", () => {
-    startPoll();
-    if (!document.hidden) apply(false);
+    if (!document.hidden) {
+      chatList.reconcile(false);
+      apply(false);
+    }
   });
-  startPoll();
   apply(true);
   setTimeout(() => apply(true), 1500);
   setTimeout(() => apply(true), 4000);

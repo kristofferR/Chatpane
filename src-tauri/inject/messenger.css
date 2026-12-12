@@ -16,9 +16,11 @@
 /* Kill the logged-in app scrollbar the hidden header would otherwise leave
    behind. Scope this to the hydrated conversation grid so checkpoint, consent,
    and other tall auth pages remain scrollable. Facebook reasserts overflow-y
-   with an ID-qualified selector, so preserve that specificity. */
-html#facebook:has(body [role="navigation"] [role="grid"]),
-html:has(body [role="navigation"] [role="grid"]) {
+   with an ID-qualified selector, so preserve that specificity. The grid is
+   marked on <html> by messenger.js (chat-list-cache.ts): a `:has()` over the
+   whole page here made every style change re-check it. */
+html#facebook[data-chatpane-grid],
+html[data-chatpane-grid] {
   overflow: hidden !important;
 }
 
@@ -87,6 +89,10 @@ html:is([data-chatpane-title-bar="windows"], [data-chatpane-title-bar="linux"]) 
   right: 0;
   height: var(--chatpane-title-bar-inset, 0px);
   z-index: 2147483646;
+  /* Chatpane's own overlays are islands: their changes never lay out or
+     repaint the page around them. Paint is only contained where nothing (a
+     focus ring) draws outside the box. */
+  contain: layout style paint;
 }
 /* Windows: WebView2 drags the window by it natively (snapping, double-click
    to maximize, the system menu). */
@@ -105,6 +111,7 @@ html[data-chatpane-title-bar="windows"] #chatpane-title-strip {
   app-region: no-drag;
   -webkit-app-region: no-drag;
   color: var(--primary-text, #050505);
+  contain: layout style;
 }
 #chatpane-window-controls button {
   appearance: none;
@@ -151,8 +158,10 @@ html[data-chatpane-title-bar="windows"] #chatpane-window-controls button {
   line-height: 1 !important;
 }
 /* The media viewer is dark in either theme; a dialog over it (Forward) dims it
-   in the theme's own colour again. */
-html[data-chatpane-title-bar="windows"]:has(body [data-chatpane-media-viewer]):not(
+   in the theme's own colour again. messenger.js puts data-chatpane-media on
+   <html> exactly while a viewer is marked (viewer-controls.ts), so the
+   `:has()` rules for the viewer only run while one is open. */
+html[data-chatpane-title-bar="windows"][data-chatpane-media]:not(
     :has(body [role="dialog"][aria-modal="true"]:not([data-chatpane-media-viewer]))
   )
   #chatpane-window-controls {
@@ -180,16 +189,18 @@ html[data-chatpane-title-bar="linux"] #chatpane-window-controls button:hover {
   filter: brightness(1.1);
 }
 
-body:not(:has([role="dialog"][data-chatpane-media-viewer])) div[role="banner"] {
+html:not([data-chatpane-media]) div[role="banner"],
+html[data-chatpane-media] body:not(:has([role="dialog"][data-chatpane-media-viewer]))
+  div[role="banner"] {
   display: none !important;
 }
 
 /* Media viewer dialog open: bring back a slim header so its controls are
    reachable. Not for the encrypted viewer, which Messenger's surface stays
    laid out under: a header would move that, visibly so as the viewer closes. */
-:root:has(body [role="dialog"][data-chatpane-media-viewer]),
-:root.__fb-light-mode:has(body [role="dialog"][data-chatpane-media-viewer]),
-:root.__fb-dark-mode:has(body [role="dialog"][data-chatpane-media-viewer]) {
+:root[data-chatpane-media]:has(body [role="dialog"][data-chatpane-media-viewer]),
+:root.__fb-light-mode[data-chatpane-media]:has(body [role="dialog"][data-chatpane-media-viewer]),
+:root.__fb-dark-mode[data-chatpane-media]:has(body [role="dialog"][data-chatpane-media-viewer]) {
   --header-height: 56px !important;
 }
 
@@ -199,7 +210,7 @@ body:not(:has([role="dialog"][data-chatpane-media-viewer])) div[role="banner"] {
    measures the visible controls and supplies only the downward offset needed
    to retain an 8px safe inset below those. Use the individual translate
    property so Facebook's own transforms survive. */
-body:has([data-chatpane-media-viewer])
+html[data-chatpane-media] body
   :is(
     div[role="banner"][data-chatpane-media-controls],
     [data-chatpane-media-actions]
@@ -220,6 +231,7 @@ div[role="banner"] div[role="navigation"] {
    inserted by messenger.js; Facebook's own theme variables keep it native in
    both light and dark mode. */
 [data-chatpane-settings-slot] {
+  contain: layout style;
   flex: 0 0 auto !important;
   width: 36px !important;
   height: 36px !important;
@@ -433,6 +445,7 @@ html[data-chatpane-chats][data-chatpane-scrollbars="classic"] ::-webkit-scrollba
   transition: opacity 0.3s;
   /* A layer of its own: moving it neither lays out nor repaints the page. */
   will-change: transform, opacity;
+  contain: layout style paint;
 }
 
 /* --- Login page: hide the marketing collage, show just the login box --- */
@@ -969,6 +982,7 @@ html[data-chatpane-system-emoji] [data-chatpane-reaction-emoji] {
   overscroll-behavior: contain;
   -webkit-user-select: none;
   user-select: none;
+  contain: layout style paint;
 }
 .chatpane-schedule-panel * { box-sizing: border-box; }
 .__fb-dark-mode .chatpane-schedule-panel { color-scheme: dark; --schedule-warning: #f0a64a; }

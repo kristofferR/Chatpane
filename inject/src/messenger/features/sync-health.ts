@@ -204,6 +204,14 @@ export function initSyncHealth() {
   const hasRunningAnimation = (root: Element): boolean => {
     const nodes = [root, ...Array.from(root.querySelectorAll("*")).slice(0, 8)];
     for (const node of nodes) {
+      // The engine's own list of the element's CSS animations is cheaper than
+      // a computed style; the computed style is the fallback without it.
+      if (typeof node.getAnimations === "function") {
+        for (const animation of node.getAnimations()) {
+          if ("animationName" in animation && animation.playState !== "paused") return true;
+        }
+        continue;
+      }
       const style = getComputedStyle(node);
       if (style.animationName !== "none" && style.animationPlayState !== "paused") return true;
     }
@@ -241,7 +249,9 @@ export function initSyncHealth() {
   const loadingSpinnerVisible = () => {
     try {
       for (const el of document.querySelectorAll('[role="progressbar"], [role="status"]')) {
-        if (isActuallyVisible(el) && hasRunningAnimation(el)) return true;
+        // Static status text is the common case: rule it out before the
+        // visibility walk up the ancestors.
+        if (hasRunningAnimation(el) && isActuallyVisible(el)) return true;
       }
     } catch (_) {}
     return false;
