@@ -13050,6 +13050,7 @@ ${time}`;
     "--chatpane-me-handle-length"
   ];
   var NEWEST = 1e3;
+  var RECENT = 120;
   var READ_EVERY_MS = 3e3;
   var READ_TRIES = 3;
   var RECEIPTS_WAIT_MS = 250;
@@ -13103,6 +13104,9 @@ ${time}`;
     const tries = /* @__PURE__ */ new Map();
     const missing = /* @__PURE__ */ new Set();
     let readAt = 0;
+    const deeperRows = /* @__PURE__ */ new Set();
+    const recheck = /* @__PURE__ */ new Set();
+    let recentFull = false;
     let reading = false;
     const names = /* @__PURE__ */ new Map();
     const namesAsked = /* @__PURE__ */ new Set();
@@ -13121,33 +13125,64 @@ ${time}`;
       load,
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
     );
-    const readChat = async (id, load, asked) => {
+    const readChat = async (id, load, asked, mounted) => {
       reading = true;
+      recentFull = false;
       readAt = Date.now();
       const notices = messageNotices;
       try {
-        const rows = await readMessengerDatabase(
+        const newest = (limit) => readMessengerDatabase(
           load,
           async ({ db, i64, load: load2 }) => {
             const q = load2("ReQL");
             const messages = db.tables.messages;
             return q.toArrayAsync(
-              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST)
+              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(limit)
             );
           },
           3e3
         );
-        if (thread2 !== id || notices !== messageNotices) return;
-        if (!Array.isArray(rows)) return;
+        const stale = () => thread2 !== id || notices !== messageNotices;
+        let deep = mounted.size > RECENT || [...deeperRows].some((key) => mounted.has(key));
+        let rows = await newest(deep ? NEWEST : RECENT);
+        if (stale() || !Array.isArray(rows)) return;
+        if (!deep && rows.length === RECENT) {
+          const recent = new Set(rows.map((row) => row.messageId));
+          if ([...mounted].some((key) => !recent.has(key))) {
+            deep = true;
+            rows = await newest(NEWEST);
+            if (stale() || !Array.isArray(rows)) return;
+          }
+        }
+        deeperRows.clear();
+        if (deep) {
+          for (let index = RECENT; index < rows.length; index++) {
+            const row = rows[index];
+            if (row.messageId && mounted.has(row.messageId)) deeperRows.add(row.messageId);
+          }
+        }
+        recentFull = !deep && rows.length === RECENT;
         const returned = /* @__PURE__ */ new Set();
         for (const row of rows) {
           const sender = pageId(row.senderId, load);
           const at = messengerMillis(row.timestampMs, load);
           const state3 = row.isAdminMessage === true || row.isUnsent === true ? "none" : sendState(messengerMillis(row.sendStatusV2, load));
           if (typeof row.messageId === "string") returned.add(row.messageId);
-          if (typeof row.messageId === "string" && sender && at)
+          if (typeof row.messageId === "string" && sender && at) {
+            recheck.delete(row.messageId);
+            tries.delete(row.messageId);
+            missing.delete(row.messageId);
             sent.set(row.messageId, { sender, at, state: state3 });
+          }
         }
+        if (!deep) {
+          for (const [key, entry] of sent) {
+            if (returned.has(key) || mounted.has(key)) continue;
+            entry.state = "none";
+            recheck.add(key);
+          }
+        }
+        for (const key of mounted) recheck.delete(key);
         for (const message of asked) {
           if (!returned.has(message)) missing.add(message);
           if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
@@ -13442,9 +13477,12 @@ ${time}`;
       if (id !== thread2) {
         thread2 = id;
         sent.clear();
+        recheck.clear();
         tries.clear();
         missing.clear();
         readAt = 0;
+        deeperRows.clear();
+        recentFull = false;
         kind = null;
         kindAsked = false;
         unwatchThread();
@@ -13468,18 +13506,25 @@ ${time}`;
         readThread(id, load).catch(() => {
         });
       }
+      const mounted = /* @__PURE__ */ new Set();
+      for (const row of rows) if (row.id) mounted.add(row.id);
+      for (const key of tries.keys()) {
+        if (!mounted.has(key)) tries.delete(key);
+      }
       const unknown = rows.filter(
-        (row) => row.id && (sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
+        (row) => row.id && (recheck.has(row.id) || sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
       );
       if ((unknown.length || messagesChanged) && !reading) {
-        const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+        const newRows = recentFull && unknown.some(({ id: id2 }) => id2 && (recheck.has(id2) || !sent.has(id2) && !tries.has(id2)));
+        const wait = messagesChanged || newRows ? 0 : READ_EVERY_MS - (Date.now() - readAt);
         messagesChanged = false;
         if (wait > 0) setTimeout(schedule2, wait);
         else
           readChat(
             id,
             load,
-            unknown.map((row) => row.id)
+            unknown.map((row) => row.id),
+            mounted
           ).catch(() => {
           });
       }
@@ -13519,6 +13564,8 @@ ${time}`;
       });
       const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
       if (next === log) return;
+      tries.clear();
+      messageNotices++;
       observer.disconnect();
       if (log) clearRows(log);
       log = next;

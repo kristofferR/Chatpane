@@ -43,7 +43,7 @@ test.skipIf(!chromium)(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=20000",
+          "--virtual-time-budget=50000",
           "--dump-dom",
           server.url.href,
         ],
@@ -284,6 +284,8 @@ async function runFixture(initMessageMarks: () => void) {
       { messageId: "m2", senderId: "1", timestampMs: minute(2), sendStatusV2: 2 },
       { messageId: "m1", senderId: "2", timestampMs: minute(1), sendStatusV2: 2 },
     ];
+    for (let i = 0; i < 997; i++) messages.push({ ...messages[2]!, messageId: `old${i}` });
+    const limits: number[] = [];
     const members = [
       { contactId: "1", readWatermarkTimestampMs: minute(3), deliveredWatermarkTimestampMs: 0 },
       {
@@ -331,7 +333,10 @@ async function runFixture(initMessageMarks: () => void) {
       getKeyRange: (key: string) => ({
         table: table.name,
         key,
-        take: () => ({ table: table.name, key }),
+        take: (limit: number) => {
+          if (key === "8") limits.push(limit);
+          return { table: table.name, key, limit };
+        },
       }),
     });
     const modules: Record<string, unknown> = {
@@ -340,14 +345,22 @@ async function runFixture(initMessageMarks: () => void) {
       ReQL: {
         fromTableDescending: query,
         fromTableAscending: query,
-        toArrayAsync: async ({ table, key }: { table: string; key: string }) =>
+        toArrayAsync: async ({
+          table,
+          key,
+          limit,
+        }: {
+          table: string;
+          key: string;
+          limit?: number;
+        }) =>
           table === "privacy"
             ? [{ readReceiptsDisabled: account }]
             : key !== "8"
               ? []
               : table === "participants"
                 ? members
-                : messages,
+                : messages.slice(0, limit),
       },
       LSMessagingThreadTypeUtil: {
         isOneToOne: (type: number) => type === 15,
@@ -409,6 +422,32 @@ async function runFixture(initMessageMarks: () => void) {
     // Your newest message spells it out (the fixture has no translations).
     assert("m3: label", style("m3", "--chatpane-receipt-label"), '"page.receipt.delivered"');
     assert("m2: no label", style("m2", "--chatpane-receipt-label"), null);
+    assert("recent log reads a short slice", limits.join(","), "120");
+    document
+      .querySelector('[role="log"]')!
+      .insertAdjacentHTML("afterbegin", message("old900", heading + text));
+    await frames();
+    await frames();
+    assert(
+      "older row gets a time without waiting for retries",
+      !!style("old900", "--chatpane-time"),
+      true,
+    );
+    assert("read the full window on a miss", limits.at(-1), 1000);
+    document.getElementById("old900")!.remove();
+    messageChanged!();
+    await frames();
+    await frames();
+    assert("recent viewport releases the deep window", limits.at(-1), 120);
+    messages.splice(903, 1); // The database aged out old900 while it was offscreen.
+    document
+      .querySelector('[role="log"]')!
+      .insertAdjacentHTML("afterbegin", message("old900", heading + text));
+    await frames();
+    await frames();
+    assert("a remounted older message is refreshed", limits.at(-1), 1000);
+    assert("an aged-out row keeps its cached time", !!style("old900", "--chatpane-time"), true);
+    document.getElementById("old900")!.remove();
     // A receipt arrives: Messenger's notice reads the chat again.
     members[1]!.readWatermarkTimestampMs = minute(3);
     notify!();
@@ -429,6 +468,26 @@ async function runFixture(initMessageMarks: () => void) {
     document.getElementById("m1")!.setAttribute("data-message-id", "m9");
     await frames();
     assert("recycled row: no time", style("m1", "--chatpane-time"), null);
+    // Exhaust retries, then hydrate while offscreen without a database notice.
+    await new Promise((resolve) => setTimeout(resolve, 10000));
+    const recycled = document.getElementById("m1")!;
+    recycled.remove();
+    await frames();
+    messages.push({ ...messages[2]!, messageId: "m9" });
+    document.querySelector('[role="log"]')!.prepend(recycled);
+    await frames();
+    await frames();
+    assert("remount retries an exhausted row", !!style("m1", "--chatpane-time"), true);
+    recycled.setAttribute("data-message-id", "m10");
+    await new Promise((resolve) => setTimeout(resolve, 10500));
+    const log = document.querySelector('[role="log"]')!;
+    const parent = log.parentElement!;
+    log.remove();
+    await new Promise((resolve) => setTimeout(resolve, 1100));
+    messages.unshift({ ...messages[2]!, messageId: "m10" });
+    parent.append(log);
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    assert("log remount retries an exhausted row", !!style("m1", "--chatpane-time"), true);
     root.removeAttribute("data-chatpane-theme-hooks");
     await frames();
     assert("receipts gone with the theme", attr("m3", "data-chatpane-receipt"), null);
