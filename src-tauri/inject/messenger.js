@@ -18896,7 +18896,7 @@ ${text2}`)) {
   var SOURCE_ATTR = "data-chatpane-emoji-sprite";
   var GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
   var REACTION_ATTR = "data-chatpane-reaction-emoji";
-  var CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}]`;
+  var CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}], [${GLYPH_ATTR}]`;
   var MENU = '[role="menu"]';
   var MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
   var QUEUE_CAP = 50;
@@ -18910,7 +18910,6 @@ ${text2}`)) {
     let pending = false;
     const on2 = () => window.__CHATPANE_SETTINGS__?.system_emoji === true;
     function sourceGlyph(el) {
-      if (el?.nodeType !== 1 || el.hasAttribute(GLYPH_ATTR)) return "";
       if (el.matches?.("img[alt]")) {
         const img = el;
         const src = img.currentSrc || img.src || img.getAttribute("src") || "";
@@ -18929,7 +18928,14 @@ ${text2}`)) {
       el.removeAttribute("data-chatpane-emoji-glyph");
       delete el.__chatpaneSystemEmojiGlyph;
     }
+    function removeOrphanGlyph(glyph) {
+      const source = glyph.previousElementSibling;
+      if (!source?.hasAttribute(SOURCE_ATTR) || source.__chatpaneSystemEmojiGlyph !== glyph) {
+        glyph.remove();
+      }
+    }
     function ensureGlyph(el) {
+      if (el.hasAttribute(GLYPH_ATTR)) return removeOrphanGlyph(el);
       const glyph = sourceGlyph(el);
       if (!glyph || !el.parentNode) {
         if (el?.hasAttribute?.(SOURCE_ATTR)) clearGlyph(el);
@@ -18957,15 +18963,7 @@ ${text2}`)) {
     function scanShallow(target) {
       if (!on2() || !target.isConnected) return;
       ensureGlyph(target);
-      for (const child of target.children) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
-    }
-    function sweepOrphanGlyphs() {
-      for (const glyph of document.querySelectorAll(`[${GLYPH_ATTR}]`)) {
-        const source = glyph.previousElementSibling;
-        if (!source?.hasAttribute(SOURCE_ATTR) || source.__chatpaneSystemEmojiGlyph !== glyph || !source.isConnected) {
-          glyph.remove();
-        }
-      }
+      for (const child of [...target.children]) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
     }
     function markReactionGlyphs() {
       const reactions = /* @__PURE__ */ new Set();
@@ -19004,7 +19002,7 @@ ${text2}`)) {
         scanShallow(target);
         if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
       }
-      if (sweepNeeded) sweepOrphanGlyphs();
+      if (sweepNeeded) document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach(removeOrphanGlyph);
       if (menus) markReactionGlyphs();
       sweepNeeded = false;
       menusChanged = false;
@@ -19055,7 +19053,7 @@ ${text2}`)) {
               menusChanged = true;
           }
           for (const n of m.addedNodes) {
-            if (n.nodeType !== 1 || isGlyph(n)) continue;
+            if (n.nodeType !== 1) continue;
             changed = true;
             queuedRoots.add(n);
           }

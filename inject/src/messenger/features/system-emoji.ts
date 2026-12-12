@@ -16,7 +16,7 @@ const SOURCE_ATTR = "data-chatpane-emoji-sprite";
 const GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
 const REACTION_ATTR = "data-chatpane-reaction-emoji";
 // A subtree scan must also clear old glyphs after a sprite loses its label.
-const CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}]`;
+const CANDIDATE_SEL = `img[alt], [aria-label], [${SOURCE_ATTR}], [${GLYPH_ATTR}]`;
 const MENU = '[role="menu"]';
 const MENU_OR_DIALOG = '[role="menu"], [role="dialog"]';
 /** Queued elements kept while no frame drains them, before one full rescan. */
@@ -36,7 +36,6 @@ function startSystemEmoji() {
   const on = () => window.__CHATPANE_SETTINGS__?.system_emoji === true;
 
   function sourceGlyph(el: Element) {
-    if (el?.nodeType !== 1 || el.hasAttribute(GLYPH_ATTR)) return "";
     if (el.matches?.("img[alt]")) {
       const img = el as HTMLImageElement;
       const src = img.currentSrc || img.src || img.getAttribute("src") || "";
@@ -57,7 +56,16 @@ function startSystemEmoji() {
     delete el.__chatpaneSystemEmojiGlyph;
   }
 
+  function removeOrphanGlyph(glyph: Element) {
+    const source = glyph.previousElementSibling;
+    if (!source?.hasAttribute(SOURCE_ATTR) || source.__chatpaneSystemEmojiGlyph !== glyph) {
+      glyph.remove();
+    }
+  }
+
   function ensureGlyph(el: Element) {
+    // Cloning copies the markup but not the source's reference to its glyph.
+    if (el.hasAttribute(GLYPH_ATTR)) return removeOrphanGlyph(el);
     const glyph = sourceGlyph(el);
     if (!glyph || !el.parentNode) {
       if (el?.hasAttribute?.(SOURCE_ATTR)) clearGlyph(el);
@@ -88,20 +96,7 @@ function startSystemEmoji() {
   function scanShallow(target: Element) {
     if (!on() || !target.isConnected) return;
     ensureGlyph(target);
-    for (const child of target.children) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
-  }
-
-  function sweepOrphanGlyphs() {
-    for (const glyph of document.querySelectorAll(`[${GLYPH_ATTR}]`)) {
-      const source = glyph.previousElementSibling;
-      if (
-        !source?.hasAttribute(SOURCE_ATTR) ||
-        source.__chatpaneSystemEmojiGlyph !== glyph ||
-        !source.isConnected
-      ) {
-        glyph.remove();
-      }
-    }
+    for (const child of [...target.children]) if (child.matches(CANDIDATE_SEL)) ensureGlyph(child);
   }
 
   function markReactionGlyphs() {
@@ -149,7 +144,7 @@ function startSystemEmoji() {
       scanShallow(target);
       if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
     }
-    if (sweepNeeded) sweepOrphanGlyphs();
+    if (sweepNeeded) document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach(removeOrphanGlyph);
     if (menus) markReactionGlyphs();
     sweepNeeded = false;
     menusChanged = false;
@@ -211,7 +206,7 @@ function startSystemEmoji() {
             menusChanged = true;
         }
         for (const n of m.addedNodes) {
-          if (n.nodeType !== 1 || isGlyph(n)) continue;
+          if (n.nodeType !== 1) continue;
           changed = true;
           queuedRoots.add(n as Element);
         }

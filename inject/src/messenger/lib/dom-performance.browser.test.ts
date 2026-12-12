@@ -228,6 +228,18 @@ async function runFixtures(
     emojiBox.insertAdjacentHTML("beforeend", sprite);
     await settle();
     assert("new sprite glyph", emojiBox.querySelectorAll(glyphs).length === 2);
+    const clone = emojiBox.firstElementChild!.cloneNode(true) as Element;
+    emojiBox.append(clone);
+    await settle();
+    assert("cloned sprites keep one glyph", clone.querySelectorAll(glyphs).length === 1);
+    assert("cloning needs no global sweep", documentSweeps === 0);
+    clone.remove();
+    await settle();
+    clone.querySelector("img")!.remove();
+    documentSweeps = 0;
+    emojiBox.append(clone);
+    await settle();
+    assert("detached sprite removal leaves no glyph", !clone.querySelector(glyphs));
     const firstSprite = emojiBox.querySelector("img")!;
     firstSprite.after(" text");
     await settle();
