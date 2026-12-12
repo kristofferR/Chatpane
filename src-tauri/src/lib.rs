@@ -79,6 +79,7 @@ mod tray_badge;
 mod unsent_messages;
 mod url_rules;
 mod user_agent;
+mod webview_memory;
 mod webview_watchdog;
 // Pure toast helpers (XML building, activation-arg parsing) unit-test on any OS;
 // the WinRT delivery path inside is gated to Windows.

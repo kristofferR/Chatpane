@@ -22,6 +22,7 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
   let nextTimer = 0;
   const timers = new Map<number, { due: number; run: () => void }>();
   const reports: string[] = [];
+  const pingIds: (number | undefined)[] = [];
   const listeners = new Set<(connected: boolean) => void>();
   const schedule = (run: () => void, delay: number) => {
     const id = ++nextTimer;
@@ -54,10 +55,16 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
   const window = Object.assign(new EventTarget(), {
     WebSocket: class extends EventTarget {},
     __CHATPANE_HEARTBEAT_ID__: 42,
-    __chatpaneHeartbeat: undefined as ((id: number) => void) | undefined,
+    __chatpaneHeartbeat: undefined as Window["__chatpaneHeartbeat"],
     __TAURI_INTERNALS__: {
-      invoke: async (_cmd: string, args?: { event?: string; payload?: { realtime?: string } }) => {
-        if (args?.event === "chatpane:webview-heartbeat") reports.push(args.payload!.realtime!);
+      invoke: async (
+        _cmd: string,
+        args?: { event?: string; payload?: { realtime?: string; ping_id?: number } },
+      ) => {
+        if (args?.event === "chatpane:webview-heartbeat") {
+          reports.push(args.payload!.realtime!);
+          pingIds.push(args.payload!.ping_id);
+        }
       },
     },
     require: (name: string) => modules[name],
@@ -106,7 +113,7 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
     for (let i = 0; i < 24; i++) await Promise.resolve();
   };
   const heartbeat = async (id = 42) => {
-    window.__chatpaneHeartbeat!(id);
+    window.__chatpaneHeartbeat!(id, 73);
     await flush();
   };
   const advance = async (ms: number) => {
@@ -121,7 +128,9 @@ test("native heartbeats keep hidden-worker verification fresh without page inter
   };
   await heartbeat(41);
   expect(requests).toBe(0);
+  expect(pingIds).toEqual([undefined]);
   await heartbeat();
+  expect(pingIds).toEqual([undefined, 73]);
   expect(requests).toBe(1);
   // Only native pings run: a full minute of health must survive hidden-page
   // interval suspension without accepting a cached connected boolean.

@@ -241,7 +241,7 @@ interface Window {
   /** Set while a getUserMedia call is live so auto-refresh never reloads mid-call. */
   __chatpaneInCall?: boolean;
   /** Respond to the native renderer watchdog without exposing page content. */
-  __chatpaneHeartbeat?: (expectedId: number) => void;
+  __chatpaneHeartbeat?: (expectedId: number, pingId?: number) => void;
   __chatpaneRateLimitRetry?: (expectedId: number, expires: number) => void;
   __chatpaneCaptureRecovery?: () => Promise<void>;
   __chatpaneReloadWhenIdle?: () => void;
