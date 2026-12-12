@@ -183,12 +183,35 @@ async function runFixtures(initBadge: () => void) {
       intervals.size === 0 && timeouts.size === 0,
     );
 
+    grid.style.cssText = "height:24px;overflow:auto";
+    grid.scrollTop = 30;
+    grid.querySelectorAll("a")[1]!.querySelector("span")!.className = "unread";
+    await flushMicrotasks();
+    document.title = "(2) Messenger";
+    await advanceTo(6_200);
+    assert(
+      "coalesced title change keeps its follow-up",
+      [...timeouts.values()].some((t) => t.due === 6_920),
+    );
+    await advanceTo(7_000);
+    assert("scrolled list retains the baseline", badge()?.args?.value === "1");
+    grid.scrollTop = 0;
+    grid.dispatchEvent(new Event("scroll"));
+    await advanceTo(7_200);
+    assert(
+      "returning to the top without row mutations refreshes the baseline",
+      badge()?.args?.value === "2",
+    );
+    grid.style.cssText = "";
+    grid.querySelectorAll("a")[1]!.querySelector("span")!.className = "";
+    await advanceTo(7_400);
+
     for (const span of grid.querySelectorAll<HTMLElement>("span")) span.className = "";
     document.getElementById("preview")!.remove();
-    await advanceTo(7_000);
+    await advanceTo(8_000);
     await advanceTo(17_000);
     assert("partial hydration retains the count", badge()?.args?.value === "1");
-    await advanceTo(27_000);
+    await advanceTo(28_000);
     assert(
       "settled title-only row clears both badges",
       badge()?.args?.value === null && tray()?.args?.payload === 0,
@@ -389,6 +412,7 @@ async function runFiniteMuteFixture(initBadge: () => void) {
   };
 
   let dbReads = 0;
+  let blockSecondRead: Promise<void> | undefined;
   const threads: Record<string, { unread: boolean; muteExpireTimeMs: number }> = {
     "1": { unread: true, muteExpireTimeMs: 11_000 },
     "2": { unread: true, muteExpireTimeMs: -1 },
@@ -400,6 +424,7 @@ async function runFiniteMuteFixture(initBadge: () => void) {
           threads: {
             get: async (key: unknown) => {
               dbReads++;
+              if (key === "2" && blockSecondRead) await blockSecondRead;
               return threads[String(key)];
             },
           },
@@ -471,6 +496,47 @@ async function runFiniteMuteFixture(initBadge: () => void) {
     assert(
       "after finite mute settles, forever-muted thread runs zero idle timers",
       intervals.size === 0 && timeouts.size === 0,
+    );
+
+    // The first thread changes after its state was read, while the second
+    // read is still pending. Neither the title nor the mounted set changes.
+    let release!: () => void;
+    blockSecondRead = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const before = dbReads;
+    window.dispatchEvent(new Event("focus"));
+    await flushMicrotasks();
+    assert("second read is pending", dbReads === before + 2);
+    threads["1"]!.unread = false;
+    grid.querySelector("span")!.className = "";
+    await advanceTo(35_200);
+    blockSecondRead = undefined;
+    release();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    await advanceTo(36_000);
+    assert(
+      "one queued read catches the change without polling",
+      dbReads === before + 4 && tray()?.args?.payload === 0 && timeouts.size === 0,
+    );
+
+    // The DB still shows unmuted at the first repaint after a mute click.
+    threads["1"]!.unread = true;
+    window.dispatchEvent(
+      new CustomEvent("chatpane:thread-mute", { detail: { id: "1", muted: true } }),
+    );
+    await advanceTo(37_000);
+    threads["1"]!.muteExpireTimeMs = 45_000;
+    await advanceTo(42_000);
+    assert(
+      "mute action stays held until its database duration is known",
+      tray()?.args?.payload === 0,
+    );
+    await advanceTo(46_000);
+    assert(
+      "late database mute duration still expires on an idle list",
+      tray()?.args?.payload === 1,
     );
 
     result.textContent = "PASS";

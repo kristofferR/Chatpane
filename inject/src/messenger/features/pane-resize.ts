@@ -289,6 +289,8 @@ export function initPaneResize() {
       }
       return;
     }
+    // The same log may have moved into a different set of wrappers.
+    observedLogAncestors = null;
     if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
     sidesStale = true;
     syncSoon();
@@ -319,6 +321,7 @@ export function initPaneResize() {
       return;
     }
     if (log) {
+      mainLogObserver.observe(log, { attributes: true, attributeFilter: ["role"] });
       for (let el = log.parentElement; el; el = el.parentElement) {
         mainLogObserver.observe(el, { childList: true });
         if (el === main) break;

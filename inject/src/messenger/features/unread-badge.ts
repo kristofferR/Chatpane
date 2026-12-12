@@ -4,7 +4,11 @@
 // (Facebook's total, parsed from the "(N)" it puts in the page title) or
 // unread *conversations* (chats in the list rendered bold), per `badge_mode`.
 import { diag, invoke } from "../bridge";
-import { type ChatListSnapshot, sharedChatListCache } from "../lib/chat-list-cache";
+import {
+  CHAT_LIST_TOP_TOLERANCE,
+  type ChatListSnapshot,
+  sharedChatListCache,
+} from "../lib/chat-list-cache";
 import { conversationTextParts } from "../lib/conversation-row";
 import {
   badgeIgnoresMutedConversations,
@@ -41,6 +45,7 @@ export function initUnreadBadge() {
   const THREAD_STATE_LIMIT = 500;
   const threadStates = new Map<string, ThreadState>();
   let refreshingStates = false;
+  let pendingStateIds: string[] | null = null;
   let statesFailing = false;
   // Bumped by an explicit mute action, so a read that started before it
   // cannot restore the old state. Messenger may also take a moment to write
@@ -56,7 +61,12 @@ export function initUnreadBadge() {
     return muted;
   };
   const refreshThreadStates = (ids: string[]) => {
-    if (refreshingStates || !ids.length) return;
+    if (refreshingStates) {
+      // Each request covers the whole mounted list. Only the latest matters.
+      pendingStateIds = ids;
+      return;
+    }
+    if (!ids.length) return;
     refreshingStates = true;
     const epoch = stateEpoch;
     readThreadStates(ids, (window as unknown as { require?: unknown }).require, Date.now())
@@ -97,14 +107,23 @@ export function initUnreadBadge() {
             threadStates.delete(threadStates.keys().next().value!);
           }
         }
-        if (changed) apply(true);
+        if (changed) apply(true, false);
       })
       .finally(() => {
         refreshingStates = false;
+        if (pendingStateIds) {
+          const pending = pendingStateIds;
+          pendingStateIds = null;
+          refreshThreadStates(pending);
+        }
       });
   };
 
   const chatList = sharedChatListCache();
+  let scrolledList: Element | null = null;
+  const onScroll = () => {
+    if (scrolledList && scrolledList.scrollTop <= CHAT_LIST_TOP_TOLERANCE) schedule();
+  };
 
   // Unread conversations: Facebook renders a chat's name/preview bold only
   // while it has unread messages. The class names are hashed and unstable, so
@@ -167,13 +186,20 @@ export function initUnreadBadge() {
     // A virtualized list only represents the newest chats while it is at the
     // top. Do not let a user scrolling through older rows invalidate the title
     // count merely because the unread rows are temporarily outside the DOM.
-    const scrolledFromTop = skipScrollCheck ? false : snapshot.scrolledFromTop();
-    refreshThreadStates(openId && !seen.has(openId) ? [...listedIds, openId] : listedIds);
+    // A return to the top need not change which rows are mounted. Listen
+    // only while we're retaining a baseline because the list is scrolled.
+    const scrolled = skipScrollCheck ? null : snapshot.scrolledContainer();
+    if (scrolled !== scrolledList) {
+      scrolledList?.removeEventListener("scroll", onScroll);
+      scrolledList = scrolled;
+      scrolledList?.addEventListener("scroll", onScroll, { passive: true });
+    }
     const listHydrated =
       rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
     const ready = listReadiness.observe(rowObservations);
     return {
       count,
+      stateIds: openId && !seen.has(openId) ? [...listedIds, openId] : listedIds,
       // Settled title-only rows can drive the badge, but keep the stricter
       // preview requirement before retiring persisted muted-unread evidence.
       muteObservations: rowObservations.map((observation) => ({
@@ -181,7 +207,7 @@ export function initUnreadBadge() {
         hydrated: listHydrated,
       })),
       ready,
-      trustworthy: ready && !scrolledFromTop,
+      trustworthy: ready && !scrolled,
     };
   };
 
@@ -299,7 +325,7 @@ export function initUnreadBadge() {
   // `force` re-applies even when the count is unchanged — used for the initial
   // applications, which must survive the async macOS badge-authorization grant
   // (it lands shortly after launch) and the chat list's first render.
-  const apply = (force: boolean) => {
+  const apply = (force: boolean, refreshStates = true) => {
     const s = window.__CHATPANE_SETTINGS__ || {};
     const badgeDisabled = s.unread_badge === false;
     const ignoreMuted = badgeIgnoresMutedConversations(s);
@@ -324,6 +350,7 @@ export function initUnreadBadge() {
       return;
     }
     const conversations = unreadConversationState(snapshot, badgeDisabled);
+    if (refreshStates) refreshThreadStates(conversations.stateIds);
     lastAppliedVersion = snapshot.version;
     lastAppliedBadgeOff = badgeDisabled;
     // Persisted evidence remains an account-level fact even while the badge UI
@@ -397,6 +424,9 @@ export function initUnreadBadge() {
     // explicitly unmuted identity back, and muting does not change the title
     // count that normally drives badge updates.
     setTimeout(() => apply(true), 500);
+    // A database write can arrive after the first repaint. Once the local
+    // override expires, pick up the actual mute duration even on an idle row.
+    setTimeout(() => apply(true), MUTE_ACTION_HOLD_MS);
   });
 
   // Re-evaluate whenever the title changes — Facebook updates "(N)" the moment a
@@ -405,14 +435,17 @@ export function initUnreadBadge() {
   // Observe <head> (not the <title> node directly) so it survives Facebook
   // replacing the element.
   let pending = false;
+  let followUpRequested = false;
   let followUpTimer: ReturnType<typeof setTimeout> | undefined;
   const schedule = (withFollowUp = false) => {
+    followUpRequested ||= withFollowUp;
     if (pending) return;
     pending = true;
     setTimeout(() => {
       pending = false;
       apply(false); // snappy
-      if (withFollowUp) {
+      if (followUpRequested) {
+        followUpRequested = false;
         // Re-check shortly after a title change: in conversation mode the
         // (un)bolding of a row can lag the title change by a frame or two.
         if (followUpTimer !== undefined) clearTimeout(followUpTimer);

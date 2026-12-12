@@ -42,7 +42,7 @@ export function initRecentThreads() {
   // longer equal Messenger's most recent conversations.
   const scan = () => {
     const snapshot = chatList.snapshot();
-    if (snapshot.scrolledFromTop()) return null;
+    if (snapshot.scrolledContainer()) return null;
     const seen = new Set<string>();
     const out: { name: string; href: string }[] = [];
     for (const entry of snapshot.rows) {

@@ -265,6 +265,14 @@ describe("scrapeConversationRow", () => {
   const collapsed = span([textNode("Seen")], { width: 0 });
   const spans = [wrapper, title, preview, time, hidden, collapsed];
 
+  test("display names skip aria-only icons while previews keep their emoji", () => {
+    const icon = span([], { attributes: { "aria-label": "😢" } });
+    const name = span([textNode("Jane "), emojiSprite("🎉")]);
+    const row = scrape([icon, name]);
+    expect(row.name).toBe("Jane 🎉");
+    expect(row.candidates[0]?.text).toBe("😢");
+  });
+
   test("keeps exactly the surfaces conversationTextParts would", () => {
     // What callers used to build: every span, flagged, for the parts to filter.
     const every = spans.map((node) => ({

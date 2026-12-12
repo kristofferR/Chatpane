@@ -259,7 +259,7 @@ export function initScheduledSend() {
   let retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
   let pollTimer: ReturnType<typeof setTimeout> | undefined;
   let pollQueued = false;
-  let syncSeq = 0;
+  let mutationVersion = 0;
   let polling = false;
   let busy = false;
   let panel: HTMLDivElement | null = null;
@@ -287,13 +287,19 @@ export function initScheduledSend() {
     syncChannel = null;
   }
   const notifySiblingWindows = (currentAccount: string) => {
-    const stamp = `${currentAccount}:${Date.now()}:${++syncSeq}`;
+    const stamp = `${currentAccount}:${Date.now()}:${mutationVersion}`;
     try {
       syncChannel?.postMessage(stamp);
     } catch (_) {}
     try {
       localStorage.setItem(SYNC_STORAGE_KEY, stamp);
     } catch (_) {}
+  };
+  const onSiblingChange = () => {
+    // A list opened from the clock can still be in flight independently of
+    // the poll. Don't let it overwrite this refresh when it eventually lands.
+    mutationVersion++;
+    void poll();
   };
 
   const clearPollTimer = () => {
@@ -331,16 +337,42 @@ export function initScheduledSend() {
   ): Promise<ScheduleResponse> => {
     const current = account();
     if (!current) throw new Error(t("page.schedule.sign_in"));
-    const response = await chatpaneScheduledSend({ ...operation, account: current });
+    const version = mutationVersion;
+    let response: ScheduleResponse;
+    try {
+      response = await chatpaneScheduledSend({ ...operation, account: current });
+    } catch (error) {
+      // The store may have committed before we lost the signed reply. Refresh
+      // in every window, even if our last known queue was empty.
+      if (operation.op !== "list") {
+        mutationVersion++;
+        syncedAccount = null;
+        scheduleNextPoll();
+        notifySiblingWindows(current);
+      }
+      throw error;
+    }
     if (account() !== current) throw new Error(t("page.schedule.account_changed"));
     if (response.error) throw new Error(response.error);
+    // A poll can finish after a save or cancellation. Keep the newer queue
+    // and its wakeup, including a retry for a mutation with a lost reply.
+    if (operation.op === "list" && version !== mutationVersion) {
+      return { ...response, items: rows, can_deliver: canDeliver };
+    }
     owner = current;
-    syncedAccount = current;
+    // Overlapping mutations still need their individual acknowledgements,
+    // but only a fresh list can order their snapshots.
+    syncedAccount = version === mutationVersion ? current : null;
     consecutivePollFailures = 0;
     retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
     rows = response.items;
     canDeliver = response.can_deliver;
-    if (operation.op !== "list") notifySiblingWindows(current);
+    if (operation.op !== "list") {
+      mutationVersion++;
+      // A claim can be refused or deferred. Broadcasting these transient
+      // states lets two windows wake each other repeatedly for the same job.
+      if (operation.op !== "claim" && operation.op !== "defer") notifySiblingWindows(current);
+    }
     ensureButton();
     scheduleNextPoll();
     return response;
@@ -791,6 +823,8 @@ export function initScheduledSend() {
     if (owner && owner !== current) {
       rows = [];
       owner = null;
+      syncedAccount = null;
+      clearPollTimer();
       close();
     }
     if (
@@ -885,6 +919,7 @@ export function initScheduledSend() {
     polling = true;
     try {
       await request({ op: "list" });
+      if (busy || pollQueued) return;
       await warning();
       while (canDeliver && ready()) {
         const due = nextDueMessage(rows, Date.now());
@@ -1002,17 +1037,17 @@ export function initScheduledSend() {
       void poll();
     });
     window.addEventListener("storage", (event) => {
-      if (event.key === SYNC_STORAGE_KEY) void poll();
+      if (event.key === SYNC_STORAGE_KEY) onSiblingChange();
     });
-    syncChannel?.addEventListener("message", () => {
-      void poll();
-    });
+    syncChannel?.addEventListener("message", onSiblingChange);
     routeListeners.add(() => {
       scheduleMount();
       if (rows.length > 0 || syncedAccount !== account()) void poll();
     });
     window.addEventListener("chatpane:protection-change", () => {
-      if (nextDueMessage(rows, Date.now())) void poll();
+      // Our own composer acquisition and release also emit this event. A
+      // blocked delivery must wait for its retry timer instead of re-entering.
+      if (!polling && nextDueMessage(rows, Date.now())) void poll();
     });
     window.addEventListener("chatpane:settings", scheduleMount);
     new MutationObserver(scheduleMount).observe(document.documentElement, {

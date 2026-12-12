@@ -45,7 +45,7 @@ export function initChatGradient() {
   let applied = 0;
   let host: Element | null = null;
   const gradientChatOpen = () => {
-    if (!host?.isConnected) {
+    if (!host?.isConnected || !host.getAttribute("style")?.includes(GRADIENT_VAR)) {
       host = document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`);
     }
     return host !== null;
@@ -59,14 +59,19 @@ export function initChatGradient() {
     if (!style.isConnected) document.documentElement.append(style);
     document.documentElement.setAttribute(READY_ATTR, "");
   };
-  onLayoutChange(() => {
-    // The chat may have changed under a host that is still connected.
-    host = null;
-    check();
-  });
   const tick = () => {
     check();
-    window.setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
+    timer = window.setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
   };
-  window.setTimeout(tick, GRADIENT_CHAT_MS);
+  let timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+  onLayoutChange(() => {
+    // Resume the fast cadence immediately when a gradient chat opens during
+    // an idle timeout. Facebook may add the bubble rule after this check.
+    host = null;
+    check();
+    if (host) {
+      window.clearTimeout(timer);
+      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+    }
+  });
 }

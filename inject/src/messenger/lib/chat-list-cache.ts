@@ -20,6 +20,7 @@ const FALLBACK_GRID_SEL = '[role="grid"], [role="navigation"]';
 const THREAD_LINK_SEL = 'a[href*="/t/"]';
 const ROW_OR_LINK_SEL = '[role="row"], a[href*="/t/"]';
 const GRID_ATTR = "data-chatpane-grid";
+export const CHAT_LIST_TOP_TOLERANCE = 8;
 const GRID_ATTRIBUTE_FILTER = [
   "class",
   "style",
@@ -30,8 +31,17 @@ const GRID_ATTRIBUTE_FILTER = [
   "hidden",
   "aria-hidden",
   "role",
+  // Messenger can reuse an existing SVG for a changed mute status.
+  "viewBox",
+  "d",
+  "points",
+  "cx",
+  "cy",
+  "width",
+  "height",
 ];
 const LIFECYCLE_ATTRIBUTE_FILTER = ["role", "hidden", "aria-hidden"];
+const PANE_ATTRIBUTE_FILTER = [...LIFECYCLE_ATTRIBUTE_FILTER, "class", "style"];
 
 interface CachedRowData {
   scraped?: ScrapedConversationRow;
@@ -55,8 +65,8 @@ export interface ChatListRowEntry {
 export interface ChatListSnapshot {
   /** Visible conversation rows in list order (deduplicated by thread id). */
   readonly rows: readonly ChatListRowEntry[];
-  /** Whether the virtualized list scroll container is currently scrolled past the top. */
-  scrolledFromTop(): boolean;
+  /** The virtualized list's scroll container, only when scrolled past the top. */
+  scrolledContainer(): Element | null;
   /** True when `[role="navigation"] [role="grid"]` is currently mounted and observed. */
   readonly navGridAttached: boolean;
   /** True when any chat-list container is currently mounted and observed. */
@@ -149,6 +159,7 @@ export class ChatListCache {
 
   private readonly gridObserver: MutationObserver;
   private readonly ancestorObserver: MutationObserver;
+  private readonly observedChain = new Set<Node>();
   private waitObserver: MutationObserver | null = null;
   private waitRoot: Node | null = null;
 
@@ -162,6 +173,8 @@ export class ChatListCache {
 
   private readonly onInvalidateEvent = () => {
     this.invalidateAll();
+    if (!this.navGridAttached) this.reconcileGrid(true);
+    this.enqueueChange([], new Set(), new Set(), false, false);
   };
 
   constructor(options: ChatListCacheOptions = {}) {
@@ -229,14 +242,14 @@ export class ChatListCache {
     const stopEl = this.root instanceof Document ? this.root.body : this.root;
     return {
       rows,
-      scrolledFromTop: () => {
+      scrolledContainer: () => {
         const first = rows[0]?.link;
-        if (!first) return false;
+        if (!first) return null;
         for (let el = first.parentElement; el && el !== stopEl; el = el.parentElement) {
           if (el.scrollHeight <= el.clientHeight + 16) continue;
-          return el.scrollTop > 8;
+          return el.scrollTop > CHAT_LIST_TOP_TOLERANCE ? el : null;
         }
-        return false;
+        return null;
       },
       navGridAttached: this.navGridAttached,
       gridAttached: Boolean(this.observedGrid?.isConnected),
@@ -250,6 +263,7 @@ export class ChatListCache {
     this.disposed = true;
     this.gridObserver.disconnect();
     this.ancestorObserver.disconnect();
+    this.observedChain.clear();
     this.stopWaiting();
     if (this.windowTarget) {
       this.windowTarget.removeEventListener("resize", this.onInvalidateEvent);
@@ -269,7 +283,19 @@ export class ChatListCache {
   private findObservedGrid(): { grid: Element | null; isNavGrid: boolean } {
     const navGrid = this.findNavGrid();
     if (navGrid) return { grid: navGrid, isNavGrid: true };
-    return { grid: this.root.querySelector(FALLBACK_GRID_SEL), isNavGrid: false };
+    const candidates = this.root.querySelectorAll(FALLBACK_GRID_SEL);
+    if (candidates.length > 1) {
+      // A navigation landmark can precede the chat list, particularly while
+      // React is changing the grid's role in place.
+      for (const grid of candidates) {
+        for (const link of grid.querySelectorAll(THREAD_LINK_SEL)) {
+          if (!threadIdFromHref(link.getAttribute("href"))) continue;
+          const rect = link.getBoundingClientRect();
+          if (rect.width && rect.height) return { grid, isNavGrid: false };
+        }
+      }
+    }
+    return { grid: candidates[0] ?? null, isNavGrid: false };
   }
 
   private syncGridAttr(present: boolean): void {
@@ -312,16 +338,24 @@ export class ChatListCache {
 
   private observeAncestors(grid: Element): void {
     this.ancestorObserver.disconnect();
+    this.observedChain.clear();
+    this.observedChain.add(grid);
     this.ancestorObserver.observe(grid, {
       attributes: true,
       attributeFilter: LIFECYCLE_ATTRIBUTE_FILTER,
     });
     const stop = this.root instanceof Document ? this.root.documentElement : this.root;
     for (let el = grid.parentElement; el; el = el.parentElement) {
+      this.observedChain.add(el);
       this.ancestorObserver.observe(el, {
         childList: true,
         attributes: true,
-        attributeFilter: LIFECYCLE_ATTRIBUTE_FILTER,
+        // A pane wrapper can hide/show all rows without touching the grid.
+        // Ignore unrelated style churn on the document and body.
+        attributeFilter:
+          el === stop || el === el.ownerDocument.body
+            ? LIFECYCLE_ATTRIBUTE_FILTER
+            : PANE_ATTRIBUTE_FILTER,
       });
       if (el === stop) break;
     }
@@ -345,6 +379,7 @@ export class ChatListCache {
     const previousGrid = this.observedGrid;
     this.gridObserver.disconnect();
     this.ancestorObserver.disconnect();
+    this.observedChain.clear();
     this.observedGrid = nextGrid;
     this.navGridAttached = nextNavGrid;
     this.rowData = new WeakMap();
@@ -395,13 +430,15 @@ export class ChatListCache {
     if (replaced) {
       this.enqueueChange(records, new Set(), new Set(), true, deliverNow);
     } else if (this.observedGrid?.isConnected) {
-      // An ancestor attribute (e.g. hidden/aria-hidden) shifted visibility.
-      for (const record of records) {
-        if (record.type === "attributes" && record.attributeName !== "role") {
-          this.invalidateAll();
-          this.enqueueChange(records, new Set(), new Set(), false, deliverNow);
-          break;
-        }
+      // A moved grid or wrapper can keep its identity but change both the
+      // layout and the ancestor chain that will report its next replacement.
+      const moved = records.some((record) =>
+        [...record.removedNodes].some((node) => this.observedChain.has(node)),
+      );
+      if (moved) this.observeAncestors(this.observedGrid);
+      if (moved || records.some((record) => record.type === "attributes")) {
+        this.invalidateAll();
+        this.enqueueChange(records, new Set(), new Set(), false, deliverNow);
       }
     }
   }
@@ -467,7 +504,16 @@ export class ChatListCache {
         if (nodeAffectsRowList(added)) structuralChange = true;
       }
       for (let nodeIndex = 0; nodeIndex < record.removedNodes.length; nodeIndex++) {
-        if (nodeAffectsRowList(record.removedNodes[nodeIndex]!)) {
+        const removed = record.removedNodes[nodeIndex]!;
+        if (!(removed instanceof Element)) continue;
+        // A virtualized wrapper can return with the same row elements but
+        // different contents that changed outside our observer.
+        if (removed.matches(ROW_OR_LINK_SEL)) {
+          this.rowData.delete(removed);
+          structuralChange = true;
+        }
+        for (const row of removed.querySelectorAll(ROW_OR_LINK_SEL)) {
+          this.rowData.delete(row);
           structuralChange = true;
         }
       }

@@ -177,6 +177,16 @@ describe("scheduled sending", () => {
           globalThis.init = initScheduledSend;`,
         resolveDir: import.meta.dir,
       },
+      plugins: [
+        {
+          name: "online",
+          setup(builder) {
+            builder.onLoad({ filter: /realtime-health\.ts$/ }, () => ({
+              contents: "export const scheduledSendConnectionReady = () => true;",
+            }));
+          },
+        },
+      ],
       bundle: true,
       write: false,
     });
@@ -196,6 +206,7 @@ describe("scheduled sending", () => {
       timeouts.delete(id);
     };
     const channels: Array<{ listeners: Set<() => void> }> = [];
+    let broadcasts = 0;
     class FakeBroadcastChannel {
       listeners = new Set<() => void>();
       constructor() {
@@ -204,7 +215,9 @@ describe("scheduled sending", () => {
       addEventListener(_type: string, fn: () => void) {
         this.listeners.add(fn);
       }
-      postMessage() {}
+      postMessage() {
+        broadcasts++;
+      }
     }
     const win = Object.assign(new EventTarget(), {
       __CHATPANE_SCHEDULED_SEND_AVAILABLE__: true,
@@ -216,7 +229,7 @@ describe("scheduled sending", () => {
         return nextId++;
       },
       clearInterval: () => {},
-      requestAnimationFrame: () => 1,
+      requestAnimationFrame: (run: () => void) => scheduleTimeout(run),
       BroadcastChannel: FakeBroadcastChannel,
       chatpaneScheduledSend: async (req: { op: string }) => {
         ops.push(req.op);
@@ -232,6 +245,7 @@ describe("scheduled sending", () => {
       hidden: false,
       readyState: "complete",
       hasFocus: () => true,
+      activeElement: { matches: () => true },
       body: {},
       documentElement: {},
       querySelector: () => null,
@@ -353,5 +367,32 @@ describe("scheduled sending", () => {
     await advance(5_000);
     expect(timeouts.size).toBe(1);
     expect([...timeouts.values()][0]!.due).toBe(now + 25_000);
+
+    // The active text input prevents navigating to the due thread. Taking
+    // and releasing the composer lock must not queue another immediate poll.
+    items[0]!.thread = "/t/2/";
+    const beforeDue = ops.length;
+    await advance(25_000);
+    await flush();
+    expect(ops.length).toBe(beforeDue + 1);
+    expect([...timeouts.values()].map((t) => t.due)).toEqual([now + SCHEDULE_POLL_DUE_RETRY_MS]);
+    win.dispatchEvent(new Event("chatpane:protection-change"));
+    await flush();
+    expect(ops.length).toBe(beforeDue + 2);
+
+    // A sibling already owns the native claim. A refused claim must not
+    // trigger a reciprocal poll from that window.
+    items[0]!.thread = "/t/1/";
+    await advance(SCHEDULE_POLL_DUE_RETRY_MS);
+    expect(ops.slice(-2)).toEqual(["list", "claim"]);
+    expect(broadcasts).toBe(0);
+
+    // The old account's pending retry must not delay the new account's list.
+    items = [];
+    doc.cookie = "c_user=456";
+    doc.dispatchEvent(new Event("input"));
+    await advance(0);
+    expect(ops.at(-1)).toBe("list");
+    expect(timeouts.size).toBe(0);
   });
 });

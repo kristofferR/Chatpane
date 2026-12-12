@@ -102,7 +102,7 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
       root: document,
       documentElement: document.documentElement,
       isContentPath: () => true,
-      windowTarget: null,
+      windowTarget: window,
     });
 
     assert(
@@ -188,6 +188,33 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
         events.at(-1)!.changedKeys.has("2"),
       );
 
+      row2.setAttribute("style", "position: relative");
+      row2.insertAdjacentHTML(
+        "beforeend",
+        '<svg aria-hidden="true" viewBox="0 0 16 16" style="position:absolute;right:16px;width:16px;height:16px"><path d="M2.5 6c0-.322 1 1 2 2"></path></svg>',
+      );
+      const muted = () => cache.snapshot().rows[1]!.hasMutedIcon();
+      const svg = row2.querySelector("svg")!;
+      assert("mute icon detected", muted());
+      svg.setAttribute("viewBox", "0 0 24 24");
+      assert("reused SVG viewport invalidates mute", !muted());
+      svg.setAttribute("viewBox", "0 0 16 16");
+      assert("restored viewport restores mute", muted());
+      svg.querySelector("path")!.setAttribute("d", "M0 0");
+      assert("reused SVG path invalidates mute", !muted());
+      await flushMicrotasks();
+
+      const beforeResize = events.length;
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("resize"));
+      await flushMicrotasks();
+      assert(
+        "resize coalesces without reporting message activity",
+        events.length === beforeResize + 1 &&
+          !events.at(-1)!.changedKeys.size &&
+          !events.at(-1)!.mutatedRows.size,
+      );
+
       // Chat-pane churn in [role="main"] must never wake the chat-list observers.
       const eventsBeforeChurn = events.length;
       const messages = document.getElementById("messages")!;
@@ -203,8 +230,31 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
         events.length === eventsBeforeChurn,
       );
 
+      const group = document.createElement("div");
+      const grid = row2.parentElement!;
+      grid.append(group);
+      group.append(row2);
+      await flushMicrotasks();
+      cache.snapshot().rows[1]!.scrape();
+      group.remove();
+      await flushMicrotasks();
+      preview2.textContent = "Changed offscreen";
+      grid.append(group);
+      await flushMicrotasks();
+      assert(
+        "recycled group invalidates rows changed while detached",
+        cache
+          .snapshot()
+          .rows[1]!.scrape()
+          .candidates.some((c) => c.text === "Changed offscreen"),
+      );
+
       // S3: Replacing the grid via a parent React replacement re-attaches immediately.
       const gridWrap = document.getElementById("grid-wrap")!;
+      gridWrap.style.display = "none";
+      assert("hiding the pane invalidates visible rows", cache.snapshot().rows.length === 0);
+      gridWrap.style.display = "";
+      assert("showing the pane restores visible rows", cache.snapshot().rows.length === 2);
       const nav = gridWrap.parentElement!;
       const replacementWrap = document.createElement("div");
       replacementWrap.innerHTML = `
@@ -241,6 +291,18 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
       assert(
         "mutations on the replacement grid fire immediately",
         events.length === eventsBeforeNewGridMutation + 1 && events.at(-1)!.changedKeys.has("3"),
+      );
+
+      const otherWrap = document.createElement("div");
+      nav.append(otherWrap);
+      otherWrap.append(replacementWrap.firstElementChild!);
+      await flushMicrotasks();
+      const beforeReplace = events.length;
+      otherWrap.replaceChildren(otherWrap.firstElementChild!.cloneNode(true));
+      await flushMicrotasks();
+      assert(
+        "replacing a moved grid notifies without a snapshot or poll",
+        events.length > beforeReplace && events.at(-1)!.gridReplaced,
       );
 
       // Removing [role="navigation"] clears data-chatpane-grid; remounting restores it.
@@ -280,13 +342,15 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
       const unrelatedNav = document.createElement("div");
       unrelatedNav.setAttribute("role", "navigation");
       unrelatedNav.id = "unrelated-nav";
+      unrelatedNav.innerHTML = '<a href="/messages/t/5/" hidden style="display:none">Hidden</a>';
       navSlot.parentElement!.insertBefore(unrelatedNav, navSlot);
       finalGrid.removeAttribute("role");
       await flushMicrotasks();
       assert(
         "preceding unrelated nav does not leave data-chatpane-grid stuck on",
         !document.documentElement.hasAttribute("data-chatpane-grid") &&
-          cache.snapshot().navGridAttached === false,
+          cache.snapshot().navGridAttached === false &&
+          cache.snapshot().rows[0]?.id === "4",
       );
       finalGrid.setAttribute("role", "grid");
       await flushMicrotasks();

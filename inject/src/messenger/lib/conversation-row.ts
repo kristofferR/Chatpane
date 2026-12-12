@@ -25,6 +25,7 @@ export function conversationNodeText(node: ConversationTextNode | null | undefin
 function nodeText(
   node: ConversationTextNode | null | undefined,
   cache?: Map<ConversationTextNode, string>,
+  mode: "preview" | "name" = "preview",
 ): string {
   if (!node) return "";
   if (node.nodeType === 3) return node.nodeValue || "";
@@ -42,7 +43,9 @@ function nodeText(
     // `src` on off-screen emoji, so a bare-emoji alt counts on its own too.
     const source = node.getAttribute?.("src") || "";
     const result =
-      !source || EMOJI_SOURCE_RE.test(source) ? emojiGlyph(node.getAttribute?.("alt")) : "";
+      mode === "name" || !source || EMOJI_SOURCE_RE.test(source)
+        ? emojiGlyph(node.getAttribute?.("alt"))
+        : "";
     cache?.set(node, result);
     return result;
   }
@@ -51,13 +54,19 @@ function nodeText(
   if (children) {
     for (let index = 0; index < children.length; index++) {
       const child = children[index];
-      if (child) text += nodeText(child, cache);
+      if (child) text += nodeText(child, cache, mode);
     }
   }
   // Emoji drawn as a background image carry their glyph only on aria-label.
-  const result = text || emojiGlyph(node.getAttribute?.("aria-label"));
+  const result = text || (mode === "preview" ? emojiGlyph(node.getAttribute?.("aria-label")) : "");
   cache?.set(node, result);
   return result;
+}
+
+/** A display name includes image emoji, but not status icons' aria-labels. */
+export function chatNameFromSpan(span: ConversationTextNode): string {
+  const text = nodeText(span, undefined, "name").replace(/\s+/g, " ").trim();
+  return text && !SEPARATOR_RE.test(text) ? [...text].slice(0, 60).join("") : "";
 }
 
 /** Whether a node contains any non-whitespace plain text (sprites excluded). */
@@ -212,10 +221,7 @@ export function scrapeConversationRow(row: Element): ScrapedConversationRow {
     const text = nodeText(span, textCache);
     const trimmed = text.trim();
     const trimmedLength = trimmed.length;
-    if (!name && trimmedLength > 0) {
-      const collapsed = trimmed.replace(/\s+/g, " ");
-      if (!SEPARATOR_RE.test(collapsed)) name = [...collapsed].slice(0, 60).join("");
-    }
+    if (!name) name = chatNameFromSpan(span);
     if (
       !unread &&
       trimmedLength > 1 &&

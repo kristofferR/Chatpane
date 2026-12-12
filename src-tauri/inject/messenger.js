@@ -1196,6 +1196,146 @@
     return addButton?.glyphs === 0 && addButton.role === "button" && children.slice(0, -1).every((child) => child.glyphs === 1);
   }
 
+  // inject/src/messenger/lib/conversation-row.ts
+  function conversationNodeText(node) {
+    return nodeText(node);
+  }
+  function nodeText(node, cache, mode = "preview") {
+    if (!node) return "";
+    if (node.nodeType === 3) return node.nodeValue || "";
+    if (node.nodeType !== 1) return "";
+    const cached = cache?.get(node);
+    if (cached !== void 0) return cached;
+    if (node.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) {
+      cache?.set(node, "");
+      return "";
+    }
+    if ((node.tagName || "").toUpperCase() === "IMG") {
+      const source = node.getAttribute?.("src") || "";
+      const result2 = mode === "name" || !source || EMOJI_SOURCE_RE.test(source) ? emojiGlyph(node.getAttribute?.("alt")) : "";
+      cache?.set(node, result2);
+      return result2;
+    }
+    let text2 = "";
+    const children = node.childNodes;
+    if (children) {
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index];
+        if (child) text2 += nodeText(child, cache, mode);
+      }
+    }
+    const result = text2 || (mode === "preview" ? emojiGlyph(node.getAttribute?.("aria-label")) : "");
+    cache?.set(node, result);
+    return result;
+  }
+  function chatNameFromSpan(span) {
+    const text2 = nodeText(span, void 0, "name").replace(/\s+/g, " ").trim();
+    return text2 && !SEPARATOR_RE.test(text2) ? [...text2].slice(0, 60).join("") : "";
+  }
+  function hasPlainNodeText(node, cache) {
+    if (node.nodeType === 3) return !!node.nodeValue && node.nodeValue.trim().length > 0;
+    if (node.nodeType !== 1) return false;
+    const cached = cache?.get(node);
+    if (cached !== void 0) return cached;
+    const children = node.childNodes;
+    let found = false;
+    if (children) {
+      for (let index = 0; index < children.length; index++) {
+        const child = children[index];
+        if (child && hasPlainNodeText(child, cache)) {
+          found = true;
+          break;
+        }
+      }
+    }
+    cache?.set(node, found);
+    return found;
+  }
+  function hasCandidateTextChild(node) {
+    return candidateTextChild(node);
+  }
+  function candidateTextChild(node, plainTextCache) {
+    const children = node.childNodes;
+    if (!children) return false;
+    for (let index = 0; index < children.length; index++) {
+      const child = children[index];
+      if (child?.nodeType !== 1) continue;
+      if (child.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) continue;
+      if (hasPlainNodeText(child, plainTextCache)) return true;
+    }
+    return false;
+  }
+  var ROW_BODY_LIMIT = 240;
+  function conversationTextParts(candidates, canonicalBody) {
+    const values = [];
+    const eligible = candidates.filter(
+      ({ text: text2, width: width2, height, ariaHidden, inAbbreviation, hasTextChild }) => !ariaHidden && !inAbbreviation && !hasTextChild && width2 > 1 && height > 1 && text2.trim().length > 0
+    );
+    const textNodes = new Set(eligible.map(({ node }) => node).filter(Boolean));
+    for (const candidate of eligible.filter(({ node }) => {
+      for (let parent = node?.parentNode; parent; parent = parent.parentNode) {
+        if (textNodes.has(parent)) return false;
+      }
+      return true;
+    }).sort((left, right) => left.y - right.y || left.x - right.x)) {
+      const text2 = candidate.text.replace(/\s+/g, " ").trim();
+      if (!text2) continue;
+      const last = values[values.length - 1];
+      if (last && Math.abs(last.y - candidate.y) < 1) {
+        if (last.text.includes(text2)) continue;
+        if (text2.includes(last.text)) {
+          values[values.length - 1] = { text: text2, y: candidate.y };
+          continue;
+        }
+      }
+      values.push({ text: text2, y: candidate.y });
+    }
+    const body = values[1]?.text || "";
+    return {
+      title: (values[0]?.text || "Messenger").slice(0, 80),
+      body: (canonicalBody ? canonicalBody(body) : body).slice(0, ROW_BODY_LIMIT)
+    };
+  }
+  function isUnreadConversationText(fontWeight, text2) {
+    const weight = typeof fontWeight === "number" ? fontWeight : Number.parseInt(fontWeight, 10) || 0;
+    return weight >= 600 && text2.trim().length > 1;
+  }
+  function scrapeConversationRow(row) {
+    const spans = row.querySelectorAll("span");
+    const textCache = /* @__PURE__ */ new Map();
+    const plainTextCache = /* @__PURE__ */ new Map();
+    const candidates = [];
+    let unread = false;
+    let name = "";
+    for (let index = 0; index < spans.length; index++) {
+      const span = spans[index];
+      const text2 = nodeText(span, textCache);
+      const trimmed = text2.trim();
+      const trimmedLength = trimmed.length;
+      if (!name) name = chatNameFromSpan(span);
+      if (!unread && trimmedLength > 1 && isUnreadConversationText(getComputedStyle(span).fontWeight, text2)) {
+        unread = true;
+      }
+      if (trimmedLength === 0 || span.getAttribute("aria-hidden") === "true" || span.closest("abbr") !== null || candidateTextChild(span, plainTextCache)) {
+        continue;
+      }
+      const rect = span.getBoundingClientRect();
+      if (rect.width <= 1 || rect.height <= 1) continue;
+      candidates.push({
+        node: span,
+        text: text2,
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+        ariaHidden: false,
+        inAbbreviation: false,
+        hasTextChild: false
+      });
+    }
+    return { candidates, unread, name };
+  }
+
   // inject/src/messenger/lib/react-fiber.ts
   function fiberOf(node, load) {
     try {
@@ -1270,23 +1410,11 @@
     }
     return best;
   }
-  function textWithEmoji(el) {
-    let text2 = "";
-    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      if (node instanceof Text) {
-        if (!node.parentElement?.closest(`[${SYSTEM_EMOJI_GLYPH_ATTR}]`)) text2 += node.data;
-      } else if (node instanceof HTMLImageElement) {
-        text2 += emojiGlyph(node.getAttribute("alt"));
-      }
-    }
-    return text2;
-  }
   function chatRowName(el) {
     const row = el.closest('[role="row"]') || el;
     for (const span of row.querySelectorAll("span")) {
-      const text2 = textWithEmoji(span).replace(/\s+/g, " ").trim();
-      if (text2 && !SEPARATOR_RE.test(text2)) return [...text2].slice(0, 60).join("");
+      const name = chatNameFromSpan(span);
+      if (name) return name;
     }
     return "";
   }
@@ -3722,7 +3850,7 @@ ${button.innerHTML}`)
     let applied2 = 0;
     let host = null;
     const gradientChatOpen = () => {
-      if (!host?.isConnected) {
+      if (!host?.isConnected || !host.getAttribute("style")?.includes(GRADIENT_VAR)) {
         host = document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`);
       }
       return host !== null;
@@ -3736,15 +3864,19 @@ ${button.innerHTML}`)
       if (!style.isConnected) document.documentElement.append(style);
       document.documentElement.setAttribute(READY_ATTR, "");
     };
+    const tick = () => {
+      check();
+      timer2 = setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
+    };
+    let timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
     onLayoutChange(() => {
       host = null;
       check();
+      if (host) {
+        clearTimeout(timer2);
+        timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
+      }
     });
-    const tick = () => {
-      check();
-      setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
-    };
-    setTimeout(tick, GRADIENT_CHAT_MS);
   }
 
   // inject/src/messenger/lib/composer-focus.ts
@@ -12167,151 +12299,13 @@ ${time}`;
     );
   }
 
-  // inject/src/messenger/lib/conversation-row.ts
-  function conversationNodeText(node) {
-    return nodeText(node);
-  }
-  function nodeText(node, cache) {
-    if (!node) return "";
-    if (node.nodeType === 3) return node.nodeValue || "";
-    if (node.nodeType !== 1) return "";
-    const cached = cache?.get(node);
-    if (cached !== void 0) return cached;
-    if (node.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) {
-      cache?.set(node, "");
-      return "";
-    }
-    if ((node.tagName || "").toUpperCase() === "IMG") {
-      const source = node.getAttribute?.("src") || "";
-      const result2 = !source || EMOJI_SOURCE_RE.test(source) ? emojiGlyph(node.getAttribute?.("alt")) : "";
-      cache?.set(node, result2);
-      return result2;
-    }
-    let text2 = "";
-    const children = node.childNodes;
-    if (children) {
-      for (let index = 0; index < children.length; index++) {
-        const child = children[index];
-        if (child) text2 += nodeText(child, cache);
-      }
-    }
-    const result = text2 || emojiGlyph(node.getAttribute?.("aria-label"));
-    cache?.set(node, result);
-    return result;
-  }
-  function hasPlainNodeText(node, cache) {
-    if (node.nodeType === 3) return !!node.nodeValue && node.nodeValue.trim().length > 0;
-    if (node.nodeType !== 1) return false;
-    const cached = cache?.get(node);
-    if (cached !== void 0) return cached;
-    const children = node.childNodes;
-    let found = false;
-    if (children) {
-      for (let index = 0; index < children.length; index++) {
-        const child = children[index];
-        if (child && hasPlainNodeText(child, cache)) {
-          found = true;
-          break;
-        }
-      }
-    }
-    cache?.set(node, found);
-    return found;
-  }
-  function hasCandidateTextChild(node) {
-    return candidateTextChild(node);
-  }
-  function candidateTextChild(node, plainTextCache) {
-    const children = node.childNodes;
-    if (!children) return false;
-    for (let index = 0; index < children.length; index++) {
-      const child = children[index];
-      if (child?.nodeType !== 1) continue;
-      if (child.getAttribute?.(SYSTEM_EMOJI_GLYPH_ATTR) != null) continue;
-      if (hasPlainNodeText(child, plainTextCache)) return true;
-    }
-    return false;
-  }
-  var ROW_BODY_LIMIT = 240;
-  function conversationTextParts(candidates, canonicalBody) {
-    const values = [];
-    const eligible = candidates.filter(
-      ({ text: text2, width: width2, height, ariaHidden, inAbbreviation, hasTextChild }) => !ariaHidden && !inAbbreviation && !hasTextChild && width2 > 1 && height > 1 && text2.trim().length > 0
-    );
-    const textNodes = new Set(eligible.map(({ node }) => node).filter(Boolean));
-    for (const candidate of eligible.filter(({ node }) => {
-      for (let parent = node?.parentNode; parent; parent = parent.parentNode) {
-        if (textNodes.has(parent)) return false;
-      }
-      return true;
-    }).sort((left, right) => left.y - right.y || left.x - right.x)) {
-      const text2 = candidate.text.replace(/\s+/g, " ").trim();
-      if (!text2) continue;
-      const last = values[values.length - 1];
-      if (last && Math.abs(last.y - candidate.y) < 1) {
-        if (last.text.includes(text2)) continue;
-        if (text2.includes(last.text)) {
-          values[values.length - 1] = { text: text2, y: candidate.y };
-          continue;
-        }
-      }
-      values.push({ text: text2, y: candidate.y });
-    }
-    const body = values[1]?.text || "";
-    return {
-      title: (values[0]?.text || "Messenger").slice(0, 80),
-      body: (canonicalBody ? canonicalBody(body) : body).slice(0, ROW_BODY_LIMIT)
-    };
-  }
-  function isUnreadConversationText(fontWeight, text2) {
-    const weight = typeof fontWeight === "number" ? fontWeight : Number.parseInt(fontWeight, 10) || 0;
-    return weight >= 600 && text2.trim().length > 1;
-  }
-  function scrapeConversationRow(row) {
-    const spans = row.querySelectorAll("span");
-    const textCache = /* @__PURE__ */ new Map();
-    const plainTextCache = /* @__PURE__ */ new Map();
-    const candidates = [];
-    let unread = false;
-    let name = "";
-    for (let index = 0; index < spans.length; index++) {
-      const span = spans[index];
-      const text2 = nodeText(span, textCache);
-      const trimmed = text2.trim();
-      const trimmedLength = trimmed.length;
-      if (!name && trimmedLength > 0) {
-        const collapsed = trimmed.replace(/\s+/g, " ");
-        if (!SEPARATOR_RE.test(collapsed)) name = [...collapsed].slice(0, 60).join("");
-      }
-      if (!unread && trimmedLength > 1 && isUnreadConversationText(getComputedStyle(span).fontWeight, text2)) {
-        unread = true;
-      }
-      if (trimmedLength === 0 || span.getAttribute("aria-hidden") === "true" || span.closest("abbr") !== null || candidateTextChild(span, plainTextCache)) {
-        continue;
-      }
-      const rect = span.getBoundingClientRect();
-      if (rect.width <= 1 || rect.height <= 1) continue;
-      candidates.push({
-        node: span,
-        text: text2,
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-        ariaHidden: false,
-        inAbbreviation: false,
-        hasTextChild: false
-      });
-    }
-    return { candidates, unread, name };
-  }
-
   // inject/src/messenger/lib/chat-list-cache.ts
   var NAV_GRID_SEL = '[role="navigation"] [role="grid"]';
   var FALLBACK_GRID_SEL = '[role="grid"], [role="navigation"]';
   var THREAD_LINK_SEL = 'a[href*="/t/"]';
   var ROW_OR_LINK_SEL = '[role="row"], a[href*="/t/"]';
   var GRID_ATTR = "data-chatpane-grid";
+  var CHAT_LIST_TOP_TOLERANCE = 8;
   var GRID_ATTRIBUTE_FILTER = [
     "class",
     "style",
@@ -12321,9 +12315,18 @@ ${time}`;
     "href",
     "hidden",
     "aria-hidden",
-    "role"
+    "role",
+    // Messenger can reuse an existing SVG for a changed mute status.
+    "viewBox",
+    "d",
+    "points",
+    "cx",
+    "cy",
+    "width",
+    "height"
   ];
   var LIFECYCLE_ATTRIBUTE_FILTER = ["role", "hidden", "aria-hidden"];
+  var PANE_ATTRIBUTE_FILTER = [...LIFECYCLE_ATTRIBUTE_FILTER, "class", "style"];
   function findRowContainer(node) {
     const el = node instanceof Element ? node : node.parentElement;
     if (!el) return null;
@@ -12379,12 +12382,15 @@ ${time}`;
       __publicField(this, "disposed", false);
       __publicField(this, "gridObserver");
       __publicField(this, "ancestorObserver");
+      __publicField(this, "observedChain", /* @__PURE__ */ new Set());
       __publicField(this, "waitObserver", null);
       __publicField(this, "waitRoot", null);
       __publicField(this, "pendingNotify", null);
       __publicField(this, "notifyQueued", false);
       __publicField(this, "onInvalidateEvent", () => {
         this.invalidateAll();
+        if (!this.navGridAttached) this.reconcileGrid(true);
+        this.enqueueChange([], /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), false, false);
       });
       this.root = options.root ?? document;
       this.docEl = options.documentElement !== void 0 ? options.documentElement : this.root instanceof Document ? this.root.documentElement : null;
@@ -12431,14 +12437,14 @@ ${time}`;
       const stopEl = this.root instanceof Document ? this.root.body : this.root;
       return {
         rows,
-        scrolledFromTop: () => {
+        scrolledContainer: () => {
           const first = rows[0]?.link;
-          if (!first) return false;
+          if (!first) return null;
           for (let el = first.parentElement; el && el !== stopEl; el = el.parentElement) {
             if (el.scrollHeight <= el.clientHeight + 16) continue;
-            return el.scrollTop > 8;
+            return el.scrollTop > CHAT_LIST_TOP_TOLERANCE ? el : null;
           }
-          return false;
+          return null;
         },
         navGridAttached: this.navGridAttached,
         gridAttached: Boolean(this.observedGrid?.isConnected),
@@ -12451,6 +12457,7 @@ ${time}`;
       this.disposed = true;
       this.gridObserver.disconnect();
       this.ancestorObserver.disconnect();
+      this.observedChain.clear();
       this.stopWaiting();
       if (this.windowTarget) {
         this.windowTarget.removeEventListener("resize", this.onInvalidateEvent);
@@ -12468,7 +12475,17 @@ ${time}`;
     findObservedGrid() {
       const navGrid = this.findNavGrid();
       if (navGrid) return { grid: navGrid, isNavGrid: true };
-      return { grid: this.root.querySelector(FALLBACK_GRID_SEL), isNavGrid: false };
+      const candidates = this.root.querySelectorAll(FALLBACK_GRID_SEL);
+      if (candidates.length > 1) {
+        for (const grid of candidates) {
+          for (const link of grid.querySelectorAll(THREAD_LINK_SEL)) {
+            if (!threadIdFromHref(link.getAttribute("href"))) continue;
+            const rect = link.getBoundingClientRect();
+            if (rect.width && rect.height) return { grid, isNavGrid: false };
+          }
+        }
+      }
+      return { grid: candidates[0] ?? null, isNavGrid: false };
     }
     syncGridAttr(present) {
       if (this.docEl && this.docEl.hasAttribute(GRID_ATTR) !== present) {
@@ -12506,16 +12523,21 @@ ${time}`;
     }
     observeAncestors(grid) {
       this.ancestorObserver.disconnect();
+      this.observedChain.clear();
+      this.observedChain.add(grid);
       this.ancestorObserver.observe(grid, {
         attributes: true,
         attributeFilter: LIFECYCLE_ATTRIBUTE_FILTER
       });
       const stop = this.root instanceof Document ? this.root.documentElement : this.root;
       for (let el = grid.parentElement; el; el = el.parentElement) {
+        this.observedChain.add(el);
         this.ancestorObserver.observe(el, {
           childList: true,
           attributes: true,
-          attributeFilter: LIFECYCLE_ATTRIBUTE_FILTER
+          // A pane wrapper can hide/show all rows without touching the grid.
+          // Ignore unrelated style churn on the document and body.
+          attributeFilter: el === stop || el === el.ownerDocument.body ? LIFECYCLE_ATTRIBUTE_FILTER : PANE_ATTRIBUTE_FILTER
         });
         if (el === stop) break;
       }
@@ -12535,6 +12557,7 @@ ${time}`;
       const previousGrid = this.observedGrid;
       this.gridObserver.disconnect();
       this.ancestorObserver.disconnect();
+      this.observedChain.clear();
       this.observedGrid = nextGrid;
       this.navGridAttached = nextNavGrid;
       this.rowData = /* @__PURE__ */ new WeakMap();
@@ -12581,12 +12604,13 @@ ${time}`;
       if (replaced) {
         this.enqueueChange(records, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), true, deliverNow);
       } else if (this.observedGrid?.isConnected) {
-        for (const record4 of records) {
-          if (record4.type === "attributes" && record4.attributeName !== "role") {
-            this.invalidateAll();
-            this.enqueueChange(records, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), false, deliverNow);
-            break;
-          }
+        const moved = records.some(
+          (record4) => [...record4.removedNodes].some((node) => this.observedChain.has(node))
+        );
+        if (moved) this.observeAncestors(this.observedGrid);
+        if (moved || records.some((record4) => record4.type === "attributes")) {
+          this.invalidateAll();
+          this.enqueueChange(records, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), false, deliverNow);
         }
       }
     }
@@ -12641,7 +12665,14 @@ ${time}`;
           if (nodeAffectsRowList(added)) structuralChange = true;
         }
         for (let nodeIndex = 0; nodeIndex < record4.removedNodes.length; nodeIndex++) {
-          if (nodeAffectsRowList(record4.removedNodes[nodeIndex])) {
+          const removed = record4.removedNodes[nodeIndex];
+          if (!(removed instanceof Element)) continue;
+          if (removed.matches(ROW_OR_LINK_SEL)) {
+            this.rowData.delete(removed);
+            structuralChange = true;
+          }
+          for (const row of removed.querySelectorAll(ROW_OR_LINK_SEL)) {
+            this.rowData.delete(row);
             structuralChange = true;
           }
         }
@@ -16051,6 +16082,7 @@ ${time}`;
         }
         return;
       }
+      observedLogAncestors = null;
       if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
       sidesStale = true;
       syncSoon();
@@ -16075,6 +16107,7 @@ ${time}`;
         return;
       }
       if (log) {
+        mainLogObserver.observe(log, { attributes: true, attributeFilter: ["role"] });
         for (let el = log.parentElement; el; el = el.parentElement) {
           mainLogObserver.observe(el, { childList: true });
           if (el === main3) break;
@@ -16787,7 +16820,7 @@ ${text2}`)) {
     };
     const scan = () => {
       const snapshot = chatList.snapshot();
-      if (snapshot.scrolledFromTop()) return null;
+      if (snapshot.scrolledContainer()) return null;
       const seen = /* @__PURE__ */ new Set();
       const out = [];
       for (const entry of snapshot.rows) {
@@ -17047,7 +17080,7 @@ ${text2}`)) {
     let retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
     let pollTimer;
     let pollQueued = false;
-    let syncSeq = 0;
+    let mutationVersion = 0;
     let polling = false;
     let busy2 = false;
     let panel = null;
@@ -17073,7 +17106,7 @@ ${text2}`)) {
       syncChannel = null;
     }
     const notifySiblingWindows = (currentAccount) => {
-      const stamp = `${currentAccount}:${Date.now()}:${++syncSeq}`;
+      const stamp = `${currentAccount}:${Date.now()}:${mutationVersion}`;
       try {
         syncChannel?.postMessage(stamp);
       } catch (_) {
@@ -17082,6 +17115,10 @@ ${text2}`)) {
         localStorage.setItem(SYNC_STORAGE_KEY, stamp);
       } catch (_) {
       }
+    };
+    const onSiblingChange = () => {
+      mutationVersion++;
+      void poll();
     };
     const clearPollTimer = () => {
       if (pollTimer !== void 0) {
@@ -17115,16 +17152,34 @@ ${text2}`)) {
     const request3 = async (operation) => {
       const current2 = account3();
       if (!current2) throw new Error(t("page.schedule.sign_in"));
-      const response = await chatpaneScheduledSend({ ...operation, account: current2 });
+      const version = mutationVersion;
+      let response;
+      try {
+        response = await chatpaneScheduledSend({ ...operation, account: current2 });
+      } catch (error) {
+        if (operation.op !== "list") {
+          mutationVersion++;
+          syncedAccount = null;
+          scheduleNextPoll();
+          notifySiblingWindows(current2);
+        }
+        throw error;
+      }
       if (account3() !== current2) throw new Error(t("page.schedule.account_changed"));
       if (response.error) throw new Error(response.error);
+      if (operation.op === "list" && version !== mutationVersion) {
+        return { ...response, items: rows, can_deliver: canDeliver };
+      }
       owner = current2;
-      syncedAccount = current2;
+      syncedAccount = version === mutationVersion ? current2 : null;
       consecutivePollFailures = 0;
       retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
       rows = response.items;
       canDeliver = response.can_deliver;
-      if (operation.op !== "list") notifySiblingWindows(current2);
+      if (operation.op !== "list") {
+        mutationVersion++;
+        if (operation.op !== "claim" && operation.op !== "defer") notifySiblingWindows(current2);
+      }
       ensureButton();
       scheduleNextPoll();
       return response;
@@ -17499,6 +17554,8 @@ ${text2}`)) {
       if (owner && owner !== current2) {
         rows = [];
         owner = null;
+        syncedAccount = null;
+        clearPollTimer();
         close();
       }
       if (started2 && current2 && syncedAccount !== current2 && !polling && !busy2 && pollTimer === void 0) {
@@ -17567,6 +17624,7 @@ ${text2}`)) {
       polling = true;
       try {
         await request3({ op: "list" });
+        if (busy2 || pollQueued) return;
         await warning();
         while (canDeliver && ready()) {
           const due = nextDueMessage(rows, Date.now());
@@ -17667,17 +17725,15 @@ ${text2}`)) {
         void poll();
       });
       window.addEventListener("storage", (event) => {
-        if (event.key === SYNC_STORAGE_KEY) void poll();
+        if (event.key === SYNC_STORAGE_KEY) onSiblingChange();
       });
-      syncChannel?.addEventListener("message", () => {
-        void poll();
-      });
+      syncChannel?.addEventListener("message", onSiblingChange);
       routeListeners.add(() => {
         scheduleMount();
         if (rows.length > 0 || syncedAccount !== account3()) void poll();
       });
       window.addEventListener("chatpane:protection-change", () => {
-        if (nextDueMessage(rows, Date.now())) void poll();
+        if (!polling && nextDueMessage(rows, Date.now())) void poll();
       });
       window.addEventListener("chatpane:settings", scheduleMount);
       new MutationObserver(scheduleMount).observe(document.documentElement, {
@@ -19678,6 +19734,7 @@ ${text2}`)) {
     const THREAD_STATE_LIMIT = 500;
     const threadStates = /* @__PURE__ */ new Map();
     let refreshingStates = false;
+    let pendingStateIds = null;
     let statesFailing = false;
     let stateEpoch = 0;
     const MUTE_ACTION_HOLD_MS = 5e3;
@@ -19690,7 +19747,11 @@ ${text2}`)) {
       return muted;
     };
     const refreshThreadStates = (ids) => {
-      if (refreshingStates || !ids.length) return;
+      if (refreshingStates) {
+        pendingStateIds = ids;
+        return;
+      }
+      if (!ids.length) return;
       refreshingStates = true;
       const epoch2 = stateEpoch;
       readThreadStates(ids, window.require, Date.now()).then((states) => {
@@ -19722,12 +19783,21 @@ ${text2}`)) {
             threadStates.delete(threadStates.keys().next().value);
           }
         }
-        if (changed) apply2(true);
+        if (changed) apply2(true, false);
       }).finally(() => {
         refreshingStates = false;
+        if (pendingStateIds) {
+          const pending2 = pendingStateIds;
+          pendingStateIds = null;
+          refreshThreadStates(pending2);
+        }
       });
     };
     const chatList = sharedChatListCache();
+    let scrolledList = null;
+    const onScroll = () => {
+      if (scrolledList && scrolledList.scrollTop <= CHAT_LIST_TOP_TOLERANCE) schedule2();
+    };
     const unreadConversationState = (snapshot, skipScrollCheck = false) => {
       const now = Date.now();
       const resolveKnownState = (id) => {
@@ -19777,12 +19847,17 @@ ${text2}`)) {
         if (ignoreMuted && muted) continue;
         count++;
       }
-      const scrolledFromTop = skipScrollCheck ? false : snapshot.scrolledFromTop();
-      refreshThreadStates(openId && !seen.has(openId) ? [...listedIds, openId] : listedIds);
+      const scrolled = skipScrollCheck ? null : snapshot.scrolledContainer();
+      if (scrolled !== scrolledList) {
+        scrolledList?.removeEventListener("scroll", onScroll);
+        scrolledList = scrolled;
+        scrolledList?.addEventListener("scroll", onScroll, { passive: true });
+      }
       const listHydrated = rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
       const ready2 = listReadiness.observe(rowObservations);
       return {
         count,
+        stateIds: openId && !seen.has(openId) ? [...listedIds, openId] : listedIds,
         // Settled title-only rows can drive the badge, but keep the stricter
         // preview requirement before retiring persisted muted-unread evidence.
         muteObservations: rowObservations.map((observation) => ({
@@ -19790,7 +19865,7 @@ ${text2}`)) {
           hydrated: listHydrated
         })),
         ready: ready2,
-        trustworthy: ready2 && !scrolledFromTop
+        trustworthy: ready2 && !scrolled
       };
     };
     let last = null;
@@ -19869,7 +19944,7 @@ ${text2}`)) {
         }, delay);
       }
     };
-    const apply2 = (force) => {
+    const apply2 = (force, refreshStates = true) => {
       const s = window.__CHATPANE_SETTINGS__ || {};
       const badgeDisabled = s.unread_badge === false;
       const ignoreMuted = badgeIgnoresMutedConversations(s);
@@ -19886,6 +19961,7 @@ ${text2}`)) {
         return;
       }
       const conversations = unreadConversationState(snapshot, badgeDisabled);
+      if (refreshStates) refreshThreadStates(conversations.stateIds);
       lastAppliedVersion = snapshot.version;
       lastAppliedBadgeOff = badgeDisabled;
       knownMutedUnreads.reconcile(conversations.muteObservations);
@@ -19939,16 +20015,20 @@ ${text2}`)) {
         });
       }
       setTimeout(() => apply2(true), 500);
+      setTimeout(() => apply2(true), MUTE_ACTION_HOLD_MS);
     });
     let pending = false;
+    let followUpRequested = false;
     let followUpTimer;
     const schedule2 = (withFollowUp = false) => {
+      followUpRequested || (followUpRequested = withFollowUp);
       if (pending) return;
       pending = true;
       setTimeout(() => {
         pending = false;
         apply2(false);
-        if (withFollowUp) {
+        if (followUpRequested) {
+          followUpRequested = false;
           if (followUpTimer !== void 0) clearTimeout(followUpTimer);
           followUpTimer = setTimeout(() => {
             followUpTimer = void 0;

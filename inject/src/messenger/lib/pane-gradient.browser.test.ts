@@ -188,6 +188,36 @@ async function runFixtures(gradient: () => void, panes: () => void) {
       "late-mounted log attaches details resize handle",
       lateDetails.querySelector('.chatpane-pane-edge[data-pane="details"]') !== null,
     );
+    const log = main.querySelector('[role="log"]')!;
+    log.removeAttribute("role");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert(
+      "removing the log role detaches the details handle",
+      !lateDetails.querySelector(".chatpane-pane-edge"),
+    );
+    log.setAttribute("role", "log");
+    await new Promise((resolve) => setTimeout(resolve, 150));
+    assert(
+      "restoring the log role reattaches the details handle",
+      !!lateDetails.querySelector(".chatpane-pane-edge"),
+    );
+
+    // Let the previous gradient tick switch to its idle timeout.
+    await settle();
+    lateDetails.style.setProperty(
+      "--chat-outgoing-message-background-gradient",
+      "linear-gradient(red, blue)",
+    );
+    history.pushState({}, "", "/messages/t/42/");
+    await new Promise((resolve) => setTimeout(resolve, 1300));
+    sheet.sheet!.insertRule(
+      ".resumed { background-color:var(--chat-outgoing-message-bubble-background-color) }",
+    );
+    await settle();
+    assert(
+      "gradient chat resumes the one-second cadence after idle",
+      css.textContent!.includes(".resumed"),
+    );
 
     result.textContent = "PASS";
   } catch (error) {
