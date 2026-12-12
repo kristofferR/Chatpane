@@ -168,6 +168,74 @@ async function runFixtures(
   }
 }
 
+test.skipIf(!chromium)(
+  "only distant older chat photos remain lazy after React commits",
+  async () => {
+    await runBrowserHarness(
+      "chat-photos",
+      `
+        import { initEmojiImageLoading } from "../features/emoji-images";
+        initEmojiImageLoading();
+        (${checkPhotoLoading.toString()})();
+      `,
+      "/messages/t/1/",
+      '<main role="main"><div role="log" style="height:500px;overflow:auto"><div role="dialog"></div><div style="height:8000px"></div></div></main>',
+    );
+  },
+  60_000,
+);
+
+function checkPhotoLoading() {
+  const result = document.getElementById("result")!;
+  const log = document.querySelector('[role="log"]')!;
+  const fibers = new WeakMap<Element, { stateNode: Element }>();
+  const reactDOM = {
+    __DOM_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE: {
+      Events: [(node: Element) => fibers.get(node)],
+    },
+  };
+  Object.assign(window, { require: (name: string) => (name === "ReactDOM" ? reactDOM : null) });
+  const photo = (name: string, side = 250, loading?: "eager" | "lazy") => {
+    const image = document.createElement("img");
+    fibers.set(image, { stateNode: image });
+    if (loading) image.loading = loading;
+    image.style.cssText = `display:block;width:${side}px;height:${side}px`;
+    image.setAttribute("src", `${location.origin}/${name}`);
+    return image;
+  };
+  const far = photo("far");
+  if (far.loading !== "lazy") throw Error("detached photo missed");
+  const near = photo("near");
+  const avatar = photo("avatar", 32);
+  const eager = photo("eager", 250, "eager");
+  const orphan = photo("orphan");
+  const dialog = photo("dialog");
+  const preload = new Image();
+  preload.src = `${location.origin}/preload`;
+  if (preload.hasAttribute("loading")) throw Error("preload deferred");
+  document.querySelector('[role="dialog"]')!.append(dialog);
+  log.prepend(far, avatar, eager);
+  log.append(near);
+  far.src = far.getAttribute("src")!;
+  log.scrollTop = log.scrollHeight;
+  queueMicrotask(() => {
+    const check = (label: string, condition: boolean) => {
+      if (!condition) {
+        result.textContent = label;
+        throw Error(label);
+      }
+    };
+    check("older photo eager", far.loading === "lazy");
+    check("page override lost", eager.loading === "eager");
+    for (const image of [near, avatar, dialog, orphan]) {
+      check(image.src, !image.hasAttribute("loading"));
+    }
+    far.src = `blob:${location.origin}/replacement`;
+    check("recycled photo still deferred", !far.hasAttribute("loading"));
+    result.textContent = "PASS";
+  });
+}
+
 // A viewer ResizeObserver can scan for dialogs after a later animation frame.
 // Measure emoji sweeps in a document with only the emoji observer installed.
 test.skipIf(!chromium)(

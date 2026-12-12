@@ -7,6 +7,8 @@ import {
   isFacebookEmojiImage,
   shouldUseAsyncImageDecoding,
 } from "../lib/emoji-images";
+import { pageRequire } from "../lib/facebook-loader";
+import { fiberOf } from "../lib/react-fiber";
 
 const PREFETCH_MARGIN = 80;
 const SCAN_DELAY_MS = 50;
@@ -153,14 +155,53 @@ export function initEmojiImageLoading() {
     if (wasPending) syncWatchers();
   };
 
+  // React sets src while detached, then repeats it during commit. Give that
+  // commit one microtask to position the log before deciding what to load.
+  const candidates = new Set<HTMLImageElement>();
+  const classifyPhotos = () => {
+    let margin: number | undefined;
+    const eager: HTMLImageElement[] = [];
+    for (const image of candidates) {
+      if (
+        image.closest('[role="main"] [role="log"]') &&
+        image.isConnected &&
+        !image.closest('[role="dialog"]')
+      ) {
+        margin ??= Math.max(1200, innerHeight * 1.5);
+        const rect = image.getBoundingClientRect();
+        if (rect.bottom < -margin && Math.min(rect.width, rect.height) >= 80) continue;
+      }
+      eager.push(image);
+    }
+    candidates.clear();
+    for (const image of eager) restoreNonEmoji(image);
+  };
+
   const prepareSource = (image: HTMLImageElement, value: unknown) => {
     // DOM string conversion can throw. Do it once, before changing the old image.
     const source = `${value}`;
     if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
       image.decoding = "async";
     }
-    if (isFacebookEmojiImage(source)) defer(image);
-    else restoreNonEmoji(image);
+    if (isFacebookEmojiImage(source)) {
+      candidates.delete(image);
+      defer(image);
+    } else if (!candidates.has(image) || image.getAttribute("src") !== source) {
+      candidates.delete(image);
+      restoreNonEmoji(image);
+      if (
+        !image.isConnected &&
+        /^https?:\/\//i.test(source) &&
+        !image.hasAttribute("loading") &&
+        !image.hasAttribute("fetchpriority") &&
+        !image.hasAttribute("srcset") &&
+        fiberOf(image, pageRequire())
+      ) {
+        applyLoading(image, "lazy");
+        if (!candidates.size) queueMicrotask(classifyPhotos);
+        candidates.add(image);
+      }
+    }
     return source;
   };
 
