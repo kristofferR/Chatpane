@@ -659,6 +659,9 @@ describe("Facebook module interception", () => {
         init: () => boolean;
         initSurfaces: () => boolean;
       };
+      Object.freeze(autoLogging);
+      expect(Reflect.ownKeys(autoLogging)).toEqual(Reflect.ownKeys(frozenAutoLogging));
+      expect(autoLogging.getInitOptions).toBe(autoLogging.getInitOptions);
       return { autoLogging, init, initSurfaces };
     };
 
@@ -918,6 +921,7 @@ describe("Facebook module interception", () => {
     const { define, definitions } = definitionHarness();
     const defineWithArity: FacebookModuleDefine = (a, b, c, _d) => define(a, b, c);
     expect(defineWithArity.length).toBe(4);
+    Object.defineProperty(defineWithArity, "apply", { value: undefined });
     const intercepted = new WeakSet<object>();
     const soundCalls: string[] = [];
     const wrapped = interceptOnce(
@@ -929,6 +933,7 @@ describe("Facebook module interception", () => {
           const orig = factory as ModuleFactory;
           return innerDefine(name, deps, (...args: unknown[]) => `sound:${String(orig(...args))}`);
         };
+        Object.defineProperty(soundDefine, "apply", { value: undefined });
         const dispatched = createFacebookModuleDefineInterceptor(
           innerDefine,
           () => true,

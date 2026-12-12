@@ -24,12 +24,12 @@ export const TELEMETRY_BLOCK_RE = new RegExp(
 );
 
 export const RESOURCE_TIMING_BUFFER_CAP = 50;
-const DEFAULT_RESOURCE_TIMING_BUFFER_SIZE = 250;
 
 export interface ResourceTimingPerformanceLike {
   setResourceTimingBufferSize?: (maxSize: number) => void;
   clearResourceTimings?: () => void;
-  addEventListener?: (type: string, listener: () => void) => void;
+  getEntriesByType?: (type: string) => ArrayLike<unknown>;
+  addEventListener?: (type: string, listener: (event: Pick<Event, "isTrusted">) => void) => void;
 }
 
 /**
@@ -47,7 +47,8 @@ export function installResourceTimingBufferCap(
   if (!perf) return () => {};
   let appliedCap = false;
   let clearedOnce = false;
-  let requestedSize = DEFAULT_RESOURCE_TIMING_BUFFER_SIZE;
+  let clearPending = false;
+  let requestedSize: number | undefined;
 
   // Prefer an own setter on `perf` so it cannot shadow a prototype patch.
   // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn is ES2022; the inject target is ES2020.
@@ -70,9 +71,12 @@ export function installResourceTimingBufferCap(
         ? perf.setResourceTimingBufferSize
         : undefined;
 
-  const applyNativeSize = (receiver: unknown, size: number) => {
+  const resize = (size: number, blocked: boolean) => {
     if (!nativeSetSize) return;
-    Reflect.apply(nativeSetSize, receiver, [size]);
+    const effective = blocked ? Math.min(size, RESOURCE_TIMING_BUFFER_CAP) : size;
+    Reflect.apply(nativeSetSize, perf, [effective]);
+    requestedSize = size;
+    appliedCap = effective !== size;
   };
 
   if (nativeSetSize) {
@@ -83,13 +87,11 @@ export function installResourceTimingBufferCap(
         // throwing TypeError on BigInt and wrapping negative values like `-1`
         // to 4_294_967_295 instead of bypassing the cap.
         const requested = +(args[0] as number) >>> 0;
-        requestedSize = requested;
         let blocked = false;
         try {
           blocked = shouldBlockTelemetry();
         } catch (_) {}
-        const effective = blocked ? Math.min(requested, RESOURCE_TIMING_BUFFER_CAP) : requested;
-        return Reflect.apply(nativeSetSize, this, [effective]);
+        resize(requested, blocked);
       };
     } catch (_) {}
   }
@@ -101,33 +103,43 @@ export function installResourceTimingBufferCap(
     } catch (_) {
       return;
     }
-    if (blocked) {
+    if (
+      requestedSize !== undefined &&
+      requestedSize > RESOURCE_TIMING_BUFFER_CAP &&
+      blocked !== appliedCap
+    ) {
       try {
-        applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
-        appliedCap = true;
+        resize(requestedSize, blocked);
       } catch (_) {}
-      if (!clearedOnce) {
-        try {
-          perf.clearResourceTimings?.();
-          clearedOnce = true;
-        } catch (_) {}
-      }
-    } else if (appliedCap) {
+    }
+    if (!blocked) clearedOnce = false;
+    else if (!clearedOnce && requestedSize !== 0) {
       try {
-        applyNativeSize(perf, requestedSize);
-        appliedCap = false;
-        clearedOnce = false;
+        perf.clearResourceTimings?.();
+        clearedOnce = true;
       } catch (_) {}
     }
   };
 
   try {
-    perf.addEventListener?.("resourcetimingbufferfull", () => {
+    perf.addEventListener?.("resourcetimingbufferfull", (event) => {
       try {
-        if (shouldBlockTelemetry()) {
-          perf.clearResourceTimings?.();
-          applyNativeSize(perf, Math.min(requestedSize, RESOURCE_TIMING_BUFFER_CAP));
+        if (!event.isTrusted || clearPending || requestedSize === 0 || !shouldBlockTelemetry())
+          return;
+        // There is no capacity getter. Until the page sets a size, let the
+        // native buffer fill once to learn the engine's actual default.
+        if (requestedSize === undefined) {
+          const capacity = perf.getEntriesByType?.("resource").length;
+          if (capacity) requestedSize = capacity;
         }
+        // WebKit is still draining pending entries during this event. Clearing
+        // synchronously makes it rescan them or lose observer delivery at zero.
+        clearPending = true;
+        setTimeout(() => {
+          clearPending = false;
+          clearedOnce = false;
+          sync();
+        }, 0);
       } catch (_) {}
     });
   } catch (_) {}
