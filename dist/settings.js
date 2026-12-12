@@ -939,52 +939,193 @@
     check.innerHTML = '<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
     return check;
   }
+  var MAX_SHOT_CACHE = 24;
+  var MAX_MISSING_SHOTS = 200;
   var shots = /* @__PURE__ */ new Map();
+  var missingShots = /* @__PURE__ */ new Set();
+  var shotModeGeneration = { light: 0, dark: 0 };
+  var shotsUnloading = false;
+  var lastPreviewDark = pageIsDark();
   var shotsWanted = [];
   var shotsLoading = /* @__PURE__ */ new Set();
+  function revokeBlobUrl(url) {
+    if (!url?.startsWith("blob:")) return;
+    try {
+      URL.revokeObjectURL(url);
+    } catch (_) {
+    }
+  }
+  function dataUrlToBlobUrl(dataUrl) {
+    if (!dataUrl.startsWith("data:") || typeof URL.createObjectURL !== "function") return dataUrl;
+    const comma = dataUrl.indexOf(",");
+    if (comma < 0) return dataUrl;
+    const header = dataUrl.slice(5, comma);
+    const payload = dataUrl.slice(comma + 1);
+    const parts = header.split(";");
+    const mime = parts[0] || "application/octet-stream";
+    try {
+      let bytes;
+      if (parts.includes("base64")) {
+        const binary = atob(payload);
+        bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
+      } else {
+        const decoded = decodeURIComponent(payload);
+        bytes = new Uint8Array(decoded.length);
+        for (let i = 0; i < decoded.length; i += 1) bytes[i] = decoded.charCodeAt(i);
+      }
+      return URL.createObjectURL(new Blob([bytes], { type: mime }));
+    } catch (_) {
+      return dataUrl;
+    }
+  }
+  function getShot(key) {
+    const existing = shots.get(key);
+    if (existing !== void 0) {
+      shots.delete(key);
+      shots.set(key, existing);
+      return existing;
+    }
+    return missingShots.has(key) ? null : void 0;
+  }
+  function setShot(key, raw) {
+    if (!raw) {
+      revokeBlobUrl(shots.get(key));
+      shots.delete(key);
+      missingShots.delete(key);
+      missingShots.add(key);
+      while (missingShots.size > MAX_MISSING_SHOTS) {
+        missingShots.delete(missingShots.values().next().value);
+      }
+      return null;
+    }
+    const url = dataUrlToBlobUrl(raw);
+    revokeBlobUrl(shots.get(key));
+    shots.delete(key);
+    missingShots.delete(key);
+    shots.set(key, url);
+    while (shots.size > MAX_SHOT_CACHE) {
+      const oldestKey = shots.keys().next().value;
+      const oldestUrl = shots.get(oldestKey);
+      shots.delete(oldestKey);
+      revokeBlobUrl(oldestUrl);
+    }
+    return url;
+  }
+  function shotShown(key) {
+    return document.querySelector(`[data-shot="${CSS.escape(key)}"]`) !== null;
+  }
+  function clearShots(modePrefix) {
+    if (modePrefix) {
+      shotModeGeneration[modePrefix] += 1;
+      const prefix = `${modePrefix}:`;
+      for (const [key, url] of [...shots]) {
+        if (!key.startsWith(prefix)) continue;
+        shots.delete(key);
+        revokeBlobUrl(url);
+      }
+      for (const key of [...missingShots]) {
+        if (key.startsWith(prefix)) missingShots.delete(key);
+      }
+      for (let i = shotsWanted.length - 1; i >= 0; i -= 1) {
+        const key = shotsWanted[i];
+        if (key.startsWith(prefix) && !shotShown(key)) shotsWanted.splice(i, 1);
+      }
+      return;
+    }
+    shotModeGeneration.light += 1;
+    shotModeGeneration.dark += 1;
+    for (const url of shots.values()) revokeBlobUrl(url);
+    shots.clear();
+    missingShots.clear();
+    shotsWanted.length = 0;
+  }
+  function syncPreviewMode() {
+    const dark = pageIsDark();
+    if (dark !== lastPreviewDark) {
+      clearShots(lastPreviewDark ? "dark" : "light");
+      lastPreviewDark = dark;
+    }
+  }
+  window.addEventListener("pagehide", () => {
+    shotsUnloading = true;
+    clearShots();
+  });
+  window.addEventListener("beforeunload", () => {
+    shotsUnloading = true;
+    clearShots();
+  });
+  window.addEventListener("pageshow", () => {
+    shotsUnloading = false;
+  });
+  var observedPreviews = /* @__PURE__ */ new WeakMap();
   var shotObserver = "IntersectionObserver" in window ? new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        shotObserver?.unobserve(entry.target);
-        wantShot(entry.target.dataset.shot);
+        const box = entry.target;
+        const preview = observedPreviews.get(box);
+        if (!preview || !box.isConnected) continue;
+        if (entry.isIntersecting) {
+          showPreview(box, preview.key);
+        } else {
+          box.removeAttribute("data-shot");
+          box.querySelector(".shot")?.replaceWith(miniature(preview.colors));
+        }
       }
     },
     { rootMargin: "200px" }
   ) : null;
+  function showPreview(box, key) {
+    const mini = box.querySelector(".mini");
+    if (!mini) return;
+    const shot = getShot(key);
+    if (shot) mini.replaceWith(screenshot(shot));
+    else if (shot === void 0) {
+      box.dataset.shot = key;
+      wantShot(key);
+    }
+  }
   function wantShot(key) {
-    if (shots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) return;
+    if (!key || shotsUnloading || shots.has(key) || missingShots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) {
+      return;
+    }
     shotsWanted.push(key);
-    void loadShots();
+    queueMicrotask(loadShots);
   }
   async function loadShots() {
     while (shotsLoading.size < 3 && shotsWanted.length) {
       const key = shotsWanted.shift();
+      if (!shotShown(key)) continue;
       shotsLoading.add(key);
       const [mode, ...id] = key.split(":");
+      const modeKey = mode === "dark" ? "dark" : "light";
+      const generation = shotModeGeneration[modeKey];
+      let raw = null;
       try {
-        shots.set(
-          key,
-          await invoke("catalog_theme_preview", { id: id.join(":"), dark: mode === "dark" })
-        );
+        raw = await invoke("catalog_theme_preview", { id: id.join(":"), dark: modeKey === "dark" });
       } catch (error) {
-        shots.set(key, null);
+        raw = null;
         console.error(error);
       }
       shotsLoading.delete(key);
-      const shot = shots.get(key);
-      if (shot) {
-        for (const box of document.querySelectorAll(
-          `[data-shot="${CSS.escape(key)}"]`
-        )) {
-          box.querySelector(".mini")?.replaceWith(screenshot(shot));
+      if (generation !== shotModeGeneration[modeKey]) {
+        if (!shotsUnloading && shotShown(key)) {
+          wantShot(key);
         }
+        continue;
+      }
+      const shot = setShot(key, raw);
+      for (const box of document.querySelectorAll(`[data-shot="${CSS.escape(key)}"]`)) {
+        if (shot) box.querySelector(".mini")?.replaceWith(screenshot(shot));
+        box.removeAttribute("data-shot");
       }
     }
   }
   function forgetPreviews(root) {
     if (!shotObserver) return;
-    for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
+    for (const box of root.querySelectorAll(".preview")) {
+      if (observedPreviews.delete(box)) shotObserver.unobserve(box);
+    }
   }
   function screenshot(src) {
     const img = el("img", "shot");
@@ -995,16 +1136,13 @@
   function themePreview(theme, dark, now = false) {
     const box = el("span", "preview");
     const key = `${previewMode(theme, dark)}:${theme.id}`;
-    const shot = shots.get(key);
-    if (shot) {
-      box.append(screenshot(shot));
-    } else {
-      box.append(miniature(miniColors(theme, dark, settings.accent_color)));
-      if (theme.source.kind === "catalog" && shot === void 0) {
-        box.dataset.shot = key;
-        if (shotObserver && !now) shotObserver.observe(box);
-        else wantShot(key);
-      }
+    const colors = miniColors(theme, dark, settings.accent_color);
+    box.append(miniature(colors));
+    if (theme.source.kind === "catalog") {
+      if (shotObserver && !now) {
+        observedPreviews.set(box, { key, colors });
+        shotObserver.observe(box);
+      } else showPreview(box, key);
     }
     return box;
   }
@@ -1133,8 +1271,14 @@
     }
     return name;
   }
+  function tileRenderKey(theme, dark) {
+    const selected = (settings.color_theme || "default") === theme.id;
+    return JSON.stringify([theme, dark, selected, downloading.has(theme.id), settings.accent_color]);
+  }
   function themeTile(theme, dark) {
     const tile = el("div", "theme-tile");
+    tile.dataset.themeId = theme.id;
+    tile.dataset.tileKey = tileRenderKey(theme, dark);
     const card = el("button", "theme-card");
     card.type = "button";
     card.setAttribute("role", "radio");
@@ -1171,37 +1315,50 @@
     tile.append(card, expand);
     return tile;
   }
+  var rovingWired = /* @__PURE__ */ new WeakSet();
   function rovingCards(grid) {
-    const cards = [...grid.querySelectorAll(".theme-card[role=radio]")];
-    if (!cards.length) return;
+    const getCards = () => [...grid.querySelectorAll(".theme-card[role=radio]")];
     const activate = (card) => {
-      for (const other of cards) {
+      for (const other of getCards()) {
         other.tabIndex = other === card ? 0 : -1;
         other.parentElement.querySelector(".expand").tabIndex = other === card ? 0 : -1;
       }
     };
-    activate(cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]);
+    const cards = getCards();
+    if (cards.length) {
+      const focused = cards.find(
+        (card) => card === document.activeElement || card.parentElement?.contains(document.activeElement)
+      );
+      activate(
+        focused ?? cards.find((card) => card.getAttribute("aria-checked") === "true") ?? cards[0]
+      );
+    }
+    if (rovingWired.has(grid)) return;
+    rovingWired.add(grid);
     grid.addEventListener("focusin", (event) => {
       const card = event.target.closest(".theme-tile")?.querySelector(".theme-card");
-      if (card && cards.includes(card)) activate(card);
+      if (card && grid.contains(card)) activate(card);
     });
     grid.onkeydown = (event) => {
-      const at = cards.indexOf(event.target);
+      const liveCards = getCards();
+      const at = liveCards.indexOf(event.target);
       if (at < 0) return;
       const [next, previous] = I18N.dir === "rtl" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
       let target;
-      if (event.key === next) target = cards[at + 1];
-      else if (event.key === previous) target = cards[at - 1];
-      else if (event.key === "Home") target = cards[0];
-      else if (event.key === "End") target = cards.at(-1);
+      if (event.key === next) target = liveCards[at + 1];
+      else if (event.key === previous) target = liveCards[at - 1];
+      else if (event.key === "Home") target = liveCards[0];
+      else if (event.key === "End") target = liveCards.at(-1);
       else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         const tile = (card) => card.parentElement;
-        const here = tile(cards[at]);
-        const rows = [...new Set(cards.map((card) => tile(card).offsetTop))].sort((a, b) => a - b);
+        const here = tile(liveCards[at]);
+        const rows = [...new Set(liveCards.map((card) => tile(card).offsetTop))].sort(
+          (a, b) => a - b
+        );
         const row = rows[rows.indexOf(here.offsetTop) + (event.key === "ArrowDown" ? 1 : -1)];
         if (row === void 0) return;
         const distance = (card) => Math.abs(tile(card).offsetLeft - here.offsetLeft);
-        target = cards.filter((card) => tile(card).offsetTop === row).sort((a, b) => distance(a) - distance(b))[0];
+        target = liveCards.filter((card) => tile(card).offsetTop === row).sort((a, b) => distance(a) - distance(b))[0];
       } else return;
       event.preventDefault();
       target?.focus();
@@ -1213,6 +1370,44 @@
     grid.setAttribute("aria-label", label);
     for (const theme of list) grid.append(themeTile(theme, dark));
     return grid;
+  }
+  function reconcileThemeGrid(grid, list, dark, label) {
+    grid.className = "theme-grid";
+    grid.setAttribute("role", "radiogroup");
+    grid.setAttribute("aria-label", label);
+    const existingById = /* @__PURE__ */ new Map();
+    for (const child of [...grid.children]) {
+      const tile = child;
+      const id = tile.dataset.themeId;
+      if (id) existingById.set(id, tile);
+      else {
+        forgetPreviews(tile);
+        tile.remove();
+      }
+    }
+    const desired = [];
+    for (const theme of list) {
+      const key = tileRenderKey(theme, dark);
+      const existing = existingById.get(theme.id);
+      if (existing && existing.dataset.tileKey === key) {
+        existingById.delete(theme.id);
+        desired.push(existing);
+      } else {
+        desired.push(themeTile(theme, dark));
+      }
+    }
+    for (const stale of existingById.values()) {
+      forgetPreviews(stale);
+      stale.remove();
+    }
+    let cursor = grid.firstElementChild;
+    for (const tile of desired) {
+      if (tile === cursor) {
+        cursor = cursor.nextElementSibling;
+      } else {
+        grid.insertBefore(tile, cursor);
+      }
+    }
   }
   function themeNoticeBox() {
     if (!themeNotice) return null;
@@ -1258,7 +1453,9 @@
     })());
     return catalogRefresh;
   }
+  var SEARCH_DEBOUNCE_MS = 120;
   var sheet = null;
+  var sheetSearchTimer;
   var FILTER_LABELS = {
     all: settingsText("settings.appearance.theme.browse.all"),
     both: settingsText("settings.appearance.theme.browse.both"),
@@ -1266,18 +1463,17 @@
     translucent: settingsText("settings.appearance.theme.translucent"),
     downloaded: settingsText("settings.appearance.theme.browse.downloaded")
   };
-  function filterChip(filter, count) {
+  function filterChip(filter) {
     const chip = el("button", "chip");
     chip.type = "button";
     chip.dataset.focus = `chip:${filter}`;
-    chip.setAttribute("aria-pressed", String(browseState.filter === filter));
     chip.append(el("span", "", FILTER_LABELS[filter]));
     if (filter === "translucent") {
       const mark = el("span", "translucent-mark");
       mark.innerHTML = ICON_SVG.translucent;
       chip.append(mark);
     }
-    chip.append(el("span", "count", count.toLocaleString(LOCALE)));
+    chip.append(el("span", "count"));
     chip.onclick = () => {
       browseState.filter = filter;
       renderSheet();
@@ -1304,7 +1500,11 @@
     search.value = browseState.query;
     search.oninput = () => {
       browseState.query = search.value;
-      renderSheet();
+      clearTimeout(sheetSearchTimer);
+      sheetSearchTimer = setTimeout(() => {
+        sheetSearchTimer = void 0;
+        renderSheet({ searchOnly: true });
+      }, SEARCH_DEBOUNCE_MS);
     };
     const sort = el("select");
     sort.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.sort"));
@@ -1329,13 +1529,14 @@
     addLink.onclick = () => openAddDialog("add-link");
     tools.append(search, sort, sourcesBox, addLink);
     const chips = el("div", "chips");
+    chips.append(...FILTER_ORDER.map(filterChip));
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.filter"));
     const body = el("div", "sheet-body");
     const notices = el("div");
     const empty = el("p", "sheet-empty");
     empty.setAttribute("role", "status");
-    const grid = el("div");
+    const grid = el("div", "theme-grid");
     body.append(notices, grid, empty);
     inner.append(
       head,
@@ -1356,6 +1557,8 @@
     const close = showDialog(
       dialog,
       () => {
+        clearTimeout(sheetSearchTimer);
+        sheetSearchTimer = void 0;
         forgetPreviews(dialog);
         sheet = null;
       },
@@ -1446,17 +1649,21 @@
     };
     box.replaceChildren(button, menu);
   }
-  function renderSheet() {
+  function renderSheet({ searchOnly = false } = {}) {
     if (!sheet) return;
+    clearTimeout(sheetSearchTimer);
+    sheetSearchTimer = void 0;
     const current2 = sheet;
     const { total, counts, shown: shown2 } = browse(themes ?? [], browseState, LOCALE);
     current2.search.placeholder = settingsPlural("settings.appearance.theme.browse.search", total);
     current2.search.setAttribute("aria-label", current2.search.placeholder);
     keepFocus(current2.dialog, () => {
-      sourcesMenu(current2.sources);
-      current2.chips.replaceChildren(
-        ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter]))
-      );
+      if (!searchOnly) sourcesMenu(current2.sources);
+      FILTER_ORDER.forEach((filter, i) => {
+        const chip = current2.chips.children[i];
+        chip.setAttribute("aria-pressed", String(browseState.filter === filter));
+        chip.querySelector(".count").textContent = counts[filter].toLocaleString(LOCALE);
+      });
       const notices = [];
       if (catalogError) {
         const notice2 = el("div", "notice error");
@@ -1467,11 +1674,13 @@
       const notice = themeNoticeBox();
       if (notice) notices.push(notice);
       current2.notices.replaceChildren(...notices);
-      const grid = themeGrid(shown2, pageIsDark(), settingsText("settings.appearance.theme.browse.title"));
-      forgetPreviews(current2.grid);
-      current2.grid.replaceWith(grid);
-      current2.grid = grid;
-      rovingCards(grid);
+      reconcileThemeGrid(
+        current2.grid,
+        shown2,
+        pageIsDark(),
+        settingsText("settings.appearance.theme.browse.title")
+      );
+      rovingCards(current2.grid);
     });
     current2.empty.hidden = shown2.length > 0;
     current2.empty.textContent = catalogsLoading ? settingsText("settings.appearance.theme.browse.loading") : browseState.query.trim() ? settingsText("settings.appearance.theme.browse.no_match") : settingsText("settings.appearance.theme.browse.empty");
@@ -1567,6 +1776,7 @@
     const close = showDialog(
       dialog,
       () => {
+        forgetPreviews(dialog);
       },
       () => opener.isConnected ? opener : container.querySelector(`[data-focus="${CSS.escape(key)}"]`)
     );
@@ -2214,7 +2424,7 @@
       console.error(error);
       unsentKept = null;
     }
-    if (unsentKeptRowShown) showUnsentKept(unsentKeptRowShown);
+    if (unsentKeptRowShown?.isConnected) showUnsentKept(unsentKeptRowShown);
   }
   function showUnsentKept(row) {
     row.querySelector(".hint").textContent = unsentKept === null ? settingsText("settings.unsent.kept.hint") : unsentKept === 0 ? settingsText("settings.unsent.kept.none") : settingsText("settings.unsent.kept.count", { count: unsentKept });
@@ -2691,7 +2901,8 @@
   function renderBody() {
     const root = byId("rows");
     forgetPreviews(root);
-    root.innerHTML = "";
+    unsentKeptRowShown = null;
+    root.textContent = "";
     const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0];
     for (const entry of tab.cards) {
       if (typeof entry === "string") {
@@ -2708,6 +2919,7 @@
     }
   }
   function render() {
+    syncPreviewMode();
     renderTabs();
     keepFocus(byId("rows"), renderBody);
     renderSheet();
@@ -2762,7 +2974,9 @@
   }
   listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
-    if (settings.theme === "system" && activeTab === "appearance") render();
+    if (settings.theme !== "system") return;
+    syncPreviewMode();
+    if (activeTab === "appearance") render();
   });
   var updateButton = byId("check");
   var notesBox = byId("update-notes");

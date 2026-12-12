@@ -76,10 +76,11 @@ export function notificationThumbnail(source: string, timeoutMs = 2500): Promise
     const timer = setTimeout(() => finish(""), Math.min(timeoutMs, 2500));
     image.onerror = () => finish("");
     image.onload = () => {
+      let canvas: HTMLCanvasElement | null = null;
       try {
         const size = notificationThumbnailSize(image.naturalWidth, image.naturalHeight);
         if (!size) return finish("");
-        const canvas = document.createElement("canvas");
+        canvas = document.createElement("canvas");
         canvas.width = size.width;
         canvas.height = size.height;
         const context = canvas.getContext("2d");
@@ -88,6 +89,11 @@ export function notificationThumbnail(source: string, timeoutMs = 2500): Promise
         finish(canvas.toDataURL("image/png"));
       } catch {
         finish("");
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
       }
     };
     image.src = source;

@@ -127,3 +127,79 @@ test("mounted replies share an in-flight read but later renders fetch fresh name
   effects[0]!();
   expect(reads).toBe(2);
 });
+
+test("default 'all' mode skips IndexedDB reads, and switching modes dynamically loads slimmed participant state", async () => {
+  let mode: NicknameMode = "all";
+  let reads = 0;
+  let state: { key: string; info: ConversationNotificationNames | null } | null = null;
+  let stateUpdates = 0;
+  let effect: () => (() => void) | undefined = () => undefined;
+  const bigGroup: ConversationNotificationNames = {
+    title: "Large group",
+    isGroup: true,
+    participants: [
+      ...info.participants,
+      ...Array.from({ length: 200 }, (_, i) => ({
+        id: String(1000 + i),
+        name: `Member ${i}`,
+        firstName: `M${i}`,
+        nickname: `Nick${i}`,
+        avatar: `https://cdn/avatar-${i}.jpg`,
+      })),
+    ],
+  };
+  const modules: Record<string, unknown> = {
+    react: {
+      useSyncExternalStore: (_subscribe: unknown, snapshot: () => NicknameMode) => snapshot(),
+      useState: () => [
+        state,
+        (next: typeof state) => {
+          stateUpdates += 1;
+          state = next;
+        },
+      ],
+      useEffect: (next: typeof effect) => {
+        effect = next;
+      },
+    },
+    I64: { to_string: (id: unknown) => id },
+  };
+  const exports = { default: (_message: unknown) => "Captain replied to Skipper" };
+  patchNicknameReplies(
+    exports,
+    (name) => modules[name],
+    { getSnapshot: () => mode, subscribe: () => () => {} },
+    async () => {
+      reads += 1;
+      return bigGroup;
+    },
+  );
+  const message = { threadKey: "123", senderId: "1", replyToUserId: "2" };
+
+  // In default "all" mode: zero DB reads and zero React state writes.
+  expect(exports.default(message)).toBe("Captain replied to Skipper");
+  effect();
+  await Promise.resolve();
+  expect(reads).toBe(0);
+  expect(stateUpdates).toBe(0);
+  expect(state).toBeNull();
+
+  // Switching dynamically from "all" to "off" loads names and retains only sender + recipient.
+  mode = "off";
+  expect(exports.default(message)).toBe("Captain replied to Skipper");
+  effect();
+  await Promise.resolve();
+  expect(reads).toBe(1);
+  expect(exports.default(message)).toBe("Ola replied to Alex");
+  const loadedState = state as { key: string; info: ConversationNotificationNames | null } | null;
+  expect(loadedState?.info?.participants).toHaveLength(2);
+  expect(loadedState?.info?.participants.every((person) => person.avatar === "")).toBe(true);
+
+  // Switching back to "all" clears cached state without reading IndexedDB again.
+  mode = "all";
+  expect(exports.default(message)).toBe("Captain replied to Skipper");
+  effect();
+  await Promise.resolve();
+  expect(reads).toBe(1);
+  expect(state).toBeNull();
+});

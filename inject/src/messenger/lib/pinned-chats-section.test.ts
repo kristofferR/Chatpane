@@ -230,4 +230,57 @@ describe("pinned chats section", () => {
     ).toBe("facebook");
     expect(exports.default).toBe(List);
   });
+
+  test("PhonePins keys on primitive parentKey and memoizes across boxed I64 props", () => {
+    const arrayDeps: unknown[][] = [];
+    let memoCompare: ((prev: Props, next: Props) => boolean) | undefined;
+    const react = {
+      ...fakeReact(),
+      memo: (component: unknown, areEqual?: (prev: Props, next: Props) => boolean) => {
+        memoCompare = areEqual;
+        return component;
+      },
+    };
+    const { store, exports, require } = loadThreadList(react, {
+      ReQL: {
+        fromTableAscending: () => ({
+          getKeyRange: () => null,
+          filter: () => [],
+        }),
+      },
+      ReQLSuspense: {
+        useFirst: () => ({ threadKey: "12", parentThreadKey: "0" }),
+        useArray: (query: () => unknown, deps: unknown[]) => {
+          arrayDeps.push(deps);
+          return query();
+        },
+      },
+      MWLSPinnedThreadUtils: {
+        useFilterPinnedThreads: () => () => "facebook",
+        isPinnedThread: () => false,
+      },
+    });
+    const Section = require(PINNED_SECTION_SLOT) as (props: Props) => Element;
+    const rendered = (exports.default as (props: Props) => Element)({
+      lsEntryPoint: "inboxThreadList",
+    });
+    const view = react.contexts.find((context) => context.Provider === rendered.type);
+    if (view) view.value = true;
+    store.replace({ pins: [{ id: "12", name: "Ada" }], hidden: [] });
+
+    // Distinct boxed I64 objects representing the same parentThreadKey "0".
+    const boxedZeroA = { value: "0", toString: () => "0" };
+    const boxedZeroB = { value: "0", toString: () => "0" };
+    const section = Section({ parentThreadKey: boxedZeroA }) as Element;
+    const reader = (section.props.children as Element[])[1] as Element;
+    const phoneEl = (reader.props.children as Element[])[0] as Element;
+    (phoneEl.type as (props: Props) => unknown)(phoneEl.props);
+    expect(arrayDeps[0]?.[1]).toBe("0");
+
+    const sectionNext = Section({ parentThreadKey: boxedZeroB }) as Element;
+    const readerNext = (sectionNext.props.children as Element[])[1] as Element;
+    const phoneElNext = (readerNext.props.children as Element[])[0] as Element;
+    expect(memoCompare?.(phoneEl.props, phoneElNext.props)).toBe(true);
+    expect(memoCompare?.(phoneEl.props, { parentKey: "99" })).toBe(false);
+  });
 });

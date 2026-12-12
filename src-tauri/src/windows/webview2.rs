@@ -132,6 +132,194 @@ pub(crate) fn enable_app_region(window: &tauri::WebviewWindow) {
     }
 }
 
+/// Ask WebView2 to keep a hidden window's memory low, or back to normal when
+/// it shows. Scripts keep running at the low target, unlike a suspended
+/// webview, so Messenger still syncs and notifies.
+#[cfg(target_os = "windows")]
+pub(crate) fn set_low_memory_target(
+    window: &tauri::WebviewWindow,
+    low: bool,
+    applied: impl FnOnce(crate::webview_memory::MemoryTarget) + Send + 'static,
+) {
+    use crate::webview_memory::MemoryTarget;
+    let result = window.with_webview(move |webview| {
+        // SAFETY: wry hands over the live controller on the main thread.
+        match unsafe { memory_target(&webview.controller(), low) } {
+            Ok(()) => applied(if low {
+                MemoryTarget::Low
+            } else {
+                MemoryTarget::Normal
+            }),
+            Err(error) if error.code() == windows::Win32::Foundation::E_NOINTERFACE => {
+                applied(MemoryTarget::Unsupported);
+            }
+            Err(error) => log::warn!("could not set WebView2's memory target: {error}"),
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to set its memory target: {error}");
+    }
+}
+
+/// Settings stays loaded once closed, since rebuilding WebView2 leaks handles
+/// (window.rs). Hidden, it does nothing, so suspend it until it reopens.
+#[cfg(target_os = "windows")]
+pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow, closed: u64) {
+    try_suspend_settings(window, closed, true);
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Debug, PartialEq, Eq)]
+enum SuspendAction {
+    Done,
+    Retry,
+    ReportFailure,
+}
+
+#[cfg(target_os = "windows")]
+fn suspend_action(
+    closed: u64,
+    current: u64,
+    can_retry: bool,
+    result: &windows::core::Result<bool>,
+) -> SuspendAction {
+    use windows::Win32::Foundation::{E_NOINTERFACE, E_NOTIMPL};
+    if closed != current || matches!(result, Ok(true)) {
+        return SuspendAction::Done;
+    }
+    if let Err(error) = result
+        && matches!(error.code(), E_NOINTERFACE | E_NOTIMPL)
+    {
+        return SuspendAction::Done;
+    }
+    if can_retry {
+        SuspendAction::Retry
+    } else {
+        SuspendAction::ReportFailure
+    }
+}
+
+#[cfg(target_os = "windows")]
+fn try_suspend_settings(window: &tauri::WebviewWindow, closed: u64, can_retry: bool) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use webview2_com::TrySuspendCompletedHandler;
+    use windows::core::Interface;
+    let target = window.clone();
+    let result = window.with_webview(move |webview| {
+        if closed != crate::window::settings_generation() || target.is_visible().unwrap_or(true) {
+            return;
+        }
+        let controller = webview.controller();
+        // SAFETY: wry hands over the live controller on the main thread.
+        // WebView2 suspends only a webview its host has made invisible. Each
+        // step stands alone, since an older runtime lacks the later ones.
+        unsafe {
+            if let Err(error) = controller.SetIsVisible(false) {
+                log::warn!("could not hide the closed Settings webview: {error}");
+                return;
+            }
+            let _ = memory_target(&controller, true);
+            // TrySuspend can fail immediately or complete later with S_OK and
+            // suspended=false. Both paths get the same single retry.
+            let finish = move |result| match suspend_action(
+                closed,
+                crate::window::settings_generation(),
+                can_retry,
+                &result,
+            ) {
+                SuspendAction::Done => {}
+                SuspendAction::Retry => {
+                    tauri::async_runtime::spawn(async move {
+                        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                        try_suspend_settings(&target, closed, false);
+                    });
+                }
+                SuspendAction::ReportFailure => {
+                    log::warn!("WebView2 did not suspend Settings: {result:?}");
+                }
+            };
+            let completed = finish.clone();
+            let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+                completed(result.map(|()| suspended));
+                Ok(())
+            }));
+            let suspended = controller
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_3>())
+                .and_then(|core| core.TrySuspend(&handler));
+            if let Err(error) = suspended {
+                finish(Err(error));
+            }
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to suspend Settings: {error}");
+    }
+}
+
+/// Undo [`suspend_closed_settings`], show the Settings window, and focus it
+/// inside one UI-thread turn so a `CloseRequested` event cannot interleave
+/// between resuming the WebView2 controller and showing the native window.
+#[cfg(target_os = "windows")]
+pub(crate) fn show_settings(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
+    use windows::core::Interface;
+    let target = window.clone();
+    let result = window.with_webview(move |webview| {
+        let controller = webview.controller();
+        // SAFETY: wry hands over the live controller on the main thread.
+        // Showing the webview resumes it too; Resume covers a runtime where
+        // it does not.
+        unsafe {
+            if let Ok(core) = controller
+                .CoreWebView2()
+                .and_then(|core| core.cast::<ICoreWebView2_3>())
+            {
+                let _ = core.Resume();
+            }
+            let _ = memory_target(&controller, false);
+            if let Err(error) = controller.SetIsVisible(true) {
+                log::warn!("could not show the Settings webview again: {error}");
+                return;
+            }
+        }
+        // Keep the parent hidden if WebView2 failed. The next open retries.
+        let _ = target.show();
+        let _ = target.set_focus();
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to resume Settings: {error}");
+    }
+}
+
+/// Needs WebView2 1.0.2210 or newer; older runtimes keep the normal target.
+///
+/// # Safety
+/// Call on the main thread that owns `controller`.
+#[cfg(target_os = "windows")]
+unsafe fn memory_target(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+    low: bool,
+) -> windows::core::Result<()> {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW, COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL,
+        ICoreWebView2_19,
+    };
+    use windows::core::Interface;
+    let level = if low {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_LOW
+    } else {
+        COREWEBVIEW2_MEMORY_USAGE_TARGET_LEVEL_NORMAL
+    };
+    // SAFETY: the caller is on the controller's main thread.
+    unsafe {
+        controller
+            .CoreWebView2()?
+            .cast::<ICoreWebView2_19>()?
+            .SetMemoryUsageTargetLevel(level)
+    }
+}
+
 /// Resume Facebook's SharedWorkers when an in-place reload restarts them.
 ///
 /// WebView2 keeps its own DevTools client attached to each SharedWorker. A
@@ -331,6 +519,28 @@ fn attached_session(result: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn settings_suspend_retries_only_transient_failures_of_the_current_close_once() {
+        use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL};
+        use windows::core::Error;
+        for result in [Ok(false), Err(Error::from_hresult(E_FAIL))] {
+            assert_eq!(suspend_action(1, 1, true, &result), SuspendAction::Retry);
+            assert_eq!(
+                suspend_action(1, 1, false, &result),
+                SuspendAction::ReportFailure
+            );
+            assert_eq!(suspend_action(1, 2, true, &result), SuspendAction::Done);
+        }
+        for result in [
+            Ok(true),
+            Err(Error::from_hresult(E_NOINTERFACE)),
+            Err(Error::from_hresult(E_NOTIMPL)),
+        ] {
+            assert_eq!(suspend_action(1, 1, true, &result), SuspendAction::Done);
+        }
+    }
 
     #[test]
     fn only_shared_workers_are_attached() {

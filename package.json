@@ -23,7 +23,7 @@
     "build:theme-sources": "bun scripts/themes/sources.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.9",
+    "@biomejs/biome": "^2.6.10",
     "@tauri-apps/cli": "^2.13.0",
     "@types/bun": "^1.4.5",
     "esbuild": "^0.28.2",
@@ -32,6 +32,9 @@
   },
   "overrides": {
     "@modelcontextprotocol/sdk": {
+      "zod": "^4.6.6"
+    },
+    "tauri-plugin-mcp-server": {
       "zod": "^4.6.6"
     }
   }
