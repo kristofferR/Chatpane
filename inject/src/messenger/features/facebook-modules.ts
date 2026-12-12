@@ -62,27 +62,20 @@ export function initFacebookModuleInterception() {
   const createTimedWake = (coordinator: FacebookFTSIdleCoordinator) => {
     let pauseTimer: number | undefined;
     let armedAt = 0;
-    const arm = () => {
+    return (throttle = false) => {
+      const now = performance.now();
+      if (throttle && pauseTimer !== undefined && now - armedAt < WAKE_RENEW_THROTTLE_MS) return;
+      coordinator.wake();
       if (pauseTimer !== undefined) window.clearTimeout(pauseTimer);
-      armedAt = Date.now();
+      armedAt = now;
       pauseTimer = window.setTimeout(() => {
         pauseTimer = undefined;
         coordinator.pause();
       }, SEARCH_INDEX_WAKE_MS);
     };
-    return {
-      wake: () => {
-        coordinator.wake();
-        arm();
-      },
-      /** Extend a wake that is still running; never starts one. */
-      renew: () => {
-        if (pauseTimer !== undefined && Date.now() - armedAt >= WAKE_RENEW_THROTTLE_MS) arm();
-      },
-    };
   };
-  const { wake: wakeSearchIndex } = createTimedWake(searchIndex);
-  const { wake: wakeMediaIndex, renew: renewMediaIndex } = createTimedWake(mediaIndex);
+  const wakeSearchIndex = createTimedWake(searchIndex);
+  const wakeMediaIndex = createTimedWake(mediaIndex);
   window.__chatpaneWakeSearchIndex = wakeSearchIndex;
 
   // Messenger focuses a real input when conversation search opens. Unlike its
@@ -180,11 +173,13 @@ export function initFacebookModuleInterception() {
     },
     true,
   );
-  // Browsing the media gallery keeps an already-running media restore awake.
+  // Scrolling must also resume a gallery left open past the idle timeout.
   document.addEventListener(
     "scroll",
     (event) => {
-      if (event.target instanceof Element && isInsideDetailsPane(event.target)) renewMediaIndex();
+      if (event.isTrusted && event.target instanceof Element && isInsideDetailsPane(event.target)) {
+        wakeMediaIndex(true);
+      }
     },
     { capture: true, passive: true },
   );

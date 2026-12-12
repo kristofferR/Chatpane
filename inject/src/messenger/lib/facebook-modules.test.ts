@@ -600,6 +600,7 @@ describe("Facebook module interception", () => {
         factories.set(name, factory as ModuleFactory);
       }
     };
+    Object.defineProperty(define, "apply", { value: undefined });
     const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
     const originalFactory = mock((...args: unknown[]) => {
       (args[5] as { exports: unknown }).exports = () => "casting";
@@ -874,7 +875,7 @@ describe("Facebook module interception", () => {
     const lazyStarted = mock((_started: boolean) => {});
     const lazyLoop = mock(() => Promise.resolve("lazy-ran"));
     let ready = false;
-    const lazyRestore = {
+    let lazyRestore = {
       setKeepWhileLoop_FOR_TESTING_ONLY: lazyKeep,
       setIsStarted: lazyStarted,
       startSyncingLoop: lazyLoop,
@@ -900,6 +901,22 @@ describe("Facebook module interception", () => {
 
     mediaIndex.wake();
     expect(lazyLoop).toHaveBeenCalledTimes(1);
+
+    // A worker reset swaps the singleton while the gallery is open.
+    const replacementLoop = mock(() => Promise.resolve("new-worker"));
+    lazyRestore = {
+      setKeepWhileLoop_FOR_TESTING_ONLY: mock((_keep: boolean) => {}),
+      setIsStarted: mock((_started: boolean) => {}),
+      startSyncingLoop: replacementLoop,
+    };
+    (exports.getMediaRestoreSync as () => typeof lazyRestore)();
+    expect(lazyKeep).toHaveBeenLastCalledWith(false);
+    expect(replacementLoop).toHaveBeenCalledTimes(1);
+    mediaIndex.pause();
+    mediaIndex.wake();
+    await obtained.startSyncingLoop();
+    expect(lazyLoop).toHaveBeenCalledTimes(1);
+    expect(replacementLoop).toHaveBeenCalledTimes(2);
 
     // Frozen restore objects fail open without breaking registration or wake/pause.
     const frozenLoop = mock(() => Promise.resolve("frozen"));

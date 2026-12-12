@@ -292,15 +292,16 @@ function isFacebookFTSRestoreSync(value: unknown): value is FacebookFTSRestoreSy
 function collectRestoreSyncs(
   value: unknown,
   seen: WeakSet<object>,
-  emitted: WeakSet<object>,
+  emitted: Map<FacebookRestoreSyncKind, FacebookFTSRestoreSync>,
   onFTSRestoreSync: (restore: FacebookFTSRestoreSync, kind: FacebookRestoreSyncKind) => void,
 ) {
   if (!value || typeof value !== "object" || seen.has(value)) return;
   seen.add(value);
   const record = value as Record<string, unknown>;
   const notify = (candidate: unknown, kind: FacebookRestoreSyncKind) => {
-    if (!isFacebookFTSRestoreSync(candidate) || emitted.has(candidate)) return;
-    emitted.add(candidate);
+    if (!isFacebookFTSRestoreSync(candidate)) return;
+    if (emitted.get("fts") === candidate || emitted.get("media") === candidate) return;
+    emitted.set(kind, candidate);
     try {
       onFTSRestoreSync(candidate, kind);
     } catch (_) {}
@@ -336,7 +337,7 @@ function captureFTSRestoreSync(
   onFTSRestoreSync: (restore: FacebookFTSRestoreSync, kind: FacebookRestoreSyncKind) => void,
 ) {
   const seen = new WeakSet<object>();
-  const emitted = new WeakSet<object>();
+  const emitted = new Map<FacebookRestoreSyncKind, FacebookFTSRestoreSync>();
   const inspect = (value: unknown) => {
     collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync);
   };
@@ -360,16 +361,17 @@ function captureFTSRestoreSync(
  */
 export class FacebookFTSIdleCoordinator {
   private active = false;
-  private readonly restores = new Map<
-    FacebookFTSRestoreSync,
-    (this: unknown, ...args: unknown[]) => unknown
-  >();
+  private current?: FacebookFTSRestoreSync;
+  private readonly wrapped = new WeakSet<FacebookFTSRestoreSync>();
 
   register(restore: FacebookFTSRestoreSync) {
-    if (this.restores.has(restore)) return;
-    const original = restore.startSyncingLoop as (this: unknown, ...args: unknown[]) => unknown;
-    this.restores.set(restore, original);
-    this.wrapStartSyncingLoop(restore, original);
+    if (this.current === restore) return;
+    // Worker replacement invalidates the previous singleton. Never restart it
+    // when the user next opens search or the gallery.
+    const previous = this.current;
+    this.current = restore;
+    if (previous && this.active) this.stop(previous);
+    if (!this.wrapped.has(restore)) this.wrapStartSyncingLoop(restore);
     if (this.active) this.start(restore);
     else this.stop(restore);
   }
@@ -377,25 +379,24 @@ export class FacebookFTSIdleCoordinator {
   wake() {
     if (this.active) return;
     this.active = true;
-    for (const restore of this.restores.keys()) this.start(restore);
+    if (this.current) this.start(this.current);
   }
 
   pause() {
     this.active = false;
-    for (const restore of this.restores.keys()) this.stop(restore);
+    if (this.current) this.stop(this.current);
   }
 
-  private wrapStartSyncingLoop(
-    restore: FacebookFTSRestoreSync,
-    original: (this: unknown, ...args: unknown[]) => unknown,
-  ) {
-    const isActive = () => this.active;
+  private wrapStartSyncingLoop(restore: FacebookFTSRestoreSync) {
+    const original = restore.startSyncingLoop as FacebookModuleFactory;
+    const isActive = () => this.active && this.current === restore;
     const wrapped = preserveArity(function (this: unknown, ...args: unknown[]) {
       if (!isActive()) return Promise.resolve();
       return Reflect.apply(original, this, args);
     }, original);
     try {
       restore.startSyncingLoop = wrapped;
+      this.wrapped.add(restore);
     } catch (_) {}
   }
 
@@ -403,8 +404,7 @@ export class FacebookFTSIdleCoordinator {
     try {
       restore.setKeepWhileLoop_FOR_TESTING_ONLY(true);
       restore.setIsStarted(false);
-      const original = this.restores.get(restore) ?? restore.startSyncingLoop;
-      const result = Reflect.apply(original, restore, []);
+      const result = restore.startSyncingLoop();
       if (result && typeof (result as PromiseLike<unknown>).then === "function") {
         Promise.resolve(result).catch(() => {});
       }
@@ -912,7 +912,7 @@ export function createFacebookModuleDefineInterceptor(
         isHasteESModule(args[3]),
         namedExports,
       );
-      return nextDefine.apply(thisArg, args);
+      return Reflect.apply(nextDefine, thisArg, args);
     });
   };
 

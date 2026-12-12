@@ -7941,8 +7941,9 @@ ${button.innerHTML}`)
     seen.add(value);
     const record4 = value;
     const notify = (candidate, kind) => {
-      if (!isFacebookFTSRestoreSync(candidate) || emitted.has(candidate)) return;
-      emitted.add(candidate);
+      if (!isFacebookFTSRestoreSync(candidate)) return;
+      if (emitted.get("fts") === candidate || emitted.get("media") === candidate) return;
+      emitted.set(kind, candidate);
       try {
         onFTSRestoreSync(candidate, kind);
       } catch (_) {
@@ -7970,7 +7971,7 @@ ${button.innerHTML}`)
   }
   function captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync) {
     const seen = /* @__PURE__ */ new WeakSet();
-    const emitted = /* @__PURE__ */ new WeakSet();
+    const emitted = /* @__PURE__ */ new Map();
     const inspect2 = (value) => {
       collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync);
     };
@@ -7989,33 +7990,37 @@ ${button.innerHTML}`)
   var FacebookFTSIdleCoordinator = class {
     constructor() {
       __publicField(this, "active", false);
-      __publicField(this, "restores", /* @__PURE__ */ new Map());
+      __publicField(this, "current");
+      __publicField(this, "wrapped", /* @__PURE__ */ new WeakSet());
     }
     register(restore2) {
-      if (this.restores.has(restore2)) return;
-      const original = restore2.startSyncingLoop;
-      this.restores.set(restore2, original);
-      this.wrapStartSyncingLoop(restore2, original);
+      if (this.current === restore2) return;
+      const previous = this.current;
+      this.current = restore2;
+      if (previous && this.active) this.stop(previous);
+      if (!this.wrapped.has(restore2)) this.wrapStartSyncingLoop(restore2);
       if (this.active) this.start(restore2);
       else this.stop(restore2);
     }
     wake() {
       if (this.active) return;
       this.active = true;
-      for (const restore2 of this.restores.keys()) this.start(restore2);
+      if (this.current) this.start(this.current);
     }
     pause() {
       this.active = false;
-      for (const restore2 of this.restores.keys()) this.stop(restore2);
+      if (this.current) this.stop(this.current);
     }
-    wrapStartSyncingLoop(restore2, original) {
-      const isActive = () => this.active;
+    wrapStartSyncingLoop(restore2) {
+      const original = restore2.startSyncingLoop;
+      const isActive = () => this.active && this.current === restore2;
       const wrapped3 = preserveArity(function(...args) {
         if (!isActive()) return Promise.resolve();
         return Reflect.apply(original, this, args);
       }, original);
       try {
         restore2.startSyncingLoop = wrapped3;
+        this.wrapped.add(restore2);
       } catch (_) {
       }
     }
@@ -8023,8 +8028,7 @@ ${button.innerHTML}`)
       try {
         restore2.setKeepWhileLoop_FOR_TESTING_ONLY(true);
         restore2.setIsStarted(false);
-        const original = this.restores.get(restore2) ?? restore2.startSyncingLoop;
-        const result = Reflect.apply(original, restore2, []);
+        const result = restore2.startSyncingLoop();
         if (result && typeof result.then === "function") {
           Promise.resolve(result).catch(() => {
           });
@@ -8378,7 +8382,7 @@ ${button.innerHTML}`)
           isHasteESModule(args[3]),
           namedExports
         );
-        return nextDefine.apply(thisArg, args);
+        return Reflect.apply(nextDefine, thisArg, args);
       });
     };
     if (nicknamePreference !== void 0) {
@@ -9332,27 +9336,20 @@ ${time}`;
     const createTimedWake = (coordinator) => {
       let pauseTimer;
       let armedAt = 0;
-      const arm = () => {
+      return (throttle = false) => {
+        const now = performance.now();
+        if (throttle && pauseTimer !== void 0 && now - armedAt < WAKE_RENEW_THROTTLE_MS) return;
+        coordinator.wake();
         if (pauseTimer !== void 0) clearTimeout(pauseTimer);
-        armedAt = Date.now();
+        armedAt = now;
         pauseTimer = setTimeout(() => {
           pauseTimer = void 0;
           coordinator.pause();
         }, SEARCH_INDEX_WAKE_MS);
       };
-      return {
-        wake: () => {
-          coordinator.wake();
-          arm();
-        },
-        /** Extend a wake that is still running; never starts one. */
-        renew: () => {
-          if (pauseTimer !== void 0 && Date.now() - armedAt >= WAKE_RENEW_THROTTLE_MS) arm();
-        }
-      };
     };
-    const { wake: wakeSearchIndex } = createTimedWake(searchIndex);
-    const { wake: wakeMediaIndex, renew: renewMediaIndex } = createTimedWake(mediaIndex);
+    const wakeSearchIndex = createTimedWake(searchIndex);
+    const wakeMediaIndex = createTimedWake(mediaIndex);
     window.__chatpaneWakeSearchIndex = wakeSearchIndex;
     document.addEventListener(
       "focusin",
@@ -9424,7 +9421,9 @@ ${time}`;
     document.addEventListener(
       "scroll",
       (event) => {
-        if (event.target instanceof Element && isInsideDetailsPane(event.target)) renewMediaIndex();
+        if (event.isTrusted && event.target instanceof Element && isInsideDetailsPane(event.target)) {
+          wakeMediaIndex(true);
+        }
       },
       { capture: true, passive: true }
     );
