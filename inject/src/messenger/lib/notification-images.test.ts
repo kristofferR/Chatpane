@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import {
   notificationPhotoText,
+  notificationThumbnail,
   notificationThumbnailSize,
   readSinglePhoto,
 } from "./notification-images";
@@ -68,5 +69,52 @@ test("notification thumbnails preserve portrait and landscape aspect ratios with
     [1, Number.POSITIVE_INFINITY],
   ]) {
     expect(notificationThumbnailSize(width!, height!)).toBeNull();
+  }
+});
+
+test("notificationThumbnail resets canvas dimensions to release backing store on success and error", async () => {
+  const originalImage = globalThis.Image;
+  const originalDocument = globalThis.document;
+  let shouldThrow = false;
+  const canvases: Array<{ width: number; height: number }> = [];
+  class MockImage {
+    crossOrigin = "";
+    naturalWidth = 400;
+    naturalHeight = 200;
+    onload: (() => void) | null = null;
+    onerror: (() => void) | null = null;
+    removeAttribute() {}
+    set src(_value: string) {
+      queueMicrotask(() => this.onload?.());
+    }
+  }
+  const mockDocument = {
+    createElement: (tag: string) => {
+      expect(tag).toBe("canvas");
+      const canvas = {
+        width: 0,
+        height: 0,
+        getContext: () => ({ drawImage: () => {} }),
+        toDataURL: () => {
+          if (shouldThrow) throw new Error("tainted");
+          return "data:image/png;base64,ok";
+        },
+      };
+      canvases.push(canvas);
+      return canvas;
+    },
+  };
+  Object.defineProperty(globalThis, "Image", { value: MockImage, configurable: true });
+  Object.defineProperty(globalThis, "document", { value: mockDocument, configurable: true });
+  try {
+    expect(await notificationThumbnail("https://cdn/photo.jpg")).toBe("data:image/png;base64,ok");
+    expect(canvases[0]).toMatchObject({ width: 0, height: 0 });
+
+    shouldThrow = true;
+    expect(await notificationThumbnail("https://cdn/tainted.jpg")).toBe("");
+    expect(canvases[1]).toMatchObject({ width: 0, height: 0 });
+  } finally {
+    Object.defineProperty(globalThis, "Image", { value: originalImage, configurable: true });
+    Object.defineProperty(globalThis, "document", { value: originalDocument, configurable: true });
   }
 });

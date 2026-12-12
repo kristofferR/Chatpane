@@ -295,6 +295,39 @@ describe("SenderAvatarStore", () => {
     expect(store.lookup(THREAD, "Jane")).toBe("https://cdn/jane.jpg");
     expect(oversized.getItem(SENDER_AVATAR_STORAGE_KEY)).toContain("jane");
   });
+
+  test("batches a burst of harvest updates into one storage write", async () => {
+    let writes = 0;
+    const values = new Map<string, string>();
+    const storage = {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        writes += 1;
+        values.set(key, value);
+      },
+    };
+    const store = new SenderAvatarStore(storage);
+    store.rememberGroupThread(THREAD);
+    for (let i = 0; i < 20; i += 1) {
+      store.remember(THREAD, `Member ${i}`, `https://cdn/member-${i}.jpg`);
+    }
+    // Deferred via microtask: zero synchronous writes during the harvest loop.
+    expect(writes).toBe(0);
+    await Promise.resolve();
+    expect(writes).toBe(1);
+    // Explicit flush on a clean store is a no-op.
+    store.flush();
+    expect(writes).toBe(1);
+    // Explicit flush writes immediately and makes the queued microtask a no-op.
+    store.remember(THREAD, "Member 20", "https://cdn/member-20.jpg");
+    store.flush();
+    expect(writes).toBe(2);
+    await Promise.resolve();
+    expect(writes).toBe(2);
+    expect(new SenderAvatarStore(storage).lookup(THREAD, "Member 19")).toBe(
+      "https://cdn/member-19.jpg",
+    );
+  });
 });
 
 describe("avatarPhotoId", () => {

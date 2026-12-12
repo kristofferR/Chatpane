@@ -145,14 +145,38 @@ export interface PageNotificationSignal extends NotificationText {
 const normalizeNotificationText = (value: string) =>
   value.trim().replace(/\s+/g, " ").toLocaleLowerCase();
 
+const textEncoder = new TextEncoder();
+const FNV_OFFSET_HI = 0xcbf29ce4;
+const FNV_OFFSET_LO = 0x84222325;
+const FNV_PRIME_LO = 0x1b3;
+
+interface Fnv64State {
+  hi: number;
+  lo: number;
+}
+
+// 64-bit FNV-1a in two 32-bit unsigned halves: multiplying by 0x100000001b3
+// (= 2^40 + 0x1b3) stays exact in IEEE-754 numbers (lo * 0x1b3 < 2^41 < 2^53)
+// with no BigInt allocations.
+const fnv64Byte = (state: Fnv64State, byte: number): void => {
+  const lo = (state.lo ^ byte) >>> 0;
+  const prodLo = lo * FNV_PRIME_LO;
+  state.hi =
+    (Math.imul(state.hi, FNV_PRIME_LO) + ((lo << 8) >>> 0) + Math.floor(prodLo / 0x100000000)) >>>
+    0;
+  state.lo = prodLo >>> 0;
+};
+
+const fnv64Hex = (hi: number, lo: number): string =>
+  hi.toString(16).padStart(8, "0") + lo.toString(16).padStart(8, "0");
+
 const hashText = (value: string): string => {
-  let hash = 0xcbf29ce484222325n;
-  const prime = 0x100000001b3n;
-  for (const byte of new TextEncoder().encode(value)) {
-    hash ^= BigInt(byte);
-    hash = BigInt.asUintN(64, hash * prime);
+  const state: Fnv64State = { hi: FNV_OFFSET_HI, lo: FNV_OFFSET_LO };
+  const bytes = textEncoder.encode(value);
+  for (let i = 0; i < bytes.length; i++) {
+    fnv64Byte(state, bytes[i]!);
   }
-  return hash.toString(16).padStart(16, "0");
+  return fnv64Hex(state.hi, state.lo);
 };
 
 const matchesExactOrTruncated = (left: string, right: string): boolean => {
@@ -639,13 +663,58 @@ const receiptMatch = (receipt: PageNotificationReceipt): PageNotificationReceipt
   ...(receipt.suppressedDraft ? { suppressedDraft: true } : {}),
 });
 
+const feedUtf8Replacement = (state: Fnv64State): void => {
+  fnv64Byte(state, 0xef);
+  fnv64Byte(state, 0xbf);
+  fnv64Byte(state, 0xbd);
+};
+
+// Incremental O(L) equivalent of hashing `value.slice(0, length)` for every
+// prefix length in [MIN_TRUNCATED_MATCH_LENGTH, lastPrefix] plus `value`.
 const opaqueTextIdentity = (value: string, prefixLimit: number): OpaqueTextIdentity => {
   const prefixes: [number, string][] = [];
   const lastPrefix = Math.min(value.length - 1, prefixLimit);
-  for (let length = MIN_TRUNCATED_MATCH_LENGTH; length <= lastPrefix; length++) {
-    prefixes.push([length, hashText(value.slice(0, length))]);
+  const state: Fnv64State = { hi: FNV_OFFSET_HI, lo: FNV_OFFSET_LO };
+  for (let i = 0; i < value.length; i++) {
+    const unit = value.charCodeAt(i);
+    if (unit < 0x80) {
+      fnv64Byte(state, unit);
+    } else if (unit < 0x800) {
+      fnv64Byte(state, 0xc0 | (unit >> 6));
+      fnv64Byte(state, 0x80 | (unit & 0x3f));
+    } else if (unit >= 0xd800 && unit <= 0xdbff) {
+      const next = i + 1 < value.length ? value.charCodeAt(i + 1) : 0;
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        // Slicing between a surrogate pair leaves a lone high surrogate, which
+        // TextEncoder turns into U+FFFD without changing the paired code point.
+        const splitLength = i + 1;
+        if (splitLength >= MIN_TRUNCATED_MATCH_LENGTH && splitLength <= lastPrefix) {
+          const split: Fnv64State = { hi: state.hi, lo: state.lo };
+          feedUtf8Replacement(split);
+          prefixes.push([splitLength, fnv64Hex(split.hi, split.lo)]);
+        }
+        const cp = 0x10000 + ((unit - 0xd800) << 10) + (next - 0xdc00);
+        fnv64Byte(state, 0xf0 | (cp >> 18));
+        fnv64Byte(state, 0x80 | ((cp >> 12) & 0x3f));
+        fnv64Byte(state, 0x80 | ((cp >> 6) & 0x3f));
+        fnv64Byte(state, 0x80 | (cp & 0x3f));
+        i++;
+      } else {
+        feedUtf8Replacement(state);
+      }
+    } else if (unit >= 0xdc00 && unit <= 0xdfff) {
+      feedUtf8Replacement(state);
+    } else {
+      fnv64Byte(state, 0xe0 | (unit >> 12));
+      fnv64Byte(state, 0x80 | ((unit >> 6) & 0x3f));
+      fnv64Byte(state, 0x80 | (unit & 0x3f));
+    }
+    const length = i + 1;
+    if (length >= MIN_TRUNCATED_MATCH_LENGTH && length <= lastPrefix) {
+      prefixes.push([length, fnv64Hex(state.hi, state.lo)]);
+    }
   }
-  return { length: value.length, full: hashText(value), prefixes };
+  return { length: value.length, full: fnv64Hex(state.hi, state.lo), prefixes };
 };
 
 const opaqueNotificationIdentity = (title: string, body: string): OpaqueNotificationIdentity => {
@@ -1028,9 +1097,18 @@ export class PageNotificationReceiptStore {
     now = Date.now(),
   ): number | null {
     this.prune(now);
+    const draftThreads = new Set<string>();
+    for (const receipt of this.receipts) {
+      if (receipt.draftThread) draftThreads.add(receipt.draftThread);
+    }
+    if (!draftThreads.size) {
+      this.draftMismatches.clear();
+      return null;
+    }
     const previews = new Map<string, OpaqueNotificationIdentity[]>();
     for (const row of rows) {
       const key = hashText(row.key);
+      if (!draftThreads.has(key)) continue;
       const identities = previews.get(key) ?? [];
       identities.push(opaqueNotificationIdentity(row.title, row.body));
       previews.set(key, identities);
@@ -1579,6 +1657,10 @@ export class StableMismatchTracker {
   >();
 
   constructor(private readonly stableMs: number) {}
+
+  clear(): void {
+    this.streaks.clear();
+  }
 
   observe(
     mismatches: Iterable<readonly [string, string]>,

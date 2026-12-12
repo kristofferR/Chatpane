@@ -105,18 +105,46 @@ export function patchNicknameReplies(
       sender = id("senderId"),
       recipient = id("replyToUserId");
     useEffect(() => {
-      if (!key || typeof text !== "string" || !text) return;
+      // In the default "all" mode replyAttribution is always a no-op; skip
+      // the IndexedDB read and avoid holding participant state per reply.
+      if (mode === "all") {
+        if (names !== null) setNames(null);
+        return;
+      }
+      if (!key || (!sender && !recipient) || typeof text !== "string" || !text) return;
       let cancelled = false;
       readNames(key)
         .then((info) => {
-          if (!cancelled) setNames({ key, info });
+          if (cancelled) return;
+          // Retain only the sender/recipient needed for this reply rather than
+          // copying an entire group's participant list into every reply's state.
+          const slimInfo: ConversationNotificationNames | null = info
+            ? {
+                title: "",
+                isGroup: info.isGroup,
+                participants: info.participants
+                  .filter(
+                    (person) =>
+                      (sender !== "" && person.id === sender) ||
+                      (recipient !== "" && person.id === recipient),
+                  )
+                  .map(({ id, name, firstName, nickname }) => ({
+                    id,
+                    name,
+                    firstName,
+                    nickname,
+                    avatar: "",
+                  })),
+              }
+            : null;
+          setNames({ key, info: slimInfo });
         })
         .catch(() => {});
       return () => {
         cancelled = true;
       };
-    }, [key, text, mode]);
-    return typeof text === "string" && names?.key === key && names.info
+    }, [key, sender, recipient, text, mode]);
+    return mode !== "all" && typeof text === "string" && names?.key === key && names.info
       ? replyAttribution(text, sender, recipient, names.info, mode)
       : text;
   };
