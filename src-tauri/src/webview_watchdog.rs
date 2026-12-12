@@ -400,6 +400,8 @@ struct HeartbeatPayload {
     // This routes heartbeats to the right window generation; it is not a
     // security credential. The remote page already has event-plugin access.
     id: u64,
+    /// Only replies to a native probe carry its sequence number.
+    ping_id: Option<u32>,
     protected: bool,
     /// Whether a `/messages` document still has visible page controls. Older
     /// payloads omit this and retain the renderer-only watchdog behaviour.
@@ -501,6 +503,8 @@ struct WatchdogState {
     memory: RendererMemory,
     idle_trim: IdleTrim,
     last_ping_at: Option<Duration>,
+    ping_id: u32,
+    ping_reply_at: Option<Duration>,
     /// Extra time the heartbeat deadline allows while pings are relaxed, so a
     /// slower cadence never reads as a stall. Cleared on reply or visibility.
     ping_slack: Duration,
@@ -650,17 +654,31 @@ impl WatchdogState {
     }
 
     fn navigation_started(&mut self, now: Duration) {
+        self.clear_ping();
         self.navigation_started_at = Some(now);
         self.render.pause(now);
         self.memory.pause();
         self.idle_trim.pause();
     }
 
-    fn last_ping_answered(&self) -> bool {
-        matches!(
-            (self.last_ping_at, self.last_heartbeat_at),
-            (Some(ping), Some(heartbeat)) if heartbeat >= ping
-        )
+    fn clear_ping(&mut self) {
+        self.last_ping_at = None;
+        self.ping_reply_at = None;
+        self.ping_slack = Duration::ZERO;
+    }
+
+    fn start_ping(&mut self, now: Duration) {
+        self.ping_id = self.ping_id.wrapping_add(1);
+        self.last_ping_at = Some(now);
+        self.ping_reply_at = None;
+    }
+
+    fn note_ping_reply(&mut self, id: Option<u32>, now: Duration) {
+        // A periodic page heartbeat or a delayed reply to an older ping
+        // cannot confirm that this particular eval ran.
+        if self.last_ping_at.is_some() && id == Some(self.ping_id) {
+            self.ping_reply_at.get_or_insert(now);
+        }
     }
 
     /// How often to ping: relaxed only while the window is hidden, its page
@@ -668,7 +686,7 @@ impl WatchdogState {
     /// missed answer included, goes straight back to the normal cadence.
     fn ping_interval(&self, now: Duration, visible: bool) -> Duration {
         let settled = !visible
-            && self.last_ping_answered()
+            && self.ping_reply_at.is_some()
             && self.idle_trim.healthy()
             && self.system_resumed_at.is_none()
             && self.missing_content_since.is_none()
@@ -688,7 +706,7 @@ impl WatchdogState {
             // Ping immediately on return. The caller waits PING_RESPONSE_GRACE
             // before enforcing the normal visible deadline again.
             self.ping_slack = Duration::ZERO;
-            self.last_ping_at = Some(now);
+            self.start_ping(now);
             return true;
         }
         let interval = self.ping_interval(now, visible);
@@ -700,7 +718,7 @@ impl WatchdogState {
             .last_ping_at
             .is_none_or(|at| now.saturating_sub(at) >= interval.saturating_sub(PING_INTERVAL / 2));
         if due {
-            self.last_ping_at = Some(now);
+            self.start_ping(now);
         }
         due
     }
@@ -724,6 +742,7 @@ impl WatchdogState {
 
     #[cfg(any(target_os = "macos", test))]
     fn system_resumed(&mut self, now: Duration) {
+        self.clear_ping();
         self.render.pause(now);
         self.memory.pause();
         self.idle_trim.pause();
@@ -766,7 +785,7 @@ impl WatchdogState {
         self.memory.pause();
         self.idle_trim.pause();
         self.last_heartbeat_at = None;
-        self.ping_slack = Duration::ZERO;
+        self.clear_ping();
         self.system_resumed_at = None;
         self.navigation_started_at = None;
         self.unresponsive_reload_attempted = false;
@@ -879,6 +898,7 @@ impl WebviewWatchdog {
             }
             let mut state = heartbeat_state.lock().unwrap();
             let now = started_at.elapsed();
+            state.note_ping_reply(payload.ping_id, now);
             state.render.window_changed(now, native_window.unwrap_or_default());
             state.render.observe(now, payload.render.as_ref());
             let account = rate_limit_account(payload.rate_limit_account.as_deref()).to_owned();
@@ -1087,13 +1107,16 @@ impl WebviewWatchdog {
                 // the page actually executed it; a successful eval call alone only
                 // proves that WebKit accepted the request.
                 let visible = !confirmed_hidden(render_window_state(&watchdog_window));
-                if state
-                    .lock()
-                    .unwrap()
-                    .ping_due(started_at.elapsed(), visible)
-                {
-                    let _ = watchdog_window
-                        .eval(format!("window.__chatpaneHeartbeat?.({watchdog_id});"));
+                let ping_id = {
+                    let mut state = state.lock().unwrap();
+                    state
+                        .ping_due(started_at.elapsed(), visible)
+                        .then_some(state.ping_id)
+                };
+                if let Some(ping_id) = ping_id {
+                    let _ = watchdog_window.eval(format!(
+                        "window.__chatpaneHeartbeat?.({watchdog_id}, {ping_id});"
+                    ));
                     tokio::time::sleep(PING_RESPONSE_GRACE).await;
                     #[cfg(target_os = "macos")]
                     if crate::macos::power::is_system_sleeping()
@@ -1153,8 +1176,15 @@ impl WebviewWatchdog {
                         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                         let _ = wants_trim;
                         if native_window.is_some() {
-                            recycle_idle_renderer(&watchdog_window, &state, started_at, &label)
-                                .await;
+                            recycle_idle_renderer(
+                                &watchdog_window,
+                                &state,
+                                started_at,
+                                &label,
+                                #[cfg(target_os = "macos")]
+                                resume_generation,
+                            )
+                            .await;
                         }
                     }
                     WatchdogAction::Protected => {
@@ -1566,11 +1596,8 @@ impl WatchdogState {
     // The relaxed stall deadline is grace to answer, not evidence of health.
     // With Hold Failures, only recycle on a fresh reply, never a skipped tick.
     fn memory_ping_ready(&self, now: Duration, holding: bool) -> bool {
-        self.last_ping_answered()
-            && (!holding
-                || self
-                    .last_heartbeat_at
-                    .is_some_and(|at| now.saturating_sub(at) < PING_INTERVAL))
+        self.ping_reply_at
+            .is_some_and(|at| !holding || now.saturating_sub(at) < PING_INTERVAL)
     }
 
     fn memory_restart_ready(&self, now: Duration, document_epoch_ms: u64, holding: bool) -> bool {
@@ -1655,7 +1682,14 @@ async fn recycle_idle_renderer(
     state: &Arc<Mutex<WatchdogState>>,
     started_at: Instant,
     label: &str,
+    #[cfg(target_os = "macos")] resume_generation: u64,
 ) {
+    #[cfg(target_os = "macos")]
+    if crate::macos::power::is_system_sleeping()
+        || crate::macos::power::resume_generation() != resume_generation
+    {
+        return;
+    }
     let holding = hold_failures(window);
     let (document_epoch_ms, current_baseline) = {
         let mut state = state.lock().unwrap();
@@ -1671,14 +1705,20 @@ async fn recycle_idle_renderer(
         };
         (epoch, state.memory.sampling_baseline())
     };
-    #[cfg(target_os = "macos")]
-    let resume_generation = crate::macos::power::resume_generation();
     let Some(footprint) = crate::renderer_memory::footprint(window, current_baseline).await else {
         return;
     };
+    #[cfg(target_os = "macos")]
+    if crate::macos::power::is_system_sleeping()
+        || crate::macos::power::resume_generation() != resume_generation
+    {
+        return;
+    }
     let baseline = {
         let mut state = state.lock().unwrap();
-        if !state.last_ping_answered() || !memory_sampling_available(window, &mut state) {
+        if !state.memory_ping_ready(started_at.elapsed(), holding)
+            || !memory_sampling_available(window, &mut state)
+        {
             return;
         }
         state
@@ -2021,12 +2061,14 @@ mod tests {
         state.idle_trim.heartbeat(true);
         let start = Duration::from_secs(3600);
         assert!(state.ping_due(start, false));
+        state.note_ping_reply(Some(state.ping_id), start);
         state.heartbeat(start, false, Some(true), Some(RealtimeSignal::Ok));
         let skipped = start + PING_INTERVAL;
         assert!(!state.ping_due(skipped, false));
         assert!(state.memory_restart_ready(skipped, 1, false));
         assert!(!state.memory_restart_ready(skipped, 1, true));
 
+        let previous_id = state.ping_id;
         let ping = start + HIDDEN_PING_INTERVAL;
         assert!(state.ping_due(ping, false));
         let now = ping + PING_RESPONSE_GRACE;
@@ -2037,6 +2079,11 @@ mod tests {
             assert!(!state.memory_restart_ready(now, 1, holding));
         }
         state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
+        state.note_ping_reply(None, now);
+        assert!(!state.memory_ping_ready(now, false));
+        state.note_ping_reply(Some(previous_id), now);
+        assert!(!state.memory_ping_ready(now, true));
+        state.note_ping_reply(Some(state.ping_id), now);
         assert!(state.memory_restart_ready(now, 1, true));
     }
 
@@ -2047,11 +2094,15 @@ mod tests {
         state.memory.window(Duration::ZERO, false, false);
         let resumed_at = Duration::from_secs(3600);
         assert!(state.ping_due(resumed_at, false));
+        state.note_ping_reply(Some(state.ping_id), resumed_at);
         state.heartbeat(resumed_at, false, Some(true), Some(RealtimeSignal::Ok));
         assert!(state.memory.wants_sample(resumed_at));
         assert!(state.memory_restart_ready(resumed_at, 1, false));
 
+        let before_sleep = state.ping_id;
         state.system_resumed(resumed_at);
+        state.note_ping_reply(Some(before_sleep), resumed_at);
+        assert!(!state.memory_ping_ready(resumed_at, false));
         let now = resumed_at + PING_INTERVAL;
         assert_eq!(state.action(now), WatchdogAction::None);
         assert!(!state.memory.wants_sample(now));
@@ -2063,6 +2114,9 @@ mod tests {
 
         state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
         state.memory.heartbeat(now, 1, true);
+        assert!(!state.memory_restart_ready(now, 1, false));
+        assert!(state.ping_due(now, false));
+        state.note_ping_reply(Some(state.ping_id), now);
         assert!(state.memory_restart_ready(now, 1, false));
         // Resume starts a fresh settling interval before measuring again.
         assert!(!state.memory.wants_sample(now));
@@ -2074,10 +2128,12 @@ mod tests {
         let secs = Duration::from_secs;
         let mut state = WatchdogState::default();
         assert!(state.ping_due(secs(0), false));
+        state.note_ping_reply(Some(state.ping_id), secs(0));
         state.heartbeat(secs(0), false, Some(true), Some(RealtimeSignal::Ok));
         state.idle_trim.heartbeat(true);
         // Visible: every tick.
         assert!(state.ping_due(secs(5), true));
+        state.note_ping_reply(Some(state.ping_id), secs(5));
         state.heartbeat(secs(5), false, Some(true), Some(RealtimeSignal::Ok));
         // Hidden and settled: one ping in four ticks.
         assert!(!state.ping_due(secs(10), false));
@@ -2123,6 +2179,7 @@ mod tests {
         let secs = Duration::from_secs;
         let mut state = WatchdogState::default();
         assert!(state.ping_due(secs(0), false));
+        state.note_ping_reply(Some(state.ping_id), secs(0));
         state.heartbeat(secs(0), false, Some(true), Some(RealtimeSignal::Ok));
         state.idle_trim.heartbeat(true);
         assert!(!state.ping_due(secs(5), false));
@@ -2144,9 +2201,11 @@ mod tests {
         let secs = Duration::from_secs;
         let mut state = WatchdogState::default();
         assert!(state.ping_due(secs(0), false));
+        state.note_ping_reply(Some(state.ping_id), secs(0));
         state.heartbeat(secs(0), false, Some(true), Some(RealtimeSignal::Stale));
         state.idle_trim.heartbeat(false);
         assert!(state.ping_due(secs(5), false));
+        state.note_ping_reply(Some(state.ping_id), secs(5));
         state.heartbeat(secs(5), true, Some(true), Some(RealtimeSignal::Ok));
         state.idle_trim.heartbeat(true);
         state.navigation_started(secs(5));
@@ -2160,6 +2219,7 @@ mod tests {
         state.memory.heartbeat(Duration::ZERO, 1, true);
         state.memory.window(Duration::ZERO, false, false);
         assert!(state.ping_due(now, false));
+        state.note_ping_reply(Some(state.ping_id), now);
         state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
         assert!(state.memory_restart_ready(now, 1, false));
         assert!(!state.memory_restart_ready(now, 2, false));
