@@ -180,6 +180,7 @@ test.skipIf(!chromium)(
       `,
       "/messages/t/1/",
       '<main role="main"><div role="log" style="height:500px;overflow:auto"><div role="dialog"></div><div style="height:8000px"></div></div></main>',
+      null,
     );
   },
   60_000,
@@ -239,6 +240,17 @@ async function checkPhotoLoading() {
       });
     await loaded(near);
     check("current photo failed to load", near.complete && near.naturalWidth === 250);
+    const initialRequests: string[] = await fetch("/chat-photos/requests").then((response) =>
+      response.json(),
+    );
+    check(
+      "current photo never requested on open",
+      initialRequests.includes("/chat-photos/near.svg"),
+    );
+    check(
+      "older photo requested before scrolling",
+      !initialRequests.includes("/chat-photos/far.svg"),
+    );
     log.scrollTop = 0;
     await loaded(far);
     check("older photo failed to load after scrolling", far.complete && far.naturalWidth === 250);
@@ -347,7 +359,7 @@ async function runBrowserHarness(
   entryContents: string,
   path: string,
   bodyHtml: string,
-  virtualTimeBudget = 12000,
+  virtualTimeBudget: number | null = 12000,
 ) {
   const directory = await mkdtemp(join(tmpdir(), `chatpane-${name}-`));
   try {
@@ -363,15 +375,27 @@ async function runBrowserHarness(
         <script>
         globalThis.__CHATPANE_I18N__ = ${JSON.stringify(globalThis.__CHATPANE_I18N__)};
         window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
+        ${
+          virtualTimeBudget === null
+            ? `new MutationObserver(() => {
+                fetch("/browser-result", { method: "POST", body: document.getElementById("result").textContent });
+              }).observe(document.getElementById("result"), { childList: true });`
+            : ""
+        }
         ${bundle.outputFiles[0]!.text}
         </script></body></html>`,
     );
     const photoRequests: string[] = [];
+    const completed = Promise.withResolvers<string>();
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: (request) => {
+      fetch: async (request) => {
         const path = new URL(request.url).pathname;
+        if (path === "/browser-result") {
+          completed.resolve(await request.text());
+          return new Response(null, { status: 204 });
+        }
         if (path === "/chat-photos/requests") return Response.json(photoRequests);
         if (path.startsWith("/chat-photos/") && path.endsWith(".svg")) {
           photoRequests.push(path);
@@ -392,12 +416,28 @@ async function runBrowserHarness(
           "--no-sandbox",
           "--no-first-run",
           `--user-data-dir=${join(directory, "profile")}`,
-          `--virtual-time-budget=${virtualTimeBudget}`,
-          "--dump-dom",
+          // DOM-dump mode bypasses native lazy loading. Photo assertions need
+          // real rendering and report completion back to the fixture server.
+          ...(virtualTimeBudget === null
+            ? ["--blink-settings=lazyLoadEnabled=true"]
+            : [`--virtual-time-budget=${virtualTimeBudget}`, "--dump-dom"]),
           new URL(path, server.url).href,
         ],
         { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
       );
+      if (virtualTimeBudget === null) {
+        try {
+          const result = await Promise.race([
+            completed.promise,
+            process.exited.then((exit) => `browser exited (${exit}) before fixture completed`),
+          ]);
+          expect(result).toBe("PASS");
+        } finally {
+          process.kill();
+          await process.exited;
+        }
+        return;
+      }
       const [output, errors, exit] = await Promise.all([
         new Response(process.stdout).text(),
         new Response(process.stderr).text(),
