@@ -185,7 +185,7 @@ test.skipIf(!chromium)(
   60_000,
 );
 
-function checkPhotoLoading() {
+async function checkPhotoLoading() {
   const result = document.getElementById("result")!;
   const log = document.querySelector('[role="log"]')!;
   const fibers = new WeakMap<Element, { stateNode: Element }>();
@@ -200,7 +200,7 @@ function checkPhotoLoading() {
     fibers.set(image, { stateNode: image });
     if (loading) image.loading = loading;
     image.style.cssText = `display:block;width:${side}px;height:${side}px`;
-    image.setAttribute("src", `${location.origin}/${name}`);
+    image.setAttribute("src", `${location.origin}/chat-photos/${name}.svg`);
     return image;
   };
   const far = photo("far");
@@ -218,7 +218,8 @@ function checkPhotoLoading() {
   log.append(near);
   far.src = far.getAttribute("src")!;
   log.scrollTop = log.scrollHeight;
-  queueMicrotask(() => {
+  try {
+    await new Promise<void>((resolve) => queueMicrotask(resolve));
     const check = (label: string, condition: boolean) => {
       if (!condition) {
         result.textContent = label;
@@ -230,10 +231,28 @@ function checkPhotoLoading() {
     for (const image of [near, avatar, dialog, orphan]) {
       check(image.src, !image.hasAttribute("loading"));
     }
+    const loaded = (image: HTMLImageElement) =>
+      new Promise<void>((resolve, reject) => {
+        if (image.complete) return resolve();
+        image.onload = () => resolve();
+        image.onerror = () => reject(Error(`failed to load ${image.src}`));
+      });
+    await loaded(near);
+    check("current photo failed to load", near.complete && near.naturalWidth === 250);
+    log.scrollTop = 0;
+    await loaded(far);
+    check("older photo failed to load after scrolling", far.complete && far.naturalWidth === 250);
+    const scrolledRequests: string[] = await fetch("/chat-photos/requests").then((response) =>
+      response.json(),
+    );
+    check("current photo never requested", scrolledRequests.includes("/chat-photos/near.svg"));
+    check("older photo never requested", scrolledRequests.includes("/chat-photos/far.svg"));
     far.src = `blob:${location.origin}/replacement`;
     check("recycled photo still deferred", !far.hasAttribute("loading"));
     result.textContent = "PASS";
-  });
+  } catch (error) {
+    result.textContent = String(error);
+  }
 }
 
 // A viewer ResizeObserver can scan for dialogs after a later animation frame.
@@ -347,10 +366,22 @@ async function runBrowserHarness(
         ${bundle.outputFiles[0]!.text}
         </script></body></html>`,
     );
+    const photoRequests: string[] = [];
     const server = Bun.serve({
       hostname: "127.0.0.1",
       port: 0,
-      fetch: () => new Response(Bun.file(file)),
+      fetch: (request) => {
+        const path = new URL(request.url).pathname;
+        if (path === "/chat-photos/requests") return Response.json(photoRequests);
+        if (path.startsWith("/chat-photos/") && path.endsWith(".svg")) {
+          photoRequests.push(path);
+          return new Response(
+            '<svg xmlns="http://www.w3.org/2000/svg" width="250" height="250"><rect width="250" height="250" fill="blue"/></svg>',
+            { headers: { "Content-Type": "image/svg+xml" } },
+          );
+        }
+        return new Response(Bun.file(file));
+      },
     });
     try {
       const process = Bun.spawn(
