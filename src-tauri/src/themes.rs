@@ -1536,24 +1536,36 @@ pub(crate) mod preview {
     }
 }
 
-/// Installed font families for the Message font list, sorted A to Z.
+/// Installed font families for the Message font list, sorted A to Z. The
+/// scan reads every system font file, so it runs once per launch; a font
+/// installed meanwhile is listed after a restart.
 #[tauri::command]
 pub(crate) async fn list_fonts() -> Vec<String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        let mut db = fontdb::Database::new();
-        db.load_system_fonts();
-        let mut families: Vec<String> = db
-            .faces()
-            .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
-            // Hidden system families (".SF NS") aren't meant to be picked.
-            .filter(|name| !name.starts_with('.') && !name.trim().is_empty())
-            .collect();
-        families.sort_by_key(|name| name.to_lowercase());
-        families.dedup();
-        families
-    })
-    .await
-    .unwrap_or_default()
+    static FAMILIES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    if let Some(families) = FAMILIES.get() {
+        return families.clone();
+    }
+    tauri::async_runtime::spawn_blocking(|| FAMILIES.get_or_init(scan_font_families).clone())
+        .await
+        .unwrap_or_default()
+}
+
+fn scan_font_families() -> Vec<String> {
+    let mut db = fontdb::Database::new();
+    db.load_system_fonts();
+    let mut families: Vec<String> = db
+        .faces()
+        .filter_map(|face| face.families.first().map(|(name, _)| name.clone()))
+        // Hidden system families (".SF NS") aren't meant to be picked.
+        .filter(|name| !name.starts_with('.') && !name.trim().is_empty())
+        .collect();
+    drop(db);
+    families.sort_by_key(|name| name.to_lowercase());
+    families.dedup();
+    families.shrink_to_fit();
+    #[cfg(target_os = "linux")]
+    crate::linux::trim_heap();
+    families
 }
 
 #[cfg(test)]
