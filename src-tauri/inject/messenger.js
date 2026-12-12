@@ -6024,13 +6024,12 @@ ${button.innerHTML}`)
   var KEYBOARD_MENU_TTL_MS = 1e3;
   var nativeActionHandlers = [];
   var nativeMenuGeneration = 0;
-  var consumedMenuGeneration = 0;
   var nativeDismissArmed = false;
   var onNativeDismissInput = (event) => {
-    if (event.isTrusted) clearNativeActionHandlers();
+    if (event.isTrusted) invalidateNativeMenu();
   };
   var onNativeDismissVisibility = () => {
-    if (document.hidden) clearNativeActionHandlers();
+    if (document.hidden) invalidateNativeMenu();
   };
   var disarmNativeDismiss = () => {
     if (!nativeDismissArmed) return;
@@ -6058,13 +6057,10 @@ ${button.innerHTML}`)
       true
     ]);
   };
-  var clearNativeActionHandlers = () => {
-    nativeActionHandlers = [];
-    disarmNativeDismiss();
-  };
   var invalidateNativeMenu = () => {
     nativeMenuGeneration += 1;
-    clearNativeActionHandlers();
+    nativeActionHandlers = [];
+    disarmNativeDismiss();
   };
   async function runNativeAction(event) {
     const detail = event.detail;
@@ -6075,12 +6071,11 @@ ${button.innerHTML}`)
     const handlers = nativeActionHandlers;
     if (!handlers.length) return;
     if (!await chatpaneVerifyResult("chatpane:context-action", { action: action2 }, signature)) return;
-    if (generation2 !== nativeMenuGeneration || generation2 === consumedMenuGeneration) return;
+    if (generation2 !== nativeMenuGeneration) return;
     for (let index = 0; index < handlers.length; index += 1) {
       const handler = handlers[index];
       if (!handler || handler[0] !== action2) continue;
-      consumedMenuGeneration = generation2;
-      clearNativeActionHandlers();
+      invalidateNativeMenu();
       handler[1]();
       return;
     }
@@ -6104,13 +6099,13 @@ ${button.innerHTML}`)
       appendOwn(nativeItems, nativeItem);
     }
     if (!nativeShowContextMenu) {
-      clearNativeActionHandlers();
+      invalidateNativeMenu();
       return NativePromise2.reject(new Error("native context menu unavailable"));
     }
     armNativeDismiss();
     return nativeShowContextMenu(nativeItems, position ?? void 0).catch((error) => {
       if (generation2 !== nativeMenuGeneration) return;
-      clearNativeActionHandlers();
+      invalidateNativeMenu();
       throw error;
     });
   }
@@ -8463,7 +8458,7 @@ ${button.innerHTML}`)
   }
   var context = null;
   var idleCloseTimer;
-  var sounding = 0;
+  var soundUsers = 0;
   var buffers = /* @__PURE__ */ new Map();
   var sources = /* @__PURE__ */ new WeakMap();
   var pauses = /* @__PURE__ */ new WeakMap();
@@ -8487,7 +8482,7 @@ ${button.innerHTML}`)
     cancelIdleClose();
     idleCloseTimer = setTimeout(() => {
       idleCloseTimer = void 0;
-      if (sounding === 0 && context === audio) {
+      if (soundUsers === 0 && context === audio) {
         context = null;
         audio.close().catch(() => {
         });
@@ -8514,6 +8509,19 @@ ${button.innerHTML}`)
     });
     return buffer;
   }
+  async function resumeForSound(audio) {
+    let timer;
+    try {
+      return await Promise.race([
+        audio.resume().then(() => true),
+        new Promise((resolve) => {
+          timer = setTimeout(() => resolve(false), RESUME_WAIT_MS);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
   async function playThroughWebAudio(element2) {
     const pausesAtStart = pausesOf(element2);
     const src = element2.currentSrc || element2.src;
@@ -8522,57 +8530,45 @@ ${button.innerHTML}`)
     cancelIdleClose();
     if (!context || context.state === "closed") context = new Context();
     const audio = context;
-    let timer;
-    const awake = Promise.race([
-      audio.resume(),
-      new Promise((resolve) => {
-        timer = setTimeout(resolve, RESUME_WAIT_MS);
-      })
-    ]).finally(() => clearTimeout(timer));
-    let data;
-    try {
-      [data] = await Promise.all([decoded(audio, src), awake]);
-    } catch (error) {
-      if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-      throw error;
-    }
-    if (pausesOf(element2) !== pausesAtStart) {
-      if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-      return;
-    }
-    if (audio.state !== "running") {
-      if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-      throw new Error(`audio ${audio.state}`);
-    }
-    const source = audio.createBufferSource();
-    const gain = audio.createGain();
-    source.buffer = data;
-    gain.gain.value = element2.muted && !quieted.has(element2) ? 0 : element2.volume;
-    source.connect(gain).connect(audio.destination);
-    let playing = sources.get(element2);
-    if (!playing) sources.set(element2, playing = /* @__PURE__ */ new Set());
-    playing.add(source);
-    sounding += 1;
+    soundUsers += 1;
+    let cleanup;
     let finished = false;
     const finish = () => {
       if (finished) return;
       finished = true;
-      playing.delete(source);
-      if (playing.size === 0) sources.delete(element2);
-      try {
-        source.disconnect();
-        gain.disconnect();
-      } catch (_) {
-      }
-      sounding = Math.max(0, sounding - 1);
-      if (sounding === 0) {
+      cleanup?.();
+      soundUsers -= 1;
+      if (soundUsers === 0 && context === audio) {
         audio.suspend().catch(() => {
         });
         scheduleIdleClose(audio);
       }
     };
-    source.onended = finish;
     try {
+      const [resumed, data] = await Promise.all([resumeForSound(audio), decoded(audio, src)]);
+      if (resumed && audio.state === "suspended" && pausesOf(element2) === pausesAtStart) {
+        await resumeForSound(audio);
+      }
+      if (pausesOf(element2) !== pausesAtStart) return finish();
+      if (audio.state !== "running") throw new Error(`audio ${audio.state}`);
+      const source = audio.createBufferSource();
+      const gain = audio.createGain();
+      source.buffer = data;
+      gain.gain.value = element2.muted && !quieted.has(element2) ? 0 : element2.volume;
+      source.connect(gain).connect(audio.destination);
+      let playing = sources.get(element2);
+      if (!playing) sources.set(element2, playing = /* @__PURE__ */ new Set());
+      playing.add(source);
+      cleanup = () => {
+        playing.delete(source);
+        if (playing.size === 0) sources.delete(element2);
+        try {
+          source.disconnect();
+          gain.disconnect();
+        } catch (_) {
+        }
+      };
+      source.onended = finish;
       source.start();
     } catch (error) {
       finish();
@@ -9536,10 +9532,12 @@ ${time}`;
             participantFirstName(person),
             person.nickname
           ]) : null;
+          const previous = chatNames.get(id)?.names;
           chatNames.delete(id);
           chatNames.set(id, { names, at: Date.now(), row });
           if (chatNames.size > NAMES_LIMIT) chatNames.delete(chatNames.keys().next().value);
-          if (names && String(names) !== String(known?.names)) schedule();
+          if (names && (names.length !== previous?.length || names.some((name, i) => name !== previous[i])))
+            schedule();
         }).catch(() => {
           if (!namesHidden()) return;
           chatNames.delete(id);
@@ -15834,23 +15832,7 @@ ${time}`;
   var POLL_MS2 = 250;
   var DELIVERY_BUDGET_MS = 12e3;
   var MAX_REPLY_CHARS = 2e3;
-  var INSERTED_REPLY_LIMIT = 64;
-  var INSERTED_REPLY_TTL_MS = 5 * 6e4;
   var COMPOSER_SELECTOR2 = '[role="main"] [contenteditable="true"][role="textbox"], [contenteditable="true"][data-lexical-editor="true"]';
-  var insertedReplies = /* @__PURE__ */ new Map();
-  var pruneInsertedReplies = (now = Date.now()) => {
-    for (const [key, entry] of insertedReplies) {
-      if (now - entry.at > INSERTED_REPLY_TTL_MS) insertedReplies.delete(key);
-    }
-    while (insertedReplies.size > INSERTED_REPLY_LIMIT) {
-      insertedReplies.delete(insertedReplies.keys().next().value);
-    }
-  };
-  var recordInsertedReply = (id, path, text2, now = Date.now()) => {
-    insertedReplies.delete(id);
-    insertedReplies.set(id, { path, text: text2, at: now });
-    pruneInsertedReplies(now);
-  };
   var replyAttempts = /* @__PURE__ */ new Map();
   var pause = () => new Promise((resolve) => setTimeout(resolve, POLL_MS2));
   var currentThreadId = () => threadIdFromHref(location.pathname);
@@ -15861,7 +15843,7 @@ ${time}`;
     );
   };
   var validRequest = (path, text2, id, attempt) => threadPathId(path) !== null && text2.trim().length > 0 && [...text2].length <= MAX_REPLY_CHARS && Number.isSafeInteger(id) && id > 0 && Number.isSafeInteger(attempt) && attempt > 0;
-  async function deliver(path, text2, id, state3) {
+  async function deliver(path, text2, state3) {
     const wantedThread = threadPathId(path);
     if (!wantedThread || currentThreadId() !== wantedThread && window.__chatpaneOpenThread?.(path) !== true) {
       diag("quick-reply.open", "validated thread could not be opened");
@@ -15910,18 +15892,19 @@ ${time}`;
               diag("quick-reply.insert", "composer rejected insertText");
               return false;
             }
-            recordInsertedReply(id, path, text2);
+            state3.inserted = { path, text: text2 };
             await pause();
             break;
           }
           case "send":
             if (state3.cancelled) return false;
             state3.clicked = true;
+            delete state3.inserted;
             button?.click();
             await pause();
             break;
           case "success":
-            insertedReplies.delete(id);
+            delete state3.inserted;
             return true;
           case "failure":
             diag("quick-reply.delivery", `reply flow stopped in ${phase}`);
@@ -15933,7 +15916,7 @@ ${time}`;
       document.removeEventListener("click", onClick, true);
     }
   }
-  async function preserveDraft(path, text2, id) {
+  async function preserveDraft(path, text2, inserted) {
     const wantedThread = threadPathId(path);
     if (!wantedThread || currentThreadId() !== wantedThread && window.__chatpaneOpenThread?.(path) !== true) {
       return false;
@@ -15944,11 +15927,8 @@ ${time}`;
       if (currentThreadId() === wantedThread && box) {
         box.focus();
         if (!text2) return true;
-        pruneInsertedReplies();
-        const inserted = insertedReplies.get(id);
         const current2 = composerText(box);
         if (composerContainsReply(current2, text2) || inserted?.path === path && inserted.text === text2 && composerIncludesReply(current2, text2)) {
-          insertedReplies.delete(id);
           return true;
         }
         if (current2.trim()) {
@@ -15964,19 +15944,16 @@ ${text2}`)) {
             diag("quick-reply.draft", "fallback append failed");
             return false;
           }
-          insertedReplies.delete(id);
           return true;
         }
         if (!document.execCommand("insertText", false, text2)) {
           diag("quick-reply.draft", "fallback insertText failed");
           return false;
         }
-        insertedReplies.delete(id);
         return true;
       }
       await pause();
     }
-    insertedReplies.delete(id);
     diag("quick-reply.draft", "fallback composer did not become ready");
     return false;
   }
@@ -15994,7 +15971,7 @@ ${text2}`)) {
       replyAttempts.set(id, state3);
       if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value);
       void withComposerDelivery(async () => {
-        const ok = await deliver(path, text2, id, state3);
+        const ok = await deliver(path, text2, state3);
         state3.sent = ok;
         return ok;
       }).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
@@ -16021,9 +15998,12 @@ ${text2}`)) {
           if (replyAttempts.size > 128) replyAttempts.delete(replyAttempts.keys().next().value);
         }
       }
-      void withComposerDeliveryWhenAvailable(
-        () => state3?.clicked || state3?.sent ? Promise.resolve(true) : preserveDraft(path, text2, id)
-      ).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
+      void withComposerDeliveryWhenAvailable(async () => {
+        if (state3.clicked || state3.sent) return true;
+        const inserted = state3.inserted;
+        delete state3.inserted;
+        return preserveDraft(path, text2, inserted);
+      }).then((ok) => emitReplyResult(id, attempt, ok === true)).catch(() => {
         diag("quick-reply.draft", "fallback draft flow raised an exception");
         emitReplyResult(id, attempt, false);
       });
@@ -16225,12 +16205,6 @@ ${text2}`)) {
       nameTableTrackers.set(db, { generation: 0, subscribed: false });
       return null;
     }
-    const participants = q.fromTableAscending(db.tables.participants);
-    const contacts = q.fromTableAscending(db.tables.contacts);
-    if (typeof participants?.subscribe !== "function" || typeof contacts?.subscribe !== "function") {
-      nameTableTrackers.set(db, { generation: 0, subscribed: false });
-      return null;
-    }
     const tracker2 = { generation: 0, subscribed: true };
     const invalidate = () => {
       tracker2.generation += 1;
@@ -16238,6 +16212,12 @@ ${text2}`)) {
     };
     let unsubParticipants;
     try {
+      const participants = q.fromTableAscending(db.tables.participants);
+      const contacts = q.fromTableAscending(db.tables.contacts);
+      if (typeof participants?.subscribe !== "function" || typeof contacts?.subscribe !== "function") {
+        nameTableTrackers.set(db, { generation: 0, subscribed: false });
+        return null;
+      }
       unsubParticipants = participants.subscribe(invalidate);
       contacts.subscribe(invalidate);
     } catch (_) {
@@ -16253,8 +16233,6 @@ ${text2}`)) {
     nameTableTrackers.set(db, tracker2);
     return tracker2;
   }
-  var candidateSignature = (viewer, mode, limit, candidates) => `${viewer}\0${mode}\0${limit}
-${candidates.map((candidate) => `${candidate.id}\0${candidate.activity}\0${candidate.groupName}`).join("\n")}`;
   function readRecentThreads(load, options, timeoutMs = 2e3) {
     const { viewer, mode, limit, fallbackName } = options;
     let stopped = false;
@@ -16305,8 +16283,9 @@ ${candidates.map((candidate) => `${candidate.id}\0${candidate.activity}\0${candi
           if (candidates.length >= limit || exhausted) break;
           want *= 4;
         }
+        if (stopped) return [];
         const nameTracker = watchNameTables(db, q);
-        const signature = candidateSignature(viewer, mode, limit, candidates);
+        const signature = nameTracker ? JSON.stringify([viewer, mode, limit, candidates]) : "";
         const startGeneration = nameTracker?.generation ?? 0;
         const cached = nameTracker ? recentThreadsCache.get(db) : void 0;
         if (cached && cached.signature === signature && cached.generation === startGeneration) {
@@ -16338,7 +16317,7 @@ ${candidates.map((candidate) => `${candidate.id}\0${candidate.activity}\0${candi
             const candidate = toCandidate(rows[rowIndex]);
             if (candidate) await hydrate(candidate);
           }
-          if (out.length >= limit || exhausted) break;
+          if (stopped || out.length >= limit || exhausted) break;
           want *= 4;
           const fetched = await q.toArrayAsync(
             q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(want)

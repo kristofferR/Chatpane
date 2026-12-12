@@ -39,6 +39,9 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
     let nextTimer = 1;
     let contextsCreated = 0;
     let contextsClosed = 0;
+    let nativePlays = 0;
+    let suspendContext: () => Promise<void>;
+    let finishFetch: (() => void) | undefined;
     const fetchedUrls: string[] = [];
 
     class FakeAudioContext {
@@ -46,6 +49,7 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
       destination = {};
       constructor() {
         contextsCreated += 1;
+        suspendContext = this.suspend;
       }
       resume = async () => {
         this.state = "running";
@@ -86,6 +90,7 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
       volume = 1;
       srcObject = null;
       play() {
+        nativePlays += 1;
         return Promise.resolve();
       }
       pause() {}
@@ -107,6 +112,12 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
     Object.defineProperty(globalThis, "fetch", {
       value: async (url: string) => {
         fetchedUrls.push(url);
+        if (url.endsWith("/slow.mp3")) {
+          await new Promise<void>((resolve) => {
+            finishFetch = resolve;
+          });
+        }
+        if (url.endsWith("/failed.mp3")) throw new Error("fetch failed");
         return new Response(new Uint8Array([1, 2, 3]), { status: 200 });
       },
       configurable: true,
@@ -171,6 +182,19 @@ describe("messenger-sounds cache key normalization, LRU cap, and idle context cl
       expect(fetchedUrls).toHaveLength(17);
       await playUrl("https://static.xx.fbcdn.net/rsrc.php/sound-0.mp3?oh=ccc");
       expect(fetchedUrls).toHaveLength(18);
+
+      // Neither a failed fetch nor another source ending can retire a context
+      // that is still needed by the first sound.
+      const slow = playUrl("https://static.xx.fbcdn.net/slow.mp3");
+      await playUrl("https://static.xx.fbcdn.net/failed.mp3");
+      expect(nativePlays).toBe(1);
+      expect([...timeouts.values()].some((t) => t.ms === 60_000)).toBe(false);
+      await playUrl("https://static.xx.fbcdn.net/short.mp3");
+      expect([...timeouts.values()].some((t) => t.ms === 60_000)).toBe(false);
+      await suspendContext!(); // The separate idle gate suspended the context during the fetch.
+      finishFetch!();
+      await slow;
+      expect(nativePlays).toBe(1);
 
       // After the idle grace timeout fires, the AudioContext closes cleanly.
       expect(contextsCreated).toBe(1);

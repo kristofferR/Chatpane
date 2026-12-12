@@ -134,6 +134,27 @@ describe("initWebAudioIdle lifecycle, listener disposal, and pruning", () => {
       expect(trackEmitter.totalListeners()).toBe(1);
       expect(track.stop).not.toBe(originalStop);
 
+      // Simulate the engine collecting one discarded stream while another
+      // source still uses its track. No reliance on a particular GC schedule.
+      const discarded = {
+        ...createEventEmitter(),
+        getAudioTracks: () => [track],
+      } as unknown as MediaStream;
+      ctx1.createMediaStreamSource(discarded);
+      expect(trackEmitter.totalListeners()).toBe(2);
+      const deref = WeakRef.prototype.deref;
+      try {
+        WeakRef.prototype.deref = function (this: WeakRef<object>) {
+          const target = deref.call(this);
+          return target === discarded ? undefined : target;
+        };
+        intervals.values().next().value!.fn();
+      } finally {
+        WeakRef.prototype.deref = deref;
+      }
+      expect(trackEmitter.totalListeners()).toBe(1);
+      expect(track.stop).not.toBe(originalStop);
+
       // Closing through proto.close() disposes every element, stream, track, and context listener.
       await ctx1.close();
       expect(intervals.size).toBe(0);

@@ -101,12 +101,6 @@ function watchNameTables(
     nameTableTrackers.set(db, { generation: 0, subscribed: false });
     return null;
   }
-  const participants = q.fromTableAscending(db.tables.participants);
-  const contacts = q.fromTableAscending(db.tables.contacts);
-  if (typeof participants?.subscribe !== "function" || typeof contacts?.subscribe !== "function") {
-    nameTableTrackers.set(db, { generation: 0, subscribed: false });
-    return null;
-  }
   const tracker: NameTableTracker = { generation: 0, subscribed: true };
   const invalidate = () => {
     tracker.generation += 1;
@@ -114,6 +108,15 @@ function watchNameTables(
   };
   let unsubParticipants: unknown;
   try {
+    const participants = q.fromTableAscending(db.tables.participants);
+    const contacts = q.fromTableAscending(db.tables.contacts);
+    if (
+      typeof participants?.subscribe !== "function" ||
+      typeof contacts?.subscribe !== "function"
+    ) {
+      nameTableTrackers.set(db, { generation: 0, subscribed: false });
+      return null;
+    }
     unsubParticipants = participants.subscribe(invalidate);
     contacts.subscribe(invalidate);
   } catch (_) {
@@ -128,16 +131,6 @@ function watchNameTables(
   nameTableTrackers.set(db, tracker);
   return tracker;
 }
-
-const candidateSignature = (
-  viewer: string,
-  mode: NicknameMode,
-  limit: number,
-  candidates: readonly RecentCandidate[],
-) =>
-  `${viewer}\u0000${mode}\u0000${limit}\n${candidates
-    .map((candidate) => `${candidate.id}\u0000${candidate.activity}\u0000${candidate.groupName}`)
-    .join("\n")}`;
 
 export function readRecentThreads(
   load: unknown,
@@ -219,8 +212,9 @@ export function readRecentThreads(
         want *= 4;
       }
 
+      if (stopped) return [];
       const nameTracker = watchNameTables(db, q);
-      const signature = candidateSignature(viewer, mode, limit, candidates);
+      const signature = nameTracker ? JSON.stringify([viewer, mode, limit, candidates]) : "";
       const startGeneration = nameTracker?.generation ?? 0;
       const cached = nameTracker ? recentThreadsCache.get(db) : undefined;
       if (cached && cached.signature === signature && cached.generation === startGeneration) {
@@ -258,7 +252,7 @@ export function readRecentThreads(
           const candidate = toCandidate(rows[rowIndex]);
           if (candidate) await hydrate(candidate);
         }
-        if (out.length >= limit || exhausted) break;
+        if (stopped || out.length >= limit || exhausted) break;
         want *= 4;
         const fetched = await q.toArrayAsync(
           q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(want),

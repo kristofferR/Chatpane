@@ -402,6 +402,7 @@ async function exerciseSettings() {
     const names = () =>
       [...sheet.querySelectorAll(".theme-card .name")].map((n) => n.firstChild!.textContent);
     const emberBefore = sheet.querySelector('[data-theme-id="chatpane:ember"]');
+    const allChip = sheet.querySelector<HTMLButtonElement>('[data-focus="chip:all"]')!;
     search.value = "c";
     search.dispatchEvent(new Event("input"));
     search.value = "coals";
@@ -409,6 +410,10 @@ async function exerciseSettings() {
     assert(names().length === 3, "search debounces rapid input");
     await settle();
     assert(names().join() === "Ember", "search reads descriptions");
+    assert(
+      allChip.isConnected && allChip.textContent?.endsWith("1"),
+      "search updates the same filter button",
+    );
     assert(
       sheet.querySelector('[data-theme-id="chatpane:ember"]') === emberBefore,
       "unchanged theme card is reused across search",
@@ -673,10 +678,8 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
     maximized: false,
   };
 
-  // Spy IntersectionObserver so we can verify unobserve-before-clearing data-shot
-  // and safely ignore entries whose data-shot was already cleared.
+  // Deliver scroll transitions without depending on headless viewport size.
   const observed = new Set<Element>();
-  const unobservedWithShot: boolean[] = [];
   let observerCallback: IntersectionObserverCallback | null = null;
   class SpyIntersectionObserver {
     constructor(cb: IntersectionObserverCallback) {
@@ -693,9 +696,7 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
       });
     }
     unobserve(target: Element) {
-      if (observed.delete(target)) {
-        unobservedWithShot.push((target as HTMLElement).hasAttribute("data-shot"));
-      }
+      observed.delete(target);
     }
     disconnect() {
       observed.clear();
@@ -758,7 +759,8 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
   // 1x1 transparent PNG data URL.
   const pngDataUrl =
     "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
-  let unsentCount = 3;
+  let holdCount = false;
+  let releaseCount: ((n: number) => void) | undefined;
   const previewCalls: Array<{ id: unknown; dark: unknown }> = [];
   let holdPreviews = false;
   let holdIds = new Set(["chatpane:dark-only", "chatpane:dual"]);
@@ -768,11 +770,10 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
     created,
     revoked,
     observed,
-    unobservedWithShot,
     previewCalls,
-    fireMissingShotEntry: (target: Element) => {
+    intersect: (target: Element, isIntersecting: boolean) => {
       observerCallback?.(
-        [{ isIntersecting: true, target } as IntersectionObserverEntry],
+        [{ isIntersecting, target } as IntersectionObserverEntry],
         {} as IntersectionObserver,
       );
     },
@@ -789,8 +790,13 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
       if (resolve) resolve(pngDataUrl);
       return Boolean(resolve);
     },
-    setUnsentCount: (n: number) => {
-      unsentCount = n;
+    holdUnsentCount: () => {
+      holdCount = true;
+    },
+    releaseUnsentCount: (n: number) => {
+      if (!releaseCount) return false;
+      releaseCount(n);
+      return true;
     },
   };
   window.__CHATPANE_SETTINGS_BOOT__ = {
@@ -846,7 +852,10 @@ function installCacheBridge(strings: typeof globalThis.__CHATPANE_I18N__) {
         case "list_fonts":
           return [];
         case "unsent_messages_count":
-          return unsentCount;
+          if (!holdCount) return 3;
+          return new Promise<number>((resolve) => {
+            releaseCount = resolve;
+          });
         case "update_setting": {
           const change = args?.change as SettingsChange;
           Object.assign(current, { [change.key]: change.value });
@@ -867,13 +876,13 @@ async function exerciseSettingsCache() {
         created: string[];
         revoked: string[];
         observed: Set<Element>;
-        unobservedWithShot: boolean[];
         previewCalls: Array<{ id: unknown; dark: unknown }>;
-        fireMissingShotEntry: (target: Element) => void;
+        intersect: (target: Element, isIntersecting: boolean) => void;
         setThemes: (next: ThemeInfo[]) => void;
         setHoldPreviews: (hold: boolean, ids?: string[]) => void;
         releasePreview: (key: string) => boolean;
-        setUnsentCount: (n: number) => void;
+        holdUnsentCount: () => void;
+        releaseUnsentCount: (n: number) => boolean;
       };
     }
   ).cacheStats;
@@ -905,22 +914,26 @@ async function exerciseSettingsCache() {
       stats.revoked[0] === stats.created[0] && stats.revoked[3] === stats.created[3],
       "oldest entries were evicted first",
     );
-    assert(
-      stats.unobservedWithShot.every(Boolean),
-      "boxes are unobserved before data-shot is removed",
-    );
-
-    // S2 regression: an IntersectionObserver delivery after data-shot is gone must be ignored cleanly.
+    const card = document.querySelector(
+      'dialog.sheet [data-theme-id="chatpane:theme-27"] .preview',
+    )!;
+    assert(stats.observed.has(card) && card.querySelector(".shot"), "loaded card remains observed");
     const callsBeforeMissing = stats.previewCalls.length;
-    const bareBox = document.createElement("span");
-    stats.fireMissingShotEntry(bareBox);
+    stats.intersect(card, false);
+    assert(
+      !card.querySelector(".shot") && card.querySelector(".mini"),
+      "offscreen card drops its image",
+    );
+    stats.intersect(card, true);
+    assert(card.querySelector(".shot"), "returning card restores cached image");
+    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
+    assert(!stats.observed.has(card), "closed sheet releases its observers");
+    stats.intersect(card, true);
     await settle(50);
     assert(
       stats.previewCalls.length === callsBeforeMissing,
-      "missing data-shot entry does not queue an undefined preview request",
+      "cache hit and stale observer delivery require no new preview",
     );
-
-    document.querySelector<HTMLButtonElement>("dialog.sheet .dialog-close")!.click();
     await settle();
 
     // Switching light -> dark revokes the remaining 24 light-mode Blob URLs.
@@ -1111,15 +1124,16 @@ async function exerciseSettingsCache() {
       (row) => row.querySelector(".label")?.textContent === "Kept messages",
     )!;
     const hintBeforeLeave = unsentRow.querySelector(".hint")!.textContent;
+    stats.holdUnsentCount();
+    window.dispatchEvent(new Event("focus"));
     document.getElementById("tab-general")!.click();
     await settle();
     assert(!unsentRow.isConnected, "account row detached after leaving Account tab");
-    stats.setUnsentCount(99);
-    window.dispatchEvent(new Event("focus"));
+    assert(stats.releaseUnsentCount(99), "count request started while Account was active");
     await settle();
     assert(
       unsentRow.querySelector(".hint")!.textContent === hintBeforeLeave,
-      "detached Account row is not retained or mutated after tab switch",
+      "a late count does not mutate the detached Account row",
     );
 
     result.textContent = "PASS";

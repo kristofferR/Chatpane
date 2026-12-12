@@ -72,10 +72,16 @@ export function initHideNames() {
                 person.nickname,
               ])
             : null;
+          // Toggling privacy while this read was pending can clear the cache.
+          const previous = chatNames.get(id)?.names;
           chatNames.delete(id);
           chatNames.set(id, { names, at: Date.now(), row });
           if (chatNames.size > NAMES_LIMIT) chatNames.delete(chatNames.keys().next().value!);
-          if (names && String(names) !== String(known?.names)) schedule();
+          if (
+            names &&
+            (names.length !== previous?.length || names.some((name, i) => name !== previous[i]))
+          )
+            schedule();
         })
         .catch(() => {
           if (!namesHidden()) return;

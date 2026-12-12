@@ -715,20 +715,42 @@ window.addEventListener("pageshow", () => {
   shotsUnloading = false;
 });
 
+// A revoked Blob URL can still back a decoded, mounted <img>. Watch cards
+// after loading too, keeping screenshots only near the viewport.
+const observedPreviews = new WeakMap<
+  Element,
+  { key: string; colors: ReturnType<typeof miniColors> }
+>();
 const shotObserver =
   "IntersectionObserver" in window
     ? new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            if (!entry.isIntersecting) continue;
-            shotObserver?.unobserve(entry.target);
-            const key = (entry.target as HTMLElement).dataset.shot;
-            if (key) wantShot(key);
+            const box = entry.target as HTMLElement;
+            const preview = observedPreviews.get(box);
+            if (!preview || !box.isConnected) continue;
+            if (entry.isIntersecting) {
+              showPreview(box, preview.key);
+            } else {
+              box.removeAttribute("data-shot");
+              box.querySelector(".shot")?.replaceWith(miniature(preview.colors));
+            }
           }
         },
         { rootMargin: "200px" },
       )
     : null;
+
+function showPreview(box: HTMLElement, key: string) {
+  const mini = box.querySelector(".mini");
+  if (!mini) return;
+  const shot = getShot(key);
+  if (shot) mini.replaceWith(screenshot(shot));
+  else if (shot === undefined) {
+    box.dataset.shot = key;
+    wantShot(key);
+  }
+}
 
 function wantShot(key: string) {
   if (
@@ -742,13 +764,15 @@ function wantShot(key: string) {
     return;
   }
   shotsWanted.push(key);
-  void loadShots();
+  // An expanded preview may not be attached until this render finishes.
+  queueMicrotask(loadShots);
 }
 
 // A few at a time, so a long list doesn't queue every request at once.
 async function loadShots() {
   while (shotsLoading.size < 3 && shotsWanted.length) {
     const key = shotsWanted.shift()!;
+    if (!shotShown(key)) continue;
     shotsLoading.add(key);
     const [mode, ...id] = key.split(":");
     const modeKey: "light" | "dark" = mode === "dark" ? "dark" : "light";
@@ -768,14 +792,9 @@ async function loadShots() {
       continue;
     }
     const shot = setShot(key, raw);
-    if (shot) {
-      for (const box of document.querySelectorAll<HTMLElement>(
-        `[data-shot="${CSS.escape(key)}"]`,
-      )) {
-        shotObserver?.unobserve(box);
-        box.querySelector(".mini")?.replaceWith(screenshot(shot));
-        box.removeAttribute("data-shot");
-      }
+    for (const box of document.querySelectorAll<HTMLElement>(`[data-shot="${CSS.escape(key)}"]`)) {
+      if (shot) box.querySelector(".mini")?.replaceWith(screenshot(shot));
+      box.removeAttribute("data-shot");
     }
   }
 }
@@ -784,7 +803,9 @@ async function loadShots() {
 // otherwise keep each one, and its miniature, until it scrolled into view.
 function forgetPreviews(root: ParentNode) {
   if (!shotObserver) return;
-  for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
+  for (const box of root.querySelectorAll(".preview")) {
+    if (observedPreviews.delete(box)) shotObserver.unobserve(box);
+  }
 }
 
 function screenshot(src: string) {
@@ -800,16 +821,13 @@ function screenshot(src: string) {
 function themePreview(theme: ThemeInfo, dark: boolean, now = false) {
   const box = el("span", "preview");
   const key = `${previewMode(theme, dark)}:${theme.id}`;
-  const shot = getShot(key);
-  if (shot) {
-    box.append(screenshot(shot));
-  } else {
-    box.append(miniature(miniColors(theme, dark, settings.accent_color)));
-    if (theme.source.kind === "catalog" && shot === undefined) {
-      box.dataset.shot = key;
-      if (shotObserver && !now) shotObserver.observe(box);
-      else wantShot(key);
-    }
+  const colors = miniColors(theme, dark, settings.accent_color);
+  box.append(miniature(colors));
+  if (theme.source.kind === "catalog") {
+    if (shotObserver && !now) {
+      observedPreviews.set(box, { key, colors });
+      shotObserver.observe(box);
+    } else showPreview(box, key);
   }
   return box;
 }
@@ -981,25 +999,7 @@ function themeName(theme: ThemeInfo) {
 
 function tileRenderKey(theme: ThemeInfo, dark: boolean) {
   const selected = (settings.color_theme || "default") === theme.id;
-  return [
-    previewMode(theme, dark),
-    dark ? "d" : "l",
-    selected ? "1" : "0",
-    downloading.has(theme.id) ? "1" : "0",
-    theme.available ? "1" : "0",
-    theme.downloaded ? "1" : "0",
-    settings.accent_color || "",
-    theme.name,
-    theme.author || "",
-    theme.mode || "",
-    theme.description || "",
-    theme.bytes ?? "",
-    theme.source.kind,
-    theme.translucent ? "1" : "0",
-    thirdParty(theme) || "",
-    JSON.stringify(theme.preview ?? null),
-    JSON.stringify(theme.palette ?? null),
-  ].join("\u0000");
+  return JSON.stringify([theme, dark, selected, downloading.has(theme.id), settings.accent_color]);
 }
 
 // A theme's card: click to use it, with an expand button in its corner.
@@ -1143,15 +1143,6 @@ function reconcileThemeGrid(
     const existing = existingById.get(theme.id);
     if (existing && existing.dataset.tileKey === key) {
       existingById.delete(theme.id);
-      const waiting = existing.querySelector<HTMLElement>("[data-shot]");
-      if (waiting?.dataset.shot) {
-        const shot = getShot(waiting.dataset.shot);
-        if (shot) {
-          shotObserver?.unobserve(waiting);
-          waiting.querySelector(".mini")?.replaceWith(screenshot(shot));
-          waiting.removeAttribute("data-shot");
-        }
-      }
       desired.push(existing);
     } else {
       desired.push(themeTile(theme, dark));
@@ -1249,18 +1240,17 @@ const FILTER_LABELS: Record<Filter, string> = {
   downloaded: t("settings.appearance.theme.browse.downloaded"),
 };
 
-function filterChip(filter: Filter, count: number) {
+function filterChip(filter: Filter) {
   const chip = el("button", "chip");
   chip.type = "button";
   chip.dataset.focus = `chip:${filter}`;
-  chip.setAttribute("aria-pressed", String(browseState.filter === filter));
   chip.append(el("span", "", FILTER_LABELS[filter]));
   if (filter === "translucent") {
     const mark = el("span", "translucent-mark");
     mark.innerHTML = ICON_SVG.translucent;
     chip.append(mark);
   }
-  chip.append(el("span", "count", count.toLocaleString(LOCALE)));
+  chip.append(el("span", "count"));
   chip.onclick = () => {
     browseState.filter = filter;
     renderSheet();
@@ -1292,7 +1282,7 @@ function openSheet() {
     clearTimeout(sheetSearchTimer);
     sheetSearchTimer = setTimeout(() => {
       sheetSearchTimer = undefined;
-      renderSheet();
+      renderSheet({ searchOnly: true });
     }, SEARCH_DEBOUNCE_MS);
   };
   const sort = el("select");
@@ -1319,6 +1309,7 @@ function openSheet() {
   tools.append(search, sort, sourcesBox, addLink);
 
   const chips = el("div", "chips");
+  chips.append(...FILTER_ORDER.map(filterChip));
   chips.setAttribute("role", "group");
   chips.setAttribute("aria-label", t("settings.appearance.theme.browse.filter"));
   const body = el("div", "sheet-body");
@@ -1447,7 +1438,7 @@ function sourcesMenu(box: HTMLElement) {
   box.replaceChildren(button, menu);
 }
 
-function renderSheet() {
+function renderSheet({ searchOnly = false } = {}) {
   if (!sheet) return;
   clearTimeout(sheetSearchTimer);
   sheetSearchTimer = undefined;
@@ -1456,10 +1447,13 @@ function renderSheet() {
   current.search.placeholder = tn("settings.appearance.theme.browse.search", total);
   current.search.setAttribute("aria-label", current.search.placeholder);
   keepFocus(current.dialog, () => {
-    sourcesMenu(current.sources);
-    current.chips.replaceChildren(
-      ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter])),
-    );
+    if (!searchOnly) sourcesMenu(current.sources);
+    // A debounced render can run between pointerdown and click.
+    FILTER_ORDER.forEach((filter, i) => {
+      const chip = current.chips.children[i]!;
+      chip.setAttribute("aria-pressed", String(browseState.filter === filter));
+      chip.querySelector(".count")!.textContent = counts[filter].toLocaleString(LOCALE);
+    });
     const notices: HTMLElement[] = [];
     if (catalogError) {
       const notice = el("div", "notice error");
@@ -2910,7 +2904,7 @@ function renderBody() {
   const root = byId("rows");
   forgetPreviews(root);
   unsentKeptRowShown = null;
-  root.replaceChildren();
+  root.textContent = "";
   const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0]!;
   for (const entry of tab.cards) {
     if (typeof entry === "string") {

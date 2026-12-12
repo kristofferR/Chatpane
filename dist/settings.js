@@ -1058,27 +1058,44 @@
   window.addEventListener("pageshow", () => {
     shotsUnloading = false;
   });
+  var observedPreviews = /* @__PURE__ */ new WeakMap();
   var shotObserver = "IntersectionObserver" in window ? new IntersectionObserver(
     (entries) => {
       for (const entry of entries) {
-        if (!entry.isIntersecting) continue;
-        shotObserver?.unobserve(entry.target);
-        const key = entry.target.dataset.shot;
-        if (key) wantShot(key);
+        const box = entry.target;
+        const preview = observedPreviews.get(box);
+        if (!preview || !box.isConnected) continue;
+        if (entry.isIntersecting) {
+          showPreview(box, preview.key);
+        } else {
+          box.removeAttribute("data-shot");
+          box.querySelector(".shot")?.replaceWith(miniature(preview.colors));
+        }
       }
     },
     { rootMargin: "200px" }
   ) : null;
+  function showPreview(box, key) {
+    const mini = box.querySelector(".mini");
+    if (!mini) return;
+    const shot = getShot(key);
+    if (shot) mini.replaceWith(screenshot(shot));
+    else if (shot === void 0) {
+      box.dataset.shot = key;
+      wantShot(key);
+    }
+  }
   function wantShot(key) {
     if (!key || shotsUnloading || shots.has(key) || missingShots.has(key) || shotsLoading.has(key) || shotsWanted.includes(key)) {
       return;
     }
     shotsWanted.push(key);
-    void loadShots();
+    queueMicrotask(loadShots);
   }
   async function loadShots() {
     while (shotsLoading.size < 3 && shotsWanted.length) {
       const key = shotsWanted.shift();
+      if (!shotShown(key)) continue;
       shotsLoading.add(key);
       const [mode, ...id] = key.split(":");
       const modeKey = mode === "dark" ? "dark" : "light";
@@ -1098,20 +1115,17 @@
         continue;
       }
       const shot = setShot(key, raw);
-      if (shot) {
-        for (const box of document.querySelectorAll(
-          `[data-shot="${CSS.escape(key)}"]`
-        )) {
-          shotObserver?.unobserve(box);
-          box.querySelector(".mini")?.replaceWith(screenshot(shot));
-          box.removeAttribute("data-shot");
-        }
+      for (const box of document.querySelectorAll(`[data-shot="${CSS.escape(key)}"]`)) {
+        if (shot) box.querySelector(".mini")?.replaceWith(screenshot(shot));
+        box.removeAttribute("data-shot");
       }
     }
   }
   function forgetPreviews(root) {
     if (!shotObserver) return;
-    for (const box of root.querySelectorAll("[data-shot]")) shotObserver.unobserve(box);
+    for (const box of root.querySelectorAll(".preview")) {
+      if (observedPreviews.delete(box)) shotObserver.unobserve(box);
+    }
   }
   function screenshot(src) {
     const img = el("img", "shot");
@@ -1122,16 +1136,13 @@
   function themePreview(theme, dark, now = false) {
     const box = el("span", "preview");
     const key = `${previewMode(theme, dark)}:${theme.id}`;
-    const shot = getShot(key);
-    if (shot) {
-      box.append(screenshot(shot));
-    } else {
-      box.append(miniature(miniColors(theme, dark, settings.accent_color)));
-      if (theme.source.kind === "catalog" && shot === void 0) {
-        box.dataset.shot = key;
-        if (shotObserver && !now) shotObserver.observe(box);
-        else wantShot(key);
-      }
+    const colors = miniColors(theme, dark, settings.accent_color);
+    box.append(miniature(colors));
+    if (theme.source.kind === "catalog") {
+      if (shotObserver && !now) {
+        observedPreviews.set(box, { key, colors });
+        shotObserver.observe(box);
+      } else showPreview(box, key);
     }
     return box;
   }
@@ -1262,25 +1273,7 @@
   }
   function tileRenderKey(theme, dark) {
     const selected = (settings.color_theme || "default") === theme.id;
-    return [
-      previewMode(theme, dark),
-      dark ? "d" : "l",
-      selected ? "1" : "0",
-      downloading.has(theme.id) ? "1" : "0",
-      theme.available ? "1" : "0",
-      theme.downloaded ? "1" : "0",
-      settings.accent_color || "",
-      theme.name,
-      theme.author || "",
-      theme.mode || "",
-      theme.description || "",
-      theme.bytes ?? "",
-      theme.source.kind,
-      theme.translucent ? "1" : "0",
-      thirdParty(theme) || "",
-      JSON.stringify(theme.preview ?? null),
-      JSON.stringify(theme.palette ?? null)
-    ].join("\0");
+    return JSON.stringify([theme, dark, selected, downloading.has(theme.id), settings.accent_color]);
   }
   function themeTile(theme, dark) {
     const tile = el("div", "theme-tile");
@@ -1398,15 +1391,6 @@
       const existing = existingById.get(theme.id);
       if (existing && existing.dataset.tileKey === key) {
         existingById.delete(theme.id);
-        const waiting = existing.querySelector("[data-shot]");
-        if (waiting?.dataset.shot) {
-          const shot = getShot(waiting.dataset.shot);
-          if (shot) {
-            shotObserver?.unobserve(waiting);
-            waiting.querySelector(".mini")?.replaceWith(screenshot(shot));
-            waiting.removeAttribute("data-shot");
-          }
-        }
         desired.push(existing);
       } else {
         desired.push(themeTile(theme, dark));
@@ -1479,18 +1463,17 @@
     translucent: settingsText("settings.appearance.theme.translucent"),
     downloaded: settingsText("settings.appearance.theme.browse.downloaded")
   };
-  function filterChip(filter, count) {
+  function filterChip(filter) {
     const chip = el("button", "chip");
     chip.type = "button";
     chip.dataset.focus = `chip:${filter}`;
-    chip.setAttribute("aria-pressed", String(browseState.filter === filter));
     chip.append(el("span", "", FILTER_LABELS[filter]));
     if (filter === "translucent") {
       const mark = el("span", "translucent-mark");
       mark.innerHTML = ICON_SVG.translucent;
       chip.append(mark);
     }
-    chip.append(el("span", "count", count.toLocaleString(LOCALE)));
+    chip.append(el("span", "count"));
     chip.onclick = () => {
       browseState.filter = filter;
       renderSheet();
@@ -1520,7 +1503,7 @@
       clearTimeout(sheetSearchTimer);
       sheetSearchTimer = setTimeout(() => {
         sheetSearchTimer = void 0;
-        renderSheet();
+        renderSheet({ searchOnly: true });
       }, SEARCH_DEBOUNCE_MS);
     };
     const sort = el("select");
@@ -1546,6 +1529,7 @@
     addLink.onclick = () => openAddDialog("add-link");
     tools.append(search, sort, sourcesBox, addLink);
     const chips = el("div", "chips");
+    chips.append(...FILTER_ORDER.map(filterChip));
     chips.setAttribute("role", "group");
     chips.setAttribute("aria-label", settingsText("settings.appearance.theme.browse.filter"));
     const body = el("div", "sheet-body");
@@ -1665,7 +1649,7 @@
     };
     box.replaceChildren(button, menu);
   }
-  function renderSheet() {
+  function renderSheet({ searchOnly = false } = {}) {
     if (!sheet) return;
     clearTimeout(sheetSearchTimer);
     sheetSearchTimer = void 0;
@@ -1674,10 +1658,12 @@
     current2.search.placeholder = settingsPlural("settings.appearance.theme.browse.search", total);
     current2.search.setAttribute("aria-label", current2.search.placeholder);
     keepFocus(current2.dialog, () => {
-      sourcesMenu(current2.sources);
-      current2.chips.replaceChildren(
-        ...FILTER_ORDER.map((filter) => filterChip(filter, counts[filter]))
-      );
+      if (!searchOnly) sourcesMenu(current2.sources);
+      FILTER_ORDER.forEach((filter, i) => {
+        const chip = current2.chips.children[i];
+        chip.setAttribute("aria-pressed", String(browseState.filter === filter));
+        chip.querySelector(".count").textContent = counts[filter].toLocaleString(LOCALE);
+      });
       const notices = [];
       if (catalogError) {
         const notice2 = el("div", "notice error");
@@ -2916,7 +2902,7 @@
     const root = byId("rows");
     forgetPreviews(root);
     unsentKeptRowShown = null;
-    root.replaceChildren();
+    root.textContent = "";
     const tab = TABS.find((entry) => entry.id === activeTab) || TABS[0];
     for (const entry of tab.cards) {
       if (typeof entry === "string") {

@@ -21,8 +21,14 @@ import {
 interface Entry {
   gate: WebAudioIdleGate;
   timer: number | undefined;
-  cleanups: Array<() => void>;
+  onStateChange: () => void;
+  sources: Map<() => void, { deref(): object | undefined }>;
 }
+
+// A context can outlive many elements and streams. Keep only a weak reference
+// in its cleanup callbacks where supported, just as for the contexts themselves.
+const mediaRef = <T extends object>(target: T) =>
+  typeof WeakRef === "function" ? new WeakRef(target) : { deref: () => target };
 
 type AudioContextCtor = typeof AudioContext;
 type Reporter = (diagnostic: WebAudioDiagnostic) => void;
@@ -60,17 +66,24 @@ export function initWebAudioIdle(report: Reporter) {
     }
   };
 
+  const pruneSources = (entry: Entry, closing = false) => {
+    for (const [cleanup, target] of entry.sources) {
+      if (!closing && target.deref()) continue;
+      entry.sources.delete(cleanup);
+      try {
+        cleanup();
+      } catch (_) {}
+    }
+  };
+
   const untrack = (ctx: AudioContext) => {
     const entry = entries.get(ctx);
     if (entry) {
+      entries.delete(ctx);
       entry.gate.pageClosedContext();
       clearTimeout(entry.timer);
-      entry.timer = undefined;
-      for (const cleanup of entry.cleanups.splice(0)) {
-        try {
-          cleanup();
-        } catch (_) {}
-      }
+      ctx.removeEventListener("statechange", entry.onStateChange);
+      pruneSources(entry, true);
     }
     const ref = liveRefs.get(ctx);
     if (ref) {
@@ -122,6 +135,12 @@ export function initWebAudioIdle(report: Reporter) {
     if (statsTimer !== undefined || live.size === 0) return;
     statsTimer = window.setInterval(() => {
       const contexts = liveContexts();
+      // Release holds and track watchers even when a discarded target never
+      // dispatched a final pause or ended event.
+      for (const ctx of contexts) {
+        const entry = entries.get(ctx);
+        if (entry) pruneSources(entry);
+      }
       pruneChildOrigins();
       if (suspends || resumes) {
         report({
@@ -141,7 +160,6 @@ export function initWebAudioIdle(report: Reporter) {
     const entry = entries.get(ctx);
     if (!entry) return;
     if (ctx.state === "closed") {
-      entry.gate.pageClosedContext();
       untrack(ctx);
       return;
     }
@@ -179,10 +197,7 @@ export function initWebAudioIdle(report: Reporter) {
     if (entries.has(ctx) || ctx.state === "closed") return;
     const gate = new WebAudioIdleGate(now());
     const onStateChange = () => sync(ctx);
-    const cleanups: Array<() => void> = [
-      () => ctx.removeEventListener("statechange", onStateChange),
-    ];
-    entries.set(ctx, { gate, timer: undefined, cleanups });
+    entries.set(ctx, { gate, timer: undefined, onStateChange, sources: new Map() });
     const ref: LiveRef = typeof WeakRef === "function" ? new WeakRef(ctx) : ctx;
     live.add(ref);
     liveRefs.set(ctx, ref);
@@ -254,11 +269,7 @@ export function initWebAudioIdle(report: Reporter) {
     return originalSuspend.call(this);
   };
   proto.close = function (this: AudioContext) {
-    const entry = entries.get(this);
-    if (entry) {
-      entry.gate.pageClosedContext();
-      untrack(this);
-    }
+    untrack(this);
     return originalClose.call(this);
   };
 
@@ -288,6 +299,7 @@ export function initWebAudioIdle(report: Reporter) {
   const holdWhilePlaying = (ctx: BaseAudioContext, element: HTMLMediaElement) => {
     const entry = entries.get(ctx);
     if (!entry?.gate.active()) return;
+    const ref = mediaRef(element);
     let targetCtx: BaseAudioContext | null = ctx;
     let release: (() => void) | undefined;
     const playing = () => {
@@ -302,15 +314,16 @@ export function initWebAudioIdle(report: Reporter) {
     element.addEventListener("pause", stopped);
     element.addEventListener("ended", stopped);
     element.addEventListener("emptied", stopped);
-    entry.cleanups.push(() => {
+    entry.sources.set(() => {
       targetCtx = null;
       stopped();
-      element.removeEventListener("playing", playing);
-      element.removeEventListener("play", playing);
-      element.removeEventListener("pause", stopped);
-      element.removeEventListener("ended", stopped);
-      element.removeEventListener("emptied", stopped);
-    });
+      const target = ref.deref();
+      target?.removeEventListener("playing", playing);
+      target?.removeEventListener("play", playing);
+      target?.removeEventListener("pause", stopped);
+      target?.removeEventListener("ended", stopped);
+      target?.removeEventListener("emptied", stopped);
+    }, ref);
     if (!element.paused && !element.ended) playing();
     else touch(ctx);
   };
@@ -358,9 +371,10 @@ export function initWebAudioIdle(report: Reporter) {
     const entry = entries.get(ctx);
     if (!entry?.gate.active()) return;
     let targetCtx: BaseAudioContext | null = ctx;
-    let targetStream: MediaStream | null = stream;
+    const ref = mediaRef(stream);
     let release: (() => void) | undefined;
     const reevaluate = () => {
+      const targetStream = ref.deref();
       if (!targetCtx || !targetStream) return;
       const hasLive = targetStream.getAudioTracks().some((track) => track.readyState === "live");
       if (hasLive) {
@@ -402,16 +416,16 @@ export function initWebAudioIdle(report: Reporter) {
     for (const track of stream.getAudioTracks()) watchTrack(track);
     stream.addEventListener("addtrack", onAddTrack);
     stream.addEventListener("removetrack", onRemoveTrack);
-    entry.cleanups.push(() => {
+    entry.sources.set(() => {
       targetCtx = null;
-      targetStream = null;
       release?.();
       release = undefined;
-      stream.removeEventListener("addtrack", onAddTrack);
-      stream.removeEventListener("removetrack", onRemoveTrack);
+      const target = ref.deref();
+      target?.removeEventListener("addtrack", onAddTrack);
+      target?.removeEventListener("removetrack", onRemoveTrack);
       for (const detach of [...watchedTracks.values()]) detach();
       watchedTracks.clear();
-    });
+    }, ref);
     reevaluate();
     touch(ctx);
   };

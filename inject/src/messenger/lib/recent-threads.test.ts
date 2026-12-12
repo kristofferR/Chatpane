@@ -273,6 +273,24 @@ describe("readRecentThreads", () => {
       { name: "Ada Byron", href: "/t/11/" },
     ]);
   });
+
+  test("unavailable name tables do not discard named groups or prevent the row fallback", async () => {
+    const h = harness([
+      thread("11", 2, { threadType: "group", threadName: "Club" }),
+      thread("12", 1),
+    ]);
+    Object.assign(h.modules.ReQL as object, {
+      fromTableAscending: () => {
+        throw new Error("table unavailable");
+      },
+    });
+    expect(
+      await readRecentThreads(h.load, { ...options, fallbackName: () => "From the row" }),
+    ).toEqual([
+      { name: "Club", href: "/t/11/" },
+      { name: "From the row", href: "/t/12/" },
+    ]);
+  });
 });
 
 describe("conversationTitle", () => {

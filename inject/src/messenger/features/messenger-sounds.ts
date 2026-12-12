@@ -119,7 +119,8 @@ export function soundCacheKey(src: string): string {
 
 let context: AudioContext | null = null;
 let idleCloseTimer: ReturnType<typeof setTimeout> | undefined;
-let sounding = 0;
+// Includes fetch/decode as well as playing sources.
+let soundUsers = 0;
 const buffers = new Map<string, Promise<AudioBuffer>>();
 const sources = new WeakMap<HTMLMediaElement, Set<AudioBufferSourceNode>>();
 // Pauses per element, so a pause stops a sound that is still loading.
@@ -147,7 +148,7 @@ const scheduleIdleClose = (audio: AudioContext) => {
   cancelIdleClose();
   idleCloseTimer = setTimeout(() => {
     idleCloseTimer = undefined;
-    if (sounding === 0 && context === audio) {
+    if (soundUsers === 0 && context === audio) {
       context = null;
       audio.close().catch(() => {});
     }
@@ -178,6 +179,20 @@ function decoded(audio: AudioContext, src: string): Promise<AudioBuffer> {
   return buffer;
 }
 
+async function resumeForSound(audio: AudioContext) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      audio.resume().then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => resolve(false), RESUME_WAIT_MS);
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 /**
  * Plays the element's sound through Web Audio. Resolves once it has started
  * (or a pause cancelled it); rejects when Web Audio can't play it. The
@@ -193,55 +208,44 @@ async function playThroughWebAudio(element: HTMLMediaElement): Promise<void> {
   cancelIdleClose();
   if (!context || context.state === "closed") context = new Context();
   const audio = context;
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const awake = Promise.race([
-    audio.resume(),
-    new Promise((resolve) => {
-      timer = setTimeout(resolve, RESUME_WAIT_MS);
-    }),
-  ]).finally(() => clearTimeout(timer));
-  let data: AudioBuffer;
-  try {
-    [data] = await Promise.all([decoded(audio, src), awake]);
-  } catch (error) {
-    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-    throw error;
-  }
-  if (pausesOf(element) !== pausesAtStart) {
-    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-    return;
-  }
-  if (audio.state !== "running") {
-    if (sounding === 0 && context === audio) scheduleIdleClose(audio);
-    throw new Error(`audio ${audio.state}`);
-  }
-  const source = audio.createBufferSource();
-  const gain = audio.createGain();
-  source.buffer = data;
-  gain.gain.value = element.muted && !quieted.has(element) ? 0 : element.volume;
-  source.connect(gain).connect(audio.destination);
-  let playing = sources.get(element);
-  if (!playing) sources.set(element, (playing = new Set()));
-  playing.add(source);
-  sounding += 1;
+  soundUsers += 1;
+  let cleanup: (() => void) | undefined;
   let finished = false;
   const finish = () => {
     if (finished) return;
     finished = true;
-    playing.delete(source);
-    if (playing.size === 0) sources.delete(element);
-    try {
-      source.disconnect();
-      gain.disconnect();
-    } catch (_) {}
-    sounding = Math.max(0, sounding - 1);
-    if (sounding === 0) {
+    cleanup?.();
+    soundUsers -= 1;
+    if (soundUsers === 0 && context === audio) {
       audio.suspend().catch(() => {});
       scheduleIdleClose(audio);
     }
   };
-  source.onended = finish;
   try {
+    const [resumed, data] = await Promise.all([resumeForSound(audio), decoded(audio, src)]);
+    // The idle gate can suspend a previously started context during a long fetch.
+    if (resumed && audio.state === "suspended" && pausesOf(element) === pausesAtStart) {
+      await resumeForSound(audio);
+    }
+    if (pausesOf(element) !== pausesAtStart) return finish();
+    if (audio.state !== "running") throw new Error(`audio ${audio.state}`);
+    const source = audio.createBufferSource();
+    const gain = audio.createGain();
+    source.buffer = data;
+    gain.gain.value = element.muted && !quieted.has(element) ? 0 : element.volume;
+    source.connect(gain).connect(audio.destination);
+    let playing = sources.get(element);
+    if (!playing) sources.set(element, (playing = new Set()));
+    playing.add(source);
+    cleanup = () => {
+      playing.delete(source);
+      if (playing.size === 0) sources.delete(element);
+      try {
+        source.disconnect();
+        gain.disconnect();
+      } catch (_) {}
+    };
+    source.onended = finish;
     source.start();
   } catch (error) {
     finish();

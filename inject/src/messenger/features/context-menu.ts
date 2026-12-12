@@ -204,14 +204,13 @@ type NativeActionHandler = [action: string, run: () => void];
 const KEYBOARD_MENU_TTL_MS = 1_000;
 let nativeActionHandlers: NativeActionHandler[] = [];
 let nativeMenuGeneration = 0;
-let consumedMenuGeneration = 0;
 let nativeDismissArmed = false;
 
 const onNativeDismissInput = (event: Event) => {
-  if (event.isTrusted) clearNativeActionHandlers();
+  if (event.isTrusted) invalidateNativeMenu();
 };
 const onNativeDismissVisibility = () => {
-  if (document.hidden) clearNativeActionHandlers();
+  if (document.hidden) invalidateNativeMenu();
 };
 
 const disarmNativeDismiss = () => {
@@ -242,14 +241,12 @@ const armNativeDismiss = () => {
   ]);
 };
 
-const clearNativeActionHandlers = () => {
-  nativeActionHandlers = [];
-  disarmNativeDismiss();
-};
-
+// Every dismissal, including selection, invalidates outstanding verification
+// and presentation results for that menu.
 const invalidateNativeMenu = () => {
   nativeMenuGeneration += 1;
-  clearNativeActionHandlers();
+  nativeActionHandlers = [];
+  disarmNativeDismiss();
 };
 
 export async function runNativeAction(event: Event) {
@@ -261,13 +258,12 @@ export async function runNativeAction(event: Event) {
   const handlers = nativeActionHandlers;
   if (!handlers.length) return;
   if (!(await chatpaneVerifyResult("chatpane:context-action", { action }, signature))) return;
-  if (generation !== nativeMenuGeneration || generation === consumedMenuGeneration) return;
+  if (generation !== nativeMenuGeneration) return;
 
   for (let index = 0; index < handlers.length; index += 1) {
     const handler = handlers[index];
     if (!handler || handler[0] !== action) continue;
-    consumedMenuGeneration = generation;
-    clearNativeActionHandlers();
+    invalidateNativeMenu();
     handler[1]();
     return;
   }
@@ -306,7 +302,7 @@ export function showNativeContextMenu(
     appendOwn(nativeItems, nativeItem);
   }
   if (!nativeShowContextMenu) {
-    clearNativeActionHandlers();
+    invalidateNativeMenu();
     return NativePromise.reject(new Error("native context menu unavailable"));
   }
   armNativeDismiss();
@@ -314,7 +310,7 @@ export function showNativeContextMenu(
     // A late failure from a replaced menu must neither clear the newer menu's
     // handlers nor make the caller render its in-page fallback.
     if (generation !== nativeMenuGeneration) return;
-    clearNativeActionHandlers();
+    invalidateNativeMenu();
     throw error;
   });
 }

@@ -126,9 +126,16 @@ async function exerciseContextMenu(
 
     // 4. Hiding the document clears native action handlers.
     const hiddenAction = win.__lastNativeItems[0]!.action;
+    const verifying = run(
+      new CustomEvent("chatpane:context-action", {
+        detail: { action: hiddenAction, signature: "ok" },
+      }),
+    );
     Object.defineProperty(document, "hidden", { value: true, configurable: true });
     document.dispatchEvent(new Event("visibilitychange"));
     Object.defineProperty(document, "hidden", { value: false, configurable: true });
+    await verifying;
+    assert(runs === 1, "hiding during verification cancels the pending action");
     await run(
       new CustomEvent("chatpane:context-action", {
         detail: { action: hiddenAction, signature: "ok" },

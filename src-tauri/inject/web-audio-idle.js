@@ -160,6 +160,7 @@
   };
 
   // inject/src/messenger/features/web-audio-idle.ts
+  var mediaRef = (target) => typeof WeakRef === "function" ? new WeakRef(target) : { deref: () => target };
   var CALL_STATE_MESSAGE = "chatpane:web-audio-call-state:v1";
   var CALL_STATE_REQUEST = "chatpane:web-audio-call-state-request:v1";
   var CALL_STATE_RELEASE = "chatpane:web-audio-call-state-release:v1";
@@ -184,18 +185,24 @@
         statsTimer = void 0;
       }
     };
+    const pruneSources = (entry, closing = false) => {
+      for (const [cleanup, target] of entry.sources) {
+        if (!closing && target.deref()) continue;
+        entry.sources.delete(cleanup);
+        try {
+          cleanup();
+        } catch (_) {
+        }
+      }
+    };
     const untrack = (ctx) => {
       const entry = entries.get(ctx);
       if (entry) {
+        entries.delete(ctx);
         entry.gate.pageClosedContext();
         clearTimeout(entry.timer);
-        entry.timer = void 0;
-        for (const cleanup of entry.cleanups.splice(0)) {
-          try {
-            cleanup();
-          } catch (_) {
-          }
-        }
+        ctx.removeEventListener("statechange", entry.onStateChange);
+        pruneSources(entry, true);
       }
       const ref = liveRefs.get(ctx);
       if (ref) {
@@ -243,6 +250,10 @@
       if (statsTimer !== void 0 || live.size === 0) return;
       statsTimer = setInterval(() => {
         const contexts = liveContexts();
+        for (const ctx of contexts) {
+          const entry = entries.get(ctx);
+          if (entry) pruneSources(entry);
+        }
         pruneChildOrigins();
         if (suspends || resumes) {
           report({
@@ -261,7 +272,6 @@
       const entry = entries.get(ctx);
       if (!entry) return;
       if (ctx.state === "closed") {
-        entry.gate.pageClosedContext();
         untrack(ctx);
         return;
       }
@@ -295,10 +305,7 @@
       if (entries.has(ctx) || ctx.state === "closed") return;
       const gate = new WebAudioIdleGate(now());
       const onStateChange = () => sync(ctx);
-      const cleanups = [
-        () => ctx.removeEventListener("statechange", onStateChange)
-      ];
-      entries.set(ctx, { gate, timer: void 0, cleanups });
+      entries.set(ctx, { gate, timer: void 0, onStateChange, sources: /* @__PURE__ */ new Map() });
       const ref = typeof WeakRef === "function" ? new WeakRef(ctx) : ctx;
       live.add(ref);
       liveRefs.set(ctx, ref);
@@ -358,11 +365,7 @@
       return originalSuspend.call(this);
     };
     proto.close = function() {
-      const entry = entries.get(this);
-      if (entry) {
-        entry.gate.pageClosedContext();
-        untrack(this);
-      }
+      untrack(this);
       return originalClose.call(this);
     };
     const wrapStart = (target) => {
@@ -383,6 +386,7 @@
     const holdWhilePlaying = (ctx, element) => {
       const entry = entries.get(ctx);
       if (!entry?.gate.active()) return;
+      const ref = mediaRef(element);
       let targetCtx = ctx;
       let release;
       const playing = () => {
@@ -397,15 +401,16 @@
       element.addEventListener("pause", stopped);
       element.addEventListener("ended", stopped);
       element.addEventListener("emptied", stopped);
-      entry.cleanups.push(() => {
+      entry.sources.set(() => {
         targetCtx = null;
         stopped();
-        element.removeEventListener("playing", playing);
-        element.removeEventListener("play", playing);
-        element.removeEventListener("pause", stopped);
-        element.removeEventListener("ended", stopped);
-        element.removeEventListener("emptied", stopped);
-      });
+        const target = ref.deref();
+        target?.removeEventListener("playing", playing);
+        target?.removeEventListener("play", playing);
+        target?.removeEventListener("pause", stopped);
+        target?.removeEventListener("ended", stopped);
+        target?.removeEventListener("emptied", stopped);
+      }, ref);
       if (!element.paused && !element.ended) playing();
       else touch(ctx);
     };
@@ -441,9 +446,10 @@
       const entry = entries.get(ctx);
       if (!entry?.gate.active()) return;
       let targetCtx = ctx;
-      let targetStream = stream;
+      const ref = mediaRef(stream);
       let release;
       const reevaluate = () => {
+        const targetStream = ref.deref();
         if (!targetCtx || !targetStream) return;
         const hasLive = targetStream.getAudioTracks().some((track2) => track2.readyState === "live");
         if (hasLive) {
@@ -483,16 +489,16 @@
       for (const track2 of stream.getAudioTracks()) watchTrack(track2);
       stream.addEventListener("addtrack", onAddTrack);
       stream.addEventListener("removetrack", onRemoveTrack);
-      entry.cleanups.push(() => {
+      entry.sources.set(() => {
         targetCtx = null;
-        targetStream = null;
         release?.();
         release = void 0;
-        stream.removeEventListener("addtrack", onAddTrack);
-        stream.removeEventListener("removetrack", onRemoveTrack);
+        const target = ref.deref();
+        target?.removeEventListener("addtrack", onAddTrack);
+        target?.removeEventListener("removetrack", onRemoveTrack);
         for (const detach of [...watchedTracks.values()]) detach();
         watchedTracks.clear();
-      });
+      }, ref);
       reevaluate();
       touch(ctx);
     };

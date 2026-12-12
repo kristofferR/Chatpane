@@ -135,6 +135,43 @@ async function exerciseHideNames(startHideNames: typeof initHideNames) {
       `expected cached getBoundingClientRect per span (<=2), saw ${maxPerSpan}`,
     );
 
+    // A refresh can span disabling and re-enabling privacy. The second scan
+    // needs the result even if it matches the cache from before the toggle.
+    let release: (() => void) | undefined;
+    let reads = 0;
+    const modules: Record<string, unknown> = {
+      LSDatabaseSingleton: {
+        LSDatabaseSingleton: {
+          tables: {
+            threads: { get: () => ({ threadType: "group" }) },
+          },
+        },
+      },
+      I64: { of_string: String },
+      LSMessagingThreadTypeUtil: { isGroup: () => true },
+      ReQL: {
+        fromTableAscending: () => ({ getKeyRange: () => ({}) }),
+        leftJoin: () => ({ take: () => ({}) }),
+        toArrayAsync: async () => {
+          if (++reads === 2)
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+          return [[{}, { name: "Kim" }]];
+        },
+      },
+    };
+    Object.assign(window, { require: (name: string) => modules[name] });
+    row.href = "/messages/t/54321/";
+    const preview = row.querySelectorAll("span")[1]!;
+    preview.textContent = "Kim sent a photo";
+    list.replaceChildren(row);
+    await settle(400);
+    assert(highlights.has("chatpane-private-identity"), "participant name highlighted");
+    preview.textContent = "Kim sent a video";
+    await settle();
+    assert(release, "participant refresh started");
+
     // Disabling Hide Names & Avatars stops observing and removes all markers.
     window.__CHATPANE_SETTINGS__ = { hide_names: false, hide_avatars: false };
     window.dispatchEvent(new Event("chatpane:settings"));
@@ -143,6 +180,13 @@ async function exerciseHideNames(startHideNames: typeof initHideNames) {
       "stop() clears all markers",
     );
 
+    window.__CHATPANE_SETTINGS__ = { hide_names: true, hide_avatars: true };
+    window.dispatchEvent(new Event("chatpane:settings"));
+    await settle();
+    assert(!highlights.has("chatpane-private-identity"), "re-enable scan awaits the refresh");
+    release!();
+    await settle();
+    assert(highlights.has("chatpane-private-identity"), "refresh restores the missing highlight");
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);
