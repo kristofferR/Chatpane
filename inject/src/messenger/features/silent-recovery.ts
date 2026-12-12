@@ -81,6 +81,19 @@ export function createSilentRecovery(options: {
   };
   const tick = () => {
     lastTickAt = wallNow();
+    const needed = options.needsRecovery();
+    // No episode to advance or clear. Keep live account and transport checks
+    // for the first sign of trouble and until recovery has fully settled.
+    if (
+      !needed &&
+      unverifiedSince === undefined &&
+      budget.attemptCount === 0 &&
+      networkRestoredAt === undefined &&
+      !manualRequested &&
+      !running &&
+      !failed
+    )
+      return;
     const currentScope = accountScope();
     if (currentScope !== scope) {
       scope = currentScope;
@@ -96,7 +109,6 @@ export function createSilentRecovery(options: {
       networkRestoredAt = undefined;
       showFailure(false);
     }
-    const needed = options.needsRecovery();
     const healthy = options.isHealthy();
     if (needed) unverifiedSince ??= now();
     if (healthy && !needed && unverifiedSince !== undefined) {
