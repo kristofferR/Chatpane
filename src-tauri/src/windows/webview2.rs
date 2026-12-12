@@ -169,6 +169,37 @@ pub(crate) fn suspend_closed_settings(window: &tauri::WebviewWindow, closed: u64
 }
 
 #[cfg(target_os = "windows")]
+#[derive(Debug, PartialEq, Eq)]
+enum SuspendAction {
+    Done,
+    Retry,
+    ReportFailure,
+}
+
+#[cfg(target_os = "windows")]
+fn suspend_action(
+    closed: u64,
+    current: u64,
+    can_retry: bool,
+    result: &windows::core::Result<bool>,
+) -> SuspendAction {
+    use windows::Win32::Foundation::{E_NOINTERFACE, E_NOTIMPL};
+    if closed != current || matches!(result, Ok(true)) {
+        return SuspendAction::Done;
+    }
+    if let Err(error) = result
+        && matches!(error.code(), E_NOINTERFACE | E_NOTIMPL)
+    {
+        return SuspendAction::Done;
+    }
+    if can_retry {
+        SuspendAction::Retry
+    } else {
+        SuspendAction::ReportFailure
+    }
+}
+
+#[cfg(target_os = "windows")]
 fn try_suspend_settings(window: &tauri::WebviewWindow, closed: u64, can_retry: bool) {
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_3;
     use webview2_com::TrySuspendCompletedHandler;
@@ -188,20 +219,28 @@ fn try_suspend_settings(window: &tauri::WebviewWindow, closed: u64, can_retry: b
                 return;
             }
             let _ = memory_target(&controller, true);
-            let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
-                if result.is_ok() && suspended {
-                    return Ok(());
-                }
-                if can_retry && closed == crate::window::settings_generation() {
-                    // WebView2 may refuse suspension with S_OK. Retry once,
-                    // rechecking this close and native visibility on the UI thread.
+            // TrySuspend can fail immediately or complete later with S_OK and
+            // suspended=false. Both paths get the same single retry.
+            let finish = move |result| match suspend_action(
+                closed,
+                crate::window::settings_generation(),
+                can_retry,
+                &result,
+            ) {
+                SuspendAction::Done => {}
+                SuspendAction::Retry => {
                     tauri::async_runtime::spawn(async move {
                         tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                         try_suspend_settings(&target, closed, false);
                     });
-                } else if closed == crate::window::settings_generation() {
+                }
+                SuspendAction::ReportFailure => {
                     log::warn!("WebView2 did not suspend Settings: {result:?}");
                 }
+            };
+            let completed = finish.clone();
+            let handler = TrySuspendCompletedHandler::create(Box::new(move |result, suspended| {
+                completed(result.map(|()| suspended));
                 Ok(())
             }));
             let suspended = controller
@@ -209,7 +248,7 @@ fn try_suspend_settings(window: &tauri::WebviewWindow, closed: u64, can_retry: b
                 .and_then(|core| core.cast::<ICoreWebView2_3>())
                 .and_then(|core| core.TrySuspend(&handler));
             if let Err(error) = suspended {
-                log::warn!("could not suspend the closed Settings window: {error}");
+                finish(Err(error));
             }
         }
     });
@@ -480,6 +519,28 @@ fn attached_session(result: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn settings_suspend_retries_only_transient_failures_of_the_current_close_once() {
+        use windows::Win32::Foundation::{E_FAIL, E_NOINTERFACE, E_NOTIMPL};
+        use windows::core::Error;
+        for result in [Ok(false), Err(Error::from_hresult(E_FAIL))] {
+            assert_eq!(suspend_action(1, 1, true, &result), SuspendAction::Retry);
+            assert_eq!(
+                suspend_action(1, 1, false, &result),
+                SuspendAction::ReportFailure
+            );
+            assert_eq!(suspend_action(1, 2, true, &result), SuspendAction::Done);
+        }
+        for result in [
+            Ok(true),
+            Err(Error::from_hresult(E_NOINTERFACE)),
+            Err(Error::from_hresult(E_NOTIMPL)),
+        ] {
+            assert_eq!(suspend_action(1, 1, true, &result), SuspendAction::Done);
+        }
+    }
 
     #[test]
     fn only_shared_workers_are_attached() {

@@ -656,16 +656,19 @@ impl WatchdogState {
         self.idle_trim.pause();
     }
 
+    fn last_ping_answered(&self) -> bool {
+        matches!(
+            (self.last_ping_at, self.last_heartbeat_at),
+            (Some(ping), Some(heartbeat)) if heartbeat >= ping
+        )
+    }
+
     /// How often to ping: relaxed only while the window is hidden, its page
     /// healthy and settled, and its last ping answered. Anything else, a
     /// missed answer included, goes straight back to the normal cadence.
     fn ping_interval(&self, now: Duration, visible: bool) -> Duration {
-        let answered = matches!(
-            (self.last_ping_at, self.last_heartbeat_at),
-            (Some(ping), Some(heartbeat)) if heartbeat >= ping
-        );
         let settled = !visible
-            && answered
+            && self.last_ping_answered()
             && self.idle_trim.healthy()
             && self.system_resumed_at.is_none()
             && self.missing_content_since.is_none()
@@ -876,7 +879,7 @@ impl WebviewWatchdog {
             }
             let mut state = heartbeat_state.lock().unwrap();
             let now = started_at.elapsed();
-            state.render.window_changed(now, native_window);
+            state.render.window_changed(now, native_window.unwrap_or_default());
             state.render.observe(now, payload.render.as_ref());
             let account = rate_limit_account(payload.rate_limit_account.as_deref()).to_owned();
             if state.rate_limit_account != account {
@@ -904,7 +907,7 @@ impl WebviewWatchdog {
                     let idle_healthy = healthy
                         && payload.content_present == Some(true)
                         && (render.state == RenderSignal::Ok
-                            || (!native_window.visible
+                            || (confirmed_hidden(native_window)
                                 && !render.visible
                                 && render.state == RenderSignal::Pending))
                         && !payload.protected
@@ -1083,7 +1086,7 @@ impl WebviewWatchdog {
                 // Native eval wakes a throttled renderer. The event response proves
                 // the page actually executed it; a successful eval call alone only
                 // proves that WebKit accepted the request.
-                let visible = render_window_state(&watchdog_window).visible;
+                let visible = !confirmed_hidden(render_window_state(&watchdog_window));
                 if state
                     .lock()
                     .unwrap()
@@ -1106,13 +1109,17 @@ impl WebviewWatchdog {
                 let (action, wants_trim, sync_memory_target) = {
                     let mut state = state.lock().unwrap();
                     let now = started_at.elapsed();
-                    state.render.window_changed(now, native_window);
                     state
-                        .memory
-                        .window(now, native_window.visible, native_window.focused);
+                        .render
+                        .window_changed(now, native_window.unwrap_or_default());
+                    if let Some(window) = native_window {
+                        state.memory.window(now, window.visible, window.focused);
+                    } else {
+                        state.memory.focused();
+                    }
                     state
                         .idle_trim
-                        .window(now, native_window.visible || native_window.focused);
+                        .window(now, !confirmed_hidden(native_window));
                     let action = state.action(now);
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                     let wants_trim =
@@ -1145,7 +1152,10 @@ impl WebviewWatchdog {
                         }
                         #[cfg(not(any(target_os = "linux", target_os = "macos")))]
                         let _ = wants_trim;
-                        recycle_idle_renderer(&watchdog_window, &state, started_at, &label).await;
+                        if native_window.is_some() {
+                            recycle_idle_renderer(&watchdog_window, &state, started_at, &label)
+                                .await;
+                        }
                     }
                     WatchdogAction::Protected => {
                         held_reported = false;
@@ -1280,7 +1290,8 @@ impl WebviewWatchdog {
                         let now = started_at.elapsed();
                         // Heartbeats and navigation can change the decision
                         // while DNS is pending, for reloads as well as rebuilds.
-                        let native_window = render_window_state(&watchdog_window);
+                        let native_window =
+                            render_window_state(&watchdog_window).unwrap_or_default();
                         let current_action = {
                             let mut state = state.lock().unwrap();
                             state.render.window_changed(now, native_window);
@@ -1552,8 +1563,19 @@ impl WatchdogState {
         count == 1 && !settings
     }
 
-    fn memory_restart_ready(&self, now: Duration, document_epoch_ms: u64) -> bool {
-        self.memory.document_epoch() == Some(document_epoch_ms)
+    // The relaxed stall deadline is grace to answer, not evidence of health.
+    // With Hold Failures, only recycle on a fresh reply, never a skipped tick.
+    fn memory_ping_ready(&self, now: Duration, holding: bool) -> bool {
+        self.last_ping_answered()
+            && (!holding
+                || self
+                    .last_heartbeat_at
+                    .is_some_and(|at| now.saturating_sub(at) < PING_INTERVAL))
+    }
+
+    fn memory_restart_ready(&self, now: Duration, document_epoch_ms: u64, holding: bool) -> bool {
+        self.memory_ping_ready(now, holding)
+            && self.memory.document_epoch() == Some(document_epoch_ms)
             && self.memory.ready(now)
             && self.missing_content_since.is_none()
             && self.navigation_started_at.is_none()
@@ -1588,17 +1610,18 @@ impl RendererRecycle {
             return None;
         }
         window.url().ok().filter(is_messenger_content_url)?;
-        let native_window = render_window_state(window);
-        if require_hidden && native_window.visible {
+        let native_window = render_window_state(window)?;
+        if native_window.focused || (require_hidden && native_window.visible) {
             return None;
         }
+        let holding = hold_failures(window);
         let now = self.started_at.elapsed();
         let mut state = self.state.lock().unwrap();
         state
             .memory
             .window(now, native_window.visible, native_window.focused);
         if !memory_sampling_available(window, &mut state)
-            || !state.memory_restart_ready(now, self.document_epoch_ms)
+            || !state.memory_restart_ready(now, self.document_epoch_ms, holding)
         {
             return None;
         }
@@ -1633,10 +1656,13 @@ async fn recycle_idle_renderer(
     started_at: Instant,
     label: &str,
 ) {
+    let holding = hold_failures(window);
     let (document_epoch_ms, current_baseline) = {
         let mut state = state.lock().unwrap();
-        if !memory_sampling_available(window, &mut state)
-            || !state.memory.wants_sample(started_at.elapsed())
+        let now = started_at.elapsed();
+        if !state.memory_ping_ready(now, holding)
+            || !memory_sampling_available(window, &mut state)
+            || !state.memory.wants_sample(now)
         {
             return;
         }
@@ -1652,7 +1678,7 @@ async fn recycle_idle_renderer(
     };
     let baseline = {
         let mut state = state.lock().unwrap();
-        if !memory_sampling_available(window, &mut state) {
+        if !state.last_ping_answered() || !memory_sampling_available(window, &mut state) {
             return;
         }
         state
@@ -1704,7 +1730,10 @@ async fn recycle_idle_renderer(
     let label = label.to_owned();
     let app = window.app_handle().clone();
     let _ = app.run_on_main_thread(move || {
-        if render_window_state(&window).visible {
+        let Some(native_window) = render_window_state(&window) else {
+            return;
+        };
+        if native_window.visible {
             // The sample may predate the window being shown; a visible reload
             // needs leak-level growth.
             if !crate::renderer_memory::warrants_replacement(
@@ -1753,8 +1782,7 @@ fn schedule_idle_trim(
         if crate::macos::power::is_system_sleeping() {
             return;
         }
-        let own = render_window_state(&window);
-        if own.visible || own.focused || !all_windows_hidden(&window) {
+        if !confirmed_hidden(render_window_state(&window)) || !all_windows_hidden(&window) {
             return;
         }
         let due = {
@@ -1855,8 +1883,8 @@ fn reconcile_windows_memory_targets_inner(
                 continue;
             }
             let force_visible = force_visible_watchdog_id == Some(entry.watchdog_id);
-            let own = render_window_state(&entry.window);
-            let own_visible = force_visible || own.visible || own.focused;
+            let own_visible =
+                force_visible || !confirmed_hidden(render_window_state(&entry.window));
             apply_windows_memory_target(
                 &entry.window,
                 entry.state,
@@ -1886,8 +1914,7 @@ fn sync_windows_memory_target(
         if !alive.load(Ordering::Acquire) {
             return;
         }
-        let own = render_window_state(&window);
-        let own_visible = own.visible || own.focused;
+        let own_visible = !confirmed_hidden(render_window_state(&window));
         let siblings_hidden =
             !own_visible && all_messenger_windows_hidden_in_app(window.app_handle());
         apply_windows_memory_target(&window, state, started_at, own_visible, siblings_hidden);
@@ -1922,10 +1949,11 @@ fn apply_windows_memory_target(
 /// Whether every window of the app is hidden or minimized.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn all_windows_hidden(window: &WebviewWindow) -> bool {
-    window.app_handle().webview_windows().values().all(|w| {
-        let state = render_window_state(w);
-        !state.visible && !state.focused
-    })
+    window
+        .app_handle()
+        .webview_windows()
+        .values()
+        .all(|w| confirmed_hidden(render_window_state(w)))
 }
 
 /// Whether another Messenger or call/language popup window exists alongside
@@ -1947,17 +1975,19 @@ fn all_messenger_windows_hidden_in_app(app: &tauri::AppHandle) -> bool {
     app.webview_windows()
         .iter()
         .filter(|(label, _)| label.as_str() != "settings")
-        .all(|(_, w)| {
-            let state = render_window_state(w);
-            !state.visible && !state.focused
-        })
+        .all(|(_, w)| confirmed_hidden(render_window_state(w)))
 }
 
-fn render_window_state(window: &WebviewWindow) -> RenderWindowState {
-    RenderWindowState {
-        visible: window.is_visible().unwrap_or(false) && !window.is_minimized().unwrap_or(true),
-        focused: window.is_focused().unwrap_or(false),
-    }
+fn confirmed_hidden(state: Option<RenderWindowState>) -> bool {
+    state.is_some_and(|window| !window.visible && !window.focused)
+}
+
+// An unknown window cannot authorize either hidden or visible idle work.
+fn render_window_state(window: &WebviewWindow) -> Option<RenderWindowState> {
+    Some(RenderWindowState {
+        visible: window.is_visible().ok()? && !window.is_minimized().ok()?,
+        focused: window.is_focused().ok()?,
+    })
 }
 
 #[cfg(test)]
@@ -1965,28 +1995,75 @@ mod tests {
     use super::*;
 
     #[test]
+    fn hidden_idle_work_requires_every_window_to_be_known_and_inactive() {
+        let hidden = RenderWindowState::default();
+        assert!(confirmed_hidden(Some(hidden)));
+        for sibling in [
+            None,
+            Some(RenderWindowState {
+                visible: true,
+                ..hidden
+            }),
+            Some(RenderWindowState {
+                focused: true,
+                ..hidden
+            }),
+        ] {
+            assert!(![Some(hidden), sibling].into_iter().all(confirmed_hidden));
+        }
+    }
+
+    #[test]
+    fn unanswered_hidden_ping_vetoes_memory_work_during_stall_grace() {
+        let mut state = WatchdogState::default();
+        state.memory.heartbeat(Duration::ZERO, 1, true);
+        state.memory.window(Duration::ZERO, false, false);
+        state.idle_trim.heartbeat(true);
+        let start = Duration::from_secs(3600);
+        assert!(state.ping_due(start, false));
+        state.heartbeat(start, false, Some(true), Some(RealtimeSignal::Ok));
+        let skipped = start + PING_INTERVAL;
+        assert!(!state.ping_due(skipped, false));
+        assert!(state.memory_restart_ready(skipped, 1, false));
+        assert!(!state.memory_restart_ready(skipped, 1, true));
+
+        let ping = start + HIDDEN_PING_INTERVAL;
+        assert!(state.ping_due(ping, false));
+        let now = ping + PING_RESPONSE_GRACE;
+        assert_eq!(state.action(now), WatchdogAction::None);
+        assert!(state.memory.wants_sample(now));
+        for holding in [false, true] {
+            assert!(!state.memory_ping_ready(now, holding));
+            assert!(!state.memory_restart_ready(now, 1, holding));
+        }
+        state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
+        assert!(state.memory_restart_ready(now, 1, true));
+    }
+
+    #[test]
     fn memory_restart_waits_for_fresh_health_after_resume() {
         let mut state = WatchdogState::default();
         state.memory.heartbeat(Duration::ZERO, 1, true);
         state.memory.window(Duration::ZERO, false, false);
         let resumed_at = Duration::from_secs(3600);
+        assert!(state.ping_due(resumed_at, false));
         state.heartbeat(resumed_at, false, Some(true), Some(RealtimeSignal::Ok));
         assert!(state.memory.wants_sample(resumed_at));
-        assert!(state.memory_restart_ready(resumed_at, 1));
+        assert!(state.memory_restart_ready(resumed_at, 1, false));
 
         state.system_resumed(resumed_at);
         let now = resumed_at + PING_INTERVAL;
         assert_eq!(state.action(now), WatchdogAction::None);
         assert!(!state.memory.wants_sample(now));
-        assert!(!state.memory_restart_ready(now, 1));
+        assert!(!state.memory_restart_ready(now, 1, false));
 
         state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Pending));
         state.memory.heartbeat(now, 1, false);
-        assert!(!state.memory_restart_ready(now, 1));
+        assert!(!state.memory_restart_ready(now, 1, false));
 
         state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
         state.memory.heartbeat(now, 1, true);
-        assert!(state.memory_restart_ready(now, 1));
+        assert!(state.memory_restart_ready(now, 1, false));
         // Resume starts a fresh settling interval before measuring again.
         assert!(!state.memory.wants_sample(now));
         assert!(state.memory.wants_sample(now + Duration::from_secs(600)));
@@ -2082,18 +2159,20 @@ mod tests {
         let mut state = WatchdogState::default();
         state.memory.heartbeat(Duration::ZERO, 1, true);
         state.memory.window(Duration::ZERO, false, false);
-        assert!(state.memory_restart_ready(now, 1));
-        assert!(!state.memory_restart_ready(now, 2));
+        assert!(state.ping_due(now, false));
+        state.heartbeat(now, false, Some(true), Some(RealtimeSignal::Ok));
+        assert!(state.memory_restart_ready(now, 1, false));
+        assert!(!state.memory_restart_ready(now, 2, false));
 
         state.missing_content_since = Some(now);
         assert_eq!(state.action(now), WatchdogAction::None);
-        assert!(!state.memory_restart_ready(now, 1));
+        assert!(!state.memory_restart_ready(now, 1, false));
 
         state.missing_content_since = None;
         state.render.reload_started(now);
         assert_eq!(state.render.action(now, false), Some(RenderAction::Wait));
         assert_eq!(state.action(now), WatchdogAction::None);
-        assert!(!state.memory_restart_ready(now, 1));
+        assert!(!state.memory_restart_ready(now, 1, false));
     }
 
     #[test]
