@@ -199,10 +199,13 @@ pub(crate) fn sync_global_hotkey(app: &tauri::AppHandle, want: bool) -> Result<(
                     }
                     Ok(())
                 }
-                Err(portal_error) if portal_error.allows_fallback() => native_sync(app, true)
-                    .map_err(|plugin_error| {
-                        combined_enable_error(&portal_error.to_string(), &plugin_error)
-                    }),
+                Err(portal_error)
+                    if portal_error.allows_fallback(std::env::var("DISPLAY").ok().as_deref()) =>
+                {
+                    native_sync(app, true).map_err(|native_error| {
+                        combined_enable_error(&portal_error.to_string(), &native_error)
+                    })
+                }
                 Err(portal_error) => Err(portal_error.to_string()),
             }
         } else {
