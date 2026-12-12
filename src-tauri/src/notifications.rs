@@ -19,9 +19,7 @@ use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 #[cfg(target_os = "linux")]
-use futures_util::future::{Either, select};
-#[cfg(target_os = "linux")]
-use futures_util::{FutureExt, StreamExt, pin_mut};
+use futures_util::{FutureExt, StreamExt, select_biased};
 use serde::{Deserialize, Serialize};
 use tauri::Manager;
 
@@ -1131,7 +1129,7 @@ const MAX_PENDING_LINUX_NOTIFICATIONS: usize = 128;
 #[cfg(target_os = "linux")]
 const MAX_EARLY_LINUX_SIGNALS: usize = 64;
 #[cfg(target_os = "linux")]
-const LINUX_DBUS_CALL_TIMEOUT: Duration = Duration::from_secs(10);
+const CAPABILITY_RETRY_DELAY: Duration = Duration::from_secs(30);
 
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -1152,21 +1150,52 @@ fn capabilities_from_names(names: &[String]) -> LinuxNotificationCapabilities {
 }
 
 #[cfg(target_os = "linux")]
-async fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
-    static CAPABILITIES: OnceLock<tokio::sync::Mutex<Option<LinuxNotificationCapabilities>>> =
-        OnceLock::new();
-    let mut cached = CAPABILITIES
-        .get_or_init(|| tokio::sync::Mutex::new(None))
-        .lock()
-        .await;
-    if let Some(capabilities) = *cached {
-        return capabilities;
+enum LinuxCapabilityCache {
+    Unknown,
+    Known(LinuxNotificationCapabilities),
+    RetryAt(Instant),
+}
+
+#[cfg(target_os = "linux")]
+impl LinuxCapabilityCache {
+    async fn get_or_probe(
+        &mut self,
+        probe: impl Future<Output = Option<LinuxNotificationCapabilities>>,
+    ) -> LinuxNotificationCapabilities {
+        match self {
+            Self::Known(caps) => return *caps,
+            Self::RetryAt(at) if Instant::now() < *at => {
+                return LinuxNotificationCapabilities::default();
+            }
+            _ => {}
+        }
+        // Share a failed probe across the whole burst, but recover if the
+        // notification daemon becomes available later.
+        let result = probe.await;
+        *self = match result {
+            Some(caps) => Self::Known(caps),
+            None => Self::RetryAt(Instant::now() + CAPABILITY_RETRY_DELAY),
+        };
+        result.unwrap_or_default()
     }
-    let Ok(session) = crate::linux::session_connection().await else {
-        return LinuxNotificationCapabilities::default();
-    };
+}
+
+#[cfg(target_os = "linux")]
+async fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
+    static CACHE: tokio::sync::Mutex<LinuxCapabilityCache> =
+        tokio::sync::Mutex::const_new(LinuxCapabilityCache::Unknown);
+    CACHE
+        .lock()
+        .await
+        .get_or_probe(probe_linux_capabilities())
+        .await
+}
+
+#[cfg(target_os = "linux")]
+async fn probe_linux_capabilities() -> Option<LinuxNotificationCapabilities> {
+    let session = crate::linux::session_connection().await.ok()?;
     let call = tokio::time::timeout(
-        LINUX_DBUS_CALL_TIMEOUT,
+        crate::linux::DBUS_TIMEOUT,
         session.connection.call_method(
             Some(FDO_NOTIFICATIONS_DESTINATION),
             FDO_NOTIFICATIONS_PATH,
@@ -1178,14 +1207,10 @@ async fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
     .await;
     match call {
         Ok(Ok(reply)) => match reply.body().deserialize::<Vec<String>>() {
-            Ok(names) => {
-                let capabilities = capabilities_from_names(&names);
-                *cached = Some(capabilities);
-                capabilities
-            }
+            Ok(names) => Some(capabilities_from_names(&names)),
             Err(error) => {
                 log::warn!("failed to decode Linux notification capabilities: {error}");
-                LinuxNotificationCapabilities::default()
+                None
             }
         },
         Ok(Err(error)) => {
@@ -1193,11 +1218,11 @@ async fn linux_notification_capabilities() -> LinuxNotificationCapabilities {
                 crate::linux::reset_session_connection(session.generation).await;
             }
             log::warn!("failed to query Linux notification capabilities: {error}");
-            LinuxNotificationCapabilities::default()
+            None
         }
         Err(_) => {
             log::warn!("timed out querying Linux notification capabilities");
-            LinuxNotificationCapabilities::default()
+            None
         }
     }
 }
@@ -1797,14 +1822,15 @@ struct InFlightLinuxDispatch {
 
 #[cfg(target_os = "linux")]
 enum NotifyRpcError {
-    Transport(Box<LinuxNotifyPayload>),
+    /// Only an owner lookup failure leaves a payload safe to resend. Once
+    /// Notify starts, a lost reply does not mean the banner wasn't shown.
+    Transport(Option<Box<LinuxNotifyPayload>>),
     Other,
 }
 
 #[cfg(target_os = "linux")]
 struct NotifyRpcOutcome {
     dispatch_id: u64,
-    bus_generation: u64,
     result: Result<(String, u32), NotifyRpcError>,
 }
 
@@ -1842,7 +1868,9 @@ fn linux_notification_sender()
 async fn open_linux_notification_bus()
 -> Result<(u64, zbus::Connection, zbus::MessageStream), zbus::Error> {
     let session = crate::linux::session_connection().await?;
-    let stream = subscribe_linux_notification_signals(&session.connection).await;
+    let stream =
+        crate::linux::with_bus_timeout(subscribe_linux_notification_signals(&session.connection))
+            .await;
     match stream {
         Ok(stream) => Ok((session.generation, session.connection, stream)),
         Err(error) => {
@@ -1874,88 +1902,35 @@ enum LinuxActorEvent {
     Timeout,
 }
 
-/// Non-blockingly drains every signal already queued in `stream` so buffered
-/// signals are always processed before timeout expiry or outgoing RPC work.
-/// Returns `true` if the signal stream stayed healthy, or `false` if it ended
-/// or errored.
-#[cfg(target_os = "linux")]
-fn drain_ready_linux_signals(
-    stream: &mut zbus::MessageStream,
-    pending: &mut PendingLinuxNotifications,
-) -> bool {
-    while let Some(item) = stream.next().now_or_never() {
-        match item {
-            Some(Ok(message)) => {
-                if let Some((handler, response)) = pending.handle_message(&message, Instant::now())
-                {
-                    handler(response);
-                }
-            }
-            Some(Err(error)) => {
-                log::warn!("Linux notification signal stream failed: {error}");
-                return false;
-            }
-            None => {
-                log::warn!("Linux notification signal stream ended");
-                return false;
-            }
-        }
-    }
-    true
-}
-
 #[cfg(target_os = "linux")]
 async fn next_linux_actor_event(
-    stream: &mut zbus::MessageStream,
+    stream: Option<&mut zbus::MessageStream>,
     completions: &mut tokio::sync::mpsc::UnboundedReceiver<NotifyRpcOutcome>,
     rx: &mut tokio::sync::mpsc::UnboundedReceiver<PreparedLinuxNotification>,
     deadline: Option<Instant>,
 ) -> LinuxActorEvent {
-    if let Ok(outcome) = completions.try_recv() {
-        return LinuxActorEvent::Completion(outcome);
-    }
-    if let Some(deadline) = deadline
-        && deadline.saturating_duration_since(Instant::now()).is_zero()
-    {
-        return LinuxActorEvent::Timeout;
-    }
-
-    let next_msg = stream.next();
-    let next_completion = completions.recv();
-    let recv_job = rx.recv();
-    pin_mut!(next_msg);
-    pin_mut!(next_completion);
-    pin_mut!(recv_job);
-    let control = select(next_completion, recv_job);
-    let io = select(next_msg, control);
-
-    if let Some(deadline) = deadline {
-        let remaining = deadline.saturating_duration_since(Instant::now());
-        let sleep = tokio::time::sleep(remaining);
-        pin_mut!(io);
-        pin_mut!(sleep);
-        match select(io, sleep).await {
-            Either::Left((Either::Left((msg, _)), _)) => LinuxActorEvent::Message(msg),
-            Either::Left((Either::Right((Either::Left((Some(outcome), _)), _)), _)) => {
-                LinuxActorEvent::Completion(outcome)
-            }
-            Either::Left((Either::Right((Either::Left((None, _)), _)), _)) => {
-                LinuxActorEvent::Job(None)
-            }
-            Either::Left((Either::Right((Either::Right((job, _)), _)), _)) => {
-                LinuxActorEvent::Job(job)
-            }
-            Either::Right(((), _)) => LinuxActorEvent::Timeout,
+    // Keep receiving RPC outcomes even between connections. Prefer queued
+    // signals to expiries so an inline reply wins a race with its deadline.
+    let message = async {
+        match stream {
+            Some(stream) => stream.next().await,
+            None => std::future::pending().await,
         }
-    } else {
-        match io.await {
-            Either::Left((msg, _)) => LinuxActorEvent::Message(msg),
-            Either::Right((Either::Left((Some(outcome), _)), _)) => {
-                LinuxActorEvent::Completion(outcome)
-            }
-            Either::Right((Either::Left((None, _)), _)) => LinuxActorEvent::Job(None),
-            Either::Right((Either::Right((job, _)), _)) => LinuxActorEvent::Job(job),
+    };
+    let expiry = async {
+        match deadline {
+            Some(at) => tokio::time::sleep_until(at.into()).await,
+            None => std::future::pending().await,
         }
+    };
+    select_biased! {
+        item = message.fuse() => LinuxActorEvent::Message(item),
+        result = completions.recv().fuse() => match result {
+            Some(outcome) => LinuxActorEvent::Completion(outcome),
+            None => LinuxActorEvent::Job(None),
+        },
+        () = expiry.fuse() => LinuxActorEvent::Timeout,
+        job = rx.recv().fuse() => LinuxActorEvent::Job(job),
     }
 }
 
@@ -1965,19 +1940,18 @@ async fn next_linux_actor_event(
 #[cfg(target_os = "linux")]
 async fn execute_notify_rpc(
     connection: zbus::Connection,
-    bus_generation: u64,
     dispatch_id: u64,
     payload: LinuxNotifyPayload,
     completions: tokio::sync::mpsc::UnboundedSender<NotifyRpcOutcome>,
 ) {
     let result = match tokio::time::timeout(
-        LINUX_DBUS_CALL_TIMEOUT,
+        crate::linux::DBUS_TIMEOUT,
         linux_notification_owner(&connection),
     )
     .await
     {
         Ok(Ok(owner)) => match tokio::time::timeout(
-            LINUX_DBUS_CALL_TIMEOUT,
+            crate::linux::DBUS_TIMEOUT,
             connection.call_method(
                 Some(FDO_NOTIFICATIONS_DESTINATION),
                 FDO_NOTIFICATIONS_PATH,
@@ -2007,7 +1981,7 @@ async fn execute_notify_rpc(
             Ok(Err(error)) => {
                 log::warn!("Linux notification delivery failed: {error}");
                 if crate::linux::is_dbus_transport_error(&error) {
-                    Err(NotifyRpcError::Transport(Box::new(payload)))
+                    Err(NotifyRpcError::Transport(None))
                 } else {
                     Err(NotifyRpcError::Other)
                 }
@@ -2020,7 +1994,7 @@ async fn execute_notify_rpc(
         Ok(Err(error)) => {
             log::warn!("Linux notification owner lookup failed: {error}");
             if crate::linux::is_dbus_transport_error(&error) {
-                Err(NotifyRpcError::Transport(Box::new(payload)))
+                Err(NotifyRpcError::Transport(Some(Box::new(payload))))
             } else {
                 Err(NotifyRpcError::Other)
             }
@@ -2032,7 +2006,6 @@ async fn execute_notify_rpc(
     };
     let _ = completions.send(NotifyRpcOutcome {
         dispatch_id,
-        bus_generation,
         result,
     });
 }
@@ -2070,119 +2043,32 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
     let mut next_dispatch_id: u64 = 1;
     let (completion_tx, mut completion_rx) = tokio::sync::mpsc::unbounded_channel();
 
-    let spawn_dispatch = |bus_generation: u64,
-                          connection: &zbus::Connection,
-                          job: PreparedLinuxNotification,
-                          allow_retry: bool,
-                          pending: &mut PendingLinuxNotifications,
-                          in_flight_jobs: &mut HashMap<u64, InFlightLinuxDispatch>,
-                          next_dispatch_id: &mut u64| {
-        let dispatch_id = *next_dispatch_id;
-        *next_dispatch_id = next_dispatch_id.wrapping_add(1).max(1);
-        pending.note_dispatch_started();
-        in_flight_jobs.insert(
-            dispatch_id,
-            InFlightLinuxDispatch {
-                bus_generation,
-                play_sound: job.play_sound,
-                on_response: job.on_response,
-                allow_retry,
-            },
-        );
-        tauri::async_runtime::spawn(execute_notify_rpc(
-            connection.clone(),
-            bus_generation,
-            dispatch_id,
-            job.payload,
-            completion_tx.clone(),
-        ));
-    };
-
-    let close_generation_in_flight =
-        |bus_generation: u64, in_flight_jobs: &mut HashMap<u64, InFlightLinuxDispatch>| {
-            let stale_ids: Vec<u64> = in_flight_jobs
-                .iter()
-                .filter_map(|(&id, job)| (job.bus_generation == bus_generation).then_some(id))
-                .collect();
-            for id in stale_ids {
-                if let Some(job) = in_flight_jobs.remove(&id) {
-                    (job.on_response)((LinuxNotificationResponse::Closed, None));
-                }
-            }
-        };
-
     loop {
-        if active_bus.is_none() {
-            let Some(job) = rx.recv().await else {
-                break;
-            };
-            match open_bus().await {
-                Ok((generation, connection, stream)) => {
-                    spawn_dispatch(
-                        generation,
-                        &connection,
-                        job,
-                        false,
-                        &mut pending,
-                        &mut in_flight_jobs,
-                        &mut next_dispatch_id,
-                    );
-                    active_bus = Some((generation, connection, stream));
-                }
-                Err(error) => {
-                    log::warn!("Linux notification bus connection failed: {error}");
-                    (job.on_response)((LinuxNotificationResponse::Closed, None));
-                }
-            }
-            continue;
-        }
-
-        // Always drain already-buffered D-Bus signals before checking expiries
-        // or starting more outgoing work so a valid reply never loses to a
-        // deadline race.
-        let stream_healthy = {
-            let (_, _, stream) = active_bus.as_mut().unwrap();
-            drain_ready_linux_signals(stream, &mut pending)
-        };
-        if !stream_healthy {
-            let (generation, _, _) = active_bus.take().unwrap();
-            reset_bus(generation).await;
-            for (handler, response) in pending.drain_closed() {
-                handler(response);
-            }
-            close_generation_in_flight(generation, &mut in_flight_jobs);
-            continue;
-        }
-
-        let deadline = pending.next_deadline();
-        let event = {
-            let (_, _, stream) = active_bus.as_mut().unwrap();
-            next_linux_actor_event(stream, &mut completion_rx, &mut rx, deadline).await
-        };
-        match event {
+        let event = next_linux_actor_event(
+            active_bus.as_mut().map(|(_, _, stream)| stream),
+            &mut completion_rx,
+            &mut rx,
+            pending.next_deadline(),
+        )
+        .await;
+        let (job, allow_retry) = match event {
             LinuxActorEvent::Message(Some(Ok(message))) => {
                 if let Some((handler, response)) = pending.handle_message(&message, Instant::now())
                 {
                     handler(response);
                 }
+                continue;
             }
-            LinuxActorEvent::Message(Some(Err(error))) => {
-                log::warn!("Linux notification signal stream failed: {error}");
+            LinuxActorEvent::Message(failure) => {
+                log::warn!("Linux notification signal stream ended: {failure:?}");
                 let (generation, _, _) = active_bus.take().unwrap();
                 reset_bus(generation).await;
+                // Registered handlers lost their signal stream. In-flight jobs
+                // still have an outcome coming, possibly a safe retry.
                 for (handler, response) in pending.drain_closed() {
                     handler(response);
                 }
-                close_generation_in_flight(generation, &mut in_flight_jobs);
-            }
-            LinuxActorEvent::Message(None) => {
-                log::warn!("Linux notification signal stream ended");
-                let (generation, _, _) = active_bus.take().unwrap();
-                reset_bus(generation).await;
-                for (handler, response) in pending.drain_closed() {
-                    handler(response);
-                }
-                close_generation_in_flight(generation, &mut in_flight_jobs);
+                continue;
             }
             LinuxActorEvent::Completion(outcome) => {
                 let Some(in_flight) = in_flight_jobs.remove(&outcome.dispatch_id) else {
@@ -2190,7 +2076,7 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
                 };
                 let is_active_generation = active_bus
                     .as_ref()
-                    .is_some_and(|(active_gen, _, _)| *active_gen == outcome.bus_generation);
+                    .is_some_and(|(generation, _, _)| *generation == in_flight.bus_generation);
                 match outcome.result {
                     Ok((owner, notification_id)) if is_active_generation => {
                         if let Some(file) = in_flight.play_sound {
@@ -2206,87 +2092,79 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
                         for (handler, response) in replayed {
                             handler(response);
                         }
+                        continue;
                     }
                     Ok(_) | Err(NotifyRpcError::Other) => {
                         if is_active_generation {
                             pending.note_dispatch_finished();
                         }
                         (in_flight.on_response)((LinuxNotificationResponse::Closed, None));
+                        continue;
                     }
                     Err(NotifyRpcError::Transport(payload)) => {
                         if is_active_generation {
-                            let (generation, _, _) = active_bus.take().unwrap();
-                            reset_bus(generation).await;
+                            active_bus = None;
+                            reset_bus(in_flight.bus_generation).await;
                             for (handler, response) in pending.drain_closed() {
                                 handler(response);
                             }
-                            close_generation_in_flight(generation, &mut in_flight_jobs);
                         }
-                        if in_flight.allow_retry {
-                            let retry_job = PreparedLinuxNotification {
+                        let Some(payload) = payload.filter(|_| in_flight.allow_retry) else {
+                            (in_flight.on_response)((LinuxNotificationResponse::Closed, None));
+                            continue;
+                        };
+                        (
+                            PreparedLinuxNotification {
                                 payload: *payload,
                                 play_sound: in_flight.play_sound,
                                 on_response: in_flight.on_response,
-                            };
-                            match open_bus().await {
-                                Ok((generation, connection, stream)) => {
-                                    spawn_dispatch(
-                                        generation,
-                                        &connection,
-                                        retry_job,
-                                        false,
-                                        &mut pending,
-                                        &mut in_flight_jobs,
-                                        &mut next_dispatch_id,
-                                    );
-                                    active_bus = Some((generation, connection, stream));
-                                }
-                                Err(error) => {
-                                    log::warn!("Linux notification bus reconnect failed: {error}");
-                                    (retry_job.on_response)((
-                                        LinuxNotificationResponse::Closed,
-                                        None,
-                                    ));
-                                }
-                            }
-                        } else {
-                            (in_flight.on_response)((LinuxNotificationResponse::Closed, None));
-                        }
+                            },
+                            false,
+                        )
                     }
                 }
             }
-            LinuxActorEvent::Job(Some(job)) => {
-                let (generation, connection, _) = active_bus.as_ref().unwrap();
-                spawn_dispatch(
-                    *generation,
-                    connection,
-                    job,
-                    true,
-                    &mut pending,
-                    &mut in_flight_jobs,
-                    &mut next_dispatch_id,
-                );
-            }
+            LinuxActorEvent::Job(Some(job)) => (job, true),
             LinuxActorEvent::Job(None) => break,
             LinuxActorEvent::Timeout => {
-                let stream_healthy = {
-                    let (_, _, stream) = active_bus.as_mut().unwrap();
-                    drain_ready_linux_signals(stream, &mut pending)
-                };
-                if !stream_healthy {
-                    let (generation, _, _) = active_bus.take().unwrap();
-                    reset_bus(generation).await;
-                    for (handler, response) in pending.drain_closed() {
-                        handler(response);
-                    }
-                    close_generation_in_flight(generation, &mut in_flight_jobs);
-                    continue;
-                }
                 for (handler, response) in pending.expire(Instant::now()) {
                     handler(response);
                 }
+                continue;
+            }
+        };
+
+        // First dispatch, subsequent dispatches and retries all use the
+        // current stream. A late failure must never replace a newer stream.
+        if active_bus.is_none() {
+            match open_bus().await {
+                Ok(bus) => active_bus = Some(bus),
+                Err(error) => {
+                    log::warn!("Linux notification bus connection failed: {error}");
+                    (job.on_response)((LinuxNotificationResponse::Closed, None));
+                    continue;
+                }
             }
         }
+        let (generation, connection, _) = active_bus.as_ref().unwrap();
+        let dispatch_id = next_dispatch_id;
+        next_dispatch_id = next_dispatch_id.wrapping_add(1).max(1);
+        pending.note_dispatch_started();
+        in_flight_jobs.insert(
+            dispatch_id,
+            InFlightLinuxDispatch {
+                bus_generation: *generation,
+                play_sound: job.play_sound,
+                on_response: job.on_response,
+                allow_retry,
+            },
+        );
+        tauri::async_runtime::spawn(execute_notify_rpc(
+            connection.clone(),
+            dispatch_id,
+            job.payload,
+            completion_tx.clone(),
+        ));
     }
 
     for (handler, response) in pending.drain_closed() {
@@ -3977,8 +3855,7 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
-    #[test]
-    fn linux_notifications_use_a_running_daemon_without_an_activation_file() {
+    fn isolated_notification_bus() -> (impl Drop, String) {
         use std::io::{BufRead, BufReader};
         use std::process::{Command, Stdio};
 
@@ -4022,6 +3899,13 @@ mod tests {
         BufReader::new(bus.0.stdout.take().unwrap())
             .read_line(&mut address)
             .unwrap();
+        (bus, address)
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_notifications_use_a_running_daemon_without_an_activation_file() {
+        let (_bus, address) = isolated_notification_bus();
         async_io::block_on(async {
             let daemon = zbus::connection::Builder::address(address.trim())
                 .unwrap()
@@ -4056,21 +3940,97 @@ mod tests {
     }
 
     #[cfg(target_os = "linux")]
+    fn linux_test_job(
+        title: &str,
+        tx: tokio::sync::oneshot::Sender<LinuxResponse>,
+    ) -> PreparedLinuxNotification {
+        PreparedLinuxNotification {
+            payload: LinuxNotifyPayload {
+                title: title.into(),
+                body: "hello".into(),
+                actions: linux_notification_actions(true, &[]),
+                hints: linux_notification_hints(&crate::sound::SoundHint::Silent, true),
+            },
+            play_sound: None,
+            on_response: Box::new(move |response| {
+                let _ = tx.send(response);
+            }),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_actor_retries_before_notify_but_not_after_delivery() {
+        let (_bus, address) = isolated_notification_bus();
+        tauri::async_runtime::block_on(async {
+            let connect = || {
+                zbus::connection::Builder::address(address.trim())
+                    .unwrap()
+                    .build()
+            };
+            let daemon = connect().await.unwrap();
+            daemon
+                .request_name(FDO_NOTIFICATIONS_DESTINATION)
+                .await
+                .unwrap();
+            let mut calls = zbus::MessageStream::from(&daemon);
+
+            // Lose the first connection immediately after subscribing, before
+            // even the first owner lookup. No other job should be needed to
+            // wake the actor and retry it.
+            let first = connect().await.unwrap();
+            let first_stream = subscribe_linux_notification_signals(&first).await.unwrap();
+            first.clone().close().await.unwrap();
+            let second = connect().await.unwrap();
+            let second_stream = subscribe_linux_notification_signals(&second).await.unwrap();
+            let mut connections =
+                [(1, first, first_stream), (2, second.clone(), second_stream)].into_iter();
+            let (job_tx, job_rx) = tokio::sync::mpsc::unbounded_channel();
+            let actor = tauri::async_runtime::spawn(run_linux_notification_actor_with(
+                job_rx,
+                move || std::future::ready(Ok(connections.next().expect("unexpected retry"))),
+                |_| async {},
+            ));
+
+            let (tx1, rx1) = tokio::sync::oneshot::channel();
+            let (tx2, rx2) = tokio::sync::oneshot::channel();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                for (title, tx) in [("First", tx1), ("Second", tx2)] {
+                    job_tx.send(linux_test_job(title, tx)).unwrap();
+                    loop {
+                        let call = calls.next().await.unwrap().unwrap();
+                        if call
+                            .header()
+                            .member()
+                            .is_some_and(|m| m.as_str() == "Notify")
+                        {
+                            assert_eq!(
+                                call.header().sender().unwrap().as_str(),
+                                second.unique_name().unwrap().as_str()
+                            );
+                            break;
+                        }
+                    }
+                }
+                // Both calls reached the daemon, but neither has a reply. A
+                // disconnect must close both without submitting duplicates.
+                second.close().await.unwrap();
+                for rx in [rx1, rx2] {
+                    assert_eq!(rx.await.unwrap(), (LinuxNotificationResponse::Closed, None));
+                }
+                drop(job_tx);
+                actor.await.unwrap();
+            })
+            .await
+            .expect("actor stalled across disconnect");
+        });
+    }
+
+    #[cfg(target_os = "linux")]
     #[test]
     fn linux_notification_actor_drains_replies_during_slow_notify_and_replays_early_signals() {
-        use std::io::{BufRead, BufReader};
-        use std::process::{Command, Stdio};
         use std::sync::Arc;
         use std::sync::atomic::AtomicU32;
-
-        struct TestBus(std::process::Child, PathBuf);
-        impl Drop for TestBus {
-            fn drop(&mut self) {
-                let _ = self.0.kill();
-                let _ = self.0.wait();
-                let _ = std::fs::remove_file(&self.1);
-            }
-        }
 
         struct FakeNotifications {
             next_id: AtomicU32,
@@ -4113,37 +4073,7 @@ mod tests {
             }
         }
 
-        let config = std::env::temp_dir().join(format!(
-            "chatpane-shared-notif-bus-{}.conf",
-            uuid::Uuid::new_v4()
-        ));
-        std::fs::write(
-            &config,
-            br#"
-            <busconfig>
-              <type>session</type><listen>unix:tmpdir=/tmp</listen>
-              <policy context="default">
-                <allow send_destination="*"/><allow receive_sender="*"/><allow own="*"/>
-              </policy>
-            </busconfig>
-        "#,
-        )
-        .unwrap();
-        let mut bus = TestBus(
-            Command::new("dbus-daemon")
-                .arg("--config-file")
-                .arg(&config)
-                .args(["--nofork", "--print-address=1"])
-                .stdout(Stdio::piped())
-                .spawn()
-                .expect("start isolated test bus"),
-            config,
-        );
-        let mut address = String::new();
-        BufReader::new(bus.0.stdout.take().unwrap())
-            .read_line(&mut address)
-            .unwrap();
-
+        let (_bus, address) = isolated_notification_bus();
         tauri::async_runtime::block_on(async {
             let (first_issued_tx, first_issued_rx) = tokio::sync::oneshot::channel();
             let (slow_started_tx, slow_started_rx) = tokio::sync::oneshot::channel();
@@ -4195,30 +4125,15 @@ mod tests {
 
             let (tx1, rx1) = tokio::sync::oneshot::channel();
             let (tx2, rx2) = tokio::sync::oneshot::channel();
-            let make_job = |title: &str, tx: tokio::sync::oneshot::Sender<LinuxResponse>| {
-                PreparedLinuxNotification {
-                    payload: LinuxNotifyPayload {
-                        title: title.into(),
-                        body: "hello".into(),
-                        actions: linux_notification_actions(true, &[]),
-                        hints: linux_notification_hints(&crate::sound::SoundHint::Silent, true),
-                    },
-                    play_sound: None,
-                    on_response: Box::new(move |response| {
-                        let _ = tx.send(response);
-                    }),
-                }
-            };
-
             // Send banner #1 and wait for the daemon to issue its ID.
-            job_tx.send(make_job("First", tx1)).unwrap();
+            job_tx.send(linux_test_job("First", tx1)).unwrap();
             tokio::time::timeout(Duration::from_secs(5), first_issued_rx)
                 .await
                 .expect("first Notify reached daemon")
                 .unwrap();
 
             // Send banner #2 whose Notify RPC blocks on `slow_release_rx`.
-            job_tx.send(make_job("Slow", tx2)).unwrap();
+            job_tx.send(linux_test_job("Slow", tx2)).unwrap();
             tokio::time::timeout(Duration::from_secs(5), slow_started_rx)
                 .await
                 .expect("second Notify entered daemon")
@@ -5009,6 +4924,34 @@ mod tests {
                 (LinuxNotificationResponse::Closed, None)
             );
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_capabilities_share_a_failed_probe_then_recover() {
+        async_io::block_on(async {
+            let mut cache = LinuxCapabilityCache::Unknown;
+            let fallback = LinuxNotificationCapabilities::default();
+            assert_eq!(cache.get_or_probe(async { None }).await, fallback);
+            assert_eq!(
+                cache
+                    .get_or_probe(async { panic!("repeated failed probe") })
+                    .await,
+                fallback
+            );
+            let LinuxCapabilityCache::RetryAt(at) = &mut cache else {
+                panic!("failed probe must expire");
+            };
+            *at = Instant::now();
+            let caps = capabilities_from_names(&["actions".into()]);
+            assert_eq!(cache.get_or_probe(async { Some(caps) }).await, caps);
+            assert_eq!(
+                cache
+                    .get_or_probe(async { panic!("repeated successful probe") })
+                    .await,
+                caps
+            );
+        });
     }
 
     #[cfg(target_os = "linux")]

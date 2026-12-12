@@ -406,15 +406,14 @@ async fn emit_launcher_update_once(
     properties.insert("count-visible", zbus::zvariant::Value::from(count > 0));
     let desktop_id = crate::install_environment::linux_desktop_id();
     let app_uri = unity_app_uri(Some(&desktop_id));
-    connection
-        .emit_signal(
-            None::<&str>,
-            "/com/canonical/Unity/LauncherEntry",
-            "com.canonical.Unity.LauncherEntry",
-            "Update",
-            &(app_uri, properties),
-        )
-        .await
+    crate::linux::with_bus_timeout(connection.emit_signal(
+        None::<&str>,
+        "/com/canonical/Unity/LauncherEntry",
+        "com.canonical.Unity.LauncherEntry",
+        "Update",
+        &(app_uri, properties),
+    ))
+    .await
 }
 
 #[cfg(target_os = "linux")]

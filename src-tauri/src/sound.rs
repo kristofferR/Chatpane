@@ -696,7 +696,7 @@ pub(crate) fn play_file(path: &Path) {
 #[cfg(target_os = "linux")]
 const LINUX_SOUND_PLAYBACK_TIMEOUT: Duration = Duration::from_secs(30);
 #[cfg(target_os = "linux")]
-const MAX_CONCURRENT_LINUX_SOUNDS: usize = 8;
+static LINUX_SOUND_PERMITS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(8);
 
 /// Play a sound file once, without blocking or spawning per-notification OS
 /// threads, through the GStreamer that WebKitGTK already loads. Each clip runs
@@ -708,16 +708,14 @@ pub(crate) fn play_file(path: &Path) {
     let Ok(uri) = url::Url::from_file_path(path) else {
         return;
     };
-    tauri::async_runtime::spawn(play_linux_uri(uri.into()));
-}
-
-#[cfg(target_os = "linux")]
-fn linux_sound_permits() -> std::sync::Arc<tokio::sync::Semaphore> {
-    static PERMITS: std::sync::OnceLock<std::sync::Arc<tokio::sync::Semaphore>> =
-        std::sync::OnceLock::new();
-    std::sync::Arc::clone(PERMITS.get_or_init(|| {
-        std::sync::Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_LINUX_SOUNDS))
-    }))
+    // A queued clip could start long after its message, even after muting.
+    let Ok(permit) = LINUX_SOUND_PERMITS.try_acquire() else {
+        return;
+    };
+    tauri::async_runtime::spawn(async move {
+        let _permit = permit;
+        play_linux_uri(uri.into()).await;
+    });
 }
 
 #[cfg(target_os = "linux")]
@@ -801,9 +799,6 @@ async fn stop_linux_playbin(active: ActiveLinuxPlaybin) {
 
 #[cfg(target_os = "linux")]
 async fn play_linux_uri(uri: String) {
-    let Ok(_permit) = linux_sound_permits().acquire_owned().await else {
-        return;
-    };
     let started = tauri::async_runtime::spawn_blocking(move || start_linux_playbin(&uri))
         .await
         .ok()

@@ -12,6 +12,18 @@ use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
 
 use crate::settings::AppState;
 
+pub(crate) const DBUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A stalled bus handshake, subscription or write makes the transport unusable.
+/// Surface the timeout as an I/O error so callers invalidate that generation.
+pub(crate) async fn with_bus_timeout<T>(
+    operation: impl Future<Output = zbus::Result<T>>,
+) -> zbus::Result<T> {
+    tokio::time::timeout(DBUS_TIMEOUT, operation)
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+}
+
 /// A shared session-bus handle paired with a monotonic generation so a stale
 /// transport failure can never evict a fresher connection even if a restarted
 /// bus reassigns the same unique bus name.
@@ -39,7 +51,7 @@ pub(crate) async fn session_connection() -> zbus::Result<SessionConnection> {
     if let Some(session) = slot.as_ref() {
         return Ok(session.clone());
     }
-    let connection = connect_session_bus().await?;
+    let connection = with_bus_timeout(connect_session_bus()).await?;
     let generation = NEXT_SESSION_GENERATION.fetch_add(1, Ordering::Relaxed);
     let session = SessionConnection {
         generation,
