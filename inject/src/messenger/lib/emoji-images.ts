@@ -16,9 +16,9 @@ export const isFacebookEmojiImage = (value: unknown): value is string =>
  */
 export function shouldUseAsyncImageDecoding(value: unknown): boolean {
   if (typeof value !== "string") return false;
-  const trimmed = value.trim();
-  if (!trimmed) return false;
-  return !/^data:/i.test(trimmed);
+  // URL parsing ignores ASCII tabs and newlines even inside the scheme.
+  const normalized = value.trim().replace(/[\t\r\n]/g, "");
+  return normalized !== "" && !/^data:/i.test(normalized);
 }
 
 export function hasImageArea(rect: ImageRect): boolean {

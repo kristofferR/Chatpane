@@ -1,6 +1,5 @@
 import {
   expandedImageClip,
-  FACEBOOK_EMOJI_PATH,
   hasImageArea,
   type ImageRect,
   intersectImageClips,
@@ -59,41 +58,32 @@ export function initEmojiImageLoading() {
   let scanTimer: number | undefined;
   let watching = false;
 
-  const promote = (image: HTMLImageElement) => {
-    image.loading = "eager";
+  const applyLoading = (image: HTMLImageElement, applied: "lazy" | "eager") => {
     const entry = previousLoading.get(image);
-    if (entry) entry.applied = "eager";
-    const source = image.currentSrc || image.getAttribute("src") || image.src;
-    if (source) sourceDescriptor.set?.call(image, source);
-    pending.delete(image);
+    const current = image.getAttribute("loading");
+    if (!entry || entry.applied !== current) {
+      previousLoading.set(image, { original: current, applied });
+    } else {
+      entry.applied = applied;
+    }
+    image.loading = applied;
   };
 
-  const applyAsyncDecoding = (image: HTMLImageElement) => {
-    if (!image.hasAttribute("decoding")) {
-      image.decoding = "async";
-    }
+  const promote = (image: HTMLImageElement) => {
+    const source = image.getAttribute("src");
+    if (!isFacebookEmojiImage(source)) return restoreNonEmoji(image);
+    applyLoading(image, "eager");
+    sourceDescriptor.set?.call(image, source);
+    pending.delete(image);
   };
 
   // Intersection/loading primitives can retain observed images. Chatpane uses
   // an explicit set instead, dropping detached picker trees immediately and
   // connecting DOM/scroll watchers only while deferred images remain pending.
   const observer = new MutationObserver((records) => {
-    if (pending.size === 0) {
-      syncWatchers();
-      return;
-    }
-    for (const record of records) {
-      for (const removed of record.removedNodes) {
-        if (removed instanceof HTMLImageElement) {
-          pending.delete(removed);
-        } else if (removed instanceof Element) {
-          for (const image of removed.querySelectorAll<HTMLImageElement>(
-            `img[src*="${FACEBOOK_EMOJI_PATH}"]`,
-          )) {
-            pending.delete(image);
-          }
-        }
-      }
+    if (!records.some((record) => record.removedNodes.length > 0)) return;
+    for (const image of pending) {
+      if (!image.isConnected) pending.delete(image);
     }
     syncWatchers();
   });
@@ -144,13 +134,7 @@ export function initEmojiImageLoading() {
   };
 
   const defer = (image: HTMLImageElement) => {
-    const entry = previousLoading.get(image);
-    if (entry) {
-      entry.applied = "lazy";
-    } else {
-      previousLoading.set(image, { original: image.getAttribute("loading"), applied: "lazy" });
-    }
-    image.loading = "lazy";
+    applyLoading(image, "lazy");
     pending.add(image);
     syncWatchers();
     scheduleScan();
@@ -169,28 +153,30 @@ export function initEmojiImageLoading() {
     if (wasPending) syncWatchers();
   };
 
+  const prepareSource = (image: HTMLImageElement, value: unknown) => {
+    // DOM string conversion can throw. Do it once, before changing the old image.
+    const source = `${value}`;
+    if (!image.hasAttribute("decoding") && shouldUseAsyncImageDecoding(source)) {
+      image.decoding = "async";
+    }
+    if (isFacebookEmojiImage(source)) defer(image);
+    else restoreNonEmoji(image);
+    return source;
+  };
+
   try {
     Object.defineProperty(HTMLImageElement.prototype, "src", {
       configurable: sourceDescriptor.configurable,
       enumerable: sourceDescriptor.enumerable,
       get: sourceDescriptor.get,
       set(this: HTMLImageElement, value: string) {
-        if (shouldUseAsyncImageDecoding(value)) applyAsyncDecoding(this);
-        if (isFacebookEmojiImage(value)) defer(this);
-        else restoreNonEmoji(this);
-        return sourceDescriptor.set?.call(this, value);
+        return sourceDescriptor.set?.call(this, prepareSource(this, value));
       },
     });
 
     HTMLImageElement.prototype.setAttribute = function (name: string, value: string) {
-      const isSrc = name.toLowerCase() === "src";
-      const emoji = isSrc && isFacebookEmojiImage(value);
-      if (isSrc && shouldUseAsyncImageDecoding(value)) applyAsyncDecoding(this);
-      if (emoji) defer(this);
-      else if (isSrc) restoreNonEmoji(this);
-      const result = nativeSetAttribute.call(this, name, value);
-      if (emoji) scheduleScan();
-      return result;
+      const next = name.toLowerCase() === "src" ? prepareSource(this, value) : value;
+      return nativeSetAttribute.call(this, name, next);
     };
   } catch (_) {
     return;

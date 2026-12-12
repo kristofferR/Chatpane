@@ -29,7 +29,7 @@ export type RealtimeHealthMonitor = {
   /** Fresh state delivered from the worker, rather than a cached page boolean. */
   isVerifiedHealthy: () => boolean;
   /** Page sockets can confirm recovery only when no encrypted worker is expected. */
-  isRecoveryHealthy: () => boolean;
+  isRecoveryHealthy: (revalidate?: boolean) => boolean;
 };
 
 const WORKER_HEARTBEAT_TIMEOUT_MS = 8_000;
@@ -208,7 +208,7 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
   let workerDisconnected = false;
   let setupStartedAt: number | undefined;
   let verificationStartedAt: number | undefined;
-  let verified: { at: number; stillCurrent: (revalidate?: boolean) => boolean } | undefined;
+  let verified: { at: number; stillCurrent: () => boolean } | undefined;
   let stateRouteUnavailableFor: (() => boolean) | undefined;
   let probeIdentity:
     | { account: string | null; id: unknown; state: WorkerConnectionState | undefined }
@@ -295,8 +295,8 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
       return;
     }
     const sendAndReceive = bridge.sendAndReceive.bind(bridge);
-    const stillCurrent = (revalidate = false) =>
-      account === accountKey(revalidate) && state === workerConnectionState() && id === workerId();
+    const stillCurrent = () =>
+      account === accountKey() && state === workerConnectionState() && id === workerId();
     const observation = stateRouteUnavailableFor?.()
       ? undefined
       : observeWorkerConnection(state, now);
@@ -407,7 +407,7 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
     // account switch without cookieStore events cannot persist under the old key.
     if (freshConnected && connectionKey && !connectionRemembered) {
       const confirmedKey = accountKey(true);
-      if (confirmedKey !== connectionKey || verified?.stillCurrent(false) !== true) {
+      if (confirmedKey !== connectionKey || verified?.stillCurrent() !== true) {
         verified = undefined;
         callbacks.onUnknown("worker");
         callbacks.onUnknown("worker-connection");
@@ -461,7 +461,7 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
         const rawUrl = args[0];
         if (!isMessengerRealtimeUrl(String(rawUrl || ""), location.href)) return socket;
 
-        syncSocketAccount(accountKey(true));
+        accountKey(true);
         const socketWatchdog = watchdog;
         socketWatchdog.created(socket, Date.now());
         socket.addEventListener("open", () => {
@@ -498,31 +498,29 @@ export function monitorRealtimeHealth(callbacks: RealtimeHealthCallbacks): Realt
     diag("sync.monitor", "could not observe Messenger realtime WebSockets");
   }
 
-  // Always revalidate document.cookie before trusting a cached worker or socket
-  // verdict for send/recovery decisions so a same-document account switch
-  // without cookieStore events cannot reuse the previous account's state.
-  verifiedConnection = () => {
-    accountKey(true);
-    if (
-      verified?.stillCurrent(false) === true &&
-      now() - verified.at < REALTIME_CONNECT_GRACE_MS &&
-      workerIsConnected() === true &&
-      workerSetupState() === "ready"
-    ) {
-      return true;
-    }
-    if (verified && !verified.stillCurrent(false)) {
+  // Only steady-state heartbeat reports may reuse the account cache. Sends and
+  // recovery decisions must catch account switches even without cookieStore.
+  const workerHealthy = (revalidate = true) => {
+    accountKey(revalidate);
+    if (!verified) return false;
+    if (!verified.stillCurrent()) {
       verified = undefined;
       callbacks.onUnknown("worker");
       callbacks.onUnknown("worker-connection");
+      return false;
     }
-    return false;
+    return (
+      now() - verified.at < REALTIME_CONNECT_GRACE_MS &&
+      workerIsConnected() === true &&
+      workerSetupState() === "ready"
+    );
   };
+  verifiedConnection = workerHealthy;
   return {
     check,
     isVerifiedHealthy: verifiedConnection,
-    isRecoveryHealthy: () =>
-      verifiedConnection() ||
+    isRecoveryHealthy: (revalidate) =>
+      workerHealthy(revalidate) ||
       (!expectsEncryptedWorker() && watchdog.health(Date.now()) === "healthy"),
   };
 }

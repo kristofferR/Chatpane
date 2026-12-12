@@ -723,12 +723,10 @@ test("revalidates document.cookie and clears old-account socket health on accoun
   }
   expect(fixture.cookieReads).toBe(steadyReads);
 
-  // Same-document account switch with no cookieStore, visibilitychange, navigation, or worker change:
-  // isRecoveryHealthy() ALWAYS revalidates and clears the old-account socket so neither the old
-  // worker nor the still-open old-account page socket can certify recovery for the new account.
+  // A scheduled send must detect the switch independently of a recovery check.
   fixture.setRawAccount("456");
-  expect(fixture.monitor.isRecoveryHealthy()).toBe(false);
   expect(fixture.scheduledSendConnectionReady()).toBe(false);
+  expect(fixture.monitor.isRecoveryHealthy()).toBe(false);
   expect(fixture.monitor.isVerifiedHealthy()).toBe(false);
   // Subsequent traffic on the previous account's socket cannot re-establish health for account 456.
   oldSocket.dispatchEvent(new Event("message"));

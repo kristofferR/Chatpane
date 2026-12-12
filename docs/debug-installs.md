@@ -107,11 +107,21 @@ logs) from the old `io.github.kristofferr.carrier` folders to
 ## Diagnostics and failure preservation
 
 Normal Dock/menu/login launches enable native stdout/stderr capture, full Rust
-panic backtraces, MCP, DevTools, and existing webview instrumentation. No special
-launch command or environment is required. Native output rotates at 20 MiB with
+panic backtraces, MCP, DevTools, webview health instrumentation and on-demand
+probes. No special launch command or environment is required. Native output rotates at 20 MiB with
 one previous file per session; the latest five completed sessions and all live sessions are retained.
 Chatpane's existing bounded application log remains available in **Open Log
 Folder**. Native output may contain third-party diagnostics; keep it private.
+
+Continuous timer, mutation, worker, socket and module profiling is opt-in per
+window session. Before reproducing a performance issue, run MCP `execute_js`
+with `__chatpane_mcp_perf_profile__:on`, then reload that window. After collecting
+the counters, run `__chatpane_mcp_perf_profile__:clear` and reload. Active network,
+React or component experiments also enable profiling until cleared.
+
+If a failure is already live, preserve it until Kris authorizes a reload or
+restart. Use the available logs and on-demand probes first. Enabling profiling
+cannot recover activity from before the reload.
 
 **Hold Failures** pauses native watchdog recovery, silent worker repair, and
 injected automatic reloads, while heartbeats and diagnostics continue. Manual reload and navigation

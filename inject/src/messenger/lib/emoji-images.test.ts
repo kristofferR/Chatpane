@@ -28,6 +28,7 @@ describe("emoji image loading", () => {
     expect(shouldUseAsyncImageDecoding("/images/icon.png")).toBeTrue();
     expect(shouldUseAsyncImageDecoding("data:image/png;base64,AAAA")).toBeFalse();
     expect(shouldUseAsyncImageDecoding("  DATA:image/svg+xml,<svg/>")).toBeFalse();
+    expect(shouldUseAsyncImageDecoding("da\tta\r\n:image/png;base64,AAAA")).toBeFalse();
     expect(shouldUseAsyncImageDecoding("")).toBeFalse();
     expect(shouldUseAsyncImageDecoding("   ")).toBeFalse();
     expect(shouldUseAsyncImageDecoding(null)).toBeFalse();
@@ -104,6 +105,7 @@ describe("initEmojiImageLoading runtime watchers", () => {
       }
       set src(value: string) {
         this._src = value;
+        this.attrs.set("src", value);
       }
       get loading() {
         return this.attrs.get("loading") ?? "eager";
@@ -229,7 +231,19 @@ describe("initEmojiImageLoading runtime watchers", () => {
     expect(resizeActive).toBe(1);
     expect(scrollListeners[0]?.options).toEqual({ capture: true, passive: true });
 
-    // Removing the pending emoji disconnects observer and removes scroll/resize listeners immediately.
+    // Native conversion rejects Symbols before the image or pending state changes.
+    expect(() => Reflect.set(emoji, "src", Symbol())).toThrow();
+    expect(() => Reflect.apply(emoji.setAttribute, emoji, ["src", Symbol()])).toThrow();
+    expect(emoji.loading).toBe("lazy");
+    expect(observerConnected).toBe(true);
+
+    // A DOM move also delivers a removal record, but the image is still connected.
+    observerState.callback?.(
+      [{ removedNodes: [emoji] } as unknown as MutationRecord],
+      {} as MutationObserver,
+    );
+    expect(observerConnected).toBe(true);
+    emoji.isConnected = false;
     observerState.callback?.(
       [{ removedNodes: [emoji] } as unknown as MutationRecord],
       {} as MutationObserver,
@@ -283,8 +297,14 @@ describe("initEmojiImageLoading runtime watchers", () => {
     detachedEmoji.setAttribute("loading", "eager");
     detachedEmoji.src = "https://static.xx.fbcdn.net/images/emoji.php/v9/fire.png";
     expect(detachedEmoji.getAttribute("loading")).toBe("lazy");
+    for (const [id, fn] of [...timers]) {
+      timers.delete(id);
+      fn();
+    }
+    detachedEmoji.removeAttribute("src");
+    detachedEmoji.isConnected = false;
     observerState.callback?.(
-      [{ removedNodes: [detachedEmoji] } as unknown as MutationRecord],
+      [{ removedNodes: [new FakeElement()] } as unknown as MutationRecord],
       {} as MutationObserver,
     );
     expect(observerConnected).toBe(false);
@@ -301,6 +321,8 @@ describe("initEmojiImageLoading runtime watchers", () => {
     }
     expect(pageOverridden.getAttribute("loading")).toBe("eager");
     pageOverridden.setAttribute("loading", "lazy");
+    pageOverridden.src = "https://static.xx.fbcdn.net/images/emoji.php/v9/fire.png";
+    pageOverridden.src = "https://static.xx.fbcdn.net/images/emoji.php/v9/star.png";
     pageOverridden.src = "https://scontent.fbcdn.net/page-lazy.jpg";
     expect(pageOverridden.getAttribute("loading")).toBe("lazy");
   });

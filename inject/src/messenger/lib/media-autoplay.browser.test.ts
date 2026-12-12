@@ -176,6 +176,8 @@ function runFixture(initMediaAutoplay: () => void) {
     if (callVideo.pauses() !== 0) throw new Error(`call video was paused (${callVideo.pauses()})`);
     if (regular.pauses() !== 0) throw new Error(`regular video was paused (${regular.pauses()})`);
     if (userPausedGif.pauses() !== 0) throw new Error("user-paused gif was re-paused");
+    // The play event is queued and may arrive after a subsequent user pause.
+    userPausedGif.video.dispatchEvent(new Event("play"));
 
     // Becoming visible resumes our auto-paused GIF only.
     setHidden(false);

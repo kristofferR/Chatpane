@@ -128,7 +128,10 @@ describe("initReadAhead runtime behavior", () => {
       stdin: {
         contents: `
           import { initReadAhead } from "../features/read-ahead";
+          import { reportRateLimit, clearRateLimitOnRecovery } from "../features/rate-limit";
           globalThis.initReadAhead = initReadAhead;
+          globalThis.limit = () => reportRateLimit("http-429", 1000);
+          globalThis.recover = clearRateLimitOnRecovery;
         `,
         resolveDir: import.meta.dir,
       },
@@ -144,12 +147,14 @@ describe("initReadAhead runtime behavior", () => {
       hidden?: boolean;
       hasRows?: boolean;
       deferFirstAsync?: boolean;
+      loaderMissing?: boolean;
     } = {},
   ) {
     let now = 100_000;
     let nextTimer = 0;
     let hidden = options.hidden ?? false;
     let hasRows = options.hasRows ?? true;
+    let loaderMissing = options.loaderMissing ?? false;
     let pathname = options.pathname ?? "/messages/t/999";
     const timeouts = new Map<number, { due: number; fn: () => void }>();
     let intervalCount = 0;
@@ -225,7 +230,7 @@ describe("initReadAhead runtime behavior", () => {
         return ++nextTimer;
       },
       clearInterval: () => {},
-      require: (name: string) => modules[name],
+      require: (name: string) => (loaderMissing ? undefined : modules[name]),
       __TAURI_INTERNALS__: {
         invoke: (_cmd: string, args?: { payload?: { topic?: string; detail?: string } }) => {
           if (args?.payload?.topic) {
@@ -280,7 +285,11 @@ describe("initReadAhead runtime behavior", () => {
         setItem: () => {},
         removeItem: () => {},
       },
-      Date: { now: () => now },
+      Date: class extends Date {
+        static override now() {
+          return now;
+        }
+      },
       performance: { now: () => now },
       setTimeout: setTimer,
       clearTimeout: clearTimer,
@@ -297,6 +306,7 @@ describe("initReadAhead runtime behavior", () => {
     };
     const advance = async (ms: number) => {
       const target = now + ms;
+      await flush();
       while (true) {
         let nextId: number | null = null;
         let nextDue = Number.POSITIVE_INFINITY;
@@ -321,6 +331,14 @@ describe("initReadAhead runtime behavior", () => {
       preloads,
       diagCalls,
       threadRows,
+      limit: context.limit as () => void,
+      recover: context.recover as () => boolean,
+      restoreLoader() {
+        loaderMissing = false;
+      },
+      switchAccount() {
+        doc.cookie = "c_user=456";
+      },
       get intervalCount() {
         return intervalCount;
       },
@@ -448,6 +466,68 @@ describe("initReadAhead runtime behavior", () => {
     openRace.setPathname("/messages/t/1");
     await openRace.resolveNextLookup({ mapped: true });
     expect(openRace.preloads).toEqual([]);
+    await openRace.resolveNextLookup();
+    expect(openRace.preloads).toEqual([{ threadKey: 2, count: READ_AHEAD.messages }]);
+
+    const switched = createRuntime({ deferFirstAsync: true });
+    await switched.advance(8_500);
+    switched.switchAccount();
+    await switched.resolveNextLookup();
+    expect(switched.preloads).toEqual([]);
+    expect(switched.pendingLookupCount).toBe(0);
+  });
+
+  test("coalesces changes during a long round and honors the gap between starts", async () => {
+    const rt = createRuntime({ deferFirstAsync: true });
+    await rt.advance(8_000);
+    rt.threadRows[0]!.lastActivityTimestampMs = 5_000;
+    rt.emitThreadChange();
+    await rt.advance(READ_AHEAD.minGapMs + 1);
+    expect(rt.pendingLookupCount).toBe(1);
+    await rt.resolveNextLookup();
+    await rt.advance(READ_AHEAD.chatGapMs);
+    await rt.resolveNextLookup();
+    await rt.advance(5_000);
+    expect(rt.pendingLookupCount).toBe(1);
+    await rt.resolveNextLookup();
+    expect(rt.preloads.map((p) => p.threadKey)).toEqual([1, 2, 1]);
+    expect(rt.pendingTimeouts).toBe(0);
+  });
+
+  test("catches up after rate-limit recovery and Messenger re-entry without further writes", async () => {
+    const rt = createRuntime();
+    await rt.advance(30_000);
+    rt.limit();
+    rt.threadRows[0]!.lastActivityTimestampMs = 5_000;
+    rt.emitThreadChange();
+    await rt.advance(10_000);
+    expect(rt.preloads).toHaveLength(2);
+    expect(rt.recover()).toBe(true);
+    await rt.advance(5_000);
+    expect(rt.preloads.map((p) => p.threadKey)).toEqual([1, 2, 1]);
+    rt.pushState("/login");
+    rt.threadRows[1]!.lastActivityTimestampMs = 6_000;
+    rt.emitThreadChange();
+    await rt.advance(30_000);
+    expect(rt.preloads).toHaveLength(3);
+    rt.replaceState("/messages/");
+    await rt.advance(5_000);
+    expect(rt.preloads.map((p) => p.threadKey)).toEqual([1, 2, 1, 2]);
+  });
+
+  test("retries a missing loader with bounded backoff and subscribes once available", async () => {
+    const rt = createRuntime({ loaderMissing: true });
+    await rt.advance(10_000);
+    rt.restoreLoader();
+    await rt.advance(60_000);
+    expect(rt.preloads).toHaveLength(2);
+    rt.threadRows[1]!.lastActivityTimestampMs = 6_000;
+    rt.emitThreadChange();
+    await rt.advance(30_000);
+    expect(rt.preloads.map((p) => p.threadKey)).toEqual([1, 2, 2]);
+    const missing = createRuntime({ loaderMissing: true });
+    await missing.advance(600_000);
+    expect(missing.pendingTimeouts).toBe(0);
   });
 
   test("starts read-ahead after same-document navigation onto a Messenger route", async () => {

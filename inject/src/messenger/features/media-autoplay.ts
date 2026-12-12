@@ -174,7 +174,12 @@ export function initMediaAutoplay() {
     "play",
     (event) => {
       const target = event.target;
-      if (!(target instanceof HTMLVideoElement) || !isOffscreenPausableVideo(target)) return;
+      if (
+        !(target instanceof HTMLVideoElement) ||
+        target.paused ||
+        !isOffscreenPausableVideo(target)
+      )
+        return;
       pruneDisconnected();
       observeVideo(target);
       if (document.hidden || knownIntersection.get(target) === false) {
