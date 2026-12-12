@@ -402,9 +402,14 @@ fn client() -> Result<reqwest::Client, StoreError> {
     if let Some(client) = CLIENT.get() {
         return Ok(client.clone());
     }
-    // reqwest is built without a crypto provider; use the updater's.
+    // The theme store can make the first HTTPS request, before the updater.
     if rustls::crypto::CryptoProvider::get_default().is_none() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        #[expect(
+            deprecated,
+            reason = "Keep one crypto provider until tauri-plugin-updater moves off ring"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let _ = provider.install_default();
     }
     // Every request starts inside its catalog's folder (`Catalog::file`,
     // `Catalog::index`), so the first URL's origin is the catalog's.
