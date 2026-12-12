@@ -96,11 +96,6 @@ const MISMATCH_STABLE_MS = 1_000;
 
 export function initNotificationBridge() {
   if (!window.__TAURI_INTERNALS__) return;
-  // Keep the page convinced notifications are granted (below) so Facebook keeps
-  // firing them; this also flips on the OS-level grant the native side needs.
-  invoke("plugin:notification|is_permission_granted")
-    ?.then?.((granted) => granted || invoke("plugin:notification|request_permission"))
-    ?.catch?.(() => diag("notify.permission", "notification permission invoke failed"));
 
   const AVATAR_SIZE = 64;
   // Facebook serves fbcdn avatars with CORS, so an anonymous request can be

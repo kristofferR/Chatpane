@@ -2,7 +2,6 @@
 //! (Settings dialog and splash).
 
 use tauri::{Manager, State, WebviewWindow};
-use tauri_plugin_notification::NotificationExt;
 use url::Url;
 
 use crate::custom_css::ensure_custom_css;
@@ -740,13 +739,12 @@ async fn run_automatic_update_check(app: &tauri::AppHandle) {
                         tf("update.notification.unknown", &[("version", &version)])
                     }
                 };
-                if let Err(error) = app
-                    .notification()
-                    .builder()
-                    .title(t("update.notification.title"))
-                    .body(body)
-                    .show()
-                {
+                if let Err(error) = crate::notifications::deliver_plain_notice(
+                    app,
+                    t("update.notification.title").into(),
+                    body,
+                    crate::sound::Sound::Silent,
+                ) {
                     log::warn!("failed to surface available update: {error}");
                 }
             }

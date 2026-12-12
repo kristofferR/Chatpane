@@ -1,5 +1,8 @@
 //! Linux desktop integration.
 
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+
 use ashpd::desktop::settings::{ColorScheme, Settings as PortalSettings};
 use futures_util::StreamExt;
 use gtk::prelude::{Cast, ContainerExt, GtkSettingsExt, GtkWindowExt, WidgetExt};
@@ -8,6 +11,98 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
 
 use crate::settings::AppState;
+
+pub(crate) const DBUS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// A stalled bus handshake, subscription or write makes the transport unusable.
+/// Surface the timeout as an I/O error so callers invalidate that generation.
+pub(crate) async fn with_bus_timeout<T>(
+    operation: impl Future<Output = zbus::Result<T>>,
+) -> zbus::Result<T> {
+    tokio::time::timeout(DBUS_TIMEOUT, operation)
+        .await
+        .map_err(|_| std::io::Error::from(std::io::ErrorKind::TimedOut))?
+}
+
+/// A shared session-bus handle paired with a monotonic generation so a stale
+/// transport failure can never evict a fresher connection even if a restarted
+/// bus reassigns the same unique bus name.
+#[derive(Clone)]
+pub(crate) struct SessionConnection {
+    pub(crate) generation: u64,
+    pub(crate) connection: zbus::Connection,
+}
+
+static SESSION_BUS: OnceLock<tokio::sync::Mutex<Option<SessionConnection>>> = OnceLock::new();
+static NEXT_SESSION_GENERATION: AtomicU64 = AtomicU64::new(1);
+
+fn session_bus_slot() -> &'static tokio::sync::Mutex<Option<SessionConnection>> {
+    SESSION_BUS.get_or_init(|| tokio::sync::Mutex::new(None))
+}
+
+/// Shared async session-bus connection for Linux notifications and the Unity
+/// launcher badge. `internal_executor(false)` avoids spawning a dedicated
+/// `zbus::Connection executor` OS thread by ticking the `async-io` executor on
+/// Tauri's existing Tokio runtime (without enabling `zbus`'s `tokio` feature,
+/// which would make `zbus::blocking::*` in Tauri plugins spawn a hidden
+/// unbounded Tokio runtime).
+pub(crate) async fn session_connection() -> zbus::Result<SessionConnection> {
+    let mut slot = session_bus_slot().lock().await;
+    if let Some(session) = slot.as_ref() {
+        return Ok(session.clone());
+    }
+    let connection = with_bus_timeout(connect_session_bus()).await?;
+    let generation = NEXT_SESSION_GENERATION.fetch_add(1, Ordering::Relaxed);
+    let session = SessionConnection {
+        generation,
+        connection,
+    };
+    *slot = Some(session.clone());
+    Ok(session)
+}
+
+async fn connect_session_bus() -> zbus::Result<zbus::Connection> {
+    let connection = zbus::connection::Builder::session()?
+        .internal_executor(false)
+        .build()
+        .await?;
+    let executor = connection.executor().clone();
+    tauri::async_runtime::spawn(async move {
+        while !executor.is_empty() {
+            executor.tick().await;
+        }
+    });
+    Ok(connection)
+}
+
+/// Drop the cached session-bus connection after a transport error so the next
+/// caller reconnects. Matches by monotonic generation so a stale failure
+/// cannot evict a fresher connection opened after a bus restart.
+pub(crate) async fn reset_session_connection(generation: u64) {
+    let mut slot = session_bus_slot().lock().await;
+    if slot
+        .as_ref()
+        .is_some_and(|current| current.generation == generation)
+    {
+        *slot = None;
+    }
+}
+
+/// Whether a `zbus::Error` indicates the underlying D-Bus transport failed
+/// rather than a peer method error (such as `ServiceUnknown` when no daemon
+/// currently owns a well-known name).
+pub(crate) fn is_dbus_transport_error(error: &zbus::Error) -> bool {
+    match error {
+        zbus::Error::InputOutput(_) | zbus::Error::Connection(_, _) | zbus::Error::Handshake(_) => {
+            true
+        }
+        zbus::Error::FDO(fdo) => matches!(
+            fdo.as_ref(),
+            zbus::fdo::Error::ZBus(inner) if is_dbus_transport_error(inner)
+        ),
+        _ => false,
+    }
+}
 
 /// Transfer the compositor-granted activation to GTK before
 /// showing the window. GTK 3.24 forwards a real startup ID to
