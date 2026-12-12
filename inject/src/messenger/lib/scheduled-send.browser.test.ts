@@ -515,6 +515,25 @@ async function fixtures(
       "quick choices open",
       document.querySelectorAll(".chatpane-schedule-preset").length >= 3,
     );
+    const previousPreset = document.querySelector<HTMLButtonElement>(".chatpane-schedule-preset")!;
+    const switchAccount = async (id: string) => {
+      // biome-ignore lint/suspicious/noDocumentCookie: Simulate a login change without a DOM mutation.
+      document.cookie = `c_user=${id}; path=/`;
+      window.dispatchEvent(new Event("focus"));
+      await settle();
+    };
+    await switchAccount("999");
+    assert("focus refresh closes the old account's schedule", !previousPreset.isConnected);
+    const afterSwitch = page.scheduleOps.length;
+    previousPreset.click();
+    await settle();
+    assert(
+      "the stale draft cannot be saved as the new account",
+      !page.scheduleOps.slice(afterSwitch).includes("save"),
+    );
+    await switchAccount("123");
+    icon()?.click();
+    await settle();
     openPage("custom");
     assert(
       "custom picker defaults to ten minutes ahead in 24h format",

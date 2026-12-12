@@ -12338,16 +12338,18 @@ ${time}`;
   }
   function inspectChangedLinks(node, changedKeys) {
     const el = node instanceof Element ? node : node.parentElement;
-    if (!el) return;
+    if (!el) return false;
     const closest = el.closest(THREAD_LINK_SEL);
     if (closest) {
       const key = threadIdFromHref(closest.getAttribute("href"));
       if (key) changedKeys.add(key);
     }
-    for (const link of el.querySelectorAll(THREAD_LINK_SEL)) {
+    const descendants = el.querySelectorAll(THREAD_LINK_SEL);
+    for (const link of descendants) {
       const key = threadIdFromHref(link.getAttribute("href"));
       if (key) changedKeys.add(key);
     }
+    return descendants.length > 0;
   }
   function inspectMutatedRow(node, mutatedRows) {
     const el = node instanceof Element ? node : node.parentElement;
@@ -12639,7 +12641,7 @@ ${time}`;
       let invalidateEverything = false;
       for (let index = 0; index < records.length; index++) {
         const record4 = records[index];
-        inspectChangedLinks(record4.target, changedKeys);
+        const wrapsThreadLink = inspectChangedLinks(record4.target, changedKeys);
         inspectMutatedRow(record4.target, mutatedRows);
         const targetRow = findRowContainer(record4.target);
         if (targetRow) {
@@ -12653,7 +12655,7 @@ ${time}`;
         } else if (record4.type === "childList") {
           structuralChange = true;
         }
-        if (record4.type === "attributes" && (record4.attributeName === "href" || record4.attributeName === "hidden" || record4.target === targetRow || record4.target instanceof Element && record4.target.matches(THREAD_LINK_SEL))) {
+        if (record4.type === "attributes" && (record4.attributeName === "href" || record4.attributeName === "hidden" || wrapsThreadLink && (record4.attributeName === "class" || record4.attributeName === "style" || record4.attributeName === "aria-hidden") || record4.target === targetRow || record4.target instanceof Element && record4.target.matches(THREAD_LINK_SEL))) {
           structuralChange = true;
         }
         for (let nodeIndex = 0; nodeIndex < record4.addedNodes.length; nodeIndex++) {
@@ -17083,7 +17085,9 @@ ${text2}`)) {
     let mutationVersion = 0;
     let polling = false;
     let busy2 = false;
+    let opening = false;
     let panel = null;
+    let panelAccount = null;
     let panelThread = null;
     let page2 = "main";
     let editing = null;
@@ -17146,11 +17150,28 @@ ${text2}`)) {
       panel?.remove();
       panel = null;
       editing = null;
+      sourceBox = null;
+      sourceText = "";
+      panelThread = null;
+      panelAccount = null;
       button?.setAttribute("aria-expanded", "false");
       if (focus) button?.focus();
     };
+    const resetChangedAccount = (current2) => {
+      if (panel && panelAccount !== current2) close();
+      if (!owner || owner === current2) return;
+      mutationVersion++;
+      rows = [];
+      owner = null;
+      canDeliver = false;
+      syncedAccount = null;
+      consecutivePollFailures = 0;
+      retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+      clearPollTimer();
+    };
     const request3 = async (operation) => {
       const current2 = account3();
+      resetChangedAccount(current2);
       if (!current2) throw new Error(t("page.schedule.sign_in"));
       const version = mutationVersion;
       let response;
@@ -17220,7 +17241,7 @@ ${text2}`)) {
     const save = async (due) => {
       if (busy2) return;
       const current2 = account3();
-      if (!current2 || current2 !== owner || thread() !== panelThread) {
+      if (!current2 || current2 !== panelAccount || current2 !== owner || thread() !== panelThread) {
         close();
         return;
       }
@@ -17517,6 +17538,7 @@ ${text2}`)) {
       positionPanel();
     };
     const open = async () => {
+      if (opening) return;
       if (panel) {
         close(true);
         return;
@@ -17526,17 +17548,25 @@ ${text2}`)) {
         return;
       }
       const box = findComposer();
-      if (!box || hasComposerMedia(box) || !thread()) return;
-      sourceBox = box;
-      sourceText = composerText(box);
-      panelThread = thread();
+      const current2 = account3();
+      const currentThread = thread();
+      if (!box || hasComposerMedia(box) || !currentThread || !current2) return;
+      const draft = composerText(box);
+      opening = true;
       try {
         await request3({ op: "list" });
       } catch (error) {
         failed(error);
         return;
+      } finally {
+        opening = false;
       }
-      if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) return;
+      if (account3() !== current2 || findComposer() !== box || thread() !== currentThread || hasComposerMedia(box))
+        return;
+      sourceBox = box;
+      sourceText = draft;
+      panelThread = currentThread;
+      panelAccount = current2;
       panel = element("div", "chatpane-schedule-panel");
       panel.id = "chatpane-schedule-panel";
       panel.setAttribute("role", "dialog");
@@ -17551,13 +17581,7 @@ ${text2}`)) {
       cachedBox = box;
       const region = box && composerRegion(box);
       const current2 = account3();
-      if (owner && owner !== current2) {
-        rows = [];
-        owner = null;
-        syncedAccount = null;
-        clearPollTimer();
-        close();
-      }
+      resetChangedAccount(current2);
       if (started2 && current2 && syncedAccount !== current2 && !polling && !busy2 && pollTimer === void 0) {
         void poll();
       }
@@ -17612,6 +17636,7 @@ ${text2}`)) {
         return;
       }
       const current2 = account3();
+      resetChangedAccount(current2);
       if (!current2) {
         clearPollTimer();
         return;

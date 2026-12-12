@@ -249,6 +249,16 @@ async function runFixtures(CacheCtor: typeof ChatListCache) {
           .candidates.some((c) => c.text === "Changed offscreen"),
       );
 
+      const linkWrapper = document.createElement("div");
+      const threadLink = row2.querySelector("a")!;
+      threadLink.replaceWith(linkWrapper);
+      linkWrapper.append(threadLink);
+      assert("wrapping a thread link keeps it visible", cache.snapshot().rows.length === 2);
+      linkWrapper.style.display = "none";
+      assert("hiding the link wrapper removes the row", cache.snapshot().rows.length === 1);
+      linkWrapper.style.display = "";
+      assert("showing the link wrapper restores the row", cache.snapshot().rows.length === 2);
+
       // S3: Replacing the grid via a parent React replacement re-attaches immediately.
       const gridWrap = document.getElementById("grid-wrap")!;
       gridWrap.style.display = "none";

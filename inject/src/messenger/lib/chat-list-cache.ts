@@ -108,18 +108,20 @@ function nodeAffectsRowList(node: Node): boolean {
   return node.matches(ROW_OR_LINK_SEL) || node.querySelector(ROW_OR_LINK_SEL) !== null;
 }
 
-function inspectChangedLinks(node: Node, changedKeys: Set<string>): void {
+function inspectChangedLinks(node: Node, changedKeys: Set<string>): boolean {
   const el = node instanceof Element ? node : node.parentElement;
-  if (!el) return;
+  if (!el) return false;
   const closest = el.closest<HTMLAnchorElement>(THREAD_LINK_SEL);
   if (closest) {
     const key = threadIdFromHref(closest.getAttribute("href"));
     if (key) changedKeys.add(key);
   }
-  for (const link of el.querySelectorAll<HTMLAnchorElement>(THREAD_LINK_SEL)) {
+  const descendants = el.querySelectorAll<HTMLAnchorElement>(THREAD_LINK_SEL);
+  for (const link of descendants) {
     const key = threadIdFromHref(link.getAttribute("href"));
     if (key) changedKeys.add(key);
   }
+  return descendants.length > 0;
 }
 
 function inspectMutatedRow(node: Node, mutatedRows: Set<string>): void {
@@ -472,7 +474,7 @@ export class ChatListCache {
 
     for (let index = 0; index < records.length; index++) {
       const record = records[index]!;
-      inspectChangedLinks(record.target, changedKeys);
+      const wrapsThreadLink = inspectChangedLinks(record.target, changedKeys);
       inspectMutatedRow(record.target, mutatedRows);
       const targetRow = findRowContainer(record.target);
       if (targetRow) {
@@ -490,6 +492,10 @@ export class ChatListCache {
         record.type === "attributes" &&
         (record.attributeName === "href" ||
           record.attributeName === "hidden" ||
+          (wrapsThreadLink &&
+            (record.attributeName === "class" ||
+              record.attributeName === "style" ||
+              record.attributeName === "aria-hidden")) ||
           record.target === targetRow ||
           (record.target instanceof Element && record.target.matches(THREAD_LINK_SEL)))
       ) {

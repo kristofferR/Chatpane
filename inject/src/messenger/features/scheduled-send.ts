@@ -262,7 +262,9 @@ export function initScheduledSend() {
   let mutationVersion = 0;
   let polling = false;
   let busy = false;
+  let opening = false;
   let panel: HTMLDivElement | null = null;
+  let panelAccount: string | null = null;
   let panelThread: string | null = null;
   let page: Page = "main";
   /** The scheduled message the custom page reschedules, if any. */
@@ -329,13 +331,30 @@ export function initScheduledSend() {
     panel?.remove();
     panel = null;
     editing = null;
+    sourceBox = null;
+    sourceText = "";
+    panelThread = null;
+    panelAccount = null;
     button?.setAttribute("aria-expanded", "false");
     if (focus) button?.focus();
+  };
+  const resetChangedAccount = (current: string | null) => {
+    if (panel && panelAccount !== current) close();
+    if (!owner || owner === current) return;
+    mutationVersion++;
+    rows = [];
+    owner = null;
+    canDeliver = false;
+    syncedAccount = null;
+    consecutivePollFailures = 0;
+    retryDelayMs = SCHEDULE_POLL_DUE_RETRY_MS;
+    clearPollTimer();
   };
   const request = async (
     operation: Omit<ScheduleRequest, "account">,
   ): Promise<ScheduleResponse> => {
     const current = account();
+    resetChangedAccount(current);
     if (!current) throw new Error(t("page.schedule.sign_in"));
     const version = mutationVersion;
     let response: ScheduleResponse;
@@ -418,7 +437,7 @@ export function initScheduledSend() {
   const save = async (due: number) => {
     if (busy) return;
     const current = account();
-    if (!current || current !== owner || thread() !== panelThread) {
+    if (!current || current !== panelAccount || current !== owner || thread() !== panelThread) {
       close();
       return;
     }
@@ -785,6 +804,7 @@ export function initScheduledSend() {
     positionPanel();
   };
   const open = async () => {
+    if (opening) return;
     if (panel) {
       close(true);
       return;
@@ -794,17 +814,30 @@ export function initScheduledSend() {
       return;
     }
     const box = findComposer();
-    if (!box || hasComposerMedia(box) || !thread()) return;
-    sourceBox = box;
-    sourceText = composerText(box);
-    panelThread = thread();
+    const current = account();
+    const currentThread = thread();
+    if (!box || hasComposerMedia(box) || !currentThread || !current) return;
+    const draft = composerText(box);
+    opening = true;
     try {
       await request({ op: "list" });
     } catch (error) {
       failed(error);
       return;
+    } finally {
+      opening = false;
     }
-    if (findComposer() !== box || thread() !== panelThread || hasComposerMedia(box)) return;
+    if (
+      account() !== current ||
+      findComposer() !== box ||
+      thread() !== currentThread ||
+      hasComposerMedia(box)
+    )
+      return;
+    sourceBox = box;
+    sourceText = draft;
+    panelThread = currentThread;
+    panelAccount = current;
     panel = element("div", "chatpane-schedule-panel");
     panel.id = "chatpane-schedule-panel";
     panel.setAttribute("role", "dialog");
@@ -820,13 +853,7 @@ export function initScheduledSend() {
     cachedBox = box;
     const region = box && composerRegion(box);
     const current = account();
-    if (owner && owner !== current) {
-      rows = [];
-      owner = null;
-      syncedAccount = null;
-      clearPollTimer();
-      close();
-    }
+    resetChangedAccount(current);
     if (
       started &&
       current &&
@@ -907,6 +934,7 @@ export function initScheduledSend() {
       return;
     }
     const current = account();
+    resetChangedAccount(current);
     if (!current) {
       clearPollTimer();
       return;
