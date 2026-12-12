@@ -2051,7 +2051,7 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
             pending.next_deadline(),
         )
         .await;
-        let (job, allow_retry) = match event {
+        let (job, mut allow_retry) = match event {
             LinuxActorEvent::Message(Some(Ok(message))) => {
                 if let Some((handler, response)) = pending.handle_message(&message, Instant::now())
                 {
@@ -2137,7 +2137,18 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
         // First dispatch, subsequent dispatches and retries all use the
         // current stream. A late failure must never replace a newer stream.
         if active_bus.is_none() {
-            match open_bus().await {
+            let mut opened = open_bus().await;
+            // Subscription can encounter a stale shared session before the
+            // first owner lookup. Both failures share one pre-Notify retry.
+            if allow_retry
+                && opened
+                    .as_ref()
+                    .is_err_and(crate::linux::is_dbus_transport_error)
+            {
+                allow_retry = false;
+                opened = open_bus().await;
+            }
+            match opened {
                 Ok(bus) => active_bus = Some(bus),
                 Err(error) => {
                     log::warn!("Linux notification bus connection failed: {error}");
@@ -3961,6 +3972,17 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn linux_actor_retries_before_notify_but_not_after_delivery() {
+        check_linux_actor_retry(false);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_actor_retries_a_stale_connection_during_subscription() {
+        check_linux_actor_retry(true);
+    }
+
+    #[cfg(target_os = "linux")]
+    fn check_linux_actor_retry(fail_subscription: bool) {
         let (_bus, address) = isolated_notification_bus();
         tauri::async_runtime::block_on(async {
             let connect = || {
@@ -3975,20 +3997,25 @@ mod tests {
                 .unwrap();
             let mut calls = zbus::MessageStream::from(&daemon);
 
-            // Lose the first connection immediately after subscribing, before
-            // even the first owner lookup. No other job should be needed to
-            // wake the actor and retry it.
-            let first = connect().await.unwrap();
-            let first_stream = subscribe_linux_notification_signals(&first).await.unwrap();
-            first.clone().close().await.unwrap();
+            // Lose the cached connection during subscription or before the first
+            // owner lookup. The first Notify must arrive without a second job.
+            let initial = if fail_subscription {
+                Err(zbus::Error::from(std::io::Error::from(
+                    std::io::ErrorKind::BrokenPipe,
+                )))
+            } else {
+                let first = connect().await.unwrap();
+                let first_stream = subscribe_linux_notification_signals(&first).await.unwrap();
+                first.clone().close().await.unwrap();
+                Ok((1, first, first_stream))
+            };
             let second = connect().await.unwrap();
             let second_stream = subscribe_linux_notification_signals(&second).await.unwrap();
-            let mut connections =
-                [(1, first, first_stream), (2, second.clone(), second_stream)].into_iter();
+            let mut connections = [initial, Ok((2, second.clone(), second_stream))].into_iter();
             let (job_tx, job_rx) = tokio::sync::mpsc::unbounded_channel();
             let actor = tauri::async_runtime::spawn(run_linux_notification_actor_with(
                 job_rx,
-                move || std::future::ready(Ok(connections.next().expect("unexpected retry"))),
+                move || std::future::ready(connections.next().expect("unexpected retry")),
                 |_| async {},
             ));
 
