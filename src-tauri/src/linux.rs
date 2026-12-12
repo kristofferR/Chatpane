@@ -313,19 +313,28 @@ async fn watch_portal_color_scheme(app: tauri::AppHandle) {
             let portal = PortalSettings::new().await?;
             // Subscribe before reading the initial value so a desktop change
             // during startup cannot slip between the read and the stream.
-            let mut changes = portal.receive_color_scheme_changed().await?;
+            // zbus follows a replacement portal without ending the signal
+            // stream. Its new owner need not announce the current scheme.
+            let mut owners = portal.receive_owner_changed().await?;
+            let mut changes = portal
+                .receive_color_scheme_changed()
+                .await?
+                .take_until(owners.next());
             let current = portal.color_scheme().await?;
             apply_portal_color_scheme(&app, current);
 
             while let Some(scheme) = changes.next().await {
                 apply_portal_color_scheme(&app, scheme);
             }
-            Ok::<(), ashpd::Error>(())
+            let owner_changed = changes.take_result().flatten().is_some();
+            Ok::<_, ashpd::Error>(owner_changed)
         }
         .await;
 
+        SYSTEM_DARK.clear();
         match result {
-            Ok(()) => {
+            Ok(true) => continue, // Subscribe and read the replacement immediately.
+            Ok(false) => {
                 last_error = None;
                 log::warn!("desktop color-scheme portal stream ended; reconnecting");
             }
@@ -360,8 +369,7 @@ pub(crate) fn trim_heap() {
     }
 }
 
-/// The desktop's dark preference as last seen: unknown until the first read,
-/// then kept current by `watch_portal_color_scheme`.
+/// Only the subscribed portal watcher can keep the preference current.
 struct CachedPreference(std::sync::atomic::AtomicU8);
 
 impl CachedPreference {
@@ -390,19 +398,19 @@ impl CachedPreference {
             .store(Self::encode(dark), std::sync::atomic::Ordering::Release);
     }
 
-    /// A one-off read fills the cache only if the watcher has not, so a slow
-    /// read cannot overwrite a newer change. Returns the value now cached.
-    fn fill(&self, dark: bool) -> bool {
-        use std::sync::atomic::Ordering;
-        match self.0.compare_exchange(
-            Self::UNKNOWN,
-            Self::encode(dark),
-            Ordering::AcqRel,
-            Ordering::Acquire,
-        ) {
-            Ok(_) => dark,
-            Err(current) => current == Self::DARK,
+    fn clear(&self) {
+        self.0
+            .store(Self::UNKNOWN, std::sync::atomic::Ordering::Release);
+    }
+
+    fn get_or_read(&self, read: impl FnOnce() -> bool) -> bool {
+        if let Some(dark) = self.get() {
+            return dark;
         }
+        // A watcher update during the read wins. Never cache a one-off
+        // result, including the light fallback after a portal error.
+        let dark = read();
+        self.get().unwrap_or(dark)
     }
 }
 
@@ -410,26 +418,25 @@ static SYSTEM_DARK: CachedPreference = CachedPreference::new();
 
 /// `org.freedesktop.appearance color-scheme`, used by `window::is_dark` while
 /// Theme = System. This is what `dark-light` did on Linux, minus the wrapper
-/// (and its second ashpd version). Only the first call asks the portal; after
-/// that the watcher keeps the cached value current, so window creation and
-/// `apply_settings` no longer block the main thread on D-Bus. Portal-less or
-/// hung sessions fall back to light: errors immediately, a stalled portal
-/// after a short timeout. The watcher corrects it if the portal appears later.
+/// (and its second ashpd version). While the watcher is connected, window
+/// creation and `apply_settings` no longer block the main thread on D-Bus.
 pub(crate) fn system_prefers_dark() -> bool {
+    SYSTEM_DARK.get_or_read(read_system_preference)
+}
+
+/// Before the watcher starts or while it reconnects, ask the portal directly.
+/// Fall back to light on error or timeout.
+fn read_system_preference() -> bool {
     use futures_util::future::{Either, select};
 
-    if let Some(dark) = SYSTEM_DARK.get() {
-        return dark;
-    }
     let read = std::pin::pin!(async { PortalSettings::new().await?.color_scheme().await });
     let timeout = std::pin::pin!(async_io::Timer::after(std::time::Duration::from_secs(2)));
-    let dark = async_io::block_on(async {
+    async_io::block_on(async {
         match select(read, timeout).await {
             Either::Left((Ok(scheme), _)) => matches!(scheme, ColorScheme::PreferDark),
             _ => false,
         }
-    });
-    SYSTEM_DARK.fill(dark)
+    })
 }
 
 /// The light variant of a GTK theme name: "Adwaita-dark" is "Adwaita".
@@ -484,19 +491,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn cached_preference_keeps_watcher_changes_over_one_off_reads() {
+    fn preference_is_cached_only_while_the_watcher_is_connected() {
         let cache = CachedPreference::new();
-        assert_eq!(cache.get(), None);
-        assert!(!cache.fill(false));
-        assert_eq!(cache.get(), Some(false));
+        assert!(!cache.get_or_read(|| false));
+        assert!(cache.get_or_read(|| true));
 
         // The watcher reports a change; a late one-off read must not undo it.
-        cache.store(true);
-        assert!(cache.fill(false));
-        assert_eq!(cache.get(), Some(true));
+        assert!(cache.get_or_read(|| {
+            cache.store(true);
+            false
+        }));
+        assert!(cache.get_or_read(|| panic!("watcher is connected")));
 
+        cache.clear();
+        assert!(!cache.get_or_read(|| false));
+        assert!(cache.get_or_read(|| true));
         cache.store(false);
-        assert_eq!(cache.get(), Some(false));
+        assert!(!cache.get_or_read(|| panic!("watcher reconnected")));
     }
 
     #[test]

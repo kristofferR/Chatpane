@@ -97,7 +97,7 @@ fn icon_png(icon: &str) -> Option<&'static [u8]> {
 /// The icon each window shows, by label, so applying settings decodes an
 /// icon only for the windows it changes.
 #[cfg(any(not(target_os = "macos"), test))]
-struct AppliedIcons(std::collections::BTreeMap<String, String>);
+struct AppliedIcons(std::collections::BTreeMap<String, (String, i32)>);
 
 #[cfg(any(not(target_os = "macos"), test))]
 impl AppliedIcons {
@@ -106,13 +106,15 @@ impl AppliedIcons {
     }
 
     /// Whether `label` already shows `icon`.
-    fn is_shown(&self, label: &str, icon: &str) -> bool {
-        self.0.get(label).is_some_and(|shown| shown == icon)
+    fn is_shown(&self, label: &str, icon: &str, size: i32) -> bool {
+        self.0
+            .get(label)
+            .is_some_and(|(shown, pixels)| shown == icon && *pixels == size)
     }
 
     /// Record that `label` now shows `icon`.
-    fn record(&mut self, label: &str, icon: &str) {
-        self.0.insert(label.to_owned(), icon.to_owned());
+    fn record(&mut self, label: &str, icon: &str, size: i32) {
+        self.0.insert(label.to_owned(), (icon.to_owned(), size));
     }
 
     fn forget(&mut self, label: &str) {
@@ -139,12 +141,8 @@ pub(crate) fn apply_window_icon(window: &WebviewWindow, s: &Settings) {
         let window_for_ui = window.clone();
         let _ = window.run_on_main_thread(move || {
             let icon = chosen_icon(&settings, is_dark);
-            let label = window_for_ui.label();
-            if set_window_icon(&window_for_ui, icon) {
-                APPLIED.lock().unwrap().record(label, icon);
-            } else {
-                APPLIED.lock().unwrap().forget(label);
-            }
+            APPLIED.lock().unwrap().forget(window_for_ui.label());
+            update_window_icon(&window_for_ui, icon);
         });
     }
     #[cfg(target_os = "macos")]
@@ -152,8 +150,35 @@ pub(crate) fn apply_window_icon(window: &WebviewWindow, s: &Settings) {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn set_window_icon(window: &WebviewWindow, icon: &str) -> bool {
-    let ok = match tauri::image::Image::from_bytes(icon_png(icon).unwrap_or(COLOR_LIGHT)) {
+fn update_window_icon(window: &WebviewWindow, icon: &str) {
+    let label = window.label();
+    // Only a custom Windows big icon selects a frame for the display's DPI.
+    #[cfg(target_os = "windows")]
+    let size = if icon == DEFAULT_APP_ICON {
+        0
+    } else if let Some(size) = crate::windows::taskbar_icon::big_icon_size(window) {
+        size
+    } else {
+        return;
+    };
+    #[cfg(not(target_os = "windows"))]
+    let size = 0;
+    if APPLIED.lock().unwrap().is_shown(label, icon, size) {
+        return;
+    }
+    let ok = set_small_icon(window, icon);
+    #[cfg(target_os = "windows")]
+    let ok = ok && crate::windows::taskbar_icon::set_big_icon(window, icon, size);
+    if ok {
+        APPLIED.lock().unwrap().record(label, icon, size);
+    } else {
+        APPLIED.lock().unwrap().forget(label);
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn set_small_icon(window: &WebviewWindow, icon: &str) -> bool {
+    match tauri::image::Image::from_bytes(icon_png(icon).unwrap_or(COLOR_LIGHT)) {
         Ok(image) => match window.set_icon(image) {
             Ok(()) => true,
             Err(error) => {
@@ -165,16 +190,7 @@ fn set_window_icon(window: &WebviewWindow, icon: &str) -> bool {
             log::warn!("bundled app icon did not decode: {error}");
             false
         }
-    };
-    if !ok {
-        return false;
     }
-    // Tauri's set_icon only sets the small icon.
-    #[cfg(target_os = "windows")]
-    if !crate::windows::taskbar_icon::set_big_icon(window, icon) {
-        return false;
-    }
-    true
 }
 
 /// Show the chosen icon everywhere it can change at runtime.
@@ -196,14 +212,7 @@ pub(crate) fn apply_app_icon(app: &tauri::AppHandle, s: &Settings) {
             for (label, window) in handle.webview_windows() {
                 // Call windows belong to Messenger and keep the installed icon.
                 if crate::window::is_messenger_window_label(&label) || label == "settings" {
-                    if APPLIED.lock().unwrap().is_shown(&label, icon) {
-                        continue;
-                    }
-                    if set_window_icon(&window, icon) {
-                        APPLIED.lock().unwrap().record(&label, icon);
-                    } else {
-                        APPLIED.lock().unwrap().forget(&label);
-                    }
+                    update_window_icon(&window, icon);
                 }
             }
         });
@@ -301,17 +310,22 @@ mod tests {
     #[test]
     fn a_window_gets_an_icon_again_only_when_it_changes() {
         let mut applied = AppliedIcons::new();
-        assert!(!applied.is_shown("main", "mono-dark"));
-        applied.record("main", "mono-dark");
-        assert!(applied.is_shown("main", "mono-dark"));
-        assert!(!applied.is_shown("settings", "mono-dark"));
-        applied.record("settings", "mono-dark");
-        assert!(!applied.is_shown("main", "color-light"));
-        applied.record("main", "color-light");
-        assert!(applied.is_shown("main", "color-light"));
+        assert!(!applied.is_shown("main", "mono-dark", 32));
+        applied.record("main", "mono-dark", 32);
+        assert!(applied.is_shown("main", "mono-dark", 32));
+        assert!(!applied.is_shown("settings", "mono-dark", 32));
+        applied.record("settings", "mono-dark", 32);
+        // Moving to a higher-DPI display requires a different .ico frame.
+        assert!(!applied.is_shown("main", "mono-dark", 64));
+        applied.record("main", "mono-dark", 64);
+        assert!(applied.is_shown("main", "mono-dark", 64));
+        assert!(applied.is_shown("settings", "mono-dark", 32));
+        assert!(!applied.is_shown("main", "color-light", 0));
+        applied.record("main", "color-light", 0);
+        assert!(applied.is_shown("main", "color-light", 0));
         // A window that closed and opened again under its label.
         applied.forget("main");
-        assert!(!applied.is_shown("main", "color-light"));
+        assert!(!applied.is_shown("main", "color-light", 0));
     }
 
     #[test]

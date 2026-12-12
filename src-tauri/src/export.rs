@@ -9,7 +9,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
-use tauri::{Listener, Manager};
+use tauri::{Manager, WebviewWindow};
 use tauri_plugin_dialog::DialogExt;
 use time::{OffsetDateTime, UtcOffset};
 
@@ -18,14 +18,12 @@ use crate::download::{
 };
 use crate::i18n::{t, tf};
 use crate::settings::AppState;
-use crate::{NativeResultPhase, SignedAction, result_signature, signed_action_window};
+use crate::{NativeResultPhase, SignedAction, result_signature};
 
 pub(crate) const EVENT: &str = "chatpane:export-conversation";
 /// The request carries the whole conversation model. The page refuses models
 /// over 32 MiB before JSON-escaping them into the signed message.
 pub(crate) const MESSAGE_MAX: usize = 64 * 1024 * 1024;
-/// Upper bound on the outer `SignedAction` JSON payload enclosing a `MESSAGE_MAX` message.
-const PAYLOAD_MAX: usize = MESSAGE_MAX * 2 + 4096;
 /// Bound queued blocking export jobs to one active export plus one concurrent
 /// caller that can validate and return a busy response.
 const MAX_DISPATCHES_IN_FLIGHT: usize = 2;
@@ -920,15 +918,19 @@ static DISPATCHES_IN_FLIGHT: std::sync::atomic::AtomicUsize =
 struct DispatchPermit;
 
 impl DispatchPermit {
-    fn acquire() -> Option<Self> {
+    fn acquire(signed: &SignedAction) -> Result<Self, &'static str> {
         use std::sync::atomic::Ordering::SeqCst;
+        // Bound every owned string before handing the request to a worker.
+        if !signed.has_valid_lengths(EVENT) {
+            return Err("invalid export request size");
+        }
         let mut current = DISPATCHES_IN_FLIGHT.load(SeqCst);
         loop {
             if current >= MAX_DISPATCHES_IN_FLIGHT {
-                return None;
+                return Err("export busy");
             }
             match DISPATCHES_IN_FLIGHT.compare_exchange_weak(current, current + 1, SeqCst, SeqCst) {
-                Ok(_) => return Some(Self),
+                Ok(_) => return Ok(Self),
                 Err(actual) => current = actual,
             }
         }
@@ -945,50 +947,33 @@ impl Drop for DispatchPermit {
 #[cfg(target_os = "linux")]
 const TRIM_PAYLOAD_MIN: usize = 256 * 1024;
 
-pub(crate) fn install(app: &tauri::AppHandle) {
-    let handle = app.clone();
-    app.listen_any(EVENT, move |event| {
-        if event.payload().len() > PAYLOAD_MAX {
-            log::warn!("{EVENT} payload exceeded size limit");
-            return;
+pub(crate) fn dispatch(window: WebviewWindow, signed: SignedAction) -> Result<(), &'static str> {
+    let permit = DispatchPermit::acquire(&signed)?;
+    // Admission is synchronous. Verification, parsing and rendering can all
+    // be expensive for a long conversation, so move the request to a worker.
+    tauri::async_runtime::spawn_blocking(move || {
+        let _permit = permit;
+        let payload_len = signed.message.len();
+        let ran_export = export(&window, signed);
+        // A pending save dialog holds only the rendered file.
+        #[cfg(target_os = "linux")]
+        if ran_export || payload_len >= TRIM_PAYLOAD_MIN {
+            crate::linux::trim_heap();
         }
-        let Some(dispatch_permit) = DispatchPermit::acquire() else {
-            log::warn!("{EVENT} dropped while export queue is saturated");
-            return;
-        };
-        // A long conversation takes a while to parse and render; move the
-        // owned event off the delivery thread without cloning its payload.
-        let handle = handle.clone();
-        tauri::async_runtime::spawn_blocking(move || {
-            let _dispatch_permit = dispatch_permit;
-            let payload_len = event.payload().len();
-            let ran_export = export(&handle, event.payload());
-            // The request and its parsed model are freed; a pending save
-            // dialog holds only the rendered file.
-            drop(event);
-            #[cfg(target_os = "linux")]
-            if ran_export || payload_len >= TRIM_PAYLOAD_MIN {
-                crate::linux::trim_heap();
-            }
-            #[cfg(not(target_os = "linux"))]
-            let _ = (ran_export, payload_len);
-        });
+        #[cfg(not(target_os = "linux"))]
+        let _ = (ran_export, payload_len);
     });
+    Ok(())
 }
 
-fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
-    let Ok(signed) = serde_json::from_str::<SignedAction>(payload) else {
-        log::warn!("{EVENT} payload did not parse");
+fn export(caller: &WebviewWindow, signed: SignedAction) -> bool {
+    let Ok(msg) =
+        crate::page_commands::verified::<ExportMsg<serde::de::IgnoredAny>>(caller, EVENT, &signed)
+    else {
         return false;
     };
-    let Some(label) = signed_action_window(handle, EVENT, &signed) else {
-        log::warn!("{EVENT} was not authorized");
-        return false;
-    };
-    let Ok(msg) = serde_json::from_str::<ExportMsg<serde::de::IgnoredAny>>(&signed.message) else {
-        log::warn!("{EVENT} message did not parse");
-        return false;
-    };
+    let handle = caller.app_handle();
+    let label = caller.label();
     if msg.request.len() != 32 || !msg.request.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         log::warn!("{EVENT} had an invalid request token");
         return false;
@@ -997,7 +982,7 @@ fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
         log::warn!("{EVENT} was refused: {reason}");
         send_result(
             handle,
-            &label,
+            label,
             &msg.request,
             Outcome::Failed,
             NativeResultPhase::Complete,
@@ -1026,7 +1011,7 @@ fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
             return true;
         }
     };
-    let Some(window) = handle.get_webview_window(&label) else {
+    let Some(window) = handle.get_webview_window(label) else {
         log::warn!("{EVENT} window was no longer available");
         return true;
     };
@@ -1052,7 +1037,7 @@ fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
         dialog = dialog.set_directory(directory);
     }
     let result_handle = handle.clone();
-    let result_label = label.clone();
+    let result_label = label.to_owned();
     let request = msg.request.clone();
     dialog.save_file(move |selection| {
         // Declared in this order so the file is freed before the permit.
@@ -1112,7 +1097,7 @@ fn export(handle: &tauri::AppHandle, payload: &str) -> bool {
     // drops its response timeout.
     send_result(
         handle,
-        &label,
+        label,
         &msg.request,
         Outcome::Saved,
         NativeResultPhase::Presented,
@@ -1400,12 +1385,30 @@ mod tests {
 
     #[test]
     fn dispatch_permits_bound_concurrent_blocking_exports() {
-        let first = DispatchPermit::acquire().expect("first dispatch slot");
-        let second = DispatchPermit::acquire().expect("second dispatch slot for busy response");
-        assert!(DispatchPermit::acquire().is_none());
+        let mut signed = SignedAction {
+            message: "{}".into(),
+            nonce: "0".repeat(32),
+            timestamp: 0,
+            signature: "0".repeat(65),
+        };
+        assert!(matches!(
+            DispatchPermit::acquire(&signed),
+            Err("invalid export request size")
+        ));
+        signed.signature.pop();
+        let first = DispatchPermit::acquire(&signed).expect("first dispatch slot");
+        let second =
+            DispatchPermit::acquire(&signed).expect("second dispatch slot for busy response");
+        assert!(matches!(
+            DispatchPermit::acquire(&signed),
+            Err("export busy")
+        ));
         drop(first);
-        let third = DispatchPermit::acquire().expect("slot freed on drop");
-        assert!(DispatchPermit::acquire().is_none());
+        let third = DispatchPermit::acquire(&signed).expect("slot freed on drop");
+        assert!(matches!(
+            DispatchPermit::acquire(&signed),
+            Err("export busy")
+        ));
         drop((second, third));
     }
 }

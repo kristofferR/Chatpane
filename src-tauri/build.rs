@@ -50,6 +50,7 @@ const COMMANDS: &[&str] = &[
     "choose_download",
     "prepare_download",
     "share_download",
+    "export_conversation",
     "copy_image",
 ];
 

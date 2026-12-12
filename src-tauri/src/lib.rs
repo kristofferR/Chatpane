@@ -284,6 +284,14 @@ pub(crate) struct SignedAction {
     signature: String,
 }
 
+impl SignedAction {
+    fn has_valid_lengths(&self, event: &str) -> bool {
+        self.message.len() <= signed_action_message_limit(event)
+            && self.nonce.len() == 32
+            && self.signature.len() == 64
+    }
+}
+
 #[cfg(any(target_os = "macos", target_os = "windows", test))]
 #[derive(Deserialize)]
 struct ThreadViewedMsg {
@@ -372,10 +380,8 @@ fn authorize_signed_action(
     event: &str,
     signed: &SignedAction,
 ) -> Option<String> {
-    if signed.message.len() > signed_action_message_limit(event)
-        || signed.nonce.len() != 32
+    if !signed.has_valid_lengths(event)
         || !signed.nonce.bytes().all(|byte| byte.is_ascii_hexdigit())
-        || signed.signature.len() != 64
     {
         return None;
     }
@@ -1273,6 +1279,7 @@ pub fn run() {
             page_commands::choose_download,
             page_commands::prepare_download,
             page_commands::share_download,
+            page_commands::export_conversation,
             page_commands::copy_image
         ])
         .setup(move |app| {
@@ -1515,8 +1522,6 @@ pub fn run() {
                     }
                 });
             });
-
-            export::install(app.handle());
 
             // Show a native context menu only for an authorized Messenger window.
             let context_menu_handle = app.handle().clone();
@@ -2353,6 +2358,7 @@ mod tests {
             "choose_download",
             "prepare_download",
             "share_download",
+            "export_conversation",
             "copy_image",
         ] {
             assert!(allowed(command, "main", &messenger), "{command}");
