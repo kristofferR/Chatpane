@@ -170,7 +170,7 @@ export function initAutoRefresh() {
       workerMutationPending,
     );
   };
-  const emitHeartbeat = (requestRateLimitRetry = false) => {
+  const emitHeartbeat = (requestRateLimitRetry = false, pingId?: number) => {
     if (typeof heartbeatId !== "number") return;
     const protectedNow = heartbeatProtection();
     const contentPresent = messengerContentPresent();
@@ -180,6 +180,7 @@ export function initAutoRefresh() {
       event: "chatpane:webview-heartbeat",
       payload: {
         id: heartbeatId,
+        ping_id: pingId,
         protected: protectedNow,
         content_present: contentPresent,
         render: {
@@ -373,11 +374,11 @@ export function initAutoRefresh() {
     sampleSyncProcessing(processingActive());
     if (!systemSleeping && navigator.onLine && rateLimitRemainingMs() <= 0) realtime.check();
   };
-  window.__chatpaneHeartbeat = (expectedId) => {
+  window.__chatpaneHeartbeat = (expectedId, pingId) => {
     if (expectedId !== heartbeatId) return;
     // Native pings continue when hidden-page timers are throttled.
     noteLifecycle();
-    emitHeartbeat();
+    emitHeartbeat(false, pingId);
   };
   window.addEventListener("focus", noteLifecycle);
   window.addEventListener("blur", noteLifecycle);

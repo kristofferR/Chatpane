@@ -79,8 +79,11 @@ pub(crate) enum EnableError {
 }
 
 impl EnableError {
-    pub(crate) fn allows_fallback(&self) -> bool {
-        matches!(self, Self::Unavailable(_))
+    pub(crate) fn allows_fallback(&self, display: Option<&str>) -> bool {
+        // global-hotkey's X11 worker can exit before replying to register(),
+        // which the crate treats as success. Never claim a binding on Wayland
+        // when there is no X display for that worker to connect to.
+        matches!(self, Self::Unavailable(_)) && display.is_some_and(|name| !name.is_empty())
     }
 }
 
@@ -662,8 +665,11 @@ mod tests {
     }
 
     #[test]
-    fn only_unavailable_portals_allow_the_native_fallback() {
-        assert!(EnableError::Unavailable("missing portal".into()).allows_fallback());
-        assert!(!EnableError::Denied("cancelled".into()).allows_fallback());
+    fn native_fallback_requires_an_unavailable_portal_and_an_x_display() {
+        let unavailable = EnableError::Unavailable("missing portal".into());
+        assert!(unavailable.allows_fallback(Some(":0")));
+        assert!(!unavailable.allows_fallback(None));
+        assert!(!unavailable.allows_fallback(Some("")));
+        assert!(!EnableError::Denied("cancelled".into()).allows_fallback(Some(":0")));
     }
 }

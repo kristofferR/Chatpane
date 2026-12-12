@@ -3337,7 +3337,7 @@ ${button.innerHTML}`)
         workerMutationPending
       );
     };
-    const emitHeartbeat = (requestRateLimitRetry = false) => {
+    const emitHeartbeat = (requestRateLimitRetry = false, pingId) => {
       if (typeof heartbeatId !== "number") return;
       const protectedNow = heartbeatProtection();
       const contentPresent = messengerContentPresent();
@@ -3347,6 +3347,7 @@ ${button.innerHTML}`)
         event: "chatpane:webview-heartbeat",
         payload: {
           id: heartbeatId,
+          ping_id: pingId,
           protected: protectedNow,
           content_present: contentPresent,
           render: {
@@ -3510,10 +3511,10 @@ ${button.innerHTML}`)
       sampleSyncProcessing(processingActive());
       if (!systemSleeping && navigator.onLine && rateLimitRemainingMs() <= 0) realtime.check();
     };
-    window.__chatpaneHeartbeat = (expectedId) => {
+    window.__chatpaneHeartbeat = (expectedId, pingId) => {
       if (expectedId !== heartbeatId) return;
       noteLifecycle();
-      emitHeartbeat();
+      emitHeartbeat(false, pingId);
     };
     window.addEventListener("focus", noteLifecycle);
     window.addEventListener("blur", noteLifecycle);
