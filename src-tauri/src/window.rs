@@ -226,9 +226,9 @@ fn facebook_page_window<'a>(
     // Linux: a tiling window manager moves and closes the window itself, so
     // the GTK header bar would be dead weight.
     #[cfg(target_os = "linux")]
-    let builder = builder
-        .decorations(!crate::linux::is_tiling_wm())
-        .on_permission_request(crate::linux::media_permission);
+    let builder = builder.decorations(!crate::linux::is_tiling_wm());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let builder = builder.on_permission_request(crate::media_permissions::capture_request);
     match crate::user_agent::messenger_user_agent() {
         Some(user_agent) => builder.user_agent(user_agent),
         None => builder,
@@ -881,8 +881,8 @@ fn build_app_window_with_render_budget(
     // crate::title_bar).
     #[cfg(not(target_os = "macos"))]
     let builder = builder.decorations(false);
-    #[cfg(target_os = "linux")]
-    let builder = builder.on_permission_request(crate::linux::media_permission);
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    let builder = builder.on_permission_request(crate::media_permissions::capture_request);
     let builder = match crate::user_agent::messenger_user_agent() {
         Some(user_agent) => builder.user_agent(user_agent),
         None => builder,
