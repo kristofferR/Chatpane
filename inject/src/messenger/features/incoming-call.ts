@@ -185,7 +185,9 @@ export function ringtoneSilenced(): boolean {
   return (
     context !== null &&
     settings?.calls_while_muted !== "ring" &&
-    notificationsGloballyMuted(settings)
+    (notificationsGloballyMuted(settings) ||
+      // Silent calls stay quiet until Messenger's Do Not Disturb is known.
+      (settings?.calls_while_muted === "silent" && !messengerDndKnown()))
   );
 }
 

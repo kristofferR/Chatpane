@@ -9768,7 +9768,8 @@ ${button.innerHTML}`)
   }
   function ringtoneSilenced() {
     const settings = window.__CHATPANE_SETTINGS__;
-    return context !== null && settings?.calls_while_muted !== "ring" && notificationsGloballyMuted(settings);
+    return context !== null && settings?.calls_while_muted !== "ring" && (notificationsGloballyMuted(settings) || // Silent calls stay quiet until Messenger's Do Not Disturb is known.
+    settings?.calls_while_muted === "silent" && !messengerDndKnown());
   }
   function interceptCallModules(define) {
     if (!engineSupportsCalls(window)) return define;

@@ -241,4 +241,20 @@ describe("incoming-call hook", () => {
     settings = { mute_notifications: true };
     expect(feature.ringtoneSilenced()).toBe(false);
   });
+
+  test("Silent waits for Messenger DND to be known, then follows its state", async () => {
+    await boot(true);
+    settings = { calls_while_muted: "silent" };
+    setMessengerDndUntil(null);
+    expect(feature.ringtoneSilenced()).toBe(true);
+    setMessengerDndUntil(-1);
+    expect(feature.ringtoneSilenced()).toBe(true);
+    setMessengerDndUntil(0);
+    expect(feature.ringtoneSilenced()).toBe(false);
+    setMessengerDndUntil(null);
+    settings = { calls_while_muted: "none" };
+    expect(feature.ringtoneSilenced()).toBe(false);
+    settings = { calls_while_muted: "ring" };
+    expect(feature.ringtoneSilenced()).toBe(false);
+  });
 });

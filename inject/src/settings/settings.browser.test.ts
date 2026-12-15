@@ -71,6 +71,7 @@ interface Fixture {
   changes: SettingsChange[];
   calls: string[];
   callsSupported: boolean;
+  callSupportFailures: number;
   failNext: boolean;
   /** Lets native replies through, once the first frame has been checked. */
   release: () => void;
@@ -109,6 +110,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     changes: [],
     calls: [],
     callsSupported: true,
+    callSupportFailures: 0,
     failNext: false,
     release,
     themes: [],
@@ -188,6 +190,10 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
         case "messenger_account":
           return { activeStatus: true, dndUntil: 0, readReceipts: true };
         case "messenger_supports_calls":
+          if (fixture.callSupportFailures > 0) {
+            fixture.callSupportFailures--;
+            throw new Error("Messenger is still loading");
+          }
           return fixture.callsSupported;
         case "messenger_profile":
           return { name: "Ada Lovelace", picture: "data:image/png;base64,iVBORw0KGgo=" };
@@ -293,9 +299,12 @@ async function exerciseSettings() {
     await settle();
     assert(!callPreferences(), "call preferences hide when Messenger cannot call");
     fixture.callsSupported = true;
+    fixture.callSupportFailures = 1;
     window.dispatchEvent(new Event("focus"));
     await settle();
-    assert(callPreferences(), "call support is refreshed when Settings is reopened");
+    assert(!callPreferences(), "a failed support probe keeps the previous state");
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    assert(callPreferences(), "call support retries after Messenger loads without refocusing");
     const dnd = [...document.querySelectorAll("label.row")].find(
       (row) => row.querySelector(".label")?.firstChild?.textContent === "Do Not Disturb",
     );

@@ -3012,7 +3012,12 @@
     }
   }
   listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+  var callSupportReading = false;
+  var callSupportRetry;
   async function refreshCallSupport() {
+    if (callSupportReading) return;
+    clearTimeout(callSupportRetry);
+    callSupportReading = true;
     try {
       const supported = await invoke("messenger_supports_calls");
       if (supported === callsSupported) return;
@@ -3020,6 +3025,9 @@
       if (activeTab === "notifications") render();
     } catch (error) {
       console.error(error);
+      callSupportRetry = setTimeout(refreshCallSupport, 1e3);
+    } finally {
+      callSupportReading = false;
     }
   }
   window.addEventListener("focus", refreshCallSupport);

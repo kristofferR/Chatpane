@@ -3023,7 +3023,12 @@ listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error
 
 // Settings has a separate WebKit configuration. Ask the Messenger view,
 // which enables WebRTC, whether its engine can run calls (#345).
+let callSupportReading = false;
+let callSupportRetry: ReturnType<typeof setTimeout> | undefined;
 async function refreshCallSupport() {
+  if (callSupportReading) return;
+  clearTimeout(callSupportRetry);
+  callSupportReading = true;
   try {
     const supported = await invoke("messenger_supports_calls");
     if (supported === callsSupported) return;
@@ -3031,6 +3036,10 @@ async function refreshCallSupport() {
     if (activeTab === "notifications") render();
   } catch (error) {
     console.error(error);
+    // Messenger may still be loading its account bridge behind Settings.
+    callSupportRetry = setTimeout(refreshCallSupport, 1000);
+  } finally {
+    callSupportReading = false;
   }
 }
 window.addEventListener("focus", refreshCallSupport);
