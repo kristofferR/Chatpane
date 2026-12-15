@@ -25,7 +25,8 @@ use crate::settings::{
 use crate::url_rules::{Route, is_messenger_web_url, popup_route, route};
 use crate::webview_watchdog::WebviewWatchdog;
 use crate::{
-    APP_TITLE, INJECT_CSS, INJECT_JS, INJECT_MCP_BRIDGE, INJECT_PANEL, INJECT_WEB_AUDIO_IDLE,
+    APP_TITLE, INJECT_CALL_WINDOW, INJECT_CSS, INJECT_JS, INJECT_MCP_BRIDGE, INJECT_PANEL,
+    INJECT_WEB_AUDIO_IDLE,
 };
 
 fn notify_download_finished(
@@ -1634,7 +1635,13 @@ fn init_script(
   if (window.top !== window.self) return;
   // A window Messenger opened (a call). On macOS it shares its opener's
   // scripts, but Chatpane's features and bridges belong to its own windows.
-  if (window.opener) return;
+  // A call's page gets the one patch a call needs there (#355).
+  if (window.opener) {{
+    if (/(^|\.)(facebook|messenger)\.com$/.test(chatpaneHost)) {{
+{INJECT_CALL_WINDOW}
+    }}
+    return;
+  }}
   // Debug builds' MCP responder (empty otherwise), defined once for both
   // kinds of page below.
   function chatpaneMcpBridge() {{
@@ -2419,6 +2426,22 @@ mod tests {
             .unwrap();
         assert!(start < messenger);
         assert!(messenger < fallback);
+    }
+
+    #[test]
+    fn a_call_window_gets_its_own_patch_and_none_of_the_features() {
+        let script = init_script(&Settings::default(), 42, "test-reveal-token", true);
+        let call_window = script.find("if (window.opener) {").unwrap();
+        // The branch's own `return`, after anything it runs.
+        let leaves = call_window + script[call_window..].find("\n    return;\n  }").unwrap();
+        let features = script.find("Source: inject/src/messenger/").unwrap();
+        assert!(leaves < features);
+        let patch = script.find("Source: inject/src/call-window.ts");
+        if cfg!(target_os = "macos") {
+            assert!(patch.is_some_and(|patch| call_window < patch && patch < leaves));
+        } else {
+            assert_eq!(patch, None);
+        }
     }
 
     #[test]

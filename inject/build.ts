@@ -53,6 +53,14 @@ for (const [entry, out, source] of [
   });
 }
 
+// A call's own window gets one small script, with none of the page bundle's
+// timer handling.
+await build({
+  ...common,
+  entryPoints: { "call-window": "inject/src/call-window.ts" },
+  banner: { js: banner("inject/src/call-window.ts") },
+});
+
 for (const [entry, name] of [
   ["inject/src/settings/early.ts", "settings-early"],
   ["inject/src/settings/index.ts", "settings"],

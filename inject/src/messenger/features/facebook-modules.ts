@@ -1,3 +1,4 @@
+import { GATE_MODULE } from "../lib/calls";
 import {
   createFacebookModuleDefineInterceptor,
   FacebookFTSIdleCoordinator,
@@ -206,6 +207,7 @@ export function initFacebookModuleInterception() {
           ...SOUND_MODULES.map((name) => [name, sounds] as const),
           [PRE_CALL_MODULE, calls],
           [CALL_NOTIFICATION_MODULE, calls],
+          [GATE_MODULE, calls],
         ]);
         return createFacebookModuleDefineInterceptor(
           define,

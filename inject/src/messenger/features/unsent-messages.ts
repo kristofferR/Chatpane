@@ -10,7 +10,7 @@
 import { language, t } from "../../i18n";
 import { diag } from "../bridge";
 import { pageRequire } from "../lib/facebook-loader";
-import { wrapFactoryExports } from "../lib/page-notifications";
+import { wrapFactoryExports } from "../lib/module-factory";
 import { accountId } from "../lib/threads";
 import {
   type CaptureHooks,

@@ -16,7 +16,7 @@
  * Anything unexpected leaves the chat list exactly as Facebook ships it.
  */
 import { defaultExport, pageRequire } from "./facebook-loader";
-import { sameArity } from "./page-notifications";
+import { sameArity } from "./module-factory";
 import type { PinnedChat, PinnedChatsStore } from "./pinned-chats";
 
 type Factory = (...args: unknown[]) => unknown;

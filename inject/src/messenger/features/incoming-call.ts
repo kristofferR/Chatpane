@@ -16,7 +16,7 @@
 
 import { diag } from "../bridge";
 import { avatarToDataUrl } from "../lib/avatar-image";
-import { engineSupportsCalls } from "../lib/calls";
+import { engineSupportsCalls, GATE_MODULE, openCallEncryptionGate } from "../lib/calls";
 import { pageRequire } from "../lib/facebook-loader";
 import {
   CALL_NOTIFICATION_MODULE,
@@ -31,9 +31,9 @@ import {
   readMessengerDndUntil,
   setMessengerDndUntil,
 } from "../lib/messenger-dnd";
+import { wrapFactoryExports } from "../lib/module-factory";
 import { notificationsGloballyMuted } from "../lib/mute";
 import { readConversationNotificationNames } from "../lib/notification-names";
-import { wrapFactoryExports } from "../lib/page-notifications";
 import { accountId } from "../lib/threads";
 
 type Define = (...args: unknown[]) => unknown;
@@ -193,9 +193,11 @@ export function ringtoneSilenced(): boolean {
   );
 }
 
-/** Wrap Facebook's module registration for the two call modules. */
+/** Wrap Facebook's module registration for the call modules. */
 export function interceptCallModules(define: Define): Define {
   if (!engineSupportsCalls(window)) return define;
+  // Only WebKit's way of encrypting call media sits behind the gate (#355).
+  const gated = chatpaneMediaPlatform === "macos";
   return new Proxy(define, {
     apply(target, thisArg, args: unknown[]) {
       const factory = args[2];
@@ -204,6 +206,10 @@ export function interceptCallModules(define: Define): Define {
           args[2] = wrapFactoryExports(factory as Factory, patchPreCallContext);
         } else if (args[0] === CALL_NOTIFICATION_MODULE) {
           args[2] = wrapFactoryExports(factory as Factory, patchCallNotification);
+        } else if (gated && args[0] === GATE_MODULE) {
+          args[2] = wrapFactoryExports(factory as Factory, (exports) =>
+            openCallEncryptionGate(exports, (own) => diag("call.encryption-gate", own)),
+          );
         }
       }
       return Reflect.apply(target, thisArg, args);
