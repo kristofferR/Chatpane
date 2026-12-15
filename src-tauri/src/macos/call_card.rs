@@ -111,6 +111,8 @@ pub(crate) fn show(app: &tauri::AppHandle, native_id: u64, card: &Card<'_>) {
             // The first click on it answers or declines; it is not spent on
             // activating Chatpane.
             .accept_first_mouse(true)
+            // Without a handler, wry grants every capture request on macOS.
+            .on_permission_request(crate::media_permissions::capture_request)
             .theme(theme)
             .initialization_script(format!("window.__CHATPANE_CALL__ = {page}; {app_icon}"))
             .build();
