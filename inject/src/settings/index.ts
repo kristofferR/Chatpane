@@ -1,4 +1,5 @@
 import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
+import { engineSupportsCalls } from "../messenger/lib/calls";
 import { invoke, listen } from "./bridge";
 import {
   type BrowseState,
@@ -227,7 +228,10 @@ const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 const IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
 const IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
 const runtimeCapabilities = BOOT.capabilities;
-let callsSupported = false;
+// Settings' own engine answers first, so the call rows don't wait for the
+// Messenger view; refreshCallSupport() asks that view, the only one with
+// WebRTC enabled on Linux.
+let callsSupported = engineSupportsCalls(window);
 
 // The shared attention setting is a Dock bounce on macOS and a taskbar
 // flash on Windows — same setting, per-OS wording (defined here because the

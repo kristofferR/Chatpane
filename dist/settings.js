@@ -44,6 +44,15 @@
   var settingsText = text;
   var settingsPlural = plural;
 
+  // inject/src/messenger/lib/calls.ts
+  function engineSupportsCalls(engine) {
+    const sender = engine.RTCRtpSender?.prototype;
+    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
+    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
+    const encodedStreams = typeof sender.createEncodedStreams === "function";
+    return scriptTransform || encodedStreams;
+  }
+
   // inject/src/settings/bridge.ts
   function invoke(command, ...args) {
     const bridge = window.__TAURI_INTERNALS__;
@@ -655,7 +664,7 @@
   var IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
   var IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
   var runtimeCapabilities = BOOT.capabilities;
-  var callsSupported = false;
+  var callsSupported = engineSupportsCalls(window);
   if (IS_WINDOWS) {
     FIELD_META.attention_on_message = {
       label: settingsText("settings.notifications.attention.label_windows"),
