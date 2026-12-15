@@ -70,6 +70,7 @@ interface Fixture {
   current: Partial<Settings>;
   changes: SettingsChange[];
   calls: string[];
+  callsSupported: boolean;
   failNext: boolean;
   /** Lets native replies through, once the first frame has been checked. */
   release: () => void;
@@ -88,6 +89,8 @@ declare global {
 
 function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I18N__) {
   Object.defineProperty(navigator, "platform", { value: platform });
+  // Settings does not enable WebRTC, even when the Messenger view supports calls.
+  Object.defineProperty(window, "RTCPeerConnection", { value: undefined });
   // The OS's injected data arrives before either Settings bundle.
   globalThis.__CHATPANE_I18N__ = strings;
   window.__CHATPANE_TITLE_BAR__ = {
@@ -105,6 +108,7 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
     current: { theme: "system", app_icon: "color-light", hide_names_avatars: true },
     changes: [],
     calls: [],
+    callsSupported: true,
     failNext: false,
     release,
     themes: [],
@@ -183,6 +187,8 @@ function installBridge(platform: string, strings: typeof globalThis.__CHATPANE_I
           return { kind: "built-in" };
         case "messenger_account":
           return { activeStatus: true, dndUntil: 0, readReceipts: true };
+        case "messenger_supports_calls":
+          return fixture.callsSupported;
         case "messenger_profile":
           return { name: "Ada Lovelace", picture: "data:image/png;base64,iVBORw0KGgo=" };
         case "list_themes":
@@ -278,6 +284,18 @@ async function exerciseSettings() {
     // say where they live.
     tab("notifications");
     await settle();
+    const callPreferences = () =>
+      document.getElementById("rows")!.textContent!.includes("Calls While Muted") &&
+      document.getElementById("rows")!.textContent!.includes("Open Window on Incoming Calls");
+    assert(callPreferences(), "call preferences use Messenger's engine, not Settings' WebRTC");
+    fixture.callsSupported = false;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    assert(!callPreferences(), "call preferences hide when Messenger cannot call");
+    fixture.callsSupported = true;
+    window.dispatchEvent(new Event("focus"));
+    await settle();
+    assert(callPreferences(), "call support is refreshed when Settings is reopened");
     const dnd = [...document.querySelectorAll("label.row")].find(
       (row) => row.querySelector(".label")?.firstChild?.textContent === "Do Not Disturb",
     );

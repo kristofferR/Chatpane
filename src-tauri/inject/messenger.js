@@ -262,6 +262,15 @@
     toast(message, action2, { warning: true });
   };
 
+  // inject/src/messenger/lib/calls.ts
+  function engineSupportsCalls(engine) {
+    const sender = engine.RTCRtpSender?.prototype;
+    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
+    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
+    const encodedStreams = typeof sender.createEncodedStreams === "function";
+    return scriptTransform || encodedStreams;
+  }
+
   // inject/src/messenger/lib/facebook-loader.ts
   function pageRequire() {
     const load = window.require;
@@ -825,6 +834,7 @@
       return account4;
     };
     const actions = {
+      "call-support": async () => engineSupportsCalls(window),
       // Log Out (Ref #356): Facebook's own logout, so the session ends there too.
       "log-out": () => logOutOfFacebook({
         load: pageRequire(),
@@ -9499,15 +9509,6 @@ ${button.innerHTML}`)
     });
   };
   var avatarToDataUrl = (url) => facesToDataUrl([url]);
-
-  // inject/src/messenger/lib/calls.ts
-  function engineSupportsCalls(engine) {
-    const sender = engine.RTCRtpSender?.prototype;
-    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
-    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
-    const encodedStreams = typeof sender.createEncodedStreams === "function";
-    return scriptTransform || encodedStreams;
-  }
 
   // inject/src/messenger/lib/mute.ts
   var MUTED_ROW_ICON_SHAPE = 2001357332;

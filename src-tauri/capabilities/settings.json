@@ -25,6 +25,7 @@
     "allow-copy-share-message",
     "allow-open-github",
     "allow-messenger-account",
+    "allow-messenger-supports-calls",
     "allow-set-messenger-account",
     "allow-messenger-profile",
     "allow-log-out",

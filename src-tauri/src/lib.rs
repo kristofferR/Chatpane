@@ -1272,6 +1272,7 @@ pub fn run() {
             commands::copy_share_message,
             commands::open_github,
             account::messenger_account,
+            account::messenger_supports_calls,
             account::set_messenger_account,
             account::messenger_profile,
             log_out::log_out,

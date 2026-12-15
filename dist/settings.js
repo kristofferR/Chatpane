@@ -44,15 +44,6 @@
   var settingsText = text;
   var settingsPlural = plural;
 
-  // inject/src/messenger/lib/calls.ts
-  function engineSupportsCalls(engine) {
-    const sender = engine.RTCRtpSender?.prototype;
-    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
-    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
-    const encodedStreams = typeof sender.createEncodedStreams === "function";
-    return scriptTransform || encodedStreams;
-  }
-
   // inject/src/settings/bridge.ts
   function invoke(command, ...args) {
     const bridge = window.__TAURI_INTERNALS__;
@@ -664,6 +655,7 @@
   var IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
   var IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
   var runtimeCapabilities = BOOT.capabilities;
+  var callsSupported = false;
   if (IS_WINDOWS) {
     FIELD_META.attention_on_message = {
       label: settingsText("settings.notifications.attention.label_windows"),
@@ -702,8 +694,8 @@
           "mute_notifications",
           "do_not_disturb",
           "account_notice",
-          // Nothing to set where the engine cannot run calls (#345).
-          ...engineSupportsCalls(window) ? ["calls_while_muted", "open_window_on_call"] : []
+          "calls_while_muted",
+          "open_window_on_call"
         ],
         ["notification_sound", "hide_notification_preview", "notification_reaction"],
         ["notify_group_chats", "notify_reactions", "muted_conversations"],
@@ -2949,6 +2941,8 @@
       const card = document.createElement("section");
       card.className = "card";
       for (const key of entry) {
+        if (!callsSupported && (key === "calls_while_muted" || key === "open_window_on_call"))
+          continue;
         card.appendChild(isCustomRow(key) ? CUSTOM_ROWS[key]() : switchRow(key));
       }
       root.appendChild(card);
@@ -3009,6 +3003,18 @@
     }
   }
   listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+  async function refreshCallSupport() {
+    try {
+      const supported = await invoke("messenger_supports_calls");
+      if (supported === callsSupported) return;
+      callsSupported = supported;
+      if (activeTab === "notifications") render();
+    } catch (error) {
+      console.error(error);
+    }
+  }
+  window.addEventListener("focus", refreshCallSupport);
+  void refreshCallSupport();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
     if (settings.theme !== "system") return;
     syncPreviewMode();

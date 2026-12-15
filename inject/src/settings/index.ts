@@ -1,5 +1,4 @@
 import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
-import { engineSupportsCalls } from "../messenger/lib/calls";
 import { invoke, listen } from "./bridge";
 import {
   type BrowseState,
@@ -228,6 +227,7 @@ const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 const IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
 const IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
 const runtimeCapabilities = BOOT.capabilities;
+let callsSupported = false;
 
 // The shared attention setting is a Dock bounce on macOS and a taskbar
 // flash on Windows — same setting, per-OS wording (defined here because the
@@ -277,10 +277,8 @@ const TABS: Tab[] = [
         "mute_notifications",
         "do_not_disturb",
         "account_notice",
-        // Nothing to set where the engine cannot run calls (#345).
-        ...(engineSupportsCalls(window)
-          ? (["calls_while_muted", "open_window_on_call"] as const)
-          : []),
+        "calls_while_muted",
+        "open_window_on_call",
       ],
       ["notification_sound", "hide_notification_preview", "notification_reaction"],
       ["notify_group_chats", "notify_reactions", "muted_conversations"],
@@ -2947,6 +2945,8 @@ function renderBody() {
     const card = document.createElement("section");
     card.className = "card";
     for (const key of entry) {
+      if (!callsSupported && (key === "calls_while_muted" || key === "open_window_on_call"))
+        continue;
       card.appendChild(isCustomRow(key) ? CUSTOM_ROWS[key]() : switchRow(key));
     }
     root.appendChild(card);
@@ -3016,6 +3016,21 @@ async function refreshBackdrop() {
   }
 }
 listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+
+// Settings has a separate WebKit configuration. Ask the Messenger view,
+// which enables WebRTC, whether its engine can run calls (#345).
+async function refreshCallSupport() {
+  try {
+    const supported = await invoke("messenger_supports_calls");
+    if (supported === callsSupported) return;
+    callsSupported = supported;
+    if (activeTab === "notifications") render();
+  } catch (error) {
+    console.error(error);
+  }
+}
+window.addEventListener("focus", refreshCallSupport);
+void refreshCallSupport();
 // The theme cards and the switch follow light or dark, which follows the OS
 // while Theme is System.
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {

@@ -48,6 +48,7 @@ interface Commands {
   open_log_folder: [undefined, null];
   open_custom_css: [undefined, null];
   messenger_account: [undefined, MessengerAccountState];
+  messenger_supports_calls: [undefined, boolean];
   set_messenger_account: [{ change: MessengerAccountChange }, MessengerAccountState];
   messenger_profile: [undefined, MessengerProfile];
   log_out: [undefined, null];
