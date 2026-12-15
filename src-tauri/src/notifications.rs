@@ -1139,6 +1139,8 @@ struct LinuxNotificationCapabilities {
     inline_reply: bool,
     /// The server plays `sound-name` and `sound-file` hints.
     sound: bool,
+    /// The server reads the body as markup.
+    body_markup: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -1147,7 +1149,24 @@ fn capabilities_from_names(names: &[String]) -> LinuxNotificationCapabilities {
         actions: names.iter().any(|value| value == "actions"),
         inline_reply: names.iter().any(|value| value == "inline-reply"),
         sound: names.iter().any(|value| value == "sound"),
+        body_markup: names.iter().any(|value| value == "body-markup"),
     }
+}
+
+/// A message or a name is text, never tags: escaped for a server that reads
+/// the body as markup, so `<3` and a group called `A & B` show as written.
+#[cfg(target_os = "linux")]
+fn escape_body_markup(body: &str) -> String {
+    let mut escaped = String::with_capacity(body.len());
+    for character in body.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 #[cfg(target_os = "linux")]
@@ -2335,7 +2354,11 @@ fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationR
         let prepared = PreparedLinuxNotification {
             payload: LinuxNotifyPayload {
                 title,
-                body,
+                body: if capabilities.body_markup {
+                    escape_body_markup(&body)
+                } else {
+                    body
+                },
                 actions,
                 hints,
                 expire_timeout: if call.is_some() {
@@ -4631,7 +4654,7 @@ mod tests {
         let supported = LinuxNotificationCapabilities {
             actions: true,
             inline_reply: true,
-            sound: false,
+            ..Default::default()
         };
         assert!(linux_reply_eligible(
             false,
@@ -4661,8 +4684,7 @@ mod tests {
             Some("/t/123/"),
             LinuxNotificationCapabilities {
                 actions: true,
-                inline_reply: false,
-                sound: false,
+                ..Default::default()
             },
             false,
         ));
@@ -5040,6 +5062,7 @@ mod tests {
     fn linux_capabilities_and_actions_match_freedesktop_wire_shape() {
         let caps = capabilities_from_names(&[
             "body".into(),
+            "body-markup".into(),
             "actions".into(),
             "inline-reply".into(),
             "sound".into(),
@@ -5050,7 +5073,12 @@ mod tests {
                 actions: true,
                 inline_reply: true,
                 sound: true,
+                body_markup: true,
             }
+        );
+        assert_eq!(
+            escape_body_markup("A & B <3 <b>you</b>"),
+            "A &amp; B &lt;3 &lt;b&gt;you&lt;/b&gt;"
         );
         assert_eq!(
             capabilities_from_names(&["body".into()]),
