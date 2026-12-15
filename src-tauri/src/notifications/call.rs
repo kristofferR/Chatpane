@@ -93,31 +93,12 @@ impl CallAction {
     }
 }
 
-/// What a ring does on screen.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Presentation {
-    alert: bool,
-    /// Bounce the Dock icon or flash the taskbar button while it rings.
-    attention: bool,
-}
-
-/// A muted or paused Chatpane shows a call as its setting says: not at all,
-/// the alert alone, or as any other call.
-fn presentation(muted: bool, while_muted: CallsWhileMuted) -> Presentation {
-    match (muted, while_muted) {
-        (false, _) | (true, CallsWhileMuted::Ring) => Presentation {
-            alert: true,
-            attention: true,
-        },
-        (true, CallsWhileMuted::Silent) => Presentation {
-            alert: true,
-            attention: false,
-        },
-        (true, CallsWhileMuted::None) => Presentation {
-            alert: false,
-            attention: false,
-        },
-    }
+/// Whether a ring is alerted. A muted or paused Chatpane follows Calls While
+/// Muted: only No Alert keeps a call off the screen. The alert always asks for
+/// attention (the Dock icon bounces, the taskbar button flashes), also when
+/// it shows without the ringtone.
+fn alerts(muted: bool, while_muted: CallsWhileMuted) -> bool {
+    !muted || while_muted != CallsWhileMuted::None
 }
 
 /// The alert's words: who is calling, in which group, and the kind of call.
@@ -240,8 +221,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
             settings.hides_avatars(),
         )
     };
-    let presentation = presentation(muted, while_muted);
-    if !presentation.alert {
+    if !alerts(muted, while_muted) {
         log::info!("incoming call not alerted: notifications muted or paused");
         return;
     }
@@ -269,10 +249,9 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         withdraw(app, &replaced, false);
     }
     log::info!(
-        "incoming call alert shown (id {native_id}, video {}, group {}, attention {})",
+        "incoming call alert shown (id {native_id}, video {}, group {}, muted {muted})",
         ring.video,
-        ring.group_call,
-        presentation.attention
+        ring.group_call
     );
     let icon = if hide_preview || hide_avatars {
         ""
@@ -280,9 +259,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         &ring.icon
     };
     present(app, native_id, ring, hide_preview, icon);
-    if presentation.attention {
-        set_attention(app, true);
-    }
+    set_attention(app, true);
     let expiring = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(MAX_RING).await;
@@ -625,26 +602,16 @@ mod tests {
 
     #[test]
     fn a_muted_chatpane_follows_its_calls_setting() {
-        let loud = Presentation {
-            alert: true,
-            attention: true,
-        };
         for setting in [
             CallsWhileMuted::None,
             CallsWhileMuted::Silent,
             CallsWhileMuted::Ring,
         ] {
-            assert_eq!(presentation(false, setting), loud);
+            assert!(alerts(false, setting));
         }
-        assert_eq!(presentation(true, CallsWhileMuted::Ring), loud);
-        assert_eq!(
-            presentation(true, CallsWhileMuted::Silent),
-            Presentation {
-                alert: true,
-                attention: false
-            }
-        );
-        assert!(!presentation(true, CallsWhileMuted::None).alert);
+        assert!(alerts(true, CallsWhileMuted::Ring));
+        assert!(alerts(true, CallsWhileMuted::Silent));
+        assert!(!alerts(true, CallsWhileMuted::None));
     }
 
     #[test]

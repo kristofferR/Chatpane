@@ -1,4 +1,5 @@
 import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
+import { engineSupportsCalls } from "../messenger/lib/calls";
 import { invoke, listen } from "./bridge";
 import {
   type BrowseState,
@@ -267,7 +268,13 @@ const TABS: Tab[] = [
     label: t("settings.tab.notifications"),
     icon: ICONS.notifications,
     cards: [
-      ["mute_notifications", "do_not_disturb", "account_notice"],
+      [
+        "mute_notifications",
+        "do_not_disturb",
+        "account_notice",
+        // Nothing to set where the engine cannot run calls (#345).
+        ...(engineSupportsCalls(window) ? (["calls_while_muted"] as const) : []),
+      ],
       ["notification_sound", "hide_notification_preview", "notification_reaction"],
       ["notify_group_chats", "notify_reactions", "muted_conversations"],
       [
@@ -2171,6 +2178,23 @@ function mutedConversationsRow() {
   );
 }
 
+// What an incoming call does while notifications are muted or paused (#347).
+function callsWhileMutedRow() {
+  return selectRow(
+    settings.calls_while_muted,
+    "silent",
+    [
+      ["none", t("settings.notifications.calls_while_muted.none")],
+      ["silent", t("settings.notifications.calls_while_muted.silent")],
+      ["ring", t("settings.notifications.calls_while_muted.ring")],
+    ],
+    t("settings.notifications.calls_while_muted.label"),
+    t("settings.notifications.calls_while_muted.hint"),
+    false,
+    (value) => persist({ key: "calls_while_muted", value }),
+  );
+}
+
 // Notification sound: Off, the system default, the OS's own sounds and
 // the ones added with Choose file… (Ref #363, #446).
 let sounds: SoundOption[] | null = null; // [{ label, sound }] from the backend, read once per window
@@ -2876,6 +2900,7 @@ const CUSTOM_ROWS = {
   zoom: zoomRow,
   badge_mode: badgeModeRow,
   muted_conversations: mutedConversationsRow,
+  calls_while_muted: callsWhileMutedRow,
   notification_reaction: notificationReactionRow,
   notification_sound: notificationSoundRow,
   update_check_hours: updateCheckHoursRow,

@@ -44,6 +44,15 @@
   var settingsText = text;
   var settingsPlural = plural;
 
+  // inject/src/messenger/lib/calls.ts
+  function engineSupportsCalls(engine) {
+    const sender = engine.RTCRtpSender?.prototype;
+    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
+    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
+    const encodedStreams = typeof sender.createEncodedStreams === "function";
+    return scriptTransform || encodedStreams;
+  }
+
   // inject/src/settings/bridge.ts
   function invoke(command, ...args) {
     const bridge = window.__TAURI_INTERNALS__;
@@ -684,7 +693,13 @@
       label: settingsText("settings.tab.notifications"),
       icon: ICONS.notifications,
       cards: [
-        ["mute_notifications", "do_not_disturb", "account_notice"],
+        [
+          "mute_notifications",
+          "do_not_disturb",
+          "account_notice",
+          // Nothing to set where the engine cannot run calls (#345).
+          ...engineSupportsCalls(window) ? ["calls_while_muted"] : []
+        ],
         ["notification_sound", "hide_notification_preview", "notification_reaction"],
         ["notify_group_chats", "notify_reactions", "muted_conversations"],
         [
@@ -2290,6 +2305,21 @@
       (value) => persist({ key: "muted_conversations", value })
     );
   }
+  function callsWhileMutedRow() {
+    return selectRow(
+      settings.calls_while_muted,
+      "silent",
+      [
+        ["none", settingsText("settings.notifications.calls_while_muted.none")],
+        ["silent", settingsText("settings.notifications.calls_while_muted.silent")],
+        ["ring", settingsText("settings.notifications.calls_while_muted.ring")]
+      ],
+      settingsText("settings.notifications.calls_while_muted.label"),
+      settingsText("settings.notifications.calls_while_muted.hint"),
+      false,
+      (value) => persist({ key: "calls_while_muted", value })
+    );
+  }
   var sounds = null;
   var soundValue = (sound) => JSON.stringify(sound);
   function notificationSoundRow() {
@@ -2877,6 +2907,7 @@
     zoom: zoomRow,
     badge_mode: badgeModeRow,
     muted_conversations: mutedConversationsRow,
+    calls_while_muted: callsWhileMutedRow,
     notification_reaction: notificationReactionRow,
     notification_sound: notificationSoundRow,
     update_check_hours: updateCheckHoursRow,
