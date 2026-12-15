@@ -146,6 +146,18 @@ export function revealText(
   return { text: plain.trim() === "" ? null : plain, unreadable: false };
 }
 
+/** Messenger's own unvault, where the page has it. */
+export function messengerUnvault(load: (name: string) => unknown): Unvault | undefined {
+  try {
+    const vault = load("MAWVault") as { unvault?: unknown };
+    if (typeof vault?.unvault === "function") {
+      const fn = vault.unvault as (value: string) => unknown;
+      return (value) => fn(value);
+    }
+  } catch (_) {}
+  return undefined;
+}
+
 const isRow = (value: unknown): value is Row => !!value && typeof value === "object";
 
 function attachmentKind(row: Row, mimeType: string | null, filename: string | null) {
@@ -461,14 +473,7 @@ export async function readConversationExport(
     };
     const q = load("ReQL") as MessengerQueries;
     const i64ToText = i64.to_string?.bind(i64);
-    let unvault: Unvault | undefined;
-    try {
-      const vault = load("MAWVault") as { unvault?: unknown };
-      if (typeof vault?.unvault === "function") {
-        const fn = vault.unvault as (value: string) => unknown;
-        unvault = (value) => fn(value);
-      }
-    } catch (_) {}
+    const unvault = messengerUnvault(load);
     const key = i64.of_string(threadId);
     const thread = await db.tables.threads.get(key);
     if (!isRow(thread)) return null;

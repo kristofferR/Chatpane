@@ -8,6 +8,8 @@
  * listens there, so its alert rings exactly while Messenger's dialog does.
  */
 
+import type { ExportCall } from "./conversation-export";
+
 /** Builds the call context; its exports are `create`, `init` and `get`. */
 export const PRE_CALL_MODULE = "RTWebPreCallContextSingleton";
 /** Shows Messenger's own "Incoming call" web notification, its only user. */
@@ -83,22 +85,44 @@ export function inviteShape(invite: unknown): string {
   ].join(" ");
 }
 
+/**
+ * Whether a chat's newest message is a call's own entry that needs no message
+ * notification. Messenger writes a call into its chat as a message, so the
+ * chat turns unread while the call still rings and again when it is over. The
+ * ring has its own alert and a finished call is no news; a missed call is.
+ * `rangJustNow` is whether a call rings here or stopped ringing a moment ago.
+ */
+export function callEntryNeedsNoNotification(
+  call: ExportCall | null,
+  rangJustNow: boolean,
+): boolean {
+  if (!call || call.outcome === "missed") return false;
+  return call.outcome === "ended" || rangJustNow;
+}
+
 /** Follows `callInvite` emissions and reports where a ring starts and ends. */
 export class RingTracker {
   private ring: Ring | null = null;
+  private endedAt = Number.NEGATIVE_INFINITY;
 
   get current(): Ring | null {
     return this.ring;
+  }
+
+  /** Whether a call rings now, or stopped ringing no more than `ms` ago. */
+  rangWithin(ms: number, now: number): boolean {
+    return this.ring !== null || now - this.endedAt <= ms;
   }
 
   /**
    * Feed every emission. A repeat of the ring already tracked reports nothing;
    * anything else ends it, and a new ringing invite starts the next.
    */
-  update(invite: unknown): { ended?: string; started?: Ring } {
+  update(invite: unknown, now = Date.now()): { ended?: string; started?: Ring } {
     const next = ringingInvite(invite);
     if (next && next.ringId === this.ring?.ringId) return {};
     const ended = this.ring?.ringId;
+    if (ended) this.endedAt = now;
     this.ring = next;
     return { ...(ended ? { ended } : {}), ...(next ? { started: next } : {}) };
   }
