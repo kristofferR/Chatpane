@@ -81,10 +81,6 @@ async function callerDetails(ring: Ring) {
 }
 
 async function announce(ring: Ring) {
-  // Muted here also means Messenger's own Do Not Disturb, which native does
-  // not see: No Alert keeps such a call off the screen.
-  const settings = window.__CHATPANE_SETTINGS__;
-  if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const details = await Promise.race([
     callerDetails(ring).catch(() => null),
@@ -95,6 +91,11 @@ async function announce(ring: Ring) {
   clearTimeout(timer);
   // Answered, declined or cancelled while the caller was looked up.
   if (tracker.current?.ringId !== ring.ringId) return;
+  // Muted here also means Messenger's own Do Not Disturb, which native does
+  // not see: No Alert keeps such a call off the screen. Decided now, as that
+  // state may only have been read while the caller was looked up.
+  const settings = window.__CHATPANE_SETTINGS__;
+  if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
   report({
     state: "ringing",
     ring: ring.ringId,

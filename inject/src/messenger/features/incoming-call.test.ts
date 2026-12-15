@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { CALL_NOTIFICATION_MODULE, PRE_CALL_MODULE } from "../lib/incoming-call";
+import { setMessengerDndUntil } from "../lib/messenger-dnd";
 
 // Messenger's call context as `RTWebPreCallContextSingleton.create()` builds
 // it: an invite model that emits `callInvite`, declines, and reports the
@@ -107,6 +108,7 @@ describe("incoming-call hook", () => {
   afterEach(() => {
     Object.defineProperty(globalThis, "window", { value: original.window, configurable: true });
     scope.chatpaneCallAlert = original.chatpaneCallAlert;
+    setMessengerDndUntil(null);
   });
 
   test("reports a ring with its caller, then its end, in that order", async () => {
@@ -177,8 +179,10 @@ describe("incoming-call hook", () => {
 
   test("No Alert also holds for Messenger's own Do Not Disturb, which native cannot see", async () => {
     await boot(true);
-    settings = { mute_notifications: true, calls_while_muted: "none" };
+    settings = { calls_while_muted: "none" };
     model.emit(ringing);
+    // Read from Messenger's database while the caller is looked up.
+    setMessengerDndUntil(-1);
     await flush();
     await flush();
     model.emit(null);

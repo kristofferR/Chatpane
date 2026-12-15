@@ -9684,8 +9684,6 @@ ${button.innerHTML}`)
     return details;
   }
   async function announce(ring) {
-    const settings = window.__CHATPANE_SETTINGS__;
-    if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
     let timer2;
     const details = await Promise.race([
       callerDetails(ring).catch(() => null),
@@ -9695,6 +9693,8 @@ ${button.innerHTML}`)
     ]);
     clearTimeout(timer2);
     if (tracker2.current?.ringId !== ring.ringId) return;
+    const settings = window.__CHATPANE_SETTINGS__;
+    if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
     report({
       state: "ringing",
       ring: ring.ringId,

@@ -424,10 +424,7 @@ pub(crate) fn withdraw_at_exit(app: &tauri::AppHandle) {
 fn withdraw(app: &tauri::AppHandle, call: &ActiveCall, declined: bool) {
     set_attention(app, false);
     #[cfg(target_os = "macos")]
-    {
-        let _ = call;
-        crate::macos::call_card::close(app, declined);
-    }
+    crate::macos::call_card::close(app, call.native_id, declined);
     #[cfg(not(target_os = "macos"))]
     let _ = declined;
     #[cfg(target_os = "windows")]

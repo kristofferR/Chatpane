@@ -475,10 +475,10 @@ pub(crate) fn deliver_call_toast(
             avatar.as_deref(),
         )))?;
         let toast = ToastNotification::CreateToastNotification(&document)?;
-        if supports_tag_group() {
-            toast.SetTag(&HSTRING::from(&hex))?;
-            toast.SetGroup(&HSTRING::from(CALL_GROUP))?;
-        }
+        // Both fit the 16 characters older Windows allows, so every build
+        // can take the toast back out of the notification center.
+        toast.SetTag(&HSTRING::from(&hex))?;
+        toast.SetGroup(&HSTRING::from(CALL_GROUP))?;
         let activated_app = app.clone();
         toast.Activated(&TypedEventHandler::new(
             move |_sender: Ref<'_, ToastNotification>,
@@ -547,17 +547,11 @@ pub(crate) fn hide_toast(app: &tauri::AppHandle, native_id: u64) {
             log::warn!("failed to hide the incoming call toast (id {native_id}): {error}");
         }
     }
-    if supports_tag_group() {
-        let removed = ToastNotificationManager::History().and_then(|history| {
-            history.RemoveGroupedTagWithId(
-                &HSTRING::from(&hex),
-                &HSTRING::from(CALL_GROUP),
-                &app_id,
-            )
-        });
-        if let Err(error) = removed {
-            log::warn!("failed to clear the incoming call toast (id {native_id}): {error}");
-        }
+    let removed = ToastNotificationManager::History().and_then(|history| {
+        history.RemoveGroupedTagWithId(&HSTRING::from(&hex), &HSTRING::from(CALL_GROUP), &app_id)
+    });
+    if let Err(error) = removed {
+        log::warn!("failed to clear the incoming call toast (id {native_id}): {error}");
     }
 }
 
