@@ -188,7 +188,8 @@ On `main` (committed `d8a25a6`).
   it, whichever window is in front: Chatpane's call card on macOS
   (`macos/call_card.rs`, a `call-<id>` window per call, page `dist/call.html`), an
   incoming-call toast on Windows, a critical notification on Linux. Debug
-  builds ring a test call with the `chatpane:debug-incoming-call` event
+  builds with the `mcp` feature (`--debug --features diagnostics`) ring a test
+  call with the `chatpane:debug-incoming-call` event
   (`{"state":"ringing","ring":"1","name":"Test"}`, then `{"state":"ended","ring":"1"}`).
 - **IPC model (important):** the FB page is a **remote origin**. Its grants
   live in `src-tauri/capabilities/default.json`, limited to facebook.com and
