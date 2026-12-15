@@ -1820,7 +1820,7 @@ struct LinuxNotifyPayload {
     body: String,
     actions: Vec<String>,
     hints: HashMap<&'static str, zbus::zvariant::Value<'static>>,
-    /// Freedesktop `expire_timeout`: -1 leaves it to the server, 0 never expires.
+    /// Freedesktop `expire_timeout` in milliseconds; -1 leaves it to the server.
     expire_timeout: i32,
 }
 
@@ -1876,7 +1876,8 @@ struct LinuxNotificationRequest {
     sound: Sound,
     message: Option<LinuxMessageContext>,
     /// An incoming-call alert: critical, with Answer and Decline, and on
-    /// screen until closed. Snap's portal shows it as a plain notification.
+    /// screen while the call can ring. Snap's portal shows it as a plain
+    /// notification.
     call: Option<LinuxShownHandler>,
     on_response: LinuxResponseHandler,
 }
@@ -2337,7 +2338,11 @@ fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationR
                 body,
                 actions,
                 hints,
-                expire_timeout: if call.is_some() { 0 } else { -1 },
+                expire_timeout: if call.is_some() {
+                    call::LINUX_EXPIRE_MS
+                } else {
+                    -1
+                },
             },
             play_sound: linux_sound.play,
             on_response,

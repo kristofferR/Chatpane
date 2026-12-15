@@ -118,8 +118,9 @@
       });
       // Anywhere else on the card opens Chatpane on Messenger's own dialog.
       by("card").addEventListener("click", () => send("open"));
-      // Drawn: the window may come up.
-      requestAnimationFrame(() => requestAnimationFrame(() => send("ready")));
+      // Laid out: the window may come up. Not on a frame callback: a window
+      // that is not on screen yet may never get one.
+      setTimeout(() => send("ready"), 0);
     </script>
   </body>
 </html>

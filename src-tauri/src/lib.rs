@@ -2211,8 +2211,9 @@ pub fn run() {
                 }
             }
 
-            #[cfg(target_os = "linux")]
             if let tauri::RunEvent::Exit = event {
+                notifications::call::withdraw_at_exit(app);
+                #[cfg(target_os = "linux")]
                 tray_badge::clear_unity_launcher_count();
             }
 

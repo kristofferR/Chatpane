@@ -357,6 +357,11 @@ fn present(app: &tauri::AppHandle, native_id: u64, ring: &Ring, hide_preview: bo
     );
 }
 
+/// How long the notification server keeps the alert by itself: as long as a
+/// ring can last, so one that outlives a crashed Chatpane still goes away.
+#[cfg(target_os = "linux")]
+pub(super) const LINUX_EXPIRE_MS: i32 = MAX_RING.as_millis() as i32;
+
 /// Critical, so the server keeps it on screen, and marked as a call.
 #[cfg(target_os = "linux")]
 pub(super) fn linux_call_hints(
@@ -390,22 +395,45 @@ fn shown_on_linux(native_id: u64, server_id: u32) {
 
 #[cfg(target_os = "linux")]
 fn close_linux_notification(server_id: u32) {
-    tauri::async_runtime::spawn(async move {
-        let Ok(session) = crate::linux::session_connection().await else {
-            return;
-        };
-        let closed = crate::linux::with_bus_timeout(session.connection.call_method(
-            Some(super::FDO_NOTIFICATIONS_DESTINATION),
-            super::FDO_NOTIFICATIONS_PATH,
-            Some(super::FDO_NOTIFICATIONS_INTERFACE),
-            "CloseNotification",
-            &(server_id,),
-        ))
-        .await;
-        if let Err(error) = closed {
-            log::warn!("failed to close the incoming call alert: {error}");
-        }
-    });
+    tauri::async_runtime::spawn(close_on_linux(server_id));
+}
+
+#[cfg(target_os = "linux")]
+async fn close_on_linux(server_id: u32) {
+    let Ok(session) = crate::linux::session_connection().await else {
+        return;
+    };
+    let closed = crate::linux::with_bus_timeout(session.connection.call_method(
+        Some(super::FDO_NOTIFICATIONS_DESTINATION),
+        super::FDO_NOTIFICATIONS_PATH,
+        Some(super::FDO_NOTIFICATIONS_INTERFACE),
+        "CloseNotification",
+        &(server_id,),
+    ))
+    .await;
+    if let Err(error) = closed {
+        log::warn!("failed to close the incoming call alert: {error}");
+    }
+}
+
+/// Chatpane is quitting: an alert left up would offer to answer a call that
+/// nothing can answer any more.
+pub(crate) fn withdraw_at_exit(app: &tauri::AppHandle) {
+    let Some(call) = ACTIVE.lock().unwrap().take() else {
+        return;
+    };
+    // The runtime is about to stop: wait a moment for the close to be sent.
+    #[cfg(target_os = "linux")]
+    if let Some(server_id) = call.server_id {
+        let (sent, done) = std::sync::mpsc::sync_channel(1);
+        tauri::async_runtime::spawn(async move {
+            close_on_linux(server_id).await;
+            let _ = sent.send(());
+        });
+        let _ = done.recv_timeout(Duration::from_secs(1));
+        return;
+    }
+    withdraw(app, &call, false);
 }
 
 /// Take the alert off the screen and stop asking for attention. `declined`
