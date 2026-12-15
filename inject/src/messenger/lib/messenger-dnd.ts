@@ -14,6 +14,11 @@ export function setMessengerDndUntil(seconds: number | null): void {
   muteUntilSeconds = seconds;
 }
 
+/** Whether Do Not Disturb has been read since the page loaded. */
+export function messengerDndKnown(): boolean {
+  return muteUntilSeconds !== null;
+}
+
 export function messengerDndActive(nowMs = Date.now()): boolean {
   const until = muteUntilSeconds;
   if (until === null) return false;

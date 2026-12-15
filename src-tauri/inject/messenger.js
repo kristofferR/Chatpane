@@ -374,6 +374,9 @@
   function setMessengerDndUntil(seconds) {
     muteUntilSeconds = seconds;
   }
+  function messengerDndKnown() {
+    return muteUntilSeconds !== null;
+  }
   function messengerDndActive(nowMs = Date.now()) {
     const until = muteUntilSeconds;
     if (until === null) return false;
@@ -9683,13 +9686,24 @@ ${button.innerHTML}`)
     details.icon = icon3;
     return details;
   }
+  async function readDndForNoAlert() {
+    if (window.__CHATPANE_SETTINGS__?.calls_while_muted !== "none" || messengerDndKnown()) return;
+    try {
+      const until = await readMessengerDndUntil(accountId(document.cookie) ?? "", pageRequire());
+      if (until !== null) setMessengerDndUntil(until);
+    } catch (_) {
+    }
+  }
   async function announce(ring) {
     let timer2;
-    const details = await Promise.race([
-      callerDetails(ring).catch(() => null),
-      new Promise((resolve) => {
-        timer2 = setTimeout(() => resolve(null), DETAILS_WAIT_MS);
-      })
+    const [details] = await Promise.all([
+      Promise.race([
+        callerDetails(ring).catch(() => null),
+        new Promise((resolve) => {
+          timer2 = setTimeout(() => resolve(null), DETAILS_WAIT_MS);
+        })
+      ]),
+      readDndForNoAlert()
     ]);
     clearTimeout(timer2);
     if (tracker2.current?.ringId !== ring.ringId) return;

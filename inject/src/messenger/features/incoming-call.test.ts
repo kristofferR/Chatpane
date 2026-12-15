@@ -37,12 +37,18 @@ const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("incoming-call hook", () => {
   const scope = globalThis as unknown as Record<string, unknown>;
-  const original = { window: scope.window, chatpaneCallAlert: scope.chatpaneCallAlert };
+  const original = {
+    window: scope.window,
+    document: scope.document,
+    chatpaneCallAlert: scope.chatpaneCallAlert,
+  };
   let reports: Record<string, unknown>[];
   let accepted: unknown[];
   let model: FakeInviteModel;
   let settings: Record<string, unknown>;
   let shown: unknown[];
+  // Messenger modules the page can load, besides the call ones.
+  let pageModules: Record<string, unknown>;
   let feature: typeof import("./incoming-call");
 
   // Register the two call modules through the interceptor, as Facebook's
@@ -60,6 +66,7 @@ describe("incoming-call hook", () => {
       ...engine,
       __TAURI_INTERNALS__: { invoke: () => Promise.resolve() },
       require: (name: string) => {
+        if (name in pageModules) return pageModules[name];
         if (name === "ZenonUsers") return { get: async () => ({ name: "Jane Doe" }) };
         if (name === "ZenonPreCallHookBuilderHelper") {
           return {
@@ -104,10 +111,15 @@ describe("incoming-call hook", () => {
     reports = [];
     accepted = [];
     shown = [];
+    pageModules = {};
   });
   afterEach(() => {
     Object.defineProperty(globalThis, "window", { value: original.window, configurable: true });
     scope.chatpaneCallAlert = original.chatpaneCallAlert;
+    Object.defineProperty(globalThis, "document", {
+      value: original.document,
+      configurable: true,
+    });
     setMessengerDndUntil(null);
   });
 
@@ -180,9 +192,21 @@ describe("incoming-call hook", () => {
   test("No Alert also holds for Messenger's own Do Not Disturb, which native cannot see", async () => {
     await boot(true);
     settings = { calls_while_muted: "none" };
+    // A page that has just loaded: Do Not Disturb is on in Messenger's
+    // database and has not been read yet.
+    Object.defineProperty(globalThis, "document", {
+      value: { cookie: "c_user=100200" },
+      configurable: true,
+    });
+    pageModules = {
+      LSDatabaseSingleton: {
+        LSDatabaseSingleton: Promise.resolve({
+          tables: { notification_settings: { get: async () => ({ globalMuteUntil: -1 }) } },
+        }),
+      },
+      I64: { of_string: (value: string) => value },
+    };
     model.emit(ringing);
-    // Read from Messenger's database while the caller is looked up.
-    setMessengerDndUntil(-1);
     await flush();
     await flush();
     model.emit(null);

@@ -26,9 +26,15 @@ import {
   RingTracker,
   ringingInvite,
 } from "../lib/incoming-call";
+import {
+  messengerDndKnown,
+  readMessengerDndUntil,
+  setMessengerDndUntil,
+} from "../lib/messenger-dnd";
 import { notificationsGloballyMuted } from "../lib/mute";
 import { readConversationNotificationNames } from "../lib/notification-names";
 import { wrapFactoryExports } from "../lib/page-notifications";
+import { accountId } from "../lib/threads";
 
 type Define = (...args: unknown[]) => unknown;
 type Factory = (...args: unknown[]) => unknown;
@@ -80,13 +86,26 @@ async function callerDetails(ring: Ring) {
   return details;
 }
 
+// No Alert also follows Messenger's own Do Not Disturb, which a page that has
+// just loaded has not read yet: read it for this ring.
+async function readDndForNoAlert() {
+  if (window.__CHATPANE_SETTINGS__?.calls_while_muted !== "none" || messengerDndKnown()) return;
+  try {
+    const until = await readMessengerDndUntil(accountId(document.cookie) ?? "", pageRequire());
+    if (until !== null) setMessengerDndUntil(until);
+  } catch (_) {}
+}
+
 async function announce(ring: Ring) {
   let timer: ReturnType<typeof setTimeout> | undefined;
-  const details = await Promise.race([
-    callerDetails(ring).catch(() => null),
-    new Promise<null>((resolve) => {
-      timer = setTimeout(() => resolve(null), DETAILS_WAIT_MS);
-    }),
+  const [details] = await Promise.all([
+    Promise.race([
+      callerDetails(ring).catch(() => null),
+      new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), DETAILS_WAIT_MS);
+      }),
+    ]),
+    readDndForNoAlert(),
   ]);
   clearTimeout(timer);
   // Answered, declined or cancelled while the caller was looked up.
