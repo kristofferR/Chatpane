@@ -182,6 +182,14 @@ On `main` (committed `d8a25a6`).
   section order — capture-phase listeners on the same event fire in
   registration order, so keep it.
 - **`dist/settings.html`** — the standalone Settings window.
+- **Incoming calls** — `inject/src/messenger/features/incoming-call.ts` follows
+  Messenger's own call invite and reports a ring's start and end as the signed
+  `chatpane:incoming-call` event. `src-tauri/src/notifications/call.rs` shows
+  it while no Messenger window is in front: Chatpane's call card on macOS
+  (`macos/call_card.rs`, window `call`, page `dist/call.html`), an
+  incoming-call toast on Windows, a critical notification on Linux. Debug
+  builds ring a test call with the `chatpane:debug-incoming-call` event
+  (`{"state":"ringing","ring":"1","name":"Test"}`, then `{"state":"ended","ring":"1"}`).
 - **IPC model (important):** the FB page is a **remote origin**. Its grants
   live in `src-tauri/capabilities/default.json`, limited to facebook.com and
   messenger.com; never the user-content hosts fbcdn.net and fbsbx.com, which
@@ -192,8 +200,9 @@ On `main` (committed `d8a25a6`).
   - **App commands are ACL-checked everywhere.** `build.rs` declares every
     command in `generate_handler!` through `AppManifest::commands`, so each
     one needs an `allow-<command>` grant: `settings.json` for the Settings
-    window, `connectivity.json` for the local connectivity screen. A new
-    command needs both the `build.rs` entry and a grant.
+    window, `connectivity.json` for the local connectivity screen, `call.json`
+    for the incoming-call card. A new command needs both the `build.rs` entry
+    and a grant.
   - The page calls only the file-touching commands in `page_commands.rs`
     (`choose_download`, `prepare_download`, `share_download`, `copy_image`),
     with serde-typed arguments.
