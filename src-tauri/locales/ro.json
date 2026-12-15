@@ -610,6 +610,8 @@
   "settings.notifications.calls_while_muted.none": "Fără alertă",
   "settings.notifications.calls_while_muted.silent": "Alertă fără sunet",
   "settings.notifications.calls_while_muted.ring": "Alertă și ton de apel",
+  "settings.notifications.open_window_on_call.label": "Deschide fereastra la apelurile primite",
+  "settings.notifications.open_window_on_call.hint": "Afișează {app} și îl aduce în față când sosește un apel.",
   "settings.notifications.notification_sound.label": "Sunetul mesajelor",
   "settings.notifications.notification_sound.hint": "Se redă o dată pentru fiecare mesaj nou, și cât timp folosești {app}. Alege un fișier… adaugă un sunet propriu.",
   "settings.notifications.notification_sound.off": "Dezactivat",

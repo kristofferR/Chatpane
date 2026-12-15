@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "គ្មានការជូនដំណឹង",
   "settings.notifications.calls_while_muted.silent": "ជូនដំណឹងដោយគ្មានសំឡេង",
   "settings.notifications.calls_while_muted.ring": "ជូនដំណឹង និងសំឡេងរោទ៍",
+  "settings.notifications.open_window_on_call.label": "បើកបង្អួចពេលមានការហៅចូល",
+  "settings.notifications.open_window_on_call.hint": "បង្ហាញ {app} ហើយនាំវាមកខាងមុខ នៅពេលមានការហៅចូល។",
   "settings.notifications.notification_sound.label": "សំឡេងសារ",
   "settings.notifications.notification_sound.hint": "បន្លឺម្តងសម្រាប់សារថ្មីនីមួយៗ សូម្បីតែពេលអ្នកកំពុងប្រើ {app}។ “ជ្រើសរើសឯកសារ…” បន្ថែមសំឡេងផ្ទាល់ខ្លួនរបស់អ្នក។",
   "settings.notifications.notification_sound.off": "បិទ",

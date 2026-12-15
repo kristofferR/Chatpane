@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "कोई अलर्ट नहीं",
   "settings.notifications.calls_while_muted.silent": "बिना आवाज़ के अलर्ट",
   "settings.notifications.calls_while_muted.ring": "अलर्ट और रिंगटोन",
+  "settings.notifications.open_window_on_call.label": "इनकमिंग कॉल पर विंडो खोलें",
+  "settings.notifications.open_window_on_call.hint": "कॉल आने पर {app} दिखाएँ और उसे सामने लाएँ।",
   "settings.notifications.notification_sound.label": "मैसेज साउंड",
   "settings.notifications.notification_sound.hint": "हर नए मैसेज पर एक बार बजती है, {app} इस्तेमाल करते समय भी। “फ़ाइल चुनें…” से अपनी साउंड जोड़ें।",
   "settings.notifications.notification_sound.off": "बंद",

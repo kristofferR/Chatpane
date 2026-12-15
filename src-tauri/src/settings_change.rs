@@ -49,6 +49,7 @@ setting_changes! {
     BadgeMode => badge_mode: BadgeMode,
     MutedConversations => muted_conversations: Option<String>,
     CallsWhileMuted => calls_while_muted: CallsWhileMuted,
+    OpenWindowOnCall => open_window_on_call: bool,
     Theme => theme: ThemeChoice,
     ColorTheme => color_theme: String,
     AccentColor => accent_color: String,

@@ -208,7 +208,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         log::warn!("chatpane:incoming-call had an invalid ring id");
         return;
     }
-    let (muted, while_muted, hide_preview, hide_avatars) = {
+    let (muted, while_muted, hide_preview, hide_avatars, open_window) = {
         let state = app.state::<AppState>();
         let settings = state.settings.lock().unwrap();
         (
@@ -217,6 +217,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
             settings.calls_while_muted,
             settings.hide_notification_preview,
             settings.hides_avatars(),
+            settings.open_window_on_call,
         )
     };
     if !alerts(muted, while_muted) {
@@ -253,6 +254,12 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
     };
     present(app, native_id, ring, hide_preview, icon);
     set_attention(app, true);
+    // Open Window on Incoming Calls: Messenger's own dialog comes to the user.
+    if open_window {
+        let main = app.clone();
+        let label = window.to_string();
+        let _ = app.run_on_main_thread(move || reveal(&main, &label, None));
+    }
     let expiring = app.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(MAX_RING).await;

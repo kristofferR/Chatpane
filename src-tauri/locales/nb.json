@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Ingen varsling",
   "settings.notifications.calls_while_muted.silent": "Varsling uten lyd",
   "settings.notifications.calls_while_muted.ring": "Varsling og ringetone",
+  "settings.notifications.open_window_on_call.label": "Åpne vinduet ved innkommende anrop",
+  "settings.notifications.open_window_on_call.hint": "Vis {app} og legg det fremst når det kommer et anrop.",
   "settings.notifications.notification_sound.label": "Meldingslyd",
   "settings.notifications.notification_sound.hint": "Spilles én gang for hver nye melding, også mens du bruker {app}. Velg fil… legger til en egen lyd.",
   "settings.notifications.notification_sound.off": "Av",

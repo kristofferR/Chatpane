@@ -549,6 +549,11 @@
       settingsText("settings.notifications.hide_notification_preview.hint")
     ],
     [
+      "open_window_on_call",
+      settingsText("settings.notifications.open_window_on_call.label"),
+      settingsText("settings.notifications.open_window_on_call.hint")
+    ],
+    [
       "group_notifications_by_conversation",
       settingsText("settings.notifications.group_by_conversation.label"),
       settingsText("settings.notifications.group_by_conversation.hint")
@@ -698,7 +703,7 @@
           "do_not_disturb",
           "account_notice",
           // Nothing to set where the engine cannot run calls (#345).
-          ...engineSupportsCalls(window) ? ["calls_while_muted"] : []
+          ...engineSupportsCalls(window) ? ["calls_while_muted", "open_window_on_call"] : []
         ],
         ["notification_sound", "hide_notification_preview", "notification_reaction"],
         ["notify_group_chats", "notify_reactions", "muted_conversations"],

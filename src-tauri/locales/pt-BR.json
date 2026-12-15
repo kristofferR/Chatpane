@@ -610,6 +610,8 @@
   "settings.notifications.calls_while_muted.none": "Sem alerta",
   "settings.notifications.calls_while_muted.silent": "Alerta sem som",
   "settings.notifications.calls_while_muted.ring": "Alerta e toque",
+  "settings.notifications.open_window_on_call.label": "Abrir a janela ao receber chamadas",
+  "settings.notifications.open_window_on_call.hint": "Mostra o {app} e o traz para a frente quando chega uma chamada.",
   "settings.notifications.notification_sound.label": "Som de mensagem",
   "settings.notifications.notification_sound.hint": "Toca uma vez a cada mensagem nova, inclusive enquanto você usa o {app}. Escolher arquivo… adiciona um som seu.",
   "settings.notifications.notification_sound.off": "Desativado",

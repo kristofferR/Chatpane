@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "သတိပေးချက် မပြပါ",
   "settings.notifications.calls_while_muted.silent": "အသံမပါဘဲ သတိပေးချက်",
   "settings.notifications.calls_while_muted.ring": "သတိပေးချက်နှင့် ဖုန်းမြည်သံ",
+  "settings.notifications.open_window_on_call.label": "အဝင်ခေါ်ဆိုမှုရှိလျှင် ဝင်းဒိုးဖွင့်ရန်",
+  "settings.notifications.open_window_on_call.hint": "ခေါ်ဆိုမှု ဝင်လာသောအခါ {app} ကို ပြသပြီး ရှေ့သို့ ယူလာမည်။",
   "settings.notifications.notification_sound.label": "မက်ဆေ့ချ် အသံ",
   "settings.notifications.notification_sound.hint": "မက်ဆေ့ချ်အသစ်တိုင်းအတွက် တစ်ကြိမ် မြည်ပါတယ်၊ {app} ကို သုံးနေချိန်မှာလည်း မြည်ပါတယ်။ “ဖိုင်ရွေးရန်…” နဲ့ ကိုယ်ပိုင်အသံ ထည့်နိုင်ပါတယ်။",
   "settings.notifications.notification_sound.off": "ပိတ်",

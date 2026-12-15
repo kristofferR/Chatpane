@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "کوئی الرٹ نہیں",
   "settings.notifications.calls_while_muted.silent": "آواز کے بغیر الرٹ",
   "settings.notifications.calls_while_muted.ring": "الرٹ اور رنگ ٹون",
+  "settings.notifications.open_window_on_call.label": "آنے والی کال پر ونڈو کھولیں",
+  "settings.notifications.open_window_on_call.hint": "کال آنے پر {app} دکھائیں اور اسے سامنے لائیں۔",
   "settings.notifications.notification_sound.label": "پیغام کی آواز",
   "settings.notifications.notification_sound.hint": "ہر نئے پیغام پر ایک بار بجتی ہے، {app} استعمال کرتے وقت بھی۔ “فائل چنیں…” سے اپنی آواز شامل کریں۔",
   "settings.notifications.notification_sound.off": "بند",

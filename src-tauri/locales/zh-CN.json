@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "不提醒",
   "settings.notifications.calls_while_muted.silent": "提醒但不响铃",
   "settings.notifications.calls_while_muted.ring": "提醒并响铃",
+  "settings.notifications.open_window_on_call.label": "来电时打开窗口",
+  "settings.notifications.open_window_on_call.hint": "有来电时显示 {app} 并将其置于最前。",
   "settings.notifications.notification_sound.label": "消息提示音",
   "settings.notifications.notification_sound.hint": "每条新消息播放一次，正在使用 {app} 时也会播放。“选择文件…”可添加你自己的声音。",
   "settings.notifications.notification_sound.off": "关闭",

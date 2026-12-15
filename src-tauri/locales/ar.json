@@ -619,6 +619,8 @@
   "settings.notifications.calls_while_muted.none": "بدون تنبيه",
   "settings.notifications.calls_while_muted.silent": "تنبيه بدون صوت",
   "settings.notifications.calls_while_muted.ring": "تنبيه مع نغمة الرنين",
+  "settings.notifications.open_window_on_call.label": "فتح النافذة عند ورود مكالمة",
+  "settings.notifications.open_window_on_call.hint": "إظهار {app} وإحضاره إلى المقدمة عند ورود مكالمة.",
   "settings.notifications.notification_sound.label": "صوت الرسائل",
   "settings.notifications.notification_sound.hint": "يُشغَّل مرة واحدة لكل رسالة جديدة، حتى وأنت تستخدم {app}. «اختيار ملف…» يضيف صوتًا خاصًا بك.",
   "settings.notifications.notification_sound.off": "إيقاف",

@@ -101,6 +101,11 @@ const FIELDS = [
     t("settings.notifications.hide_notification_preview.hint"),
   ],
   [
+    "open_window_on_call",
+    t("settings.notifications.open_window_on_call.label"),
+    t("settings.notifications.open_window_on_call.hint"),
+  ],
+  [
     "group_notifications_by_conversation",
     t("settings.notifications.group_by_conversation.label"),
     t("settings.notifications.group_by_conversation.hint"),
@@ -273,7 +278,9 @@ const TABS: Tab[] = [
         "do_not_disturb",
         "account_notice",
         // Nothing to set where the engine cannot run calls (#345).
-        ...(engineSupportsCalls(window) ? (["calls_while_muted"] as const) : []),
+        ...(engineSupportsCalls(window)
+          ? (["calls_while_muted", "open_window_on_call"] as const)
+          : []),
       ],
       ["notification_sound", "hide_notification_preview", "notification_reaction"],
       ["notify_group_chats", "notify_reactions", "muted_conversations"],

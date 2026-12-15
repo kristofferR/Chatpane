@@ -613,6 +613,8 @@
   "settings.notifications.calls_while_muted.none": "Bez upozornění",
   "settings.notifications.calls_while_muted.silent": "Upozornění bez zvuku",
   "settings.notifications.calls_while_muted.ring": "Upozornění a vyzvánění",
+  "settings.notifications.open_window_on_call.label": "Otevřít okno při příchozím hovoru",
+  "settings.notifications.open_window_on_call.hint": "Při příchozím hovoru zobrazí aplikaci {app} a přenese ji do popředí.",
   "settings.notifications.notification_sound.label": "Zvuk zpráv",
   "settings.notifications.notification_sound.hint": "Zazní jednou u každé nové zprávy, i když právě používáš {app}. Volbou Vybrat soubor… přidáš vlastní zvuk.",
   "settings.notifications.notification_sound.off": "Vypnuto",

@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Uyarı yok",
   "settings.notifications.calls_while_muted.silent": "Sessiz uyarı",
   "settings.notifications.calls_while_muted.ring": "Uyarı ve zil sesi",
+  "settings.notifications.open_window_on_call.label": "Gelen aramalarda pencereyi aç",
+  "settings.notifications.open_window_on_call.hint": "Bir arama geldiğinde {app} uygulamasını gösterir ve öne getirir.",
   "settings.notifications.notification_sound.label": "Mesaj sesi",
   "settings.notifications.notification_sound.hint": "Her yeni mesajda bir kez çalar, {app} kullanırken de. Dosya seç… ile kendi sesini ekleyebilirsin.",
   "settings.notifications.notification_sound.off": "Kapalı",

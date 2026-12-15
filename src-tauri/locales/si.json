@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "ඇඟවීමක් නැත",
   "settings.notifications.calls_while_muted.silent": "ශබ්දය නැතිව ඇඟවීම",
   "settings.notifications.calls_while_muted.ring": "ඇඟවීම සහ රිංග්ටෝනය",
+  "settings.notifications.open_window_on_call.label": "එන ඇමතුම් වලදී කවුළුව විවෘත කරන්න",
+  "settings.notifications.open_window_on_call.hint": "ඇමතුමක් එන විට {app} පෙන්වා ඉදිරියට ගෙන එන්න.",
   "settings.notifications.notification_sound.label": "පණිවිඩ ශබ්දය",
   "settings.notifications.notification_sound.hint": "සෑම නව පණිවිඩයකටම වරක් වාදනය වේ, ඔබ {app} භාවිත කරන අතරතුරද. “ගොනුව තෝරන්න…” මඟින් ඔබේම ශබ්දයක් එක් කළ හැක.",
   "settings.notifications.notification_sound.off": "අක්‍රිය",

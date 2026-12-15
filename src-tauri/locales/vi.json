@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "Không cảnh báo",
   "settings.notifications.calls_while_muted.silent": "Cảnh báo không có âm thanh",
   "settings.notifications.calls_while_muted.ring": "Cảnh báo và nhạc chuông",
+  "settings.notifications.open_window_on_call.label": "Mở cửa sổ khi có cuộc gọi đến",
+  "settings.notifications.open_window_on_call.hint": "Hiển thị {app} và đưa lên trước khi có cuộc gọi đến.",
   "settings.notifications.notification_sound.label": "Âm thanh tin nhắn",
   "settings.notifications.notification_sound.hint": "Phát một lần cho mỗi tin nhắn mới, kể cả khi bạn đang dùng {app}. Chọn tệp… để thêm âm thanh của riêng bạn.",
   "settings.notifications.notification_sound.off": "Tắt",

@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "কোনো অ্যালার্ট নয়",
   "settings.notifications.calls_while_muted.silent": "সাউন্ড ছাড়া অ্যালার্ট",
   "settings.notifications.calls_while_muted.ring": "অ্যালার্ট ও রিংটোন",
+  "settings.notifications.open_window_on_call.label": "ইনকামিং কলে উইন্ডো খুলুন",
+  "settings.notifications.open_window_on_call.hint": "কল এলে {app} দেখান এবং সামনে আনুন।",
   "settings.notifications.notification_sound.label": "মেসেজের সাউন্ড",
   "settings.notifications.notification_sound.hint": "প্রতিটি নতুন মেসেজে একবার বাজে, {app} ব্যবহার করার সময়ও। “ফাইল বেছে নিন…” দিয়ে নিজের সাউন্ড যোগ করুন।",
   "settings.notifications.notification_sound.off": "বন্ধ",

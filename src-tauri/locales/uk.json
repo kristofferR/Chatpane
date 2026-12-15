@@ -613,6 +613,8 @@
   "settings.notifications.calls_while_muted.none": "Не показувати",
   "settings.notifications.calls_while_muted.silent": "Показувати без звуку",
   "settings.notifications.calls_while_muted.ring": "Показувати і дзвонити",
+  "settings.notifications.open_window_on_call.label": "Відкривати вікно під час вхідного дзвінка",
+  "settings.notifications.open_window_on_call.hint": "Показує {app} і виводить на передній план, коли надходить дзвінок.",
   "settings.notifications.notification_sound.label": "Звук повідомлень",
   "settings.notifications.notification_sound.hint": "Лунає один раз для кожного нового повідомлення, навіть коли ви користуєтеся {app}. «Вибрати файл…» додає ваш власний звук.",
   "settings.notifications.notification_sound.off": "Вимкнено",

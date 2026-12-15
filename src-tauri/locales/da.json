@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Intet varsel",
   "settings.notifications.calls_while_muted.silent": "Varsel uden lyd",
   "settings.notifications.calls_while_muted.ring": "Varsel og ringetone",
+  "settings.notifications.open_window_on_call.label": "Åbn vinduet ved indgående opkald",
+  "settings.notifications.open_window_on_call.hint": "Vis {app}, og bring det forrest, når der kommer et opkald.",
   "settings.notifications.notification_sound.label": "Beskedlyd",
   "settings.notifications.notification_sound.hint": "Afspilles én gang for hver ny besked, også mens du bruger {app}. Vælg fil… tilføjer din egen lyd.",
   "settings.notifications.notification_sound.off": "Fra",

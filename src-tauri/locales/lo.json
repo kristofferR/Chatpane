@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "ບໍ່ມີການແຈ້ງເຕືອນ",
   "settings.notifications.calls_while_muted.silent": "ແຈ້ງເຕືອນໂດຍບໍ່ມີສຽງ",
   "settings.notifications.calls_while_muted.ring": "ແຈ້ງເຕືອນ ແລະ ສຽງເອີ້ນເຂົ້າ",
+  "settings.notifications.open_window_on_call.label": "ເປີດໜ້າຕ່າງເມື່ອມີສາຍໂທເຂົ້າ",
+  "settings.notifications.open_window_on_call.hint": "ສະແດງ {app} ແລະ ນຳມາໄວ້ດ້ານໜ້າ ເມື່ອມີສາຍໂທເຂົ້າ.",
   "settings.notifications.notification_sound.label": "ສຽງຂໍ້ຄວາມ",
   "settings.notifications.notification_sound.hint": "ຫຼິ້ນເທື່ອດຽວສຳລັບແຕ່ລະຂໍ້ຄວາມໃໝ່, ລວມທັງຕອນທີ່ເຈົ້າກຳລັງໃຊ້ {app}. “ເລືອກໄຟລ໌…” ຈະເພີ່ມສຽງຂອງເຈົ້າເອງ.",
   "settings.notifications.notification_sound.off": "ປິດ",

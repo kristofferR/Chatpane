@@ -613,6 +613,8 @@
   "settings.notifications.calls_while_muted.none": "Bez alertu",
   "settings.notifications.calls_while_muted.silent": "Alert bez dźwięku",
   "settings.notifications.calls_while_muted.ring": "Alert i dzwonek",
+  "settings.notifications.open_window_on_call.label": "Otwieraj okno przy połączeniu przychodzącym",
+  "settings.notifications.open_window_on_call.hint": "Pokazuje {app} i przenosi na wierzch, gdy przychodzi połączenie.",
   "settings.notifications.notification_sound.label": "Dźwięk wiadomości",
   "settings.notifications.notification_sound.hint": "Odtwarzany raz przy każdej nowej wiadomości, także gdy korzystasz z aplikacji {app}. „Wybierz plik…” dodaje Twój własny dźwięk.",
   "settings.notifications.notification_sound.off": "Wyłączony",

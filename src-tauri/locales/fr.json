@@ -610,6 +610,8 @@
   "settings.notifications.calls_while_muted.none": "Aucune alerte",
   "settings.notifications.calls_while_muted.silent": "Alerte sans son",
   "settings.notifications.calls_while_muted.ring": "Alerte et sonnerie",
+  "settings.notifications.open_window_on_call.label": "Ouvrir la fenêtre à l'arrivée d'un appel",
+  "settings.notifications.open_window_on_call.hint": "Affiche {app} et le met au premier plan quand un appel arrive.",
   "settings.notifications.notification_sound.label": "Son des messages",
   "settings.notifications.notification_sound.hint": "Joué une fois pour chaque nouveau message, même quand tu utilises {app}. Choisir un fichier… ajoute un son à toi.",
   "settings.notifications.notification_sound.off": "Désactivé",

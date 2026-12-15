@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Kein Hinweis",
   "settings.notifications.calls_while_muted.silent": "Hinweis ohne Ton",
   "settings.notifications.calls_while_muted.ring": "Hinweis und Klingelton",
+  "settings.notifications.open_window_on_call.label": "Fenster bei eingehenden Anrufen öffnen",
+  "settings.notifications.open_window_on_call.hint": "{app} anzeigen und in den Vordergrund holen, wenn ein Anruf eingeht.",
   "settings.notifications.notification_sound.label": "Nachrichtenton",
   "settings.notifications.notification_sound.hint": "Ertönt einmal bei jeder neuen Nachricht, auch während du {app} benutzt. „Datei auswählen …“ fügt einen eigenen Ton hinzu.",
   "settings.notifications.notification_sound.off": "Aus",

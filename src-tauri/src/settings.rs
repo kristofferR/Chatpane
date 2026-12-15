@@ -241,6 +241,8 @@ pub(crate) struct Settings {
     /// What an incoming call does while notifications are muted or paused.
     #[serde(deserialize_with = "or_default")]
     pub(crate) calls_while_muted: CallsWhileMuted,
+    /// Show and focus the window a call rings in, as well as alerting.
+    pub(crate) open_window_on_call: bool,
     /// Notify for messages in group chats. Off leaves group messages to the
     /// unread badge. On by default.
     pub(crate) notify_group_chats: bool,
@@ -449,6 +451,7 @@ impl Default for Settings {
             notification_sound_choice: None,
             hide_notification_preview: false,
             calls_while_muted: CallsWhileMuted::default(),
+            open_window_on_call: false,
             notify_group_chats: true,
             notify_reactions: true,
             notification_reaction: "👍".into(),

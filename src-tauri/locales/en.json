@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "No alert",
   "settings.notifications.calls_while_muted.silent": "Alert without sound",
   "settings.notifications.calls_while_muted.ring": "Alert and ringtone",
+  "settings.notifications.open_window_on_call.label": "Open Window on Incoming Calls",
+  "settings.notifications.open_window_on_call.hint": "Show {app} and bring it to the front when a call comes in.",
   "settings.notifications.notification_sound.label": "Message sound",
   "settings.notifications.notification_sound.hint": "Plays once for each new message, also while you're in {app}. Choose file… adds a sound of your own.",
   "settings.notifications.notification_sound.off": "Off",

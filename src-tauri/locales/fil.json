@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Walang alerto",
   "settings.notifications.calls_while_muted.silent": "Alerto nang walang tunog",
   "settings.notifications.calls_while_muted.ring": "Alerto at ringtone",
+  "settings.notifications.open_window_on_call.label": "Buksan ang window sa papasok na tawag",
+  "settings.notifications.open_window_on_call.hint": "Ipakita ang {app} at dalhin ito sa harap kapag may papasok na tawag.",
   "settings.notifications.notification_sound.label": "Tunog ng mensahe",
   "settings.notifications.notification_sound.hint": "Tumutunog nang isang beses sa bawat bagong mensahe, pati habang ginagamit mo ang {app}. Gamitin ang Pumili ng file… para magdagdag ng sarili mong tunog.",
   "settings.notifications.notification_sound.off": "Naka-off",

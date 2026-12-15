@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Χωρίς ειδοποίηση",
   "settings.notifications.calls_while_muted.silent": "Ειδοποίηση χωρίς ήχο",
   "settings.notifications.calls_while_muted.ring": "Ειδοποίηση και ήχος κλήσης",
+  "settings.notifications.open_window_on_call.label": "Άνοιγμα παραθύρου στις εισερχόμενες κλήσεις",
+  "settings.notifications.open_window_on_call.hint": "Εμφάνιση του {app} και μεταφορά του στο προσκήνιο όταν έρχεται κλήση.",
   "settings.notifications.notification_sound.label": "Ήχος μηνυμάτων",
   "settings.notifications.notification_sound.hint": "Παίζει μία φορά για κάθε νέο μήνυμα, και όταν χρησιμοποιείς το {app}. Με την «Επιλογή αρχείου…» προσθέτεις δικό σου ήχο.",
   "settings.notifications.notification_sound.off": "Χωρίς ήχο",

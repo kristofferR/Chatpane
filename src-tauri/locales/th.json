@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "ไม่แจ้งเตือน",
   "settings.notifications.calls_while_muted.silent": "แจ้งเตือนแบบไม่มีเสียง",
   "settings.notifications.calls_while_muted.ring": "แจ้งเตือนพร้อมเสียงเรียกเข้า",
+  "settings.notifications.open_window_on_call.label": "เปิดหน้าต่างเมื่อมีสายเรียกเข้า",
+  "settings.notifications.open_window_on_call.hint": "แสดง {app} และนำมาไว้ด้านหน้าเมื่อมีสายเรียกเข้า",
   "settings.notifications.notification_sound.label": "เสียงข้อความ",
   "settings.notifications.notification_sound.hint": "เล่นหนึ่งครั้งสำหรับข้อความใหม่แต่ละข้อความ รวมถึงขณะที่คุณใช้ {app} อยู่ “เลือกไฟล์…” จะเพิ่มเสียงของคุณเอง",
   "settings.notifications.notification_sound.off": "ปิด",

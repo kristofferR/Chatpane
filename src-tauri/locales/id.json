@@ -604,6 +604,8 @@
   "settings.notifications.calls_while_muted.none": "Tanpa peringatan",
   "settings.notifications.calls_while_muted.silent": "Peringatan tanpa suara",
   "settings.notifications.calls_while_muted.ring": "Peringatan dan nada dering",
+  "settings.notifications.open_window_on_call.label": "Buka jendela saat ada panggilan masuk",
+  "settings.notifications.open_window_on_call.hint": "Tampilkan {app} dan bawa ke depan saat ada panggilan masuk.",
   "settings.notifications.notification_sound.label": "Suara pesan",
   "settings.notifications.notification_sound.hint": "Diputar sekali untuk setiap pesan baru, juga saat kamu sedang memakai {app}. Pilih file… untuk menambahkan suaramu sendiri.",
   "settings.notifications.notification_sound.off": "Mati",

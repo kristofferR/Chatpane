@@ -607,6 +607,8 @@
   "settings.notifications.calls_while_muted.none": "Nincs figyelmeztetés",
   "settings.notifications.calls_while_muted.silent": "Figyelmeztetés hang nélkül",
   "settings.notifications.calls_while_muted.ring": "Figyelmeztetés és csengőhang",
+  "settings.notifications.open_window_on_call.label": "Ablak megnyitása bejövő híváskor",
+  "settings.notifications.open_window_on_call.hint": "Bejövő híváskor megjeleníti a {app} ablakát, és előtérbe hozza.",
   "settings.notifications.notification_sound.label": "Üzenethang",
   "settings.notifications.notification_sound.hint": "Minden új üzenetnél egyszer szól, akkor is, ha épp a {app} alkalmazást használod. A Fájl kiválasztása… saját hangot ad hozzá.",
   "settings.notifications.notification_sound.off": "Ki",
