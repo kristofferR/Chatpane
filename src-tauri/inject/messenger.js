@@ -17093,6 +17093,10 @@ ${time}`;
         muted
       };
     };
+    const rowStillShows = (conversation) => {
+      const row = chatList.snapshot().rows.find((entry) => entry.id === conversation.key);
+      return row !== void 0 && conversationFromEntry(row).body === conversation.body;
+    };
     currentPageRouteCandidates = () => chatList.snapshot().rows.map(conversationFromEntry).map((conversation) => ({
       ...conversation,
       body: conversation.draft ? "" : conversation.body
@@ -17250,19 +17254,17 @@ ${time}`;
           messageLinkCards(content.body, conversation.threadPath)
         )
       );
-      const shownMessage = readNewestMessage(conversation.key, pageRequire());
       const rang = callRangJustNow();
       const timer2 = setTimeout(async () => {
         await learnThreadKind(conversation.key);
-        const [states, newest, shown] = await Promise.all([
+        const [states, newest] = await Promise.all([
           readThreadStates([conversation.key], pageRequire(), Date.now()),
-          readNewestMessage(conversation.key, pageRequire()),
-          shownMessage
+          readNewestMessage(conversation.key, pageRequire())
         ]);
         const fresh = states?.get(conversation.key);
         if (fresh) observeDatabaseMute(conversation.key, fresh.muted);
         const announced = newest !== null && (pageMessages.wasRaised(newest.id) || pageMessages.isStale(newest.id) || newest.sender !== null && newest.sender === accountId(document.cookie));
-        const call = newest !== null && shown?.id === newest.id ? await readMessageCall(conversation.key, newest.id, pageRequire()) : null;
+        const call = newest !== null && rowStillShows(conversation) ? await readMessageCall(conversation.key, newest.id, pageRequire()) : null;
         const callEntry = callEntryNeedsNoNotification(call, rang || callRangJustNow());
         if (notificationCorrelations.getRow(conversation.key)?.timer !== timer2) return;
         if (callEntry) diag("notify.call-entry", "left a call's own chat entry unannounced");
