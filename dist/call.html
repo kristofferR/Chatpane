@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Chatpane</title>
+    <style>
+      /* Chatpane's incoming-call card (macOS; src-tauri/src/macos/call_card.rs).
+         The window is see-through and exactly the card's size: the page draws
+         the rounded card and macOS draws its shadow. */
+      :root { color-scheme: light dark; }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; height: 100%; background: transparent; overflow: hidden; }
+      body {
+        font: 13px/1.3 -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+        -webkit-user-select: none; user-select: none; cursor: default;
+      }
+      .card {
+        --surface: #ffffff; --text: #080809; --text2: #65686c; --line: rgba(0, 0, 0, .1);
+        height: 100%; display: flex; align-items: center; gap: 12px; padding: 12px 14px 12px 12px;
+        border-radius: 18px; background: var(--surface); color: var(--text);
+        box-shadow: inset 0 0 0 .5px var(--line);
+      }
+      @media (prefers-color-scheme: dark) {
+        .card { --surface: #242526; --text: #e2e5e9; --text2: #b0b3b8; --line: rgba(255, 255, 255, .14); }
+      }
+      .face { position: relative; flex: none; width: 52px; height: 52px; }
+      .face > img { display: block; width: 52px; height: 52px; border-radius: 50%; object-fit: cover; }
+      /* Without a picture of the caller, Chatpane's icon stands in, unbadged. */
+      .face.app > img { border-radius: 12px; }
+      .face.app .badge { display: none; }
+      .badge {
+        position: absolute; right: -4px; bottom: -4px; width: 20px; height: 20px;
+        border-radius: 6px; box-shadow: 0 0 0 2px var(--surface);
+      }
+      .badge img { display: block; width: 20px; height: 20px; border-radius: 6px; }
+      .text { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; unicode-bidi: plaintext; }
+      .text > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      #name { font-size: 15px; font-weight: 600; }
+      .sub { color: var(--text2); }
+      .kind { display: flex; align-items: center; gap: 5px; }
+      .kind svg { width: 13px; height: 13px; flex: none; fill: currentColor; }
+      .kind span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+      button {
+        appearance: none; border: 0; margin: 0; padding: 0; flex: none;
+        width: 42px; height: 42px; border-radius: 50%; display: grid; place-items: center;
+        color: #fff; cursor: default;
+      }
+      button svg { width: 20px; height: 20px; fill: currentColor; }
+      button:active { filter: brightness(.9); }
+      #decline { background: #e41e3f; }
+      #decline svg { transform: rotate(135deg); }
+      #answer { background: #31a24c; margin-inline-start: -2px; }
+      [hidden] { display: none !important; }
+    </style>
+  </head>
+  <body>
+    <div class="card" id="card" role="alertdialog" aria-labelledby="name" aria-describedby="kind">
+      <span class="face" id="face">
+        <img id="picture" alt="" />
+        <picture class="badge">
+          <source id="badge-dark" media="(prefers-color-scheme: dark)" />
+          <img id="badge-light" alt="" />
+        </picture>
+      </span>
+      <span class="text">
+        <b id="name"></b>
+        <span class="sub" id="group" hidden></span>
+        <span class="sub kind"><svg id="kind-icon" viewBox="0 0 24 24" aria-hidden="true"></svg><span id="kind"></span></span>
+      </span>
+      <button id="decline" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+      <button id="answer" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+    </div>
+    <script>
+      // The ringing call, set by the window's init script (macos/call_card.rs),
+      // with the icon chosen in Settings (app_icon.rs).
+      const call = window.__CHATPANE_CALL__ || {};
+      const appIcon = window.__CHATPANE_APP_ICON__ || { light: "color-light", dark: "color-light" };
+      const send = (action) => window.__TAURI_INTERNALS__?.invoke("call_alert_action", { action }).catch(() => {});
+      const PHONE =
+        '<path d="M6.6 3.2h2.9c.5 0 .9.3 1 .8l.9 3.6c.1.4 0 .8-.4 1.1L9 10.3c1.1 2.1 2.7 3.7 4.8 4.8l1.6-2c.3-.3.7-.5 1.1-.4l3.6.9c.5.1.8.5.8 1v2.9c0 1.2-1 2.3-2.2 2.3C10.6 19.8 4.3 13.5 4.3 5.4c0-1.2 1-2.2 2.3-2.2z"/>';
+      const VIDEO =
+        '<path d="M5.5 6h8A2.5 2.5 0 0 1 16 8.5v7a2.5 2.5 0 0 1-2.5 2.5h-8A2.5 2.5 0 0 1 3 15.5v-7A2.5 2.5 0 0 1 5.5 6zM17.5 10.3l2.7-1.9c.5-.3 1.1 0 1.1.6v6c0 .6-.6.9-1.1.6l-2.7-1.9z"/>';
+      const by = (id) => document.getElementById(id);
+
+      by("name").textContent = call.name || "";
+      by("kind").textContent = call.kind || "";
+      by("group").textContent = call.group || "";
+      by("group").hidden = !call.group;
+      by("kind-icon").innerHTML = call.video ? VIDEO : PHONE;
+      by("decline").firstElementChild.innerHTML = PHONE;
+      by("answer").firstElementChild.innerHTML = call.video ? VIDEO : PHONE;
+      for (const [id, label] of [["decline", call.decline], ["answer", call.answer]]) {
+        by(id).title = label || "";
+        by(id).setAttribute("aria-label", label || "");
+      }
+      by("badge-light").src = `app-icons/${appIcon.light}.png`;
+      by("badge-dark").srcset = `app-icons/${appIcon.dark}.png`;
+      const picture = by("picture");
+      const useAppIcon = () => {
+        by("face").classList.add("app");
+        picture.src = `app-icons/${matchMedia("(prefers-color-scheme: dark)").matches ? appIcon.dark : appIcon.light}.png`;
+      };
+      if (typeof call.icon === "string" && call.icon.startsWith("data:image/png;base64,")) {
+        picture.addEventListener("error", useAppIcon, { once: true });
+        picture.src = call.icon;
+      } else {
+        useAppIcon();
+      }
+
+      by("decline").addEventListener("click", (event) => {
+        event.stopPropagation();
+        send("call-decline");
+      });
+      by("answer").addEventListener("click", (event) => {
+        event.stopPropagation();
+        send("call-answer");
+      });
+      // Anywhere else on the card opens Chatpane on Messenger's own dialog.
+      by("card").addEventListener("click", () => send("open"));
+      // Drawn: the window may come up.
+      requestAnimationFrame(() => requestAnimationFrame(() => send("ready")));
+    </script>
+  </body>
+</html>

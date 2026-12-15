@@ -47,6 +47,20 @@ pub(crate) enum BadgeMode {
     Dot,
 }
 
+/// What an incoming call does while notifications are muted or paused (#347).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CallsWhileMuted {
+    /// No alert and no ringtone.
+    None,
+    /// The alert, without Messenger's ringtone.
+    #[default]
+    Silent,
+    /// The alert and the ringtone, as when nothing is muted.
+    Ring,
+}
+
 /// macOS/Linux tray artwork.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -224,6 +238,9 @@ pub(crate) struct Settings {
     pub(crate) notification_sound_choice: Option<crate::sound::NotificationSound>,
     /// Notify without the sender name or message text (privacy).
     pub(crate) hide_notification_preview: bool,
+    /// What an incoming call does while notifications are muted or paused.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) calls_while_muted: CallsWhileMuted,
     /// Notify for messages in group chats. Off leaves group messages to the
     /// unread badge. On by default.
     pub(crate) notify_group_chats: bool,
@@ -431,6 +448,7 @@ impl Default for Settings {
             notification_sound: true,
             notification_sound_choice: None,
             hide_notification_preview: false,
+            calls_while_muted: CallsWhileMuted::default(),
             notify_group_chats: true,
             notify_reactions: true,
             notification_reaction: "👍".into(),
@@ -1138,6 +1156,10 @@ fn apply_settings_inner(app: &tauri::AppHandle, s: &Settings, force: bool) {
     let menu_bar = change.any(&["hide_menu_bar"]);
     let zoom = change.any(&["zoom"]);
     for (label, window) in app.webview_windows() {
+        // The call card keeps its own window level, background and size.
+        if label == crate::window::CALL_CARD_LABEL {
+            continue;
+        }
         if chrome {
             // Apply to every window (incl. the Settings dialog) so toggling
             // Always on Top from the dialog doesn't leave the dialog stuck

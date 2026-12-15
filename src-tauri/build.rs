@@ -3,6 +3,7 @@
 /// capabilities, so no window or origin reaches a command it is not granted.
 const COMMANDS: &[&str] = &[
     "window_control",
+    "call_alert_action",
     "get_settings",
     "backdrop_status",
     "autostart_status",

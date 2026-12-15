@@ -569,7 +569,7 @@
     writer.updateMute(account4, seconds === 0 ? 0 : i64.to_float(until));
   }
   async function setActiveStatus(load, on2) {
-    const [environment, relay, mutation, report, database2, gkx, qex] = await loadFacebookModules(
+    const [environment, relay, mutation, report2, database2, gkx, qex] = await loadFacebookModules(
       load,
       [
         "CometRelayEnvironment",
@@ -601,7 +601,7 @@
       )
     );
     const reported = withPlatform ? Promise.resolve() : new Promise(
-      (resolve, reject) => report.reportActiveSetting(
+      (resolve, reject) => report2.reportActiveSetting(
         database2.LSDatabaseSingleton,
         on2,
         resolve,
@@ -796,9 +796,9 @@
           canvas = document.createElement("canvas");
           canvas.width = size.width;
           canvas.height = size.height;
-          const context2 = canvas.getContext("2d");
-          if (!context2) return finish("");
-          context2.drawImage(image, 0, 0, size.width, size.height);
+          const context3 = canvas.getContext("2d");
+          if (!context3) return finish("");
+          context3.drawImage(image, 0, 0, size.width, size.height);
           finish(canvas.toDataURL("image/png"));
         } catch {
           finish("");
@@ -2143,28 +2143,28 @@ ${button.innerHTML}`)
     const name = error?.name;
     return typeof name === "string" && /^[\w.:-]{1,80}$/.test(name) ? name : "unknown";
   }
-  function trackedErrorBlock(original, react2, tracker2) {
+  function trackedErrorBlock(original, react2, tracker3) {
     const tracked = (props) => {
       const React = react2();
       if (!React) return original(props);
       const name = errorName(props);
-      React.useEffect(() => tracker2.mount(name), [name]);
+      React.useEffect(() => tracker3.mount(name), [name]);
       return React.createElement(original, props);
     };
     Object.defineProperty(tracked, "displayName", { value: "ChatpaneTrackedErrorBlock" });
     return tracked;
   }
   var wrappedComponents = /* @__PURE__ */ new WeakSet();
-  function wrapErrorBlockFactory(factory, react2, tracker2) {
+  function wrapErrorBlockFactory(factory, react2, tracker3) {
     const patch = (exports) => {
       if (!exports || typeof exports !== "object") return false;
-      const record4 = exports;
-      const component = record4.default;
+      const record5 = exports;
+      const component = record5.default;
       if (typeof component !== "function") return false;
       if (wrappedComponents.has(component)) return true;
-      const tracked = trackedErrorBlock(component, react2, tracker2);
+      const tracked = trackedErrorBlock(component, react2, tracker3);
       wrappedComponents.add(tracked);
-      record4.default = tracked;
+      record5.default = tracked;
       return true;
     };
     const wrapped3 = function(...args) {
@@ -6190,7 +6190,7 @@ ${button.innerHTML}`)
     }, factory);
   }
   var rewriteSeq = 0;
-  function loadRewrittenScript(source, ready2, doc, global, report) {
+  function loadRewrittenScript(source, ready2, doc, global, report2) {
     const key = `__chatpaneRewritten${++rewriteSeq}`;
     const url = URL.createObjectURL(
       new Blob([`window[${JSON.stringify(key)}] = (${source});`], { type: "text/javascript" })
@@ -6207,12 +6207,12 @@ ${button.innerHTML}`)
       done();
       if (typeof rewritten === "function") {
         ready2(rewritten);
-        report("loaded");
-      } else report("invalid");
+        report2("loaded");
+      } else report2("invalid");
     };
     script.onerror = () => {
       done();
-      report("refused");
+      report2("refused");
     };
     (doc.head ?? doc.documentElement).append(script);
   }
@@ -7741,7 +7741,7 @@ ${button.innerHTML}`)
       pending.delete(image);
     };
     const observer = new MutationObserver((records) => {
-      if (!records.some((record4) => record4.removedNodes.length > 0)) return;
+      if (!records.some((record5) => record5.removedNodes.length > 0)) return;
       for (const image of pending) {
         if (!image.isConnected) pending.delete(image);
       }
@@ -7842,12 +7842,12 @@ ${button.innerHTML}`)
   }
   var threadContexts = /* @__PURE__ */ new WeakMap();
   function threadContext(react2, runtime) {
-    let context2 = threadContexts.get(react2);
-    if (!context2 && runtime.createContext) {
-      context2 = runtime.createContext(void 0);
-      threadContexts.set(react2, context2);
+    let context3 = threadContexts.get(react2);
+    if (!context3 && runtime.createContext) {
+      context3 = runtime.createContext(void 0);
+      threadContexts.set(react2, context3);
     }
-    return context2;
+    return context3;
   }
   function patchNicknameThreadContext(value, react2, isGroup) {
     if (!value || typeof value !== "object" || !react2 || typeof react2 !== "object" || typeof isGroup !== "function")
@@ -7857,8 +7857,8 @@ ${button.innerHTML}`)
     const original = exports.Provider;
     if (typeof original !== "function" || wrappedProviders.has(original) || !runtime.createElement)
       return;
-    const context2 = threadContext(react2, runtime);
-    if (!context2) return;
+    const context3 = threadContext(react2, runtime);
+    if (!context3) return;
     const { createElement } = runtime;
     const provider = (props) => {
       let group;
@@ -7869,7 +7869,7 @@ ${button.innerHTML}`)
         }
       } catch (_) {
       }
-      return createElement(context2.Provider, {
+      return createElement(context3.Provider, {
         value: group,
         children: createElement(original, props)
       });
@@ -7889,16 +7889,16 @@ ${button.innerHTML}`)
     if (typeof original !== "function" || wrappedProviders.has(original) || typeof runtime.createElement !== "function" || typeof runtime.useSyncExternalStore !== "function")
       return;
     const { createElement, useSyncExternalStore, useContext } = runtime;
-    const context2 = threadContext(react2, runtime);
+    const context3 = threadContext(react2, runtime);
     const provider = function ChatpaneNicknameProvider(props) {
       const mode = useSyncExternalStore(preference.subscribe, preference.getSnapshot);
-      const group = context2 && useContext ? useContext(context2) : void 0;
+      const group = context3 && useContext ? useContext(context3) : void 0;
       const enabled3 = showNicknames(mode, group);
       if (!enabled3 && props && typeof props === "object") {
-        const record4 = props;
-        const contact = record4.contact;
-        if (typeof record4.nickname === "string" && contact && typeof contact === "object" && typeof contact.name === "string") {
-          return createElement(original, { ...record4, nickname: void 0 });
+        const record5 = props;
+        const contact = record5.contact;
+        if (typeof record5.nickname === "string" && contact && typeof contact === "object" && typeof contact.name === "string") {
+          return createElement(original, { ...record5, nickname: void 0 });
         }
       }
       return createElement(original, props);
@@ -8491,19 +8491,19 @@ ${button.innerHTML}`)
       const mode = useSyncExternalStore(preference.subscribe, preference.getSnapshot);
       const [names, setNames] = useState(null);
       const owner = useRef({}).current;
-      const record4 = props && typeof props === "object" ? props : {};
-      const thread2 = record4.thread;
+      const record5 = props && typeof props === "object" ? props : {};
+      const thread2 = record5.thread;
       let key = "", snippet = "";
       try {
         if (thread2 && typeof thread2 === "object" && "threadKey" in thread2) {
           const id = threadKey(thread2.threadKey);
           if (typeof id === "string") key = id;
         }
-        const raw = typeof record4.snippetRaw === "string" ? maybeUnvault(record4.snippetRaw) ?? record4.snippetRaw : null;
+        const raw = typeof record5.snippetRaw === "string" ? maybeUnvault(record5.snippetRaw) ?? record5.snippetRaw : null;
         if (typeof raw === "string") snippet = raw;
       } catch (_) {
       }
-      const draft = record4.isDraftMessage === true;
+      const draft = record5.isDraftMessage === true;
       useEffect(() => {
         if (!key || !snippet.includes(": ") || draft || showNicknames(mode, true)) return;
         let cancelled = false;
@@ -8534,7 +8534,7 @@ ${button.innerHTML}`)
       }, [key, owner, snippet, draft]);
       return createElement(
         original,
-        displayed !== snippet ? { ...record4, snippetRaw: displayed } : props
+        displayed !== snippet ? { ...record5, snippetRaw: displayed } : props
       );
     };
     try {
@@ -8589,15 +8589,15 @@ ${button.innerHTML}`)
         const result = Reflect.apply(target, receiver, args);
         return useMemo(() => {
           if (!result || typeof result !== "object") return result;
-          const record4 = result;
+          const record5 = result;
           const thread2 = args[0];
-          if (!thread2 || typeof thread2 !== "object" || !("threadKey" in thread2) || !("threadType" in thread2) || typeof record4.threadTitle !== "string" || !Array.isArray(record4.participantsAndContacts))
+          if (!thread2 || typeof thread2 !== "object" || !("threadKey" in thread2) || !("threadType" in thread2) || typeof record5.threadTitle !== "string" || !Array.isArray(record5.participantsAndContacts))
             return result;
           try {
-            let displayed = record4.threadTitle;
+            let displayed = record5.threadTitle;
             const group = typeof types?.isGroup === "function" ? types.isGroup(thread2.threadType) === true : void 0;
             if (!showNicknames(mode, group)) {
-              const pairs2 = record4.participantsAndContacts.map((pair) => {
+              const pairs2 = record5.participantsAndContacts.map((pair) => {
                 if (!Array.isArray(pair)) return pair;
                 const [participant, contact] = pair;
                 if (!participant || typeof participant !== "object" || !contact || typeof contact !== "object" || !("name" in contact) || typeof contact.name !== "string")
@@ -8608,13 +8608,13 @@ ${button.innerHTML}`)
                 intlList.CONJUNCTIONS?.NONE,
                 thread2.threadType,
                 pairs2,
-                record4.actorId
+                record5.actorId
               );
               if (typeof computed === "string") displayed = computed;
             }
             const key = threadKey(thread2.threadKey);
-            if (typeof key === "string") titles.remember(key, record4.threadTitle, displayed);
-            return displayed === record4.threadTitle ? result : { ...record4, threadTitle: displayed };
+            if (typeof key === "string") titles.remember(key, record5.threadTitle, displayed);
+            return displayed === record5.threadTitle ? result : { ...record5, threadTitle: displayed };
           } catch (_) {
             return result;
           }
@@ -8778,9 +8778,9 @@ ${button.innerHTML}`)
       let namespace;
       for (const candidate of factoryArgs.slice(-2)) {
         if (!candidate || typeof candidate !== "object") continue;
-        const record4 = candidate;
-        if (Object.prototype.hasOwnProperty.call(record4, "exports")) module = record4;
-        else namespace = record4;
+        const record5 = candidate;
+        if (Object.prototype.hasOwnProperty.call(record5, "exports")) module = record5;
+        else namespace = record5;
       }
       try {
         if (namespace && (esModule || !module)) {
@@ -8822,7 +8822,7 @@ ${button.innerHTML}`)
   function collectRestoreSyncs(value, seen, emitted, onFTSRestoreSync) {
     if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
-    const record4 = value;
+    const record5 = value;
     const notify = (candidate, kind) => {
       if (!isFacebookFTSRestoreSync(candidate)) return;
       if (emitted.get("fts") === candidate || emitted.get("media") === candidate) return;
@@ -8833,7 +8833,7 @@ ${button.innerHTML}`)
       }
     };
     for (const [getterName, kind] of RESTORE_SYNC_GETTERS) {
-      const getter = readProperty(record4, getterName);
+      const getter = readProperty(record5, getterName);
       if (typeof getter !== "function") continue;
       try {
         notify(Reflect.apply(getter, value, []), kind);
@@ -8847,10 +8847,10 @@ ${button.innerHTML}`)
           return restore2;
         }, originalGetter);
         wrappedRestoreSyncGetters.add(wrappedGetter);
-        assignMethod(record4, getterName, wrappedGetter, true);
+        assignMethod(record5, getterName, wrappedGetter, true);
       }
     }
-    collectRestoreSyncs(readProperty(record4, "default"), seen, emitted, onFTSRestoreSync);
+    collectRestoreSyncs(readProperty(record5, "default"), seen, emitted, onFTSRestoreSync);
   }
   function captureFTSRestoreSync(result, factoryArgs, onFTSRestoreSync) {
     const seen = /* @__PURE__ */ new WeakSet();
@@ -8864,9 +8864,9 @@ ${button.innerHTML}`)
       const candidate = factoryArgs[index];
       inspect2(candidate);
       if (!candidate || typeof candidate !== "object") continue;
-      const record4 = candidate;
-      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
-        inspect2(readProperty(record4, "exports"));
+      const record5 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record5, "exports")) {
+        inspect2(readProperty(record5, "exports"));
       }
     }
   }
@@ -8933,30 +8933,30 @@ ${button.innerHTML}`)
     }
     return wrapper;
   }
-  function readProperty(record4, key) {
+  function readProperty(record5, key) {
     try {
-      return record4[key];
+      return record5[key];
     } catch (_) {
       return void 0;
     }
   }
-  function assignMethod(record4, key, value, allowGetterFallback = false) {
+  function assignMethod(record5, key, value, allowGetterFallback = false) {
     try {
-      record4[key] = value;
-      if (readProperty(record4, key) === value) return true;
+      record5[key] = value;
+      if (readProperty(record5, key) === value) return true;
     } catch (_) {
     }
     if (!allowGetterFallback) return false;
     try {
-      const descriptor = Object.getOwnPropertyDescriptor(record4, key);
+      const descriptor = Object.getOwnPropertyDescriptor(record5, key);
       if (descriptor?.configurable && typeof descriptor.get === "function" && !descriptor.set) {
-        Object.defineProperty(record4, key, {
+        Object.defineProperty(record5, key, {
           configurable: true,
           enumerable: descriptor.enumerable ?? true,
           value,
           writable: true
         });
-        return readProperty(record4, key) === value;
+        return readProperty(record5, key) === value;
       }
     } catch (_) {
     }
@@ -8971,8 +8971,8 @@ ${button.innerHTML}`)
     wrappedPatchedMethods.add(wrapped3);
     return wrapped3;
   }
-  function wrapPatchedMethod(record4, key, shouldPatch, blockedResult = returnUndefined, allowGetterFallback = false) {
-    const original = readProperty(record4, key);
+  function wrapPatchedMethod(record5, key, shouldPatch, blockedResult = returnUndefined, allowGetterFallback = false) {
+    const original = readProperty(record5, key);
     if (typeof original !== "function") return false;
     if (wrappedPatchedMethods.has(original)) return true;
     const wrapped3 = wrapPatchedFunction(
@@ -8980,7 +8980,7 @@ ${button.innerHTML}`)
       shouldPatch,
       blockedResult
     );
-    return assignMethod(record4, key, wrapped3, allowGetterFallback);
+    return assignMethod(record5, key, wrapped3, allowGetterFallback);
   }
   function patchFalcoLogger(value, shouldBlockTelemetry) {
     if (!value || typeof value !== "object") return;
@@ -8989,8 +8989,8 @@ ${button.innerHTML}`)
       wrapPatchedMethod(logger, method2, shouldBlockTelemetry);
     }
   }
-  function wrapFalcoFactory(record4, shouldBlockTelemetry) {
-    const original = readProperty(record4, "create");
+  function wrapFalcoFactory(record5, shouldBlockTelemetry) {
+    const original = readProperty(record5, "create");
     if (typeof original !== "function" || wrappedFalcoFactories.has(original)) return;
     const wrapped3 = function(...args) {
       const logger = Reflect.apply(original, this, args);
@@ -8999,12 +8999,12 @@ ${button.innerHTML}`)
     };
     wrappedFalcoFactories.add(wrapped3);
     try {
-      record4.create = wrapped3;
+      record5.create = wrapped3;
     } catch (_) {
     }
   }
-  function patchHyperionAutoLogging(record4, shouldBlockTelemetry) {
-    const autoLogging = readProperty(record4, "AutoLogging");
+  function patchHyperionAutoLogging(record5, shouldBlockTelemetry) {
+    const autoLogging = readProperty(record5, "AutoLogging");
     if (!autoLogging || typeof autoLogging !== "object") return;
     const target = autoLogging;
     let needsProxy = false;
@@ -9055,23 +9055,23 @@ ${button.innerHTML}`)
         get: (_, prop) => read(prop)
       });
       if (!Object.isExtensible(target)) Object.preventExtensions(shadow);
-      record4.AutoLogging = proxy;
+      record5.AutoLogging = proxy;
     } catch (_) {
     }
   }
-  function patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback) {
+  function patchMethodsOnObject(record5, specs, shouldPatch, allowGetterFallback) {
     for (const [method2, blockedResult] of specs) {
-      wrapPatchedMethod(record4, method2, shouldPatch, blockedResult, allowGetterFallback);
+      wrapPatchedMethod(record5, method2, shouldPatch, blockedResult, allowGetterFallback);
     }
   }
   function patchMethodTarget(value, specs, shouldPatch, seen, namedExportKey, allowGetterFallback = false) {
     if (!value || typeof value !== "object" && typeof value !== "function") return;
     if (seen.has(value)) return;
     seen.add(value);
-    const record4 = value;
-    patchMethodsOnObject(record4, specs, shouldPatch, allowGetterFallback);
+    const record5 = value;
+    patchMethodsOnObject(record5, specs, shouldPatch, allowGetterFallback);
     if (typeof value === "function") {
-      const proto = readProperty(record4, "prototype");
+      const proto = readProperty(record5, "prototype");
       if (proto && typeof proto === "object" && !seen.has(proto)) {
         seen.add(proto);
         patchMethodsOnObject(
@@ -9083,12 +9083,12 @@ ${button.innerHTML}`)
       }
       return;
     }
-    const defaultExport2 = readProperty(record4, "default");
+    const defaultExport2 = readProperty(record5, "default");
     if (defaultExport2 !== void 0 && defaultExport2 !== value) {
       patchMethodTarget(defaultExport2, specs, shouldPatch, seen, namedExportKey, allowGetterFallback);
     }
     if (namedExportKey) {
-      const namedExport = readProperty(record4, namedExportKey);
+      const namedExport = readProperty(record5, namedExportKey);
       if (namedExport !== void 0 && namedExport !== value) {
         patchMethodTarget(namedExport, specs, shouldPatch, seen, void 0, allowGetterFallback);
       }
@@ -9103,9 +9103,9 @@ ${button.innerHTML}`)
       const candidate = factoryArgs[index];
       patch(candidate);
       if (!candidate || typeof candidate !== "object") continue;
-      const record4 = candidate;
-      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
-        patch(readProperty(record4, "exports"));
+      const record5 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record5, "exports")) {
+        patch(readProperty(record5, "exports"));
       }
     }
     return result;
@@ -9118,13 +9118,13 @@ ${button.innerHTML}`)
     }
     if (!value || typeof value !== "object" || seen.has(value)) return;
     seen.add(value);
-    const record4 = value;
+    const record5 = value;
     if (moduleName === "FalcoLoggerInternal") {
-      wrapFalcoFactory(record4, shouldBlockTelemetry);
+      wrapFalcoFactory(record5, shouldBlockTelemetry);
     } else if (moduleName === "hyperionAutoLogging") {
-      patchHyperionAutoLogging(record4, shouldBlockTelemetry);
+      patchHyperionAutoLogging(record5, shouldBlockTelemetry);
     }
-    const defaultExport2 = readProperty(record4, "default");
+    const defaultExport2 = readProperty(record5, "default");
     if (defaultExport2 && defaultExport2 !== value && typeof defaultExport2 === "object") {
       patchTelemetryValue(moduleName, defaultExport2, shouldBlockTelemetry, seen);
     }
@@ -9137,9 +9137,9 @@ ${button.innerHTML}`)
       const candidate = factoryArgs[index];
       patchTelemetryValue(moduleName, candidate, shouldBlockTelemetry, seen);
       if (!candidate || typeof candidate !== "object") continue;
-      const record4 = candidate;
-      if (Object.prototype.hasOwnProperty.call(record4, "exports")) {
-        patchTelemetryValue(moduleName, readProperty(record4, "exports"), shouldBlockTelemetry, seen);
+      const record5 = candidate;
+      if (Object.prototype.hasOwnProperty.call(record5, "exports")) {
+        patchTelemetryValue(moduleName, readProperty(record5, "exports"), shouldBlockTelemetry, seen);
       }
     }
     return result;
@@ -9211,12 +9211,12 @@ ${button.innerHTML}`)
     return preserveArity(wrapped3, factory);
   }
   function interceptOnce(define, intercept, intercepted) {
-    const record4 = preserveArity(function(...args) {
+    const record5 = preserveArity(function(...args) {
       const factory = args[2];
       if (typeof factory === "function") intercepted.add(factory);
       return Reflect.apply(define, this, args);
     }, define);
-    const chain = intercept(record4);
+    const chain = intercept(record5);
     return preserveArity(function(...args) {
       const factory = args[2];
       if (typeof factory === "function" && intercepted.has(factory)) {
@@ -9340,16 +9340,169 @@ ${button.innerHTML}`)
       try {
         inspect2(value);
         if (value && typeof value === "object") {
-          const record4 = value;
-          inspect2(record4.default);
-          inspect2(record4.exports);
-          if (record4.exports && typeof record4.exports === "object") {
-            inspect2(record4.exports.default);
+          const record5 = value;
+          inspect2(record5.default);
+          inspect2(record5.exports);
+          if (record5.exports && typeof record5.exports === "object") {
+            inspect2(record5.exports.default);
           }
         }
       } catch (_) {
       }
     }
+  }
+
+  // inject/src/messenger/lib/incoming-call.ts
+  var PRE_CALL_MODULE = "RTWebPreCallContextSingleton";
+  var CALL_NOTIFICATION_MODULE = "showDesktopNotification";
+  var RING_ID = /^[\w.:@-]{1,128}$/;
+  var DIGITS = /^\d{1,32}$/;
+  var GROUP_THREAD_TYPES = /* @__PURE__ */ new Set([2, 16]);
+  function record3(value) {
+    return value && typeof value === "object" ? value : null;
+  }
+  function identifier(value) {
+    return typeof value === "string" || typeof value === "number" ? String(value) : "";
+  }
+  function ringingInvite(invite) {
+    const model = record3(invite);
+    if (model?.type !== "ringing") return null;
+    const ringId = identifier(model.ringID);
+    if (!RING_ID.test(ringId)) return null;
+    const inviterId = identifier(model.inviterID);
+    const context3 = record3(model.context);
+    const thread2 = context3?.type === "thread" ? record3(context3.thread) : null;
+    const groupThread = identifier(thread2?.id);
+    const group = Array.isArray(model.participants) && model.participants.length > 1 || GROUP_THREAD_TYPES.has(Number(thread2?.type));
+    return {
+      ringId,
+      inviterId: DIGITS.test(inviterId) ? inviterId : "",
+      video: model.requestingVideo === true,
+      group,
+      groupThread: group && DIGITS.test(groupThread) && groupThread !== "0" ? groupThread : ""
+    };
+  }
+  function inviteShape(invite) {
+    const model = record3(invite);
+    if (!model) return "none";
+    const context3 = record3(model.context);
+    const thread2 = record3(context3?.thread);
+    return [
+      `state=${typeof model.type === "string" ? model.type.slice(0, 24) : typeof model.type}`,
+      `video=${model.requestingVideo === true}`,
+      `participants=${Array.isArray(model.participants) ? model.participants.length : "?"}`,
+      `context=${typeof context3?.type === "string" ? context3.type.slice(0, 12) : "?"}`,
+      `thread=${typeof thread2?.type === "number" ? thread2.type : "?"}`,
+      `e2ee=${model.isE2eeMandated === true}`
+    ].join(" ");
+  }
+  var RingTracker = class {
+    constructor() {
+      __publicField(this, "ring", null);
+    }
+    get current() {
+      return this.ring;
+    }
+    /**
+     * Feed every emission. A repeat of the ring already tracked reports nothing;
+     * anything else ends it, and a new ringing invite starts the next.
+     */
+    update(invite) {
+      const next = ringingInvite(invite);
+      if (next && next.ringId === this.ring?.ringId) return {};
+      const ended = this.ring?.ringId;
+      this.ring = next;
+      return { ...ended ? { ended } : {}, ...next ? { started: next } : {} };
+    }
+  };
+
+  // inject/src/messenger/lib/avatar-image.ts
+  var AVATAR_SIZE = 64;
+  var loadAvatarImage = (url) => new Promise((resolve) => {
+    if (!url) return resolve(null);
+    const img = new Image();
+    img.crossOrigin = "anonymous";
+    let settled = false;
+    const done = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer2);
+      img.onload = null;
+      img.onerror = null;
+      resolve(value);
+    };
+    const timer2 = setTimeout(() => done(null), 2500);
+    img.onload = () => done(img);
+    img.onerror = () => done(null);
+    img.src = url;
+  });
+  var facesToDataUrl = (urls) => {
+    const requested = urls.slice(0, 2);
+    return Promise.all(requested.map(loadAvatarImage)).then((images) => {
+      const faces = images.filter((image) => image !== null);
+      if (!faces.length) return "";
+      if (requested.length > 1 && faces.length !== requested.length) return "";
+      let canvas = null;
+      try {
+        canvas = document.createElement("canvas");
+        canvas.width = AVATAR_SIZE;
+        canvas.height = AVATAR_SIZE;
+        const context3 = canvas.getContext("2d");
+        const paired = faces.length > 1;
+        const diameter = paired ? AVATAR_SIZE * 0.68 : AVATAR_SIZE;
+        const offset = AVATAR_SIZE - diameter;
+        faces.forEach((face, index) => {
+          const left = index * offset;
+          const top = index * offset;
+          const centerX = left + diameter / 2;
+          const centerY = top + diameter / 2;
+          if (paired) {
+            context3.save();
+            context3.globalCompositeOperation = "destination-out";
+            context3.beginPath();
+            context3.arc(centerX, centerY, diameter / 2 + 2, 0, 2 * Math.PI);
+            context3.fill();
+            context3.restore();
+            context3.save();
+            context3.beginPath();
+            context3.arc(centerX, centerY, diameter / 2, 0, 2 * Math.PI);
+            context3.clip();
+          }
+          const scale = Math.max(diameter / face.width, diameter / face.height);
+          const sourceSize = diameter / scale;
+          context3.drawImage(
+            face,
+            (face.width - sourceSize) / 2,
+            (face.height - sourceSize) / 2,
+            sourceSize,
+            sourceSize,
+            left,
+            top,
+            diameter,
+            diameter
+          );
+          if (paired) context3.restore();
+        });
+        return canvas.toDataURL("image/png");
+      } catch (_) {
+        return "";
+      } finally {
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+      }
+    });
+  };
+  var avatarToDataUrl = (url) => facesToDataUrl([url]);
+
+  // inject/src/messenger/lib/calls.ts
+  function engineSupportsCalls(engine) {
+    const sender = engine.RTCRtpSender?.prototype;
+    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
+    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
+    const encodedStreams = typeof sender.createEncodedStreams === "function";
+    return scriptTransform || encodedStreams;
   }
 
   // inject/src/messenger/lib/mute.ts
@@ -9500,6 +9653,140 @@ ${button.innerHTML}`)
     return muted;
   }
 
+  // inject/src/messenger/features/incoming-call.ts
+  var DETAILS_WAIT_MS = 2e3;
+  var context = null;
+  var tracker2 = new RingTracker();
+  var reports = Promise.resolve();
+  function report(payload) {
+    reports = reports.then(() => chatpaneCallAlert(payload)).catch(() => diag("call.report", "incoming-call report failed"));
+  }
+  async function callerDetails(ring) {
+    const load = pageRequire();
+    const settings = window.__CHATPANE_SETTINGS__;
+    const details = { name: "", group: "", icon: "" };
+    if (!load || settings?.hide_notification_preview === true) return details;
+    let picture;
+    try {
+      const users = load("ZenonUsers");
+      const caller = ring.inviterId ? await users.get(ring.inviterId) : null;
+      if (typeof caller?.name === "string") details.name = caller.name;
+      picture = caller?.profilePictureUrl;
+    } catch (_) {
+    }
+    const [group, icon3] = await Promise.all([
+      ring.groupThread ? readConversationNotificationNames(ring.groupThread, load) : null,
+      typeof picture === "string" ? avatarToDataUrl(picture) : ""
+    ]);
+    if (group?.isGroup) details.group = group.title;
+    details.icon = icon3;
+    return details;
+  }
+  async function announce(ring) {
+    let timer2;
+    const details = await Promise.race([
+      callerDetails(ring).catch(() => null),
+      new Promise((resolve) => {
+        timer2 = setTimeout(() => resolve(null), DETAILS_WAIT_MS);
+      })
+    ]);
+    clearTimeout(timer2);
+    if (tracker2.current?.ringId !== ring.ringId) return;
+    report({
+      state: "ringing",
+      ring: ring.ringId,
+      video: ring.video,
+      group_call: ring.group,
+      name: details?.name ?? "",
+      group: details?.group ?? "",
+      icon: details?.icon ?? ""
+    });
+  }
+  function onInvite(invite) {
+    const { ended, started: started2 } = tracker2.update(invite);
+    if (ended) report({ state: "ended", ring: ended });
+    if (started2) {
+      diag("call.ring", inviteShape(invite));
+      void announce(started2);
+    }
+  }
+  function watch(value) {
+    const model = value?.callInviteModel;
+    if (!model || typeof model.addListener !== "function" || context?.callInviteModel === model) {
+      return;
+    }
+    context = value;
+    model.addListener("callInvite", onInvite);
+    try {
+      onInvite(model.getCurrentInvite());
+    } catch (_) {
+    }
+  }
+  function patchPreCallContext(exports) {
+    const create = exports.create;
+    if (typeof create !== "function") return false;
+    exports.create = function(...args) {
+      const created = Reflect.apply(create, this, args);
+      try {
+        watch(created);
+      } catch (_) {
+        diag("call.hook", "Messenger's call context changed; calls ring only in the window");
+      }
+      return created;
+    };
+    return true;
+  }
+  function patchCallNotification(exports) {
+    const original = exports.default;
+    if (typeof original !== "function") return false;
+    exports.default = function(...args) {
+      const show = Reflect.apply(original, this, args);
+      if (typeof show !== "function") return show;
+      return function(...shown) {
+        return context ? void 0 : Reflect.apply(show, this, shown);
+      };
+    };
+    return true;
+  }
+  function ringtoneSilenced() {
+    const settings = window.__CHATPANE_SETTINGS__;
+    return context !== null && settings?.calls_while_muted !== "ring" && notificationsGloballyMuted(settings);
+  }
+  function interceptCallModules(define) {
+    if (!engineSupportsCalls(window)) return define;
+    return new Proxy(define, {
+      apply(target, thisArg, args) {
+        const factory = args[2];
+        if (typeof factory === "function") {
+          if (args[0] === PRE_CALL_MODULE) {
+            args[2] = wrapFactoryExports(factory, patchPreCallContext);
+          } else if (args[0] === CALL_NOTIFICATION_MODULE) {
+            args[2] = wrapFactoryExports(factory, patchCallNotification);
+          }
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    });
+  }
+  function initIncomingCalls() {
+    window.__chatpaneCallAction = (ringId, action2) => {
+      const model = context?.callInviteModel;
+      try {
+        if (!model || ringingInvite(model.getCurrentInvite())?.ringId !== ringId) return false;
+        if (action2 === "decline") {
+          model.decline("IgnoreCall");
+          return true;
+        }
+        const calls = pageRequire()?.("ZenonPreCallHookBuilderHelper");
+        calls.acceptCall(context, false).catch(() => diag("call.answer", "Messenger could not answer the call"));
+        return true;
+      } catch (_) {
+        diag("call.action", `incoming-call ${action2 === "decline" ? "decline" : "answer"} failed`);
+        return false;
+      }
+    };
+  }
+
   // inject/src/messenger/features/messenger-sounds.ts
   /*! Includes code adapted from fMess (https://github.com/toanbku/fmess).
    *
@@ -9562,7 +9849,7 @@ ${button.innerHTML}`)
       return src;
     }
   }
-  var context = null;
+  var context2 = null;
   var idleCloseTimer;
   var soundUsers = 0;
   var buffers = /* @__PURE__ */ new Map();
@@ -9588,8 +9875,8 @@ ${button.innerHTML}`)
     cancelIdleClose();
     idleCloseTimer = setTimeout(() => {
       idleCloseTimer = void 0;
-      if (soundUsers === 0 && context === audio) {
-        context = null;
+      if (soundUsers === 0 && context2 === audio) {
+        context2 = null;
         audio.close().catch(() => {
         });
       }
@@ -9634,8 +9921,8 @@ ${button.innerHTML}`)
     const Context = window.AudioContext;
     if (!src || typeof Context !== "function") throw new Error("no Web Audio");
     cancelIdleClose();
-    if (!context || context.state === "closed") context = new Context();
-    const audio = context;
+    if (!context2 || context2.state === "closed") context2 = new Context();
+    const audio = context2;
     soundUsers += 1;
     let cleanup;
     let finished = false;
@@ -9644,7 +9931,7 @@ ${button.innerHTML}`)
       finished = true;
       cleanup?.();
       soundUsers -= 1;
-      if (soundUsers === 0 && context === audio) {
+      if (soundUsers === 0 && context2 === audio) {
         audio.suspend().catch(() => {
         });
         scheduleIdleClose(audio);
@@ -9717,6 +10004,7 @@ ${button.innerHTML}`)
     proto.play = function() {
       if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
       trackSound(this);
+      if (this.loop && ringtoneSilenced()) return Promise.resolve();
       if (!this.src || this.loop || this.srcObject) return playElement(this);
       quiet(this);
       if (notificationsGloballyMuted(window.__CHATPANE_SETTINGS__)) return Promise.resolve();
@@ -10007,24 +10295,24 @@ ${time}`;
     }
   };
   function isContext(value) {
-    const context2 = value;
-    return !!context2 && typeof context2.forEach === "function" && typeof context2.db?.table === "function";
+    const context3 = value;
+    return !!context3 && typeof context3.forEach === "function" && typeof context3.db?.table === "function";
   }
   function wrapMessageProcedure(procedure, hooks) {
     const wrapped3 = sameArity(function(...args) {
       const run2 = () => Reflect.apply(procedure, this, args);
-      const context2 = args[args.length - 1];
-      if (args[17] !== true || !hooks.enabled() || !isContext(context2)) return run2();
+      const context3 = args[args.length - 1];
+      if (args[17] !== true || !hooks.enabled() || !isContext(context3)) return run2();
       let read;
       try {
-        const messages = context2.db.table(MESSAGES_TABLE);
+        const messages = context3.db.table(MESSAGES_TABLE);
         const found = messages.fetch([[[args[9]]], "optimistic"]).next();
         read = found.then((step) => {
           const row = step.done ? null : step.value?.item;
           if (!isRow2(row) || row.isUnsent === true || row.messageId !== args[8]) return;
           const attachments = [];
-          return context2.forEach(
-            context2.db.table(ATTACHMENTS_TABLE).fetch([[[row.threadKey, row.timestampMs, row.messageId]], "fk_messages"]),
+          return context3.forEach(
+            context3.db.table(ATTACHMENTS_TABLE).fetch([[[row.threadKey, row.timestampMs, row.messageId]], "fk_messages"]),
             (entry) => {
               attachments.push(entry?.item);
             }
@@ -10446,13 +10734,16 @@ ${time}`;
           const notifications = interceptNotificationModules(define);
           const errorBlock = interceptErrorBlock(define);
           const sounds = interceptSoundModules(define);
+          const calls = interceptCallModules(define);
           const externalDefines = new Map([
             ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent]),
             [THREAD_LIST_MODULE, pinned],
             [CHAT_POPPER_MODULE, notifications],
             [DESKTOP_NOTIFICATIONS_MODULE, notifications],
             [ERROR_BLOCK_MODULE, errorBlock],
-            ...SOUND_MODULES.map((name) => [name, sounds])
+            ...SOUND_MODULES.map((name) => [name, sounds]),
+            [PRE_CALL_MODULE, calls],
+            [CALL_NOTIFICATION_MODULE, calls]
           ]);
           return createFacebookModuleDefineInterceptor(
             define,
@@ -11105,11 +11396,11 @@ ${time}`;
     function start2() {
       if (observer) return;
       observer = new MutationObserver((records) => {
-        if (records.some((record4) => record4.removedNodes.length > 0)) {
+        if (records.some((record5) => record5.removedNodes.length > 0)) {
           pruneDetachedRanges();
         }
         if (records.some(
-          (record4) => record4.type !== "characterData" || record4.target.parentElement?.closest(THREAD_ROW_SEL)
+          (record5) => record5.type !== "characterData" || record5.target.parentElement?.closest(THREAD_ROW_SEL)
         )) {
           schedule2();
         }
@@ -11300,15 +11591,6 @@ ${time}`;
   function initLinkHandling() {
     document.addEventListener("click", handleLink, true);
     document.addEventListener("auxclick", (e) => e.button === 1 && handleLink(e), true);
-  }
-
-  // inject/src/messenger/lib/calls.ts
-  function engineSupportsCalls(engine) {
-    const sender = engine.RTCRtpSender?.prototype;
-    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
-    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
-    const encodedStreams = typeof sender.createEncodedStreams === "function";
-    return scriptTransform || encodedStreams;
   }
 
   // inject/src/messenger/features/linux-call-notice.ts
@@ -11909,11 +12191,11 @@ ${time}`;
         schedule2();
         return;
       }
-      for (const record4 of records) {
-        const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
+      for (const record5 of records) {
+        const target = record5.target instanceof Element ? record5.target : record5.target.parentElement;
         const row = target?.closest(ROW);
         if (row) touched.add(row);
-        for (const node of record4.addedNodes) {
+        for (const node of record5.addedNodes) {
           if (!(node instanceof Element)) continue;
           if (node.matches(ROW)) touched.add(node);
           for (const inner of node.querySelectorAll(ROW)) touched.add(inner);
@@ -11921,7 +12203,7 @@ ${time}`;
       }
       schedule2();
     });
-    const watch = () => {
+    const watch2 = () => {
       const next = hooked() ? document.querySelector(`[${LIST_ATTR2}]`) : null;
       if (next === list) return;
       observer.disconnect();
@@ -11956,10 +12238,10 @@ ${time}`;
       readTimer = 0;
       midnightTimer = 0;
     };
-    const sync2 = () => hooked() ? watch() : clear();
+    const sync2 = () => hooked() ? watch2() : clear();
     new MutationObserver(sync2).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR2] });
     document.addEventListener(LIST_CHANGED_EVENT, sync2);
-    if (hooked()) watch();
+    if (hooked()) watch2();
   }
 
   // inject/src/messenger/features/login-tidy.ts
@@ -12904,7 +13186,7 @@ ${time}`;
     const at = new Date(ms);
     return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
   }
-  function messageMarks(rows, context2) {
+  function messageMarks(rows, context3) {
     const marks = rows.map((row) => ({
       sender: null,
       name: null,
@@ -12929,16 +13211,16 @@ ${time}`;
       let picture = null;
       for (const at of run2) {
         const row = rows[at];
-        sender ?? (sender = row.id && context2.sent.get(row.id)?.sender || null);
+        sender ?? (sender = row.id && context3.sent.get(row.id)?.sender || null);
         own || (own = row.own);
         picture = row.picture ?? picture;
       }
-      if (sender !== null && context2.me !== null) own = sender === context2.me;
-      const name = own ? context2.meName : (sender !== null ? context2.names.get(sender) : void 0) ?? picture?.name ?? null;
+      if (sender !== null && context3.me !== null) own = sender === context3.me;
+      const name = own ? context3.meName : (sender !== null ? context3.names.get(sender) : void 0) ?? picture?.name ?? null;
       const unknown = `run ${runs++}`;
       run2.forEach((at, index) => {
         const row = rows[at];
-        const sent = row.id ? context2.sent.get(row.id) : void 0;
+        const sent = row.id ? context3.sent.get(row.id) : void 0;
         who[at] = own ? "me" : sent?.sender ?? sender ?? unknown;
         Object.assign(marks[at], {
           sender: own ? "me" : "them",
@@ -12959,7 +13241,7 @@ ${time}`;
         close();
         return;
       }
-      const sender = context2.sent.get(row.id)?.sender ?? (row.own ? context2.me : null);
+      const sender = context3.sent.get(row.id)?.sender ?? (row.own ? context3.me : null);
       if (row.heading || sender && runSender && sender !== runSender) close();
       run2.push(at);
       runSender ?? (runSender = sender);
@@ -12968,8 +13250,8 @@ ${time}`;
     rows.forEach((_, at) => {
       marks[at].repeat = at > 0 && who[at] !== null && who[at] === who[at - 1];
     });
-    const receipts = context2.receipts;
-    const oldestKnown = rows.findIndex((row) => row.id && context2.sent.has(row.id));
+    const receipts = context3.receipts;
+    const oldestKnown = rows.findIndex((row) => row.id && context3.sent.has(row.id));
     let floor = null;
     let newest = true;
     for (let at = rows.length - 1; receipts && at >= 0; at--) {
@@ -12978,8 +13260,8 @@ ${time}`;
       mark.newestOwn = newest;
       newest = false;
       const id = rows[at].id;
-      const sent = id ? context2.sent.get(id) : void 0;
-      mark.receipt = sent ? receiptFor(sent, receipts) : id && at < oldestKnown && context2.missing?.has(id) ? floor : null;
+      const sent = id ? context3.sent.get(id) : void 0;
+      mark.receipt = sent ? receiptFor(sent, receipts) : id && at < oldestKnown && context3.missing?.has(id) ? floor : null;
       if (RECEIPT_ORDER.indexOf(mark.receipt) > RECEIPT_ORDER.indexOf(floor)) floor = mark.receipt;
     }
     return marks;
@@ -13063,11 +13345,11 @@ ${time}`;
   var TOOLBAR = '[role="toolbar"]';
   var isToolbarNode = (node) => node instanceof Element && (node.matches(TOOLBAR) || !node.matches(MESSAGE_ROW) && node.querySelector(TOOLBAR) !== null && node.querySelector(MESSAGE_ROW) === null);
   function onlyToolbarChanges(records) {
-    return records.every((record4) => {
-      const target = record4.target instanceof Element ? record4.target : record4.target.parentElement;
+    return records.every((record5) => {
+      const target = record5.target instanceof Element ? record5.target : record5.target.parentElement;
       if (target?.closest(TOOLBAR)) return true;
-      if (record4.type !== "childList") return false;
-      const nodes = [...record4.addedNodes, ...record4.removedNodes];
+      if (record5.type !== "childList") return false;
+      const nodes = [...record5.addedNodes, ...record5.removedNodes];
       return nodes.length > 0 && nodes.every(isToolbarNode);
     });
   }
@@ -13250,7 +13532,7 @@ ${time}`;
           } catch {
           }
           if (!unwatch.length && thread2 === id && hooked()) {
-            const watch2 = (table, bound, fields, onChange) => {
+            const watch3 = (table, bound, fields, onChange) => {
               try {
                 const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
                 if (typeof off === "function") unwatch.push(off);
@@ -13265,21 +13547,21 @@ ${time}`;
               withholdRead();
               receiptsMoved();
             };
-            watch2(
+            watch3(
               tables.participants,
               key,
               ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
               receiptsMoved
             );
-            watch2(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            watch3(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
             if (meKey)
-              watch2(
+              watch3(
                 tables.messaging_privacy_settings,
                 meKey,
                 ["readReceiptsDisabled"],
                 settingChanged
               );
-            watch2(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+            watch3(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
               const row = change?.value ?? change?.prevValue;
               if (typeof row?.messageId === "string") {
                 sent.delete(row.messageId);
@@ -13512,7 +13794,7 @@ ${time}`;
       unwatchThread();
       thread2 = null;
     };
-    const watch = () => {
+    const watch2 = () => {
       if (!hooked()) return;
       const load = pageRequire();
       if (load && !profileRead) readMe(load).catch(() => {
@@ -13536,7 +13818,7 @@ ${time}`;
     let timer2 = 0;
     const syncTimer = () => {
       const run2 = hooked() && !document.hidden;
-      if (run2 && !timer2) timer2 = setInterval(watch, WATCH_MS);
+      if (run2 && !timer2) timer2 = setInterval(watch2, WATCH_MS);
       else if (!run2 && timer2) {
         clearInterval(timer2);
         timer2 = 0;
@@ -13546,7 +13828,7 @@ ${time}`;
     document.addEventListener("visibilitychange", () => {
       syncTimer();
       if (!document.hidden) {
-        watch();
+        watch2();
         return;
       }
       if (log && !log.isConnected) {
@@ -13568,7 +13850,7 @@ ${time}`;
         if (root.hasAttribute(HIDE_AVATARS))
           element2.style.removeProperty("--chatpane-sender-picture");
       }
-      watch();
+      watch2();
       schedule2();
     }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR3, HIDE_NAMES, HIDE_AVATARS] });
   }
@@ -13727,7 +14009,7 @@ ${time}`;
       throw new Error("Messenger database APIs changed");
     return { db, i64 };
   }
-  var record3 = (value) => value && typeof value === "object" ? value : null;
+  var record4 = (value) => value && typeof value === "object" ? value : null;
   async function markThreadRead(load, threadId, deadline, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
     const { db, i64 } = await database(load);
     const key = i64.of_string(threadId);
@@ -13738,7 +14020,7 @@ ${time}`;
     if (Date.now() >= deadline) return "expired";
     await markRead(db, key);
     while (true) {
-      const thread2 = record3(await db.tables.threads.get(key));
+      const thread2 = record4(await db.tables.threads.get(key));
       if (!thread2) return "thread-missing";
       if (!i64.gt(thread2.lastActivityTimestampMs, thread2.lastReadWatermarkTimestampMs)) return "ok";
       if (Date.now() >= deadline) return "not-confirmed";
@@ -13755,7 +14037,7 @@ ${time}`;
   async function muteThread(load, threadId, untilMs, deadline, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))) {
     const { db, i64 } = await database(load);
     const key = i64.of_string(threadId);
-    const current2 = muteEnd(i64, record3(await db.tables.threads.get(key)));
+    const current2 = muteEnd(i64, record4(await db.tables.threads.get(key)));
     if (current2 === null) return "thread-missing";
     if (current2 === -1 || current2 >= untilMs) return "kept";
     const factory = exported(load, "LSFactory");
@@ -13782,7 +14064,7 @@ ${time}`;
     );
     if (outcome !== "ok") return outcome;
     while (true) {
-      const end = muteEnd(i64, record3(await db.tables.threads.get(key)));
+      const end = muteEnd(i64, record4(await db.tables.threads.get(key)));
       if (end === -1 || end !== null && end >= untilMs - 1e3) return "ok";
       if (Date.now() >= deadline) return "not-confirmed";
       await wait(200);
@@ -13790,7 +14072,7 @@ ${time}`;
   }
   async function reactToMessage(load, request3) {
     const { db, i64 } = await database(load);
-    const message = record3(
+    const message = record4(
       await db.runInTransaction(
         (tx) => tx.messages.index("messageId").get(request3.messageId),
         "readonly",
@@ -13804,7 +14086,7 @@ ${time}`;
     if (String(i64.to_string(threadKey)) !== request3.threadId) return "thread-mismatch";
     const sender = String(i64.to_string(message.senderId));
     if (sender === request3.account) return "own-message";
-    const thread2 = record3(await db.tables.threads.get(threadKey));
+    const thread2 = record4(await db.tables.threads.get(threadKey));
     if (!thread2) return "thread-missing";
     const types = load("LSMessagingThreadTypeUtil");
     const attribution = exported(
@@ -13851,7 +14133,7 @@ ${time}`;
         qplEventType,
         qplInstanceKey: void 0
       });
-      return record3(result)?.success === false ? "bridge-refused" : "ok";
+      return record4(result)?.success === false ? "bridge-refused" : "ok";
     }
     const v2 = exported(
       load,
@@ -13860,7 +14142,7 @@ ${time}`;
     );
     if (v2(thread2)) return "reactions-v2";
     const actorId = i64.of_string(request3.account);
-    const mine = record3(
+    const mine = record4(
       await db.runInTransaction(
         (tx) => tx.reactions.get(threadKey, message.messageId, actorId),
         "readonly",
@@ -13899,19 +14181,19 @@ ${time}`;
   var BUDGET_MS = 12e3;
   function pageAction(name, run2) {
     return (path, target, id, attempt, budgetMs) => {
-      const report = (ok) => chatpaneReplyResult(id, attempt, ok).catch(
+      const report2 = (ok) => chatpaneReplyResult(id, attempt, ok).catch(
         () => diag(`${name}.ack`, `${name} acknowledgement emit failed`)
       );
       const thread2 = threadPathId(path);
       const notified = actionTargetFor(target, document.cookie);
       const load = window.require;
       if (!thread2 || !Number.isSafeInteger(id) || id <= 0 || !notified || typeof load !== "function") {
-        void report(false);
+        void report2(false);
         return;
       }
       const budget = Math.min(Number(budgetMs) || 0, BUDGET_MS);
       if (budget <= 0) {
-        void report(false);
+        void report2(false);
         return;
       }
       const deadline = Date.now() + budget;
@@ -13924,7 +14206,7 @@ ${time}`;
       ]).catch(() => "exception").then((outcome) => {
         clearTimeout(timer2);
         if (outcome !== "ok") diag(`${name}.failed`, `${name} stopped: ${outcome}`);
-        void report(outcome === "ok");
+        void report2(outcome === "ok");
       });
     };
   }
@@ -14253,10 +14535,10 @@ ${time}`;
         this.enqueueChange(records, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), true, deliverNow);
       } else if (this.observedGrid?.isConnected) {
         const moved = records.some(
-          (record4) => [...record4.removedNodes].some((node) => this.observedChain.has(node))
+          (record5) => [...record5.removedNodes].some((node) => this.observedChain.has(node))
         );
         if (moved) this.observeAncestors(this.observedGrid);
-        if (moved || records.some((record4) => record4.type === "attributes")) {
+        if (moved || records.some((record5) => record5.type === "attributes")) {
           this.invalidateAll();
           this.enqueueChange(records, /* @__PURE__ */ new Set(), /* @__PURE__ */ new Set(), false, deliverNow);
         }
@@ -14270,7 +14552,7 @@ ${time}`;
         return;
       }
       const roleChanged = records.some(
-        (record4) => record4.type === "attributes" && record4.attributeName === "role"
+        (record5) => record5.type === "attributes" && record5.attributeName === "role"
       );
       if (roleChanged || !this.navGridAttached && this.findNavGrid()) {
         const before2 = this.observedGrid;
@@ -14286,34 +14568,34 @@ ${time}`;
       let structuralChange = false;
       let invalidateEverything = false;
       for (let index = 0; index < records.length; index++) {
-        const record4 = records[index];
-        const wrapsThreadLink = inspectChangedLinks(record4.target, changedKeys);
-        inspectMutatedRow(record4.target, mutatedRows);
-        const targetRow = findRowContainer(record4.target);
+        const record5 = records[index];
+        const wrapsThreadLink = inspectChangedLinks(record5.target, changedKeys);
+        inspectMutatedRow(record5.target, mutatedRows);
+        const targetRow = findRowContainer(record5.target);
         if (targetRow) {
           this.rowData.delete(targetRow);
           if (!this.cachedRowElements.has(targetRow)) {
             structuralChange = true;
           }
-        } else if (record4.type === "attributes") {
+        } else if (record5.type === "attributes") {
           invalidateEverything = true;
           structuralChange = true;
-        } else if (record4.type === "childList") {
+        } else if (record5.type === "childList") {
           structuralChange = true;
         }
-        if (record4.type === "attributes" && (record4.attributeName === "href" || record4.attributeName === "hidden" || wrapsThreadLink && (record4.attributeName === "class" || record4.attributeName === "style" || record4.attributeName === "aria-hidden") || record4.target === targetRow || record4.target instanceof Element && record4.target.matches(THREAD_LINK_SEL))) {
+        if (record5.type === "attributes" && (record5.attributeName === "href" || record5.attributeName === "hidden" || wrapsThreadLink && (record5.attributeName === "class" || record5.attributeName === "style" || record5.attributeName === "aria-hidden") || record5.target === targetRow || record5.target instanceof Element && record5.target.matches(THREAD_LINK_SEL))) {
           structuralChange = true;
         }
-        for (let nodeIndex = 0; nodeIndex < record4.addedNodes.length; nodeIndex++) {
-          const added = record4.addedNodes[nodeIndex];
+        for (let nodeIndex = 0; nodeIndex < record5.addedNodes.length; nodeIndex++) {
+          const added = record5.addedNodes[nodeIndex];
           inspectChangedLinks(added, changedKeys);
           inspectMutatedRow(added, mutatedRows);
           const addedRow = findRowContainer(added);
           if (addedRow) this.rowData.delete(addedRow);
           if (nodeAffectsRowList(added)) structuralChange = true;
         }
-        for (let nodeIndex = 0; nodeIndex < record4.removedNodes.length; nodeIndex++) {
-          const removed = record4.removedNodes[nodeIndex];
+        for (let nodeIndex = 0; nodeIndex < record5.removedNodes.length; nodeIndex++) {
+          const removed = record5.removedNodes[nodeIndex];
           if (!(removed instanceof Element)) continue;
           if (removed.matches(ROW_OR_LINK_SEL)) {
             this.rowData.delete(removed);
@@ -14345,7 +14627,7 @@ ${time}`;
           gridReplaced
         };
       } else {
-        for (const record4 of records) this.pendingNotify.records.push(record4);
+        for (const record5 of records) this.pendingNotify.records.push(record5);
         for (const key of changedKeys) this.pendingNotify.changedKeys.add(key);
         for (const key of mutatedRows) this.pendingNotify.mutatedRows.add(key);
         if (gridReplaced) this.pendingNotify.gridReplaced = true;
@@ -16040,7 +16322,7 @@ ${time}`;
   var TRACE2 = "ChatpaneReactionNotifications";
   var LIST_POLL_MS = 1e3;
   var LIST_POLL_MAX_MS = 3e4;
-  function watchReactions(announce) {
+  function watchReactions(announce2) {
     if (window.opener) return;
     let wait = LIST_POLL_MS;
     const waitForList = () => {
@@ -16054,11 +16336,11 @@ ${time}`;
         setTimeout(waitForList, wait);
         return;
       }
-      subscribe(announce);
+      subscribe(announce2);
     };
     setTimeout(waitForList, LIST_POLL_MS);
   }
-  function subscribe(announce) {
+  function subscribe(announce2) {
     loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton", "I64"]).then(async ([q, singleton]) => {
       const load = pageRequire();
       const db = await singleton?.LSDatabaseSingleton;
@@ -16075,7 +16357,7 @@ ${time}`;
         const account4 = accountId(document.cookie);
         if (!reaction || !account4 || !announcements.first(reaction, account4, now())) return;
         ownMessageText(db, load, reaction, account4).then((text2) => {
-          if (text2 !== void 0) announce(reaction, text2);
+          if (text2 !== void 0) announce2(reaction, text2);
         }).catch(() => {
         });
       });
@@ -16115,84 +16397,6 @@ ${time}`;
   var MISMATCH_STABLE_MS = 1e3;
   function initNotificationBridge() {
     if (!window.__TAURI_INTERNALS__) return;
-    const AVATAR_SIZE = 64;
-    const loadAvatarImage = (url) => new Promise((resolve) => {
-      if (!url) return resolve(null);
-      const img = new Image();
-      img.crossOrigin = "anonymous";
-      let settled = false;
-      const done = (value) => {
-        if (settled) return;
-        settled = true;
-        clearTimeout(timer2);
-        img.onload = null;
-        img.onerror = null;
-        resolve(value);
-      };
-      const timer2 = setTimeout(() => done(null), 2500);
-      img.onload = () => done(img);
-      img.onerror = () => done(null);
-      img.src = url;
-    });
-    const facesToDataUrl = (urls) => {
-      const requested = urls.slice(0, 2);
-      return Promise.all(requested.map(loadAvatarImage)).then((images) => {
-        const faces = images.filter((image) => image !== null);
-        if (!faces.length) return "";
-        if (requested.length > 1 && faces.length !== requested.length) return "";
-        let canvas = null;
-        try {
-          canvas = document.createElement("canvas");
-          canvas.width = AVATAR_SIZE;
-          canvas.height = AVATAR_SIZE;
-          const context2 = canvas.getContext("2d");
-          const paired = faces.length > 1;
-          const diameter = paired ? AVATAR_SIZE * 0.68 : AVATAR_SIZE;
-          const offset = AVATAR_SIZE - diameter;
-          faces.forEach((face, index) => {
-            const left = index * offset;
-            const top = index * offset;
-            const centerX = left + diameter / 2;
-            const centerY = top + diameter / 2;
-            if (paired) {
-              context2.save();
-              context2.globalCompositeOperation = "destination-out";
-              context2.beginPath();
-              context2.arc(centerX, centerY, diameter / 2 + 2, 0, 2 * Math.PI);
-              context2.fill();
-              context2.restore();
-              context2.save();
-              context2.beginPath();
-              context2.arc(centerX, centerY, diameter / 2, 0, 2 * Math.PI);
-              context2.clip();
-            }
-            const scale = Math.max(diameter / face.width, diameter / face.height);
-            const sourceSize = diameter / scale;
-            context2.drawImage(
-              face,
-              (face.width - sourceSize) / 2,
-              (face.height - sourceSize) / 2,
-              sourceSize,
-              sourceSize,
-              left,
-              top,
-              diameter,
-              diameter
-            );
-            if (paired) context2.restore();
-          });
-          return canvas.toDataURL("image/png");
-        } catch (_) {
-          return "";
-        } finally {
-          if (canvas) {
-            canvas.width = 0;
-            canvas.height = 0;
-          }
-        }
-      });
-    };
-    const avatarToDataUrl = (url) => facesToDataUrl([url]);
     const isMac4 = /mac/i.test(navigator.platform);
     const groupPicture2 = (names) => isMac4 ? names.then(
       (group) => group?.isGroup && group.picture ? avatarToDataUrl(group.picture) : ""
@@ -17535,8 +17739,8 @@ ${time}`;
     return Math.min(PANE_WIDTH_MAX, Math.max(PANE_WIDTH_MIN, Math.round(value)));
   };
   function sanitizePaneWidths(value) {
-    const record4 = value && typeof value === "object" && !Array.isArray(value) ? value : {};
-    return { list: width(record4.list), details: width(record4.details) };
+    const record5 = value && typeof value === "object" && !Array.isArray(value) ? value : {};
+    return { list: width(record5.list), details: width(record5.details) };
   }
   function edgeSide(pane, other) {
     return pane.left + pane.right <= other.left + other.right ? "right" : "left";
@@ -17770,16 +17974,16 @@ ${time}`;
     const mainLogObserver = new MutationObserver((records) => {
       if (mainWatchMode === "await-log") {
         for (let index = 0; index < records.length; index++) {
-          const record4 = records[index];
-          if (record4.type === "attributes") {
-            if (record4.target instanceof Element && record4.target.matches('[role="log"]')) {
+          const record5 = records[index];
+          if (record5.type === "attributes") {
+            if (record5.target instanceof Element && record5.target.matches('[role="log"]')) {
               sidesStale = true;
               syncSoon();
               return;
             }
             continue;
           }
-          const added = record4.addedNodes;
+          const added = record5.addedNodes;
           for (let nodeIndex = 0; nodeIndex < added.length; nodeIndex++) {
             const node = added[nodeIndex];
             if (node instanceof Element && (node.matches('[role="log"]') || node.querySelector('[role="log"]') !== null)) {
@@ -18046,17 +18250,17 @@ ${time}`;
     });
     window.__chatpaneQuickMute = (path, target, id, attempt, budgetMs) => {
       noteExplicitAction();
-      const report = (ok) => chatpaneReplyResult(id, attempt, ok).catch(
+      const report2 = (ok) => chatpaneReplyResult(id, attempt, ok).catch(
         () => diag("quick-mute.ack", "mute acknowledgement emit failed")
       );
       if (threadPathId(path) === null || !Number.isSafeInteger(id) || id <= 0 || !actionTargetFor(target, document.cookie)) {
-        void report(false);
+        void report2(false);
         return;
       }
       const deadline = Date.now() + Math.min(Number(budgetMs) || 0, MUTE_BUDGET_MS);
-      void mute(path, deadline).then((ok) => report(ok)).catch(() => {
+      void mute(path, deadline).then((ok) => report2(ok)).catch(() => {
         diag("quick-mute.exception", "mute flow raised an exception");
-        void report(false);
+        void report2(false);
       });
     };
   }
@@ -18420,7 +18624,7 @@ ${text2}`)) {
     });
     const allowed = () => !unloading && !recoveryFailed && !document.hidden && navigator.onLine && !hasRateLimitEpisode() && isMessengerContentPath(location.pathname);
     let reported = false;
-    const report = (detail) => {
+    const report2 = (detail) => {
       if (reported) return;
       reported = true;
       diag("read-ahead", detail);
@@ -18447,7 +18651,7 @@ ${text2}`)) {
         const preload = secure?.preloadSecureMessages ?? defaultExport(secure)?.preloadSecureMessages;
         const db = await singleton?.LSDatabaseSingleton;
         if (typeof preload !== "function" || typeof q?.toArrayAsync !== "function" || typeof q.firstAsync !== "function" || typeof i64?.to_string !== "function" || typeof types?.isOpenOrArmadilloFnFThread !== "function" || typeof db?.tables?.threads?.index !== "function" || !db.tables.mi_act_mapping_table) {
-          report("Messenger's preload APIs changed");
+          report2("Messenger's preload APIs changed");
           return;
         }
         const toId = (value) => {
@@ -18461,7 +18665,7 @@ ${text2}`)) {
         const rows = await q.toArrayAsync(
           q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(READ_AHEAD.rowsRead)
         );
-        if (!Array.isArray(rows)) return report("Messenger's thread APIs changed");
+        if (!Array.isArray(rows)) return report2("Messenger's thread APIs changed");
         const currentOpen = openThreadId();
         const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
         const activeIds = new Set(threads.map((thread2) => thread2.id));
@@ -18498,7 +18702,7 @@ ${text2}`)) {
           if (i + 1 < pending.length) await pause2(READ_AHEAD.chatGapMs);
         }
       } catch (error) {
-        report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
+        report2(error instanceof Error ? error.message.slice(0, 200) : "round failed");
       } finally {
         running = false;
         if (rerun) {
@@ -18645,9 +18849,9 @@ ${text2}`)) {
       nameTableTrackers.set(db, { generation: 0, subscribed: false });
       return null;
     }
-    const tracker2 = { generation: 0, subscribed: true };
+    const tracker3 = { generation: 0, subscribed: true };
     const invalidate = () => {
-      tracker2.generation += 1;
+      tracker3.generation += 1;
       recentThreadsCache.delete(db);
     };
     let unsubParticipants;
@@ -18670,8 +18874,8 @@ ${text2}`)) {
       nameTableTrackers.set(db, { generation: 0, subscribed: false });
       return null;
     }
-    nameTableTrackers.set(db, tracker2);
-    return tracker2;
+    nameTableTrackers.set(db, tracker3);
+    return tracker3;
   }
   function readRecentThreads(load, options, timeoutMs = 2e3) {
     const { viewer, mode, limit, fallbackName } = options;
@@ -19569,12 +19773,12 @@ ${text2}`)) {
       return el.matches(MEDIA_OR_CONTROL_SEL) || !!el.querySelector(MEDIA_OR_CONTROL_SEL);
     };
     const isMountedNonEmptyComposer = () => !!cachedBox?.isConnected && !!button?.isConnected && !!emoji?.isConnected && !!observedRegion?.isConnected && observedRegion.contains(button) && observedRegion.contains(emoji) && !panel && mountedThread === thread() && owner === account3() && hasComposerText(cachedBox) && !cachedBox.querySelector('img, video, [contenteditable="false"]');
-    const isTextOnlyComposerMutation = (record4) => {
-      if (!cachedBox?.contains(record4.target)) return false;
-      if (record4.type === "characterData") return true;
-      if (record4.type !== "childList") return false;
-      for (const node of record4.addedNodes) if (hasMediaOrControl(node)) return false;
-      for (const node of record4.removedNodes) if (hasMediaOrControl(node)) return false;
+    const isTextOnlyComposerMutation = (record5) => {
+      if (!cachedBox?.contains(record5.target)) return false;
+      if (record5.type === "characterData") return true;
+      if (record5.type !== "childList") return false;
+      for (const node of record5.addedNodes) if (hasMediaOrControl(node)) return false;
+      for (const node of record5.removedNodes) if (hasMediaOrControl(node)) return false;
       return true;
     };
     const regionObserver = new MutationObserver((records) => {
@@ -20159,10 +20363,10 @@ ${text2}`)) {
         schedule2();
         return;
       }
-      for (const record4 of records) {
-        if (record4.target === slot || record4.target instanceof Element && slot.contains(record4.target))
+      for (const record5 of records) {
+        if (record5.target === slot || record5.target instanceof Element && slot.contains(record5.target))
           continue;
-        if (row.contains(record4.target) || record4.type === "attributes") {
+        if (row.contains(record5.target) || record5.type === "attributes") {
           schedule2();
           return;
         }
@@ -21078,7 +21282,7 @@ ${text2}`)) {
   // inject/src/messenger/features/sync-health.ts
   var SYNC_CHECK_INTERVAL_MS = 1e4;
   function initSyncHealth() {
-    const tracker2 = new SyncHealthTracker();
+    const tracker3 = new SyncHealthTracker();
     const serverDelays = new RetryAfterWindow();
     const emitSyncAlert = (kind) => invoke("plugin:event|emit", { event: "chatpane:sync-alert", payload: { kind } })?.catch?.(
       () => {
@@ -21090,9 +21294,9 @@ ${text2}`)) {
     const observeResponse = (id, status, retryHeader, syncOperation) => {
       const now = Date.now();
       const delay = status === 429 && navigator.onLine ? serverDelays.observe(retryHeader, now) : void 0;
-      if (tracker2.response(id, status, now, navigator.onLine)) {
+      if (tracker3.response(id, status, now, navigator.onLine)) {
         reportRateLimit("http-429", delay);
-      } else if (syncOperation && syncResponseSucceeded(status) && rateLimitRemainingMs() <= 0 && !tracker2.degraded(now)) {
+      } else if (syncOperation && syncResponseSucceeded(status) && rateLimitRemainingMs() <= 0 && !tracker3.degraded(now)) {
         recoveryObservedAt ?? (recoveryObservedAt = now);
       } else if (!syncResponseSucceeded(status)) {
         recoveryObservedAt = null;
@@ -21108,7 +21312,7 @@ ${text2}`)) {
             const input = args[0];
             const url = typeof input === "string" || input instanceof URL ? String(input) : input instanceof Request ? input.url : "";
             if (url && isMessengerContentPath(location.pathname) && isMessengerSyncRequest(url, location.href)) {
-              tracked = tracker2.started(Date.now());
+              tracked = tracker3.started(Date.now());
               const headers = new Headers(
                 args[1]?.headers ?? (input instanceof Request ? input.headers : void 0)
               );
@@ -21133,8 +21337,8 @@ ${text2}`)) {
               },
               (error) => {
                 const aborted = error?.name === "AbortError";
-                if (navigator.onLine && !aborted) tracker2.failed(id, Date.now());
-                else tracker2.abandoned(id);
+                if (navigator.onLine && !aborted) tracker3.failed(id, Date.now());
+                else tracker3.abandoned(id);
               }
             );
           }
@@ -21164,9 +21368,9 @@ ${text2}`)) {
         try {
           const url = xhrUrls.get(this);
           if (url && isMessengerContentPath(location.pathname) && isMessengerSyncRequest(url, location.href)) {
-            const id = tracker2.started(Date.now());
+            const id = tracker3.started(Date.now());
             const syncOperation = isMessengerSyncOperation(args[0]);
-            this.addEventListener("abort", () => tracker2.abandoned(id), { once: true });
+            this.addEventListener("abort", () => tracker3.abandoned(id), { once: true });
             this.addEventListener(
               "loadend",
               () => {
@@ -21333,14 +21537,14 @@ ${text2}`)) {
       else if (recoveryFailed || degraded || syncProcessingStalled) showSyncBanner();
       else hideSyncBanner();
     });
-    window.addEventListener("offline", () => tracker2.abandonOutstanding());
+    window.addEventListener("offline", () => tracker3.abandonOutstanding());
     let degraded = false;
     const showRateLimit = () => {
       if (rateLimitRemainingMs() > 0) {
         recoveryObservedAt = null;
         if (!sawRateLimit) emitSyncAlert("rate-limited");
         sawRateLimit = true;
-        tracker2.abandonOutstanding();
+        tracker3.abandonOutstanding();
         stuckLoading.observe(false);
       }
       if (sawRateLimit) showSyncBanner(true);
@@ -21353,12 +21557,12 @@ ${text2}`)) {
         return;
       }
       if (!navigator.onLine) {
-        tracker2.abandonOutstanding();
+        tracker3.abandonOutstanding();
         return;
       }
       const now = Date.now();
-      tracker2.sweep(now);
-      if (recoveryObservedAt !== null && now - recoveryObservedAt >= SYNC_CHECK_INTERVAL_MS && !tracker2.degraded(now)) {
+      tracker3.sweep(now);
+      if (recoveryObservedAt !== null && now - recoveryObservedAt >= SYNC_CHECK_INTERVAL_MS && !tracker3.degraded(now)) {
         sawRateLimit = false;
         recoveryObservedAt = null;
         if (clearRateLimitOnRecovery()) {
@@ -21369,10 +21573,10 @@ ${text2}`)) {
       if (!document.hidden && isMessengerContentPath(location.pathname)) {
         stuckLoading.observe(loadingSpinnerVisible());
       }
-      const degradedNow = tracker2.degraded(now) || stuckLoading.persistent() || syncProcessingStalled;
+      const degradedNow = tracker3.degraded(now) || stuckLoading.persistent() || syncProcessingStalled;
       if (degradedNow && !degraded) {
         degraded = true;
-        const reason = syncProcessingStalled ? "message processing stalled" : stuckLoading.persistent() ? "loading UI stuck" : `requests failing (${tracker2.summary(now)})`;
+        const reason = syncProcessingStalled ? "message processing stalled" : stuckLoading.persistent() ? "loading UI stuck" : `requests failing (${tracker3.summary(now)})`;
         diag("sync.stalled", `messenger sync degraded: ${reason}`);
         emitSyncAlert("degraded");
       } else if (!degradedNow && degraded) {
@@ -22510,12 +22714,12 @@ ${text2}`)) {
       return false;
     };
     new MutationObserver((records) => {
-      for (const record4 of records) {
-        if (record4.target instanceof Element && affectsControls(record4.target)) {
+      for (const record5 of records) {
+        if (record5.target instanceof Element && affectsControls(record5.target)) {
           schedule2();
           return;
         }
-        if (record4.type === "childList" && (hasRelevantNode(record4.addedNodes) || hasRelevantNode(record4.removedNodes))) {
+        if (record5.type === "childList" && (hasRelevantNode(record5.addedNodes) || hasRelevantNode(record5.removedNodes))) {
           schedule2();
           return;
         }
@@ -22641,6 +22845,7 @@ ${text2}`)) {
     initFeature("quick-mute", initQuickMute);
     initFeature("read-ahead", initReadAhead);
     initFeature("notification-actions", initNotificationActions);
+    initFeature("incoming-calls", initIncomingCalls);
     initMessengerFeature("scheduled-send", initScheduledSend);
     initFeature("hide-names", initHideNames);
     initFeature("pane-resize", initPaneResize);

@@ -138,6 +138,9 @@ declare const chatpaneVerifyResult:
 /** Send a quick-reply result through the non-extractable per-window signer. */
 declare const chatpaneReplyResult: (id: number, attempt: number, ok: boolean) => Promise<unknown>;
 
+/** Report that a call started or stopped ringing in this window (#347). */
+declare const chatpaneCallAlert: (payload: Record<string, unknown>) => Promise<unknown>;
+
 interface Window {
   /** Tauri's always-present internal IPC bridge (no `withGlobalTauri`). */
   __TAURI_INTERNALS__?: {
@@ -231,6 +234,8 @@ interface Window {
     attempt: number,
     budgetMs: number,
   ) => void;
+  /** Answer or decline the call ringing under this id, from the native alert. */
+  __chatpaneCallAction?: (ringId: string, action: "answer" | "decline") => boolean;
   /** Auto-refresh nudge, called by the Notification bridge. */
   __chatpaneOnNotification?: () => void;
   /** Sender-avatar cache sizes, or one sender's verdict, for the MCP probe. */

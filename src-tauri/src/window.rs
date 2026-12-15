@@ -144,6 +144,9 @@ pub(crate) fn is_messenger_window_label(label: &str) -> bool {
 }
 
 pub(crate) const POPUP_LABEL_PREFIX: &str = "popup-";
+/// The incoming-call card (macOS; `macos::call_card`): Chatpane's own page,
+/// not a Messenger window.
+pub(crate) const CALL_CARD_LABEL: &str = "call";
 
 /// Destroy a Messenger or Settings window. WebKitGTK keeps a destroyed
 /// webview's page running in its web process, hundreds of MB for the rest of
@@ -1978,6 +1981,14 @@ fn init_script(
       return NativePromise.reject(new Error('native bridge unavailable'));
     }}
     return chatpaneAuthorizedEmit('chatpane:reply-result', {{ id: id, attempt: attempt, ok: ok }});
+  }};
+  // A call started or stopped ringing in this window (#347). Signed, so the
+  // alert knows which window to answer in and no page script can raise one.
+  var chatpaneCallAlert = function (payload) {{
+    if (!chatpaneAuthorizedEmit) {{
+      return NativePromise.reject(new Error('native bridge unavailable'));
+    }}
+    return chatpaneAuthorizedEmit('chatpane:incoming-call', payload);
   }};
   // A signed request whose signed '<event>-result' carries JSON `data` for
   // this call alone: scheduled messages (scheduled_send.rs), pinned chats

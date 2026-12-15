@@ -5,7 +5,9 @@
 // MPRIS on Linux): "Messenger | Facebook" with a play button, left there after
 // every message sound. Those one-shot sounds play through Web Audio instead,
 // which is not offered; when that fails the element plays as before. Looping
-// sounds (a call's ringtone) and other media keep using native playback.
+// sounds (a call's ringtone) and other media keep using native playback. The
+// ringtone stays silent while Chatpane shows a muted call's alert without it
+// (#347, see incoming-call.ts).
 // Once the page has had a user gesture, WebKit also offers a loaded, unmuted
 // <audio> that never played, as soon as anything else starts playback (tested
 // on macOS 27), so SoundPlayer's elements stay muted while Web Audio plays
@@ -53,6 +55,7 @@ import {
   serverNowMs,
   wrapFactoryExports,
 } from "../lib/page-notifications";
+import { ringtoneSilenced } from "./incoming-call";
 
 type Define = (...args: unknown[]) => unknown;
 type Factory = (...args: unknown[]) => unknown;
@@ -302,6 +305,7 @@ export function installMessengerSoundPlayback() {
   proto.play = function (this: HTMLMediaElement) {
     if (soundPlayerCalls === 0 || !(this instanceof HTMLAudioElement)) return playElement(this);
     trackSound(this);
+    if (this.loop && ringtoneSilenced()) return Promise.resolve();
     if (!this.src || this.loop || this.srcObject) return playElement(this);
     quiet(this);
     // Do Not Disturb, Pause and Mute silence all of Messenger's sounds.

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "call",
+  "description": "Chatpane's incoming-call card (dist/call.html), shown on macOS while a call rings and Chatpane is not in front. Its buttons answer, decline or open the call.",
+  "windows": ["call"],
+  "permissions": ["allow-call-alert-action"]
+}

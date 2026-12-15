@@ -7,11 +7,13 @@ import {
   isMediaRestoreTrigger,
   opensConversationInfo,
 } from "../lib/facebook-modules";
+import { CALL_NOTIFICATION_MODULE, PRE_CALL_MODULE } from "../lib/incoming-call";
 import { ERROR_BLOCK_MODULE } from "../lib/messenger-error-block";
 import { nicknameMode } from "../lib/nicknames";
 import { CHAT_POPPER_MODULE, DESKTOP_NOTIFICATIONS_MODULE } from "../lib/page-notifications";
 import { THREAD_LIST_MODULE } from "../lib/pinned-chats-section";
 import { isFacebookRateLimitError } from "../lib/rate-limit";
+import { interceptCallModules } from "./incoming-call";
 import { interceptErrorBlock } from "./messenger-error-block";
 import { installMessengerSoundPlayback, interceptSoundModules } from "./messenger-sounds";
 import { interceptNotificationModules } from "./page-notifications";
@@ -194,6 +196,7 @@ export function initFacebookModuleInterception() {
         const notifications = interceptNotificationModules(define) as FacebookModuleDefine;
         const errorBlock = interceptErrorBlock(define) as FacebookModuleDefine;
         const sounds = interceptSoundModules(define) as FacebookModuleDefine;
+        const calls = interceptCallModules(define) as FacebookModuleDefine;
         const externalDefines = new Map<string, FacebookModuleDefine>([
           ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent] as const),
           [THREAD_LIST_MODULE, pinned],
@@ -201,6 +204,8 @@ export function initFacebookModuleInterception() {
           [DESKTOP_NOTIFICATIONS_MODULE, notifications],
           [ERROR_BLOCK_MODULE, errorBlock],
           ...SOUND_MODULES.map((name) => [name, sounds] as const),
+          [PRE_CALL_MODULE, calls],
+          [CALL_NOTIFICATION_MODULE, calls],
         ]);
         return createFacebookModuleDefineInterceptor(
           define,

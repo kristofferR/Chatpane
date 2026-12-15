@@ -8,6 +8,7 @@ fn settings_types_match_native() {
     let declarations = [
         crate::settings::ThemeChoice::decl(&config),
         crate::settings::BadgeMode::decl(&config),
+        crate::settings::CallsWhileMuted::decl(&config),
         crate::settings::TrayIconStyle::decl(&config),
         crate::settings::DownloadBehavior::decl(&config),
         crate::settings::WindowEffect::decl(&config),

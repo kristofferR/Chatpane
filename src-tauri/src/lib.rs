@@ -1177,7 +1177,8 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::POSITION
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
-                .with_denylist(&["settings"]) // fixed-size dialog; don't persist its geometry
+                // Fixed-size windows Chatpane places itself: don't persist their geometry.
+                .with_denylist(&["settings", window::CALL_CARD_LABEL])
                 // Popup labels repeat across launches; always use fresh call geometry.
                 .with_filter(|label| !label.starts_with(window::POPUP_LABEL_PREFIX))
                 .build(),
@@ -1251,6 +1252,7 @@ pub fn run() {
         .on_menu_event(menu::handle_menu_event)
         .invoke_handler(tauri::generate_handler![
             title_bar::window_control,
+            notifications::call::call_alert_action,
             commands::get_settings,
             commands::backdrop_status,
             commands::autostart_status,
@@ -1769,7 +1771,7 @@ pub fn run() {
                 // Zoom right away; persisting below is coalesced and may lag
                 // behind a burst of keypresses.
                 for (label, window) in h.webview_windows() {
-                    if label != "settings" {
+                    if label != "settings" && label != window::CALL_CARD_LABEL {
                         apply_page_zoom(&window, zoom);
                     }
                 }
@@ -1978,6 +1980,46 @@ pub fn run() {
                         action,
                         None,
                     );
+                });
+            }
+
+            // A call started or stopped ringing in a Messenger window (#347).
+            // Signed: the alert answers in the window that reported it, and
+            // only Chatpane's own script can raise one.
+            let call_handle = app.handle().clone();
+            app.listen_any("chatpane:incoming-call", move |event| {
+                let Ok(signed) = serde_json::from_str::<SignedAction>(event.payload()) else {
+                    log::warn!("chatpane:incoming-call payload did not parse");
+                    return;
+                };
+                let Some(label) =
+                    signed_action_window(&call_handle, "chatpane:incoming-call", &signed)
+                        .filter(|label| is_messenger_window_label(label))
+                else {
+                    log::warn!("chatpane:incoming-call was not authorized by a Messenger window");
+                    return;
+                };
+                match serde_json::from_str::<notifications::call::CallReport>(&signed.message) {
+                    Ok(report) => notifications::call::on_report(&call_handle, &label, report),
+                    Err(error) => {
+                        log::warn!("chatpane:incoming-call message did not parse: {error}");
+                    }
+                }
+            });
+
+            // Debug builds only: ring or end a call as if the main window had
+            // reported it, so each system's alert can be exercised without a
+            // real call.
+            #[cfg(all(feature = "mcp", debug_assertions))]
+            {
+                let debug_call_handle = app.handle().clone();
+                app.listen_any("chatpane:debug-incoming-call", move |event| {
+                    match serde_json::from_str::<notifications::call::CallReport>(event.payload()) {
+                        Ok(report) => {
+                            notifications::call::on_report(&debug_call_handle, "main", report);
+                        }
+                        Err(error) => log::warn!("debug incoming call did not parse: {error}"),
+                    }
                 });
             }
 
@@ -2413,6 +2455,11 @@ mod tests {
         assert!(!allowed("backdrop_status", "main", &messenger));
         assert!(allowed("connect_messenger", "main", &local));
         assert!(!allowed("connect_messenger", "main", &messenger));
+        // The call card answers and declines; no Messenger page can.
+        assert!(allowed("call_alert_action", "call", &local));
+        assert!(!allowed("call_alert_action", "main", &messenger));
+        assert!(!allowed("call_alert_action", "main", &local));
+        assert!(!allowed("update_setting", "call", &local));
         // Only Settings reaches the theme store; the Messenger page can't
         // make Chatpane download anything.
         for command in [

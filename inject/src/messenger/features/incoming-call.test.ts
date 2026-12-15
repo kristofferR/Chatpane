@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { CALL_NOTIFICATION_MODULE, PRE_CALL_MODULE } from "../lib/incoming-call";
+
+// Messenger's call context as `RTWebPreCallContextSingleton.create()` builds
+// it: an invite model that emits `callInvite`, declines, and reports the
+// invite it is on.
+class FakeInviteModel {
+  listeners: ((invite: unknown) => void)[] = [];
+  current: unknown = null;
+  declined: string[] = [];
+  addListener(_event: string, listener: (invite: unknown) => void) {
+    this.listeners.push(listener);
+  }
+  getCurrentInvite() {
+    return this.current;
+  }
+  decline(reason: string) {
+    this.declined.push(reason);
+  }
+  emit(invite: unknown) {
+    this.current = invite;
+    for (const listener of this.listeners) listener(invite);
+  }
+}
+
+const ringing = {
+  type: "ringing",
+  ringID: "7411",
+  inviterID: "100200",
+  requestingVideo: true,
+  participants: ["100900"],
+  context: { type: "thread", thread: { id: "100200", type: 15 } },
+};
+
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("incoming-call hook", () => {
+  const scope = globalThis as unknown as Record<string, unknown>;
+  const original = { window: scope.window, chatpaneCallAlert: scope.chatpaneCallAlert };
+  let reports: Record<string, unknown>[];
+  let accepted: unknown[];
+  let model: FakeInviteModel;
+  let settings: Record<string, unknown>;
+  let shown: unknown[];
+  let feature: typeof import("./incoming-call");
+
+  // Register the two call modules through the interceptor, as Facebook's
+  // loader would, and create the page's call context.
+  async function boot(engineHasCalls: boolean) {
+    const engine = engineHasCalls
+      ? {
+          RTCPeerConnection() {},
+          RTCRtpScriptTransform() {},
+          RTCRtpSender: { prototype: { transform: null } },
+        }
+      : {};
+    settings = {};
+    const fakeWindow: Record<string, unknown> = {
+      ...engine,
+      __TAURI_INTERNALS__: { invoke: () => Promise.resolve() },
+      require: (name: string) => {
+        if (name === "ZenonUsers") return { get: async () => ({ name: "Jane Doe" }) };
+        if (name === "ZenonPreCallHookBuilderHelper") {
+          return {
+            acceptCall: async (context: unknown, hide: boolean) => accepted.push([context, hide]),
+          };
+        }
+        throw new Error(`unexpected module ${name}`);
+      },
+    };
+    Object.defineProperty(fakeWindow, "__CHATPANE_SETTINGS__", { get: () => settings });
+    // Other suites leave `window` read-only: define it, as they do.
+    Object.defineProperty(globalThis, "window", { value: fakeWindow, configurable: true });
+    scope.chatpaneCallAlert = async (payload: Record<string, unknown>) => reports.push(payload);
+    // A fresh copy: the hook keeps the context it found in module state.
+    feature = await import(`./incoming-call?case=${Math.random()}`);
+    const modules = new Map<string, Record<string, unknown>>();
+    const define = feature.interceptCallModules((...args: unknown[]) => {
+      const exports: Record<string, unknown> = {};
+      (args[2] as (...factoryArgs: unknown[]) => unknown)({}, {}, {}, {}, {}, {}, exports);
+      modules.set(args[0] as string, exports);
+    });
+    model = new FakeInviteModel();
+    const context = { callInviteModel: model };
+    define(PRE_CALL_MODULE, [], (...args: unknown[]) => {
+      (args[6] as Record<string, unknown>).create = () => context;
+    });
+    define(CALL_NOTIFICATION_MODULE, [], (...args: unknown[]) => {
+      (args[6] as Record<string, unknown>).default = () => (options: unknown) =>
+        shown.push(options);
+    });
+    feature.initIncomingCalls();
+    (modules.get(PRE_CALL_MODULE)!.create as () => unknown)();
+    return {
+      context,
+      notify: (
+        modules.get(CALL_NOTIFICATION_MODULE)!.default as () => (options: unknown) => void
+      )(),
+    };
+  }
+
+  beforeEach(() => {
+    reports = [];
+    accepted = [];
+    shown = [];
+  });
+  afterEach(() => {
+    Object.defineProperty(globalThis, "window", { value: original.window, configurable: true });
+    scope.chatpaneCallAlert = original.chatpaneCallAlert;
+  });
+
+  test("reports a ring with its caller, then its end, in that order", async () => {
+    await boot(true);
+    model.emit(ringing);
+    model.emit({ ...ringing });
+    await flush();
+    await flush();
+    model.emit(null);
+    await flush();
+    expect(reports).toEqual([
+      {
+        state: "ringing",
+        ring: "7411",
+        video: true,
+        group_call: false,
+        name: "Jane Doe",
+        group: "",
+        icon: "",
+      },
+      { state: "ended", ring: "7411" },
+    ]);
+  });
+
+  test("a ring that ends while its caller is looked up is never announced", async () => {
+    await boot(true);
+    model.emit(ringing);
+    model.emit(null);
+    await flush();
+    await flush();
+    expect(reports).toEqual([{ state: "ended", ring: "7411" }]);
+  });
+
+  test("Hide Message Preview keeps the caller's name on the page", async () => {
+    await boot(true);
+    settings = { hide_notification_preview: true };
+    model.emit(ringing);
+    await flush();
+    await flush();
+    expect(reports[0]).toMatchObject({ state: "ringing", name: "", icon: "" });
+  });
+
+  test("answer and decline act only on the call that is ringing", async () => {
+    const { context } = await boot(true);
+    const action = (scope.window as Window).__chatpaneCallAction!;
+    expect(action("7411", "decline")).toBe(false);
+    model.emit(ringing);
+    expect(action("9999", "answer")).toBe(false);
+    expect(action("7411", "decline")).toBe(true);
+    expect(model.declined).toEqual(["IgnoreCall"]);
+    expect(action("7411", "answer")).toBe(true);
+    await flush();
+    expect(accepted).toEqual([[context, false]]);
+  });
+
+  test("Messenger's own call notification is dropped while Chatpane follows the call", async () => {
+    const { notify } = await boot(true);
+    notify({ title: "Incoming call" });
+    expect(shown).toEqual([]);
+  });
+
+  test("the ringtone is silent only for a muted call that Chatpane alerts without sound", async () => {
+    await boot(true);
+    expect(feature.ringtoneSilenced()).toBe(false);
+    settings = { mute_notifications: true, calls_while_muted: "silent" };
+    expect(feature.ringtoneSilenced()).toBe(true);
+    settings = { mute_notifications: true, calls_while_muted: "none" };
+    expect(feature.ringtoneSilenced()).toBe(true);
+    settings = { mute_notifications: true, calls_while_muted: "ring" };
+    expect(feature.ringtoneSilenced()).toBe(false);
+  });
+
+  test("an engine without calls leaves Messenger as it is", async () => {
+    const { notify } = await boot(false);
+    model.emit(ringing);
+    await flush();
+    notify({ title: "Incoming call" });
+    expect(reports).toEqual([]);
+    expect(shown).toEqual([{ title: "Incoming call" }]);
+    settings = { mute_notifications: true };
+    expect(feature.ringtoneSilenced()).toBe(false);
+  });
+});

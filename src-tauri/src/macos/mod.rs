@@ -3,6 +3,7 @@
 //! `UNUserNotificationCenter` delivery.
 
 pub(crate) mod background_render;
+pub(crate) mod call_card;
 pub(crate) mod clipboard;
 pub(crate) mod context_menu;
 pub(crate) mod dock;
