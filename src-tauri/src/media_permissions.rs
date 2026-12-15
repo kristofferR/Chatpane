@@ -118,6 +118,39 @@ fn media_type(device: MediaDevice) -> &'static objc2_foundation::NSString {
     }
 }
 
+/// Answers the camera, microphone and screen capture requests the engine hands
+/// to Tauri. Without a handler, wry grants each one on macOS and WebKitGTK
+/// denies each one. WebView2 asks the user itself, so Windows sets none.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn capture_request(
+    webview: tauri::Webview,
+    kind: tauri::webview::PermissionKind,
+) -> tauri::webview::PermissionResponse {
+    capture_decision(kind, webview.url().ok().as_ref())
+}
+
+/// Capture is granted only while the top-level page is Facebook or Messenger,
+/// never a sign-in provider's page that stays in the app. The engines do not
+/// say which frame asked; a cross-origin frame still needs the page's
+/// Permissions Policy.
+#[cfg(any(target_os = "linux", target_os = "macos", test))]
+fn capture_decision(
+    kind: tauri::webview::PermissionKind,
+    page: Option<&url::Url>,
+) -> tauri::webview::PermissionResponse {
+    use tauri::webview::{PermissionKind, PermissionResponse};
+    match kind {
+        PermissionKind::Microphone | PermissionKind::Camera | PermissionKind::DisplayCapture => {
+            if page.is_some_and(crate::url_rules::is_messenger_web_url) {
+                PermissionResponse::Allow
+            } else {
+                PermissionResponse::Deny
+            }
+        }
+        _ => PermissionResponse::Default,
+    }
+}
+
 pub(crate) fn request_access(device: MediaDevice, complete: impl Fn() + Send + Sync + 'static) {
     #[cfg(target_os = "macos")]
     if status(device) == PermissionStatus::NotDetermined {
@@ -149,6 +182,39 @@ mod status_tests {
         ] {
             assert_eq!(serde_json::to_value(apple_status(value)).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn only_facebook_and_messenger_pages_get_capture() {
+        use tauri::webview::{PermissionKind, PermissionResponse};
+        let decide = |kind, page: &str| capture_decision(kind, Some(&page.parse().unwrap()));
+        for kind in [
+            PermissionKind::Camera,
+            PermissionKind::Microphone,
+            PermissionKind::DisplayCapture,
+        ] {
+            assert_eq!(
+                decide(kind, "https://www.facebook.com/groupcall/ROOM:1/"),
+                PermissionResponse::Allow
+            );
+            assert_eq!(
+                decide(kind, "https://www.messenger.com/t/1"),
+                PermissionResponse::Allow
+            );
+            assert_eq!(
+                decide(kind, "https://accounts.google.com/signin"),
+                PermissionResponse::Deny
+            );
+            assert_eq!(
+                decide(kind, "https://facebook.com.example/"),
+                PermissionResponse::Deny
+            );
+            assert_eq!(capture_decision(kind, None), PermissionResponse::Deny);
+        }
+        assert_eq!(
+            decide(PermissionKind::Geolocation, "https://www.facebook.com/"),
+            PermissionResponse::Default
+        );
     }
 
     #[cfg(not(target_os = "macos"))]
