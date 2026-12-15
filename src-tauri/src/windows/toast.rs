@@ -190,6 +190,10 @@ pub(crate) fn build_call_toast_xml(hex_id: &str, text: &AlertText, avatar: Optio
     xml
 }
 
+/// The notification-center group of call toasts, to remove an ended call by.
+#[cfg(target_os = "windows")]
+const CALL_GROUP: &str = "call";
+
 /// What a toast activation asked for. The numeric id is captured in the handler
 /// closure, so only the verb needs parsing back out of the launch args.
 #[derive(Debug, PartialEq, Eq)]
@@ -473,6 +477,7 @@ pub(crate) fn deliver_call_toast(
         let toast = ToastNotification::CreateToastNotification(&document)?;
         if supports_tag_group() {
             toast.SetTag(&HSTRING::from(&hex))?;
+            toast.SetGroup(&HSTRING::from(CALL_GROUP))?;
         }
         let activated_app = app.clone();
         toast.Activated(&TypedEventHandler::new(
@@ -523,23 +528,36 @@ pub(crate) fn deliver_call_toast(
     }
 }
 
-/// Take a call toast off the screen and out of Action Center: the ring ended.
+/// Take a call toast off the screen and out of the notification center: the
+/// ring ended, and its buttons would answer nothing. The history entry goes
+/// by its tag, so one Windows filed away without showing it goes too.
 #[cfg(target_os = "windows")]
 pub(crate) fn hide_toast(app: &tauri::AppHandle, native_id: u64) {
     let hex = hex_id(native_id);
+    let app_id = HSTRING::from(toast_app_id(app));
     let toast = {
         let mut map = KEEP_ALIVE.lock().unwrap();
         let position = map.iter().position(|entry| entry.hex == hex);
         position.and_then(|position| map.remove(position))
     };
-    let Some(entry) = toast else {
-        return;
-    };
-    let hidden =
-        ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(toast_app_id(app)))
+    if let Some(entry) = toast {
+        let hidden = ToastNotificationManager::CreateToastNotifierWithId(&app_id)
             .and_then(|notifier| notifier.Hide(&entry.toast));
-    if let Err(error) = hidden {
-        log::warn!("failed to hide the incoming call toast (id {native_id}): {error}");
+        if let Err(error) = hidden {
+            log::warn!("failed to hide the incoming call toast (id {native_id}): {error}");
+        }
+    }
+    if supports_tag_group() {
+        let removed = ToastNotificationManager::History().and_then(|history| {
+            history.RemoveGroupedTagWithId(
+                &HSTRING::from(&hex),
+                &HSTRING::from(CALL_GROUP),
+                &app_id,
+            )
+        });
+        if let Err(error) = removed {
+            log::warn!("failed to clear the incoming call toast (id {native_id}): {error}");
+        }
     }
 }
 

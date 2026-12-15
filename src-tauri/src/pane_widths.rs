@@ -76,7 +76,7 @@ pub(crate) fn push(window: &tauri::WebviewWindow, widths: PaneWidths) {
 fn push_to_messenger_windows(app: &tauri::AppHandle, widths: PaneWidths) {
     for (label, window) in app.webview_windows() {
         if label != "settings"
-            && label != crate::window::CALL_CARD_LABEL
+            && !crate::window::is_call_card_label(&label)
             && !label.starts_with(crate::window::POPUP_LABEL_PREFIX)
         {
             push(&window, widths);

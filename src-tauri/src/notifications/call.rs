@@ -186,9 +186,14 @@ fn take_active(matches: impl Fn(&ActiveCall) -> bool) -> Option<ActiveCall> {
     }
 }
 
-fn messenger_window_focused(app: &tauri::AppHandle) -> bool {
+/// Whether the user is looking at a Messenger window, where Messenger's own
+/// dialog is the alert. Windows' Show Desktop minimizes a window and leaves
+/// it focused, so focus alone does not say so.
+fn messenger_window_in_front(app: &tauri::AppHandle) -> bool {
     app.webview_windows().iter().any(|(label, window)| {
-        crate::window::is_messenger_window_label(label) && window.is_focused().unwrap_or(false)
+        crate::window::is_messenger_window_label(label)
+            && window.is_focused().unwrap_or(false)
+            && !window.is_minimized().unwrap_or(false)
     })
 }
 
@@ -226,7 +231,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         return;
     }
     // Messenger's own dialog is in front of the user already.
-    if messenger_window_focused(app) {
+    if messenger_window_in_front(app) {
         log::info!("incoming call not alerted: a Messenger window is in front");
         return;
     }
@@ -271,10 +276,11 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
 }
 
 #[cfg(target_os = "macos")]
-fn present(app: &tauri::AppHandle, _native_id: u64, ring: &Ring, hide_preview: bool, icon: &str) {
+fn present(app: &tauri::AppHandle, native_id: u64, ring: &Ring, hide_preview: bool, icon: &str) {
     let text = alert_text(ring, hide_preview, true);
     crate::macos::call_card::show(
         app,
+        native_id,
         &crate::macos::call_card::Card {
             text: &text,
             video: ring.video,
@@ -536,24 +542,29 @@ fn run_in_window(app: &tauri::AppHandle, label: &str, script: Option<String>) {
     }
 }
 
-/// The call card's buttons (`dist/call.html`, macOS): `open`, or an action id.
+/// The call card (`dist/call.html`, macOS): `ready` once its page is laid out,
+/// `open` for a click on it, or a button's action id. A card acts on the call
+/// it was opened for, which its window's label names.
 #[tauri::command]
 pub(crate) fn call_alert_action(window: tauri::WebviewWindow, action: String) {
-    let app = window.app_handle().clone();
     #[cfg(target_os = "macos")]
-    if action == "ready" {
-        let card = window.clone();
-        let _ = window.run_on_main_thread(move || crate::macos::call_card::reveal(&card));
-        return;
+    {
+        let Some(native_id) = crate::macos::call_card::alert_id(window.label()) else {
+            return;
+        };
+        let app = window.app_handle().clone();
+        match CallAction::from_id(&action) {
+            Some(action) => on_action(app, native_id, Some(action), None),
+            None if action == "open" => on_action(app, native_id, None, None),
+            None if action == "ready" => {
+                let card = window.clone();
+                let _ = window.run_on_main_thread(move || crate::macos::call_card::reveal(&card));
+            }
+            None => {}
+        }
     }
-    let Some(native_id) = ACTIVE.lock().unwrap().as_ref().map(|call| call.native_id) else {
-        return;
-    };
-    match CallAction::from_id(&action) {
-        Some(action) => on_action(app, native_id, Some(action), None),
-        None if action == "open" => on_action(app, native_id, None, None),
-        None => {}
-    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (window, action);
 }
 
 #[cfg(test)]

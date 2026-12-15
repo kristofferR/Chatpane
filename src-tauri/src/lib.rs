@@ -1177,10 +1177,13 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::POSITION
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
-                // Fixed-size windows Chatpane places itself: don't persist their geometry.
-                .with_denylist(&["settings", window::CALL_CARD_LABEL])
-                // Popup labels repeat across launches; always use fresh call geometry.
-                .with_filter(|label| !label.starts_with(window::POPUP_LABEL_PREFIX))
+                .with_denylist(&["settings"]) // fixed-size dialog; don't persist its geometry
+                // Popup labels repeat across launches; always use fresh call
+                // geometry. Chatpane places its call card itself.
+                .with_filter(|label| {
+                    !label.starts_with(window::POPUP_LABEL_PREFIX)
+                        && !window::is_call_card_label(label)
+                })
                 .build(),
         )
         // Warnings and errors land in a file under the app log dir (surfaced
@@ -1771,7 +1774,7 @@ pub fn run() {
                 // Zoom right away; persisting below is coalesced and may lag
                 // behind a burst of keypresses.
                 for (label, window) in h.webview_windows() {
-                    if label != "settings" && label != window::CALL_CARD_LABEL {
+                    if label != "settings" && !window::is_call_card_label(&label) {
                         apply_page_zoom(&window, zoom);
                     }
                 }
@@ -2457,10 +2460,10 @@ mod tests {
         assert!(allowed("connect_messenger", "main", &local));
         assert!(!allowed("connect_messenger", "main", &messenger));
         // The call card answers and declines; no Messenger page can.
-        assert!(allowed("call_alert_action", "call", &local));
+        assert!(allowed("call_alert_action", "call-7411", &local));
         assert!(!allowed("call_alert_action", "main", &messenger));
         assert!(!allowed("call_alert_action", "main", &local));
-        assert!(!allowed("update_setting", "call", &local));
+        assert!(!allowed("update_setting", "call-7411", &local));
         // Only Settings reaches the theme store; the Messenger page can't
         // make Chatpane download anything.
         for command in [

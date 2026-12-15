@@ -6,8 +6,12 @@
 //! The card never takes focus: it is ordered in without activating Chatpane.
 //! A click on it does activate Chatpane, as a click on any app's window does,
 //! so Decline hands the user back to the app they were in.
+//!
+//! Each call's card is its own window, labelled with the alert's id: a card
+//! on its way out never stands in the next one's way, and its buttons act on
+//! its own call only.
 
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicU64, Ordering};
 use std::time::Duration;
 
 use objc2::runtime::AnyObject;
@@ -16,9 +20,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 use crate::notifications::call::AlertText;
 use crate::settings::AppState;
+use crate::window::{CALL_CARD_LABEL_PREFIX, is_call_card_label};
 
-/// The card's window label; `dist/call.html` is its page.
-const LABEL: &str = crate::window::CALL_CARD_LABEL;
 const WIDTH: f64 = 344.0;
 const HEIGHT: f64 = 76.0;
 /// With a third line for the group's name.
@@ -33,17 +36,25 @@ pub(crate) struct Card<'a> {
     pub(crate) icon: Option<&'a str>,
 }
 
-/// The app that was in front when the card came up, 0 for none.
+/// The last app other than Chatpane seen in front while a card is up, 0 for
+/// none: where Decline sends the user back to.
 static FRONT_APP: AtomicI32 = AtomicI32::new(0);
-/// Whether the card that is open has been shown yet.
-static REVEALED: AtomicBool = AtomicBool::new(false);
+/// The alert whose card has been shown, 0 for none.
+static REVEALED: AtomicU64 = AtomicU64::new(0);
 /// A hidden window's page may be slow to say it has drawn; the call rings now.
 const REVEAL_WAIT: Duration = Duration::from_millis(600);
 /// AppKit shapes the shadow from what is drawn when it is asked.
 const SHADOW_SETTLE: Duration = Duration::from_millis(200);
+/// How often the app in front is noted while a card is up.
+const FRONT_APP_STEP: Duration = Duration::from_millis(400);
+
+/// The alert a card window belongs to.
+pub(crate) fn alert_id(label: &str) -> Option<u64> {
+    label.strip_prefix(CALL_CARD_LABEL_PREFIX)?.parse().ok()
+}
 
 /// Open the card for a ringing call, replacing one that is still up.
-pub(crate) fn show(app: &tauri::AppHandle, card: &Card<'_>) {
+pub(crate) fn show(app: &tauri::AppHandle, native_id: u64, card: &Card<'_>) {
     #[derive(serde::Serialize)]
     struct Page<'a> {
         name: &'a str,
@@ -77,10 +88,11 @@ pub(crate) fn show(app: &tauri::AppHandle, card: &Card<'_>) {
     } else {
         GROUP_HEIGHT
     };
+    let label = format!("{CALL_CARD_LABEL_PREFIX}{native_id}");
     let main = app.clone();
     let _ = app.run_on_main_thread(move || {
-        destroy(&main);
-        let built = WebviewWindowBuilder::new(&main, LABEL, WebviewUrl::App("call.html".into()))
+        destroy_all(&main);
+        let built = WebviewWindowBuilder::new(&main, &label, WebviewUrl::App("call.html".into()))
             .title("Chatpane")
             .inner_size(WIDTH, height)
             .decorations(false)
@@ -101,27 +113,63 @@ pub(crate) fn show(app: &tauri::AppHandle, card: &Card<'_>) {
             .build();
         match built {
             Ok(window) => {
-                REVEALED.store(false, Ordering::Relaxed);
                 place(&window, height);
-                on_main_after(&main, REVEAL_WAIT, reveal);
+                note_front_app();
+                tauri::async_runtime::spawn(attend(main.clone(), label));
             }
             Err(error) => log::warn!("failed to open the call card: {error}"),
         }
     });
 }
 
-/// Run `then` with the card on the main thread after `wait`, if it is still up.
-fn on_main_after(app: &tauri::AppHandle, wait: Duration, then: fn(&WebviewWindow)) {
-    let app = app.clone();
-    tauri::async_runtime::spawn(async move {
-        tokio::time::sleep(wait).await;
+/// While the card `label` is up: show it once its page has had its time,
+/// settle its shadow, and keep noting which app is in front.
+async fn attend(app: tauri::AppHandle, label: String) {
+    let on_card = |then: fn(&WebviewWindow)| {
         let main = app.clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Some(window) = main.get_webview_window(LABEL) {
-                then(&window);
-            }
-        });
-    });
+        let label = label.clone();
+        let (sent, up) = tokio::sync::oneshot::channel();
+        let dispatched = app
+            .run_on_main_thread(move || {
+                let window = main.get_webview_window(&label);
+                if let Some(window) = &window {
+                    then(window);
+                }
+                let _ = sent.send(window.is_some());
+            })
+            .is_ok();
+        async move { dispatched && up.await.unwrap_or(false) }
+    };
+    tokio::time::sleep(REVEAL_WAIT).await;
+    if !on_card(reveal).await {
+        return;
+    }
+    tokio::time::sleep(SHADOW_SETTLE).await;
+    while on_card(|window| {
+        reshape_shadow(window);
+        note_front_app();
+    })
+    .await
+    {
+        tokio::time::sleep(FRONT_APP_STEP).await;
+    }
+}
+
+/// Remember the app in front, unless it is Chatpane. Main thread.
+fn note_front_app() {
+    // SAFETY: AppKit objects read on the main thread.
+    let pid: i32 = unsafe {
+        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
+        let front: *mut AnyObject = msg_send![workspace, frontmostApplication];
+        if front.is_null() {
+            0
+        } else {
+            msg_send![front, processIdentifier]
+        }
+    };
+    if pid != 0 && pid != std::process::id() as i32 {
+        FRONT_APP.store(pid, Ordering::Relaxed);
+    }
 }
 
 /// A see-through window in the screen's top right corner, on every Space and
@@ -159,28 +207,20 @@ fn place(window: &WebviewWindow, height: f64) {
 /// The page has drawn (it says so), or has had its time: show the card
 /// without activating Chatpane. Main thread.
 pub(crate) fn reveal(window: &WebviewWindow) {
-    if window.label() != LABEL || REVEALED.swap(true, Ordering::Relaxed) {
+    let Some(id) = alert_id(window.label()) else {
+        return;
+    };
+    if REVEALED.swap(id, Ordering::Relaxed) == id {
         return;
     }
     let Ok(ns_window) = window.ns_window() else {
         return;
     };
-    // SAFETY: AppKit objects read and messaged on the main thread; `ns_window`
-    // is this window's live NSWindow.
+    // SAFETY: this window's live NSWindow, on the main thread.
     unsafe {
-        let workspace: *mut AnyObject = msg_send![class!(NSWorkspace), sharedWorkspace];
-        let front: *mut AnyObject = msg_send![workspace, frontmostApplication];
-        let pid: i32 = if front.is_null() {
-            0
-        } else {
-            msg_send![front, processIdentifier]
-        };
-        FRONT_APP.store(pid, Ordering::Relaxed);
-        let ns_window = ns_window.cast::<AnyObject>();
-        let _: () = msg_send![ns_window, orderFrontRegardless];
+        let _: () = msg_send![ns_window.cast::<AnyObject>(), orderFrontRegardless];
     }
     reshape_shadow(window);
-    on_main_after(window.app_handle(), SHADOW_SETTLE, reshape_shadow);
 }
 
 /// The shadow follows what the page drew: the rounded card. Main thread.
@@ -199,10 +239,13 @@ pub(crate) fn close(app: &tauri::AppHandle, return_focus: bool) {
     let main = app.clone();
     let _ = app.run_on_main_thread(move || {
         let pid = FRONT_APP.swap(0, Ordering::Relaxed);
-        let open = main.get_webview_window(LABEL).is_some();
+        let open = main
+            .webview_windows()
+            .keys()
+            .any(|label| is_call_card_label(label));
         // Before the card goes, so no other Chatpane window takes its place
         // as the key window of an active Chatpane.
-        if open && return_focus && pid != 0 && pid != std::process::id() as i32 {
+        if open && return_focus && pid != 0 {
             // SAFETY: AppKit class methods on the main thread; a process that
             // has quit gives nil, which is checked.
             unsafe {
@@ -215,12 +258,14 @@ pub(crate) fn close(app: &tauri::AppHandle, return_focus: bool) {
                 }
             }
         }
-        destroy(&main);
+        destroy_all(&main);
     });
 }
 
-fn destroy(app: &tauri::AppHandle) {
-    if let Some(window) = app.get_webview_window(LABEL) {
-        let _ = window.destroy();
+fn destroy_all(app: &tauri::AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if is_call_card_label(&label) {
+            let _ = window.destroy();
+        }
     }
 }

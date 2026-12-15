@@ -481,7 +481,7 @@ fn has_visible_messenger_window(app: &tauri::AppHandle) -> bool {
     app.webview_windows().into_iter().any(|(label, window)| {
         label != "settings"
             // The call card is up exactly when Chatpane's own windows are not.
-            && label != crate::window::CALL_CARD_LABEL
+            && !crate::window::is_call_card_label(&label)
             && window.is_visible().unwrap_or(false)
             && !window.is_minimized().unwrap_or(false)
     })

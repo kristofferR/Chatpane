@@ -162,6 +162,30 @@ describe("incoming-call hook", () => {
     expect(accepted).toEqual([[context, false]]);
   });
 
+  test("a room's invite is left to Messenger's own dialog", async () => {
+    await boot(true);
+    const action = (scope.window as Window).__chatpaneCallAction!;
+    model.emit({
+      ...ringing,
+      context: { type: "room", room: { linkHash: "abc", roomName: "Room" } },
+    });
+    expect(action("7411", "answer")).toBe(false);
+    await flush();
+    expect(accepted).toEqual([]);
+    expect(action("7411", "decline")).toBe(true);
+  });
+
+  test("No Alert also holds for Messenger's own Do Not Disturb, which native cannot see", async () => {
+    await boot(true);
+    settings = { mute_notifications: true, calls_while_muted: "none" };
+    model.emit(ringing);
+    await flush();
+    await flush();
+    model.emit(null);
+    await flush();
+    expect(reports).toEqual([{ state: "ended", ring: "7411" }]);
+  });
+
   test("Messenger's own call notification is dropped while Chatpane follows the call", async () => {
     const { notify } = await boot(true);
     notify({ title: "Incoming call" });

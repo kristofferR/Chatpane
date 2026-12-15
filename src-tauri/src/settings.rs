@@ -1157,7 +1157,7 @@ fn apply_settings_inner(app: &tauri::AppHandle, s: &Settings, force: bool) {
     let zoom = change.any(&["zoom"]);
     for (label, window) in app.webview_windows() {
         // The call card keeps its own window level, background and size.
-        if label == crate::window::CALL_CARD_LABEL {
+        if crate::window::is_call_card_label(&label) {
             continue;
         }
         if chrome {

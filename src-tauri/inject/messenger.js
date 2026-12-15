@@ -9379,7 +9379,8 @@ ${button.innerHTML}`)
       inviterId: DIGITS.test(inviterId) ? inviterId : "",
       video: model.requestingVideo === true,
       group,
-      groupThread: group && DIGITS.test(groupThread) && groupThread !== "0" ? groupThread : ""
+      groupThread: group && DIGITS.test(groupThread) && groupThread !== "0" ? groupThread : "",
+      thread: thread2 !== null
     };
   }
   function inviteShape(invite) {
@@ -9683,6 +9684,8 @@ ${button.innerHTML}`)
     return details;
   }
   async function announce(ring) {
+    const settings = window.__CHATPANE_SETTINGS__;
+    if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
     let timer2;
     const details = await Promise.race([
       callerDetails(ring).catch(() => null),
@@ -9772,11 +9775,13 @@ ${button.innerHTML}`)
     window.__chatpaneCallAction = (ringId, action2) => {
       const model = context?.callInviteModel;
       try {
-        if (!model || ringingInvite(model.getCurrentInvite())?.ringId !== ringId) return false;
+        const ring = ringingInvite(model?.getCurrentInvite());
+        if (!model || ring?.ringId !== ringId) return false;
         if (action2 === "decline") {
           model.decline("IgnoreCall");
           return true;
         }
+        if (!ring.thread) return false;
         const calls = pageRequire()?.("ZenonPreCallHookBuilderHelper");
         calls.acceptCall(context, false).catch(() => diag("call.answer", "Messenger could not answer the call"));
         return true;

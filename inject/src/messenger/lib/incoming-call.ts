@@ -23,6 +23,8 @@ export interface Ring {
   group: boolean;
   /** The group conversation's id, to look its name up; "" for other calls. */
   groupThread: string;
+  /** A chat's call, which Messenger's accept takes; a room's invite is not. */
+  thread: boolean;
 }
 
 const RING_ID = /^[\w.:@-]{1,128}$/;
@@ -58,6 +60,7 @@ export function ringingInvite(invite: unknown): Ring | null {
     video: model.requestingVideo === true,
     group,
     groupThread: group && DIGITS.test(groupThread) && groupThread !== "0" ? groupThread : "",
+    thread: thread !== null,
   };
 }
 

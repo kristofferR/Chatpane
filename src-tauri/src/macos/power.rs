@@ -174,7 +174,7 @@ objc2::define_class!(
 
 fn dispatch_power_state(app: &tauri::AppHandle) {
     for (label, window) in app.webview_windows() {
-        if label == "settings" || label == crate::window::CALL_CARD_LABEL {
+        if label == "settings" || crate::window::is_call_card_label(&label) {
             continue;
         }
         sync_power_state(&window);

@@ -81,6 +81,10 @@ async function callerDetails(ring: Ring) {
 }
 
 async function announce(ring: Ring) {
+  // Muted here also means Messenger's own Do Not Disturb, which native does
+  // not see: No Alert keeps such a call off the screen.
+  const settings = window.__CHATPANE_SETTINGS__;
+  if (settings?.calls_while_muted === "none" && notificationsGloballyMuted(settings)) return;
   let timer: ReturnType<typeof setTimeout> | undefined;
   const details = await Promise.race([
     callerDetails(ring).catch(() => null),
@@ -188,11 +192,15 @@ export function initIncomingCalls() {
   window.__chatpaneCallAction = (ringId, action) => {
     const model = context?.callInviteModel;
     try {
-      if (!model || ringingInvite(model.getCurrentInvite())?.ringId !== ringId) return false;
+      const ring = ringingInvite(model?.getCurrentInvite());
+      if (!model || ring?.ringId !== ringId) return false;
       if (action === "decline") {
         model.decline("IgnoreCall");
         return true;
       }
+      // A room's invite is answered in Messenger's own dialog, which native
+      // has just brought forward.
+      if (!ring.thread) return false;
       // What Messenger's own Answer button runs: it opens the call window.
       const calls = pageRequire()?.("ZenonPreCallHookBuilderHelper") as {
         acceptCall(context: CallContext, hideE2eeAttributions: boolean): Promise<unknown>;

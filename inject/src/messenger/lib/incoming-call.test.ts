@@ -27,6 +27,7 @@ describe("ringingInvite", () => {
       video: false,
       group: false,
       groupThread: "",
+      thread: true,
     });
   });
 
@@ -37,6 +38,7 @@ describe("ringingInvite", () => {
       video: true,
       group: true,
       groupThread: "555000",
+      thread: true,
     });
   });
 
@@ -50,7 +52,7 @@ describe("ringingInvite", () => {
 
   test("a room call has no conversation to name", () => {
     const invite = { ...groupVideo, context: { type: "room", room: { roomName: "x" } } };
-    expect(ringingInvite(invite)).toMatchObject({ group: true, groupThread: "" });
+    expect(ringingInvite(invite)).toMatchObject({ group: true, groupThread: "", thread: false });
   });
 
   test("only a ringing invite with a usable id is a ring", () => {
