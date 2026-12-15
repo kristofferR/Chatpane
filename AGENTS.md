@@ -186,7 +186,7 @@ On `main` (committed `d8a25a6`).
   Messenger's own call invite and reports a ring's start and end as the signed
   `chatpane:incoming-call` event. `src-tauri/src/notifications/call.rs` shows
   it, whichever window is in front: Chatpane's call card on macOS
-  (`macos/call_card.rs`, a `call-<id>` window per call, page `dist/call.html`), an
+  (`macos/call_card.rs`, an AppKit panel that never activates Chatpane), an
   incoming-call toast on Windows, a critical notification on Linux. Debug
   builds with the `mcp` feature (`--debug --features diagnostics`) ring a test
   call with the `chatpane:debug-incoming-call` event
@@ -201,9 +201,8 @@ On `main` (committed `d8a25a6`).
   - **App commands are ACL-checked everywhere.** `build.rs` declares every
     command in `generate_handler!` through `AppManifest::commands`, so each
     one needs an `allow-<command>` grant: `settings.json` for the Settings
-    window, `connectivity.json` for the local connectivity screen, `call.json`
-    for the incoming-call card. A new command needs both the `build.rs` entry
-    and a grant.
+    window, `connectivity.json` for the local connectivity screen. A new
+    command needs both the `build.rs` entry and a grant.
   - The page calls only the file-touching commands in `page_commands.rs`
     (`choose_download`, `prepare_download`, `share_download`, `copy_image`),
     with serde-typed arguments.

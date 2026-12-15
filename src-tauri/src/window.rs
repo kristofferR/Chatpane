@@ -144,13 +144,6 @@ pub(crate) fn is_messenger_window_label(label: &str) -> bool {
 }
 
 pub(crate) const POPUP_LABEL_PREFIX: &str = "popup-";
-/// The incoming-call cards (macOS; `macos::call_card`), one window per call:
-/// Chatpane's own page, not a Messenger window.
-pub(crate) const CALL_CARD_LABEL_PREFIX: &str = "call-";
-
-pub(crate) fn is_call_card_label(label: &str) -> bool {
-    label.starts_with(CALL_CARD_LABEL_PREFIX)
-}
 
 /// Destroy a Messenger or Settings window. WebKitGTK keeps a destroyed
 /// webview's page running in its web process, hundreds of MB for the rest of

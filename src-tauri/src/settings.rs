@@ -1156,10 +1156,6 @@ fn apply_settings_inner(app: &tauri::AppHandle, s: &Settings, force: bool) {
     let menu_bar = change.any(&["hide_menu_bar"]);
     let zoom = change.any(&["zoom"]);
     for (label, window) in app.webview_windows() {
-        // The call card keeps its own window level, background and size.
-        if crate::window::is_call_card_label(&label) {
-            continue;
-        }
         if chrome {
             // Apply to every window (incl. the Settings dialog) so toggling
             // Always on Top from the dialog doesn't leave the dialog stuck

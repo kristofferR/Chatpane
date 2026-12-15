@@ -64,8 +64,9 @@ pub(crate) enum CallAction {
 }
 
 impl CallAction {
-    /// The action id shared by the call card, Windows toast arguments and
-    /// Freedesktop actions.
+    /// The action id in Windows toast arguments and Freedesktop actions. The
+    /// macOS card calls its buttons' actions directly.
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(crate) const fn id(self) -> &'static str {
         match self {
             Self::Answer => "call-answer",
@@ -80,6 +81,7 @@ impl CallAction {
         }
     }
 
+    #[cfg(any(not(target_os = "macos"), test))]
     pub(crate) fn from_id(id: &str) -> Option<Self> {
         [Self::Answer, Self::Decline]
             .into_iter()
@@ -195,7 +197,7 @@ pub(crate) fn on_report(app: &tauri::AppHandle, window: &str, report: CallReport
         CallReport::Ended { ring } => {
             if let Some(call) = take_active(|call| call.ring == ring) {
                 log::info!("incoming call ended (id {})", call.native_id);
-                withdraw(app, &call, false);
+                withdraw(app, &call);
             }
         }
     }
@@ -237,7 +239,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         })
     };
     if let Some(replaced) = replaced {
-        withdraw(app, &replaced, false);
+        withdraw(app, &replaced);
     }
     log::info!(
         "incoming call alert shown (id {native_id}, video {}, group {}, muted {muted})",
@@ -256,7 +258,7 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
         tokio::time::sleep(MAX_RING).await;
         if let Some(call) = take_active(|call| call.native_id == native_id) {
             log::info!("incoming call alert expired (id {native_id})");
-            withdraw(&expiring, &call, false);
+            withdraw(&expiring, &call);
         }
     });
 }
@@ -267,11 +269,11 @@ fn present(app: &tauri::AppHandle, native_id: u64, ring: &Ring, hide_preview: bo
     crate::macos::call_card::show(
         app,
         native_id,
-        &crate::macos::call_card::Card {
-            text: &text,
+        crate::macos::call_card::Card {
+            text,
             video: ring.video,
             // Only a picture the page drew within the avatar limits is shown.
-            icon: super::decode_png_data_url(icon).map(|_| icon),
+            picture: super::decode_png_data_url(icon),
         },
     );
 }
@@ -402,17 +404,14 @@ pub(crate) fn withdraw_at_exit(app: &tauri::AppHandle) {
         let _ = done.recv_timeout(Duration::from_secs(1));
         return;
     }
-    withdraw(app, &call, false);
+    withdraw(app, &call);
 }
 
-/// Take the alert off the screen and stop asking for attention. `declined`
-/// from the alert itself: the user goes back to what they were doing.
-fn withdraw(app: &tauri::AppHandle, call: &ActiveCall, declined: bool) {
+/// Take the alert off the screen and stop asking for attention.
+fn withdraw(app: &tauri::AppHandle, call: &ActiveCall) {
     set_attention(app, false);
     #[cfg(target_os = "macos")]
-    crate::macos::call_card::close(app, call.native_id, declined);
-    #[cfg(not(target_os = "macos"))]
-    let _ = declined;
+    crate::macos::call_card::close(app, call.native_id);
     #[cfg(target_os = "windows")]
     crate::windows::toast::hide_toast(app, call.native_id);
     #[cfg(target_os = "linux")]
@@ -465,7 +464,7 @@ pub(crate) fn on_action(
         "incoming call alert: {} (id {native_id})",
         action.map_or("opened", CallAction::page_verb)
     );
-    withdraw(&app, &call, !opens);
+    withdraw(&app, &call);
     let script = action.map(|action| {
         format!(
             "window.__chatpaneCallAction?.({}, {});",
@@ -523,31 +522,6 @@ fn run_in_window(app: &tauri::AppHandle, label: &str, script: Option<String>) {
     {
         log::warn!("incoming call action did not reach the page: {error}");
     }
-}
-
-/// The call card (`dist/call.html`, macOS): `ready` once its page is laid out,
-/// `open` for a click on it, or a button's action id. A card acts on the call
-/// it was opened for, which its window's label names.
-#[tauri::command]
-pub(crate) fn call_alert_action(window: tauri::WebviewWindow, action: String) {
-    #[cfg(target_os = "macos")]
-    {
-        let Some(native_id) = crate::macos::call_card::alert_id(window.label()) else {
-            return;
-        };
-        let app = window.app_handle().clone();
-        match CallAction::from_id(&action) {
-            Some(action) => on_action(app, native_id, Some(action), None),
-            None if action == "open" => on_action(app, native_id, None, None),
-            None if action == "ready" => {
-                let card = window.clone();
-                let _ = window.run_on_main_thread(move || crate::macos::call_card::reveal(&card));
-            }
-            None => {}
-        }
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = (window, action);
 }
 
 #[cfg(test)]
