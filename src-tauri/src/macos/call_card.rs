@@ -1,7 +1,7 @@
 //! Chatpane's incoming-call card (#347): a small window in the corner where
-//! macOS shows notifications, up while a call rings and Chatpane is not in
-//! front. A system notification would leave after a few seconds and keep
-//! Answer and Decline behind its Options button.
+//! macOS shows notifications, up while a call rings. A system notification
+//! would leave after a few seconds and keep Answer and Decline behind its
+//! Options button.
 //!
 //! The card never takes focus: it is ordered in without activating Chatpane.
 //! A click on it does activate Chatpane, as a click on any app's window does,

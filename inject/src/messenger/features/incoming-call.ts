@@ -2,10 +2,10 @@
 // A call that rings while Chatpane is hidden or behind other windows showed
 // only Messenger's in-page dialog. Chatpane follows Messenger's own invite
 // (see lib/incoming-call.ts) and reports when a call starts and stops ringing;
-// native shows an alert with Answer and Decline while no Messenger window is
-// in front, and those buttons come back here to run Messenger's own accept and
-// decline. Messenger's "Incoming call" web notification is dropped while
-// Chatpane follows the invite: it would arrive as a message notification.
+// native shows an alert with Answer and Decline, and those buttons come back
+// here to run Messenger's own accept and decline. Messenger's "Incoming call"
+// web notification is dropped while Chatpane follows the invite: it would
+// arrive as a message notification.
 //
 // While notifications are muted or paused, Calls While Muted decides: no
 // alert, the alert without Messenger's ringtone, or the alert and the

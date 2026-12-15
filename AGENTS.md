@@ -185,7 +185,7 @@ On `main` (committed `d8a25a6`).
 - **Incoming calls** — `inject/src/messenger/features/incoming-call.ts` follows
   Messenger's own call invite and reports a ring's start and end as the signed
   `chatpane:incoming-call` event. `src-tauri/src/notifications/call.rs` shows
-  it while no Messenger window is in front: Chatpane's call card on macOS
+  it, whichever window is in front: Chatpane's call card on macOS
   (`macos/call_card.rs`, a `call-<id>` window per call, page `dist/call.html`), an
   incoming-call toast on Windows, a critical notification on Linux. Debug
   builds ring a test call with the `chatpane:debug-incoming-call` event

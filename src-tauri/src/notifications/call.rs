@@ -2,11 +2,13 @@
 //!
 //! A Messenger window reports when a call starts and stops ringing
 //! (`chatpane:incoming-call`, signed by that window; see
-//! `inject/src/messenger/features/incoming-call.ts`). While no Messenger
-//! window is in front, the ring is shown where each system shows calls:
-//! Chatpane's own call card on macOS, a call notification on Windows and
-//! Linux. Answer and Decline run Messenger's own accept and decline in the
-//! window that reported the ring, and the alert goes when the ring ends.
+//! `inject/src/messenger/features/incoming-call.ts`). The ring is shown
+//! where each system shows calls: Chatpane's own call card on macOS, a call
+//! notification on Windows and Linux. It shows with a Messenger window in
+//! front too, next to Messenger's own dialog, so it is still there when the
+//! user moves to another app. Answer and Decline run Messenger's own accept
+//! and decline in the window that reported the ring, and the alert goes when
+//! the ring ends.
 //!
 //! Messenger's ringtone is the only sound. The page silences it under the
 //! same rule this module applies to the alert (`CallsWhileMuted`).
@@ -186,17 +188,6 @@ fn take_active(matches: impl Fn(&ActiveCall) -> bool) -> Option<ActiveCall> {
     }
 }
 
-/// Whether the user is looking at a Messenger window, where Messenger's own
-/// dialog is the alert. Windows' Show Desktop minimizes a window and leaves
-/// it focused, so focus alone does not say so.
-fn messenger_window_in_front(app: &tauri::AppHandle) -> bool {
-    app.webview_windows().iter().any(|(label, window)| {
-        crate::window::is_messenger_window_label(label)
-            && window.is_focused().unwrap_or(false)
-            && !window.is_minimized().unwrap_or(false)
-    })
-}
-
 /// A signed report from the Messenger window `window`.
 pub(crate) fn on_report(app: &tauri::AppHandle, window: &str, report: CallReport) {
     match report {
@@ -228,11 +219,6 @@ fn start(app: &tauri::AppHandle, window: &str, ring: &Ring) {
     };
     if !alerts(muted, while_muted) {
         log::info!("incoming call not alerted: notifications muted or paused");
-        return;
-    }
-    // Messenger's own dialog is in front of the user already.
-    if messenger_window_in_front(app) {
-        log::info!("incoming call not alerted: a Messenger window is in front");
         return;
     }
     let native_id = super::next_native_notification_id();
