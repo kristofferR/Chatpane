@@ -11,8 +11,9 @@
 //! - an ordered-out window is also ordered in at the back, fully transparent
 //!   and ignoring the mouse.
 //!
-//! Everything is restored when the action ends. If the user reveals the
-//! window meanwhile (tray, Dock, focus), it becomes opaque at once and stays.
+//! Everything is restored when the action ends, or when the last of several
+//! overlapping ones does. If the user reveals the window meanwhile (tray,
+//! Dock, focus), it becomes opaque at once and stays.
 
 use std::sync::Mutex;
 use std::time::Duration;
@@ -26,6 +27,8 @@ struct Engaged {
     occlusion_detection_was_enabled: bool,
     /// Set while Chatpane holds an ordered-out window in, transparent.
     ordered_in: Option<Transparency>,
+    /// Guards sharing this engagement. The window is restored with the last.
+    users: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -34,8 +37,30 @@ struct Transparency {
     ignored_mouse: bool,
 }
 
-// Notification actions are serialized natively, so one engagement at a time.
+// Notification actions are serialized natively, but declining a call runs
+// beside them: overlapping guards share the one engagement.
 static ENGAGED: Mutex<Option<Engaged>> = Mutex::new(None);
+
+/// Join the engagement another action already holds, keeping the window state
+/// it saved.
+fn join(held: &mut Option<Engaged>) -> bool {
+    let Some(engaged) = held else {
+        return false;
+    };
+    engaged.users += 1;
+    true
+}
+
+/// One guard is done. Returns what to restore once the last one is.
+fn leave(held: &mut Option<Engaged>) -> Option<Engaged> {
+    match held {
+        Some(engaged) if engaged.users > 1 => {
+            engaged.users -= 1;
+            None
+        }
+        _ => held.take(),
+    }
+}
 
 /// Restores the main window when dropped.
 pub(crate) struct ForegroundRender {
@@ -70,6 +95,9 @@ pub(crate) fn begin(app: &tauri::AppHandle) -> Option<ForegroundRender> {
 
 /// Runs on the main thread inside `with_webview`.
 fn engage(webview: *mut AnyObject) -> Option<bool> {
+    if join(&mut ENGAGED.lock().unwrap()) {
+        return Some(true);
+    }
     if !responds(webview, sel!(_setWindowOcclusionDetectionEnabled:))
         || !responds(webview, sel!(_windowOcclusionDetectionEnabled))
     {
@@ -107,6 +135,7 @@ fn engage(webview: *mut AnyObject) -> Option<bool> {
         *ENGAGED.lock().unwrap() = Some(Engaged {
             occlusion_detection_was_enabled,
             ordered_in,
+            users: 1,
         });
         Some(true)
     }
@@ -124,7 +153,7 @@ impl Drop for ForegroundRender {
 
 /// Undo `engage`. Runs on the main thread inside `with_webview`.
 fn release(webview: *mut AnyObject) {
-    let Some(engaged) = ENGAGED.lock().unwrap().take() else {
+    let Some(engaged) = leave(&mut ENGAGED.lock().unwrap()) else {
         return;
     };
     if !responds(webview, sel!(_setWindowOcclusionDetectionEnabled:)) {
@@ -218,4 +247,35 @@ pub(crate) fn hand_over(window: &tauri::WebviewWindow) -> bool {
         unsafe { restore_transparency(ns_window.cast(), transparency) };
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn overlapping_guards_restore_the_first_saved_state_once() {
+        let mut held = None;
+        assert!(!join(&mut held));
+        held = Some(Engaged {
+            occlusion_detection_was_enabled: true,
+            ordered_in: Some(Transparency {
+                alpha: 1.0,
+                ignored_mouse: false,
+            }),
+            users: 1,
+        });
+        // A call is declined while a notification action holds the window.
+        assert!(join(&mut held));
+        assert!(leave(&mut held).is_none());
+        let restored = leave(&mut held).expect("the last guard restores the window");
+        assert!(restored.occlusion_detection_was_enabled);
+        assert!(
+            restored
+                .ordered_in
+                .is_some_and(|saved| !saved.ignored_mouse)
+        );
+        assert!(held.is_none());
+        assert!(leave(&mut held).is_none());
+    }
 }
