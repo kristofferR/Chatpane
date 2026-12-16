@@ -47,6 +47,20 @@ pub(crate) enum BadgeMode {
     Dot,
 }
 
+/// What an incoming call does while notifications are muted or paused (#347).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum CallsWhileMuted {
+    /// No alert and no ringtone.
+    None,
+    /// The alert, without Messenger's ringtone.
+    #[default]
+    Silent,
+    /// The alert and the ringtone, as when nothing is muted.
+    Ring,
+}
+
 /// macOS/Linux tray artwork.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(ts_rs::TS))]
@@ -224,6 +238,11 @@ pub(crate) struct Settings {
     pub(crate) notification_sound_choice: Option<crate::sound::NotificationSound>,
     /// Notify without the sender name or message text (privacy).
     pub(crate) hide_notification_preview: bool,
+    /// What an incoming call does while notifications are muted or paused.
+    #[serde(deserialize_with = "or_default")]
+    pub(crate) calls_while_muted: CallsWhileMuted,
+    /// Show and focus the window a call rings in, as well as alerting.
+    pub(crate) open_window_on_call: bool,
     /// Notify for messages in group chats. Off leaves group messages to the
     /// unread badge. On by default.
     pub(crate) notify_group_chats: bool,
@@ -431,6 +450,8 @@ impl Default for Settings {
             notification_sound: true,
             notification_sound_choice: None,
             hide_notification_preview: false,
+            calls_while_muted: CallsWhileMuted::default(),
+            open_window_on_call: false,
             notify_group_chats: true,
             notify_reactions: true,
             notification_reaction: "👍".into(),

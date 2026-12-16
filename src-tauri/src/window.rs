@@ -1979,6 +1979,14 @@ fn init_script(
     }}
     return chatpaneAuthorizedEmit('chatpane:reply-result', {{ id: id, attempt: attempt, ok: ok }});
   }};
+  // A call started or stopped ringing in this window (#347). Signed, so the
+  // alert knows which window to answer in and no page script can raise one.
+  var chatpaneCallAlert = function (payload) {{
+    if (!chatpaneAuthorizedEmit) {{
+      return NativePromise.reject(new Error('native bridge unavailable'));
+    }}
+    return chatpaneAuthorizedEmit('chatpane:incoming-call', payload);
+  }};
   // A signed request whose signed '<event>-result' carries JSON `data` for
   // this call alone: scheduled messages (scheduled_send.rs), pinned chats
   // (pinned_chats.rs) and kept unsent messages (unsent_messages.rs).

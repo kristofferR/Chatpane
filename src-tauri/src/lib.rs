@@ -1272,6 +1272,7 @@ pub fn run() {
             commands::copy_share_message,
             commands::open_github,
             account::messenger_account,
+            account::messenger_supports_calls,
             account::set_messenger_account,
             account::messenger_profile,
             log_out::log_out,
@@ -1981,6 +1982,46 @@ pub fn run() {
                 });
             }
 
+            // A call started or stopped ringing in a Messenger window (#347).
+            // Signed: the alert answers in the window that reported it, and
+            // only Chatpane's own script can raise one.
+            let call_handle = app.handle().clone();
+            app.listen_any("chatpane:incoming-call", move |event| {
+                let Ok(signed) = serde_json::from_str::<SignedAction>(event.payload()) else {
+                    log::warn!("chatpane:incoming-call payload did not parse");
+                    return;
+                };
+                let Some(label) =
+                    signed_action_window(&call_handle, "chatpane:incoming-call", &signed)
+                        .filter(|label| is_messenger_window_label(label))
+                else {
+                    log::warn!("chatpane:incoming-call was not authorized by a Messenger window");
+                    return;
+                };
+                match serde_json::from_str::<notifications::call::CallReport>(&signed.message) {
+                    Ok(report) => notifications::call::on_report(&call_handle, &label, report),
+                    Err(error) => {
+                        log::warn!("chatpane:incoming-call message did not parse: {error}");
+                    }
+                }
+            });
+
+            // Debug builds only: ring or end a call as if the main window had
+            // reported it, so each system's alert can be exercised without a
+            // real call.
+            #[cfg(all(feature = "mcp", debug_assertions))]
+            {
+                let debug_call_handle = app.handle().clone();
+                app.listen_any("chatpane:debug-incoming-call", move |event| {
+                    match serde_json::from_str::<notifications::call::CallReport>(event.payload()) {
+                        Ok(report) => {
+                            notifications::call::on_report(&debug_call_handle, "main", report);
+                        }
+                        Err(error) => log::warn!("debug incoming call did not parse: {error}"),
+                    }
+                });
+            }
+
             // Health notice from the page's sync monitor: a native heads-up
             // when Messenger's data sync degrades while the app looks fine.
             // Fixed strings only — the remote page's text is never rendered.
@@ -2169,8 +2210,9 @@ pub fn run() {
                 }
             }
 
-            #[cfg(target_os = "linux")]
             if let tauri::RunEvent::Exit = event {
+                notifications::call::withdraw_at_exit(app);
+                #[cfg(target_os = "linux")]
                 tray_badge::clear_unity_launcher_count();
             }
 

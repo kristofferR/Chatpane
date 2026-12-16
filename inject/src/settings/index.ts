@@ -1,4 +1,5 @@
 import { formatLocale, settingsText as t, settingsPlural as tn } from "../i18n";
+import { engineSupportsCalls } from "../messenger/lib/calls";
 import { invoke, listen } from "./bridge";
 import {
   type BrowseState,
@@ -98,6 +99,11 @@ const FIELDS = [
     "hide_notification_preview",
     t("settings.notifications.hide_notification_preview.label"),
     t("settings.notifications.hide_notification_preview.hint"),
+  ],
+  [
+    "open_window_on_call",
+    t("settings.notifications.open_window_on_call.label"),
+    t("settings.notifications.open_window_on_call.hint"),
   ],
   [
     "group_notifications_by_conversation",
@@ -222,6 +228,10 @@ const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 const IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
 const IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
 const runtimeCapabilities = BOOT.capabilities;
+// Settings' own engine answers first, so the call rows don't wait for the
+// Messenger view; refreshCallSupport() asks that view, the only one with
+// WebRTC enabled on Linux.
+let callsSupported = engineSupportsCalls(window);
 
 // The shared attention setting is a Dock bounce on macOS and a taskbar
 // flash on Windows — same setting, per-OS wording (defined here because the
@@ -267,7 +277,13 @@ const TABS: Tab[] = [
     label: t("settings.tab.notifications"),
     icon: ICONS.notifications,
     cards: [
-      ["mute_notifications", "do_not_disturb", "account_notice"],
+      [
+        "mute_notifications",
+        "do_not_disturb",
+        "account_notice",
+        "calls_while_muted",
+        "open_window_on_call",
+      ],
       ["notification_sound", "hide_notification_preview", "notification_reaction"],
       ["notify_group_chats", "notify_reactions", "muted_conversations"],
       [
@@ -2171,6 +2187,23 @@ function mutedConversationsRow() {
   );
 }
 
+// What an incoming call does while notifications are muted or paused (#347).
+function callsWhileMutedRow() {
+  return selectRow(
+    settings.calls_while_muted,
+    "silent",
+    [
+      ["none", t("settings.notifications.calls_while_muted.none")],
+      ["silent", t("settings.notifications.calls_while_muted.silent")],
+      ["ring", t("settings.notifications.calls_while_muted.ring")],
+    ],
+    t("settings.notifications.calls_while_muted.label"),
+    t("settings.notifications.calls_while_muted.hint"),
+    false,
+    (value) => persist({ key: "calls_while_muted", value }),
+  );
+}
+
 // Notification sound: Off, the system default, the OS's own sounds and
 // the ones added with Choose file… (Ref #363, #446).
 let sounds: SoundOption[] | null = null; // [{ label, sound }] from the backend, read once per window
@@ -2876,6 +2909,7 @@ const CUSTOM_ROWS = {
   zoom: zoomRow,
   badge_mode: badgeModeRow,
   muted_conversations: mutedConversationsRow,
+  calls_while_muted: callsWhileMutedRow,
   notification_reaction: notificationReactionRow,
   notification_sound: notificationSoundRow,
   update_check_hours: updateCheckHoursRow,
@@ -2915,6 +2949,8 @@ function renderBody() {
     const card = document.createElement("section");
     card.className = "card";
     for (const key of entry) {
+      if (!callsSupported && (key === "calls_while_muted" || key === "open_window_on_call"))
+        continue;
       card.appendChild(isCustomRow(key) ? CUSTOM_ROWS[key]() : switchRow(key));
     }
     root.appendChild(card);
@@ -2984,6 +3020,30 @@ async function refreshBackdrop() {
   }
 }
 listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+
+// Settings has a separate WebKit configuration. Ask the Messenger view,
+// which enables WebRTC, whether its engine can run calls (#345).
+let callSupportReading = false;
+let callSupportRetry: ReturnType<typeof setTimeout> | undefined;
+async function refreshCallSupport() {
+  if (callSupportReading) return;
+  clearTimeout(callSupportRetry);
+  callSupportReading = true;
+  try {
+    const supported = await invoke("messenger_supports_calls");
+    if (supported === callsSupported) return;
+    callsSupported = supported;
+    if (activeTab === "notifications") render();
+  } catch (error) {
+    console.error(error);
+    // Messenger may still be loading its account bridge behind Settings.
+    callSupportRetry = setTimeout(refreshCallSupport, 1000);
+  } finally {
+    callSupportReading = false;
+  }
+}
+window.addEventListener("focus", refreshCallSupport);
+void refreshCallSupport();
 // The theme cards and the switch follow light or dark, which follows the OS
 // while Theme is System.
 window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {

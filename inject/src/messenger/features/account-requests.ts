@@ -6,6 +6,7 @@
 // sound list.
 import { t } from "../../i18n";
 import { diag, invoke } from "../bridge";
+import { engineSupportsCalls } from "../lib/calls";
 import { pageRequire } from "../lib/facebook-loader";
 import { logOutOfFacebook } from "../lib/log-out";
 import { changeMessengerAccount, readMessengerAccount } from "../lib/messenger-account";
@@ -25,6 +26,7 @@ export function initAccountRequests() {
     return account;
   };
   const actions: Record<string, Action> = {
+    "call-support": async () => engineSupportsCalls(window),
     // Log Out (Ref #356): Facebook's own logout, so the session ends there too.
     "log-out": () =>
       logOutOfFacebook({

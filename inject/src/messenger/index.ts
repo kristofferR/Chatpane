@@ -27,6 +27,7 @@ import { initForceTheme, initThemeMarkers } from "./features/force-theme";
 import { initFullscreenPolyfill } from "./features/fullscreen";
 import { initHideNames } from "./features/hide-names";
 import { initImagePaste } from "./features/image-paste";
+import { initIncomingCalls } from "./features/incoming-call";
 import { initLinkHandling } from "./features/link-handling";
 import { initLinuxCallNotice } from "./features/linux-call-notice";
 import { initListRowMarks } from "./features/list-row-marks";
@@ -133,6 +134,7 @@ function main() {
   initFeature("quick-mute", initQuickMute);
   initFeature("read-ahead", initReadAhead);
   initFeature("notification-actions", initNotificationActions);
+  initFeature("incoming-calls", initIncomingCalls);
   initMessengerFeature("scheduled-send", initScheduledSend);
   initFeature("hide-names", initHideNames);
   initFeature("pane-resize", initPaneResize);

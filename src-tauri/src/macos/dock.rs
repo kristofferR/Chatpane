@@ -63,3 +63,23 @@ pub(crate) fn install_dock_menu_provider() {
         );
     }
 }
+
+/// Bounce the Dock icon until Chatpane is opened, for a ringing call, or stop
+/// the bouncing. tao's `request_user_attention(None)` cannot cancel a request
+/// on macOS, so AppKit is asked directly. Main thread.
+pub(crate) fn set_call_attention(ringing: bool) {
+    use objc2_app_kit::{NSApplication, NSRequestUserAttentionType};
+
+    static REQUEST: std::sync::Mutex<Option<isize>> = std::sync::Mutex::new(None);
+    let Some(main_thread) = objc2::MainThreadMarker::new() else {
+        return;
+    };
+    let app = NSApplication::sharedApplication(main_thread);
+    let mut request = REQUEST.lock().unwrap();
+    if let Some(previous) = request.take() {
+        app.cancelUserAttentionRequest(previous);
+    }
+    if ringing {
+        *request = Some(app.requestUserAttention(NSRequestUserAttentionType::CriticalRequest));
+    }
+}

@@ -44,6 +44,15 @@
   var settingsText = text;
   var settingsPlural = plural;
 
+  // inject/src/messenger/lib/calls.ts
+  function engineSupportsCalls(engine) {
+    const sender = engine.RTCRtpSender?.prototype;
+    if (typeof engine.RTCPeerConnection !== "function" || !sender) return false;
+    const scriptTransform = "transform" in sender && typeof engine.RTCRtpScriptTransform === "function";
+    const encodedStreams = typeof sender.createEncodedStreams === "function";
+    return scriptTransform || encodedStreams;
+  }
+
   // inject/src/settings/bridge.ts
   function invoke(command, ...args) {
     const bridge = window.__TAURI_INTERNALS__;
@@ -540,6 +549,11 @@
       settingsText("settings.notifications.hide_notification_preview.hint")
     ],
     [
+      "open_window_on_call",
+      settingsText("settings.notifications.open_window_on_call.label"),
+      settingsText("settings.notifications.open_window_on_call.hint")
+    ],
+    [
       "group_notifications_by_conversation",
       settingsText("settings.notifications.group_by_conversation.label"),
       settingsText("settings.notifications.group_by_conversation.hint")
@@ -650,6 +664,7 @@
   var IS_WINDOWS = /Win/.test(navigator.platform || navigator.userAgent);
   var IS_LINUX = !IS_MAC && !IS_WINDOWS && /Linux/.test(navigator.userAgent);
   var runtimeCapabilities = BOOT.capabilities;
+  var callsSupported = engineSupportsCalls(window);
   if (IS_WINDOWS) {
     FIELD_META.attention_on_message = {
       label: settingsText("settings.notifications.attention.label_windows"),
@@ -684,7 +699,13 @@
       label: settingsText("settings.tab.notifications"),
       icon: ICONS.notifications,
       cards: [
-        ["mute_notifications", "do_not_disturb", "account_notice"],
+        [
+          "mute_notifications",
+          "do_not_disturb",
+          "account_notice",
+          "calls_while_muted",
+          "open_window_on_call"
+        ],
         ["notification_sound", "hide_notification_preview", "notification_reaction"],
         ["notify_group_chats", "notify_reactions", "muted_conversations"],
         [
@@ -2290,6 +2311,21 @@
       (value) => persist({ key: "muted_conversations", value })
     );
   }
+  function callsWhileMutedRow() {
+    return selectRow(
+      settings.calls_while_muted,
+      "silent",
+      [
+        ["none", settingsText("settings.notifications.calls_while_muted.none")],
+        ["silent", settingsText("settings.notifications.calls_while_muted.silent")],
+        ["ring", settingsText("settings.notifications.calls_while_muted.ring")]
+      ],
+      settingsText("settings.notifications.calls_while_muted.label"),
+      settingsText("settings.notifications.calls_while_muted.hint"),
+      false,
+      (value) => persist({ key: "calls_while_muted", value })
+    );
+  }
   var sounds = null;
   var soundValue = (sound) => JSON.stringify(sound);
   function notificationSoundRow() {
@@ -2877,6 +2913,7 @@
     zoom: zoomRow,
     badge_mode: badgeModeRow,
     muted_conversations: mutedConversationsRow,
+    calls_while_muted: callsWhileMutedRow,
     notification_reaction: notificationReactionRow,
     notification_sound: notificationSoundRow,
     update_check_hours: updateCheckHoursRow,
@@ -2913,6 +2950,8 @@
       const card = document.createElement("section");
       card.className = "card";
       for (const key of entry) {
+        if (!callsSupported && (key === "calls_while_muted" || key === "open_window_on_call"))
+          continue;
         card.appendChild(isCustomRow(key) ? CUSTOM_ROWS[key]() : switchRow(key));
       }
       root.appendChild(card);
@@ -2973,6 +3012,26 @@
     }
   }
   listen("chatpane:backdrop", refreshBackdrop).then(refreshBackdrop, console.error);
+  var callSupportReading = false;
+  var callSupportRetry;
+  async function refreshCallSupport() {
+    if (callSupportReading) return;
+    clearTimeout(callSupportRetry);
+    callSupportReading = true;
+    try {
+      const supported = await invoke("messenger_supports_calls");
+      if (supported === callsSupported) return;
+      callsSupported = supported;
+      if (activeTab === "notifications") render();
+    } catch (error) {
+      console.error(error);
+      callSupportRetry = setTimeout(refreshCallSupport, 1e3);
+    } finally {
+      callSupportReading = false;
+    }
+  }
+  window.addEventListener("focus", refreshCallSupport);
+  void refreshCallSupport();
   window.matchMedia("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
     if (settings.theme !== "system") return;
     syncPreviewMode();

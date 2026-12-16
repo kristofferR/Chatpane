@@ -1,7 +1,8 @@
 //! Changes from Settings, applied to the latest snapshot inside the settings worker.
 
 use crate::settings::{
-    BadgeMode, DownloadBehavior, NicknameScope, Settings, ThemeChoice, TrayIconStyle, WindowEffect,
+    BadgeMode, CallsWhileMuted, DownloadBehavior, NicknameScope, Settings, ThemeChoice,
+    TrayIconStyle, WindowEffect,
 };
 use crate::sound::NotificationSound;
 
@@ -47,6 +48,8 @@ setting_changes! {
     UnreadBadge => unread_badge: bool,
     BadgeMode => badge_mode: BadgeMode,
     MutedConversations => muted_conversations: Option<String>,
+    CallsWhileMuted => calls_while_muted: CallsWhileMuted,
+    OpenWindowOnCall => open_window_on_call: bool,
     Theme => theme: ThemeChoice,
     ColorTheme => color_theme: String,
     AccentColor => accent_color: String,

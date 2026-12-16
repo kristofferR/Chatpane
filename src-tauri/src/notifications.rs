@@ -34,6 +34,7 @@ use crate::settings::AppState;
 use crate::sound::Sound;
 use crate::tray::show_main_with_activation_token;
 
+pub(crate) mod call;
 #[cfg(target_os = "linux")]
 mod portal;
 
@@ -1138,6 +1139,8 @@ struct LinuxNotificationCapabilities {
     inline_reply: bool,
     /// The server plays `sound-name` and `sound-file` hints.
     sound: bool,
+    /// The server reads the body as markup.
+    body_markup: bool,
 }
 
 #[cfg(target_os = "linux")]
@@ -1146,7 +1149,24 @@ fn capabilities_from_names(names: &[String]) -> LinuxNotificationCapabilities {
         actions: names.iter().any(|value| value == "actions"),
         inline_reply: names.iter().any(|value| value == "inline-reply"),
         sound: names.iter().any(|value| value == "sound"),
+        body_markup: names.iter().any(|value| value == "body-markup"),
     }
+}
+
+/// A message or a name is text, never tags: escaped for a server that reads
+/// the body as markup, so `<3` and a group called `A & B` show as written.
+#[cfg(target_os = "linux")]
+fn escape_body_markup(body: &str) -> String {
+    let mut escaped = String::with_capacity(body.len());
+    for character in body.chars() {
+        match character {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            other => escaped.push(other),
+        }
+    }
+    escaped
 }
 
 #[cfg(target_os = "linux")]
@@ -1327,6 +1347,7 @@ enum LinuxSignalDecision {
     Open,
     Reply(String),
     Action(NotificationAction),
+    Call(call::CallAction),
     Closed,
     AwaitReply,
 }
@@ -1343,8 +1364,11 @@ fn classify_linux_signal(
         LinuxNotificationSignal::Action(action) if action == "inline-reply" => {
             LinuxSignalDecision::AwaitReply
         }
-        LinuxNotificationSignal::Action(action) => NotificationAction::from_id(&action)
-            .map_or(LinuxSignalDecision::Open, LinuxSignalDecision::Action),
+        LinuxNotificationSignal::Action(action) => match call::CallAction::from_id(&action) {
+            Some(call) => LinuxSignalDecision::Call(call),
+            None => NotificationAction::from_id(&action)
+                .map_or(LinuxSignalDecision::Open, LinuxSignalDecision::Action),
+        },
         LinuxNotificationSignal::Reply(text) => LinuxSignalDecision::Reply(text),
         // Some servers close the notification immediately after invoking its
         // reply action. Keep the short reply grace period alive in that case.
@@ -1360,6 +1384,8 @@ enum LinuxNotificationResponse {
     OpenComposer,
     Reply(String),
     Action(NotificationAction),
+    /// Answer or Decline on an incoming-call alert.
+    Call(call::CallAction),
     Closed,
 }
 
@@ -1642,6 +1668,16 @@ impl PendingLinuxNotifications {
                     ),
                 ))
             }
+            LinuxSignalDecision::Call(action) => {
+                let entry = self.entries.remove(&id)?;
+                Some((
+                    entry.handler,
+                    (
+                        LinuxNotificationResponse::Call(action),
+                        entry.activation_token,
+                    ),
+                ))
+            }
             LinuxSignalDecision::Closed => {
                 let entry = self.entries.remove(&id)?;
                 Some((
@@ -1803,13 +1839,21 @@ struct LinuxNotifyPayload {
     body: String,
     actions: Vec<String>,
     hints: HashMap<&'static str, zbus::zvariant::Value<'static>>,
+    /// Freedesktop `expire_timeout` in milliseconds; -1 leaves it to the server.
+    expire_timeout: i32,
 }
+
+/// Told the server's id for a notification once it is showing, so it can be
+/// closed again (an incoming-call alert, when the call stops ringing).
+#[cfg(target_os = "linux")]
+type LinuxShownHandler = Box<dyn FnOnce(u32) + Send>;
 
 #[cfg(target_os = "linux")]
 struct PreparedLinuxNotification {
     payload: LinuxNotifyPayload,
     play_sound: Option<PathBuf>,
     on_response: LinuxResponseHandler,
+    on_shown: Option<LinuxShownHandler>,
 }
 
 #[cfg(target_os = "linux")]
@@ -1817,6 +1861,7 @@ struct InFlightLinuxDispatch {
     bus_generation: u64,
     play_sound: Option<PathBuf>,
     on_response: LinuxResponseHandler,
+    on_shown: Option<LinuxShownHandler>,
     allow_retry: bool,
 }
 
@@ -1849,6 +1894,10 @@ struct LinuxNotificationRequest {
     image: Option<Vec<u8>>,
     sound: Sound,
     message: Option<LinuxMessageContext>,
+    /// An incoming-call alert: critical, with Answer and Decline, and on
+    /// screen while the call can ring. Snap's portal shows it as a plain
+    /// notification.
+    call: Option<LinuxShownHandler>,
     on_response: LinuxResponseHandler,
 }
 
@@ -1965,7 +2014,7 @@ async fn execute_notify_rpc(
                     payload.body.as_str(),
                     &payload.actions,
                     &payload.hints,
-                    -1_i32,
+                    payload.expire_timeout,
                 ),
             ),
         )
@@ -2082,6 +2131,9 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
                         if let Some(file) = in_flight.play_sound {
                             crate::sound::play_file(&file);
                         }
+                        if let Some(on_shown) = in_flight.on_shown {
+                            on_shown(notification_id);
+                        }
                         let replayed = pending.insert_and_replay(
                             notification_id,
                             owner,
@@ -2118,6 +2170,7 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
                                 payload: *payload,
                                 play_sound: in_flight.play_sound,
                                 on_response: in_flight.on_response,
+                                on_shown: in_flight.on_shown,
                             },
                             false,
                         )
@@ -2167,6 +2220,7 @@ async fn run_linux_notification_actor_with<Open, OpenFut, Reset, ResetFut>(
                 bus_generation: *generation,
                 play_sound: job.play_sound,
                 on_response: job.on_response,
+                on_shown: job.on_shown,
                 allow_retry,
             },
         );
@@ -2197,6 +2251,7 @@ fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationR
             image,
             sound,
             message,
+            call,
             on_response,
         } = request;
 
@@ -2231,7 +2286,7 @@ fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationR
             return;
         }
 
-        let capabilities = if message.is_some() || sound != Sound::Silent {
+        let capabilities = if message.is_some() || call.is_some() || sound != Sound::Silent {
             linux_notification_capabilities().await
         } else {
             LinuxNotificationCapabilities::default()
@@ -2289,15 +2344,32 @@ fn enqueue_linux_notification(app: tauri::AppHandle, request: LinuxNotificationR
             // Send pixels over D-Bus: the host daemon cannot read sandbox-private paths.
             hints.insert("image-data", image_data);
         }
+        let mut actions = linux_notification_actions(allow_inline_reply, quick_actions);
+        if call.is_some() {
+            call::linux_call_hints(&mut hints);
+            if capabilities.actions {
+                call::linux_call_actions(&mut actions);
+            }
+        }
         let prepared = PreparedLinuxNotification {
             payload: LinuxNotifyPayload {
                 title,
-                body,
-                actions: linux_notification_actions(allow_inline_reply, quick_actions),
+                body: if capabilities.body_markup {
+                    escape_body_markup(&body)
+                } else {
+                    body
+                },
+                actions,
                 hints,
+                expire_timeout: if call.is_some() {
+                    call::LINUX_EXPIRE_MS
+                } else {
+                    -1
+                },
             },
             play_sound: linux_sound.play,
             on_response,
+            on_shown: call,
         };
         if let Err(tokio::sync::mpsc::error::SendError(job)) =
             linux_notification_sender().send(prepared)
@@ -3443,7 +3515,7 @@ pub(crate) fn show_message_notification(
                 action,
                 activation_token,
             ),
-            LinuxNotificationResponse::Closed => {
+            LinuxNotificationResponse::Closed | LinuxNotificationResponse::Call(_) => {
                 let _ = take_notification_route(native_id);
             }
         });
@@ -3460,6 +3532,7 @@ pub(crate) fn show_message_notification(
                     thread_path,
                     offered_actions: linux_offered_actions,
                 }),
+                call: None,
                 on_response,
             },
         );
@@ -3623,6 +3696,7 @@ pub(crate) fn show_sync_alert(app: tauri::AppHandle, source: SyncAlertSource, ki
                 image: None,
                 sound: Sound::Silent,
                 message: None,
+                call: None,
                 on_response: Box::new(move |(response, activation_token)| {
                     if matches!(
                         response,
@@ -3801,6 +3875,7 @@ fn deliver_plain_notice_with_id(
                 image: None,
                 sound,
                 message: None,
+                call: None,
                 on_response: Box::new(move |(response, token)| {
                     if matches!(
                         response,
@@ -3961,11 +4036,13 @@ mod tests {
                 body: "hello".into(),
                 actions: linux_notification_actions(true, &[]),
                 hints: linux_notification_hints(&crate::sound::SoundHint::Silent, true),
+                expire_timeout: -1,
             },
             play_sound: None,
             on_response: Box::new(move |response| {
                 let _ = tx.send(response);
             }),
+            on_shown: None,
         }
     }
 
@@ -4577,7 +4654,7 @@ mod tests {
         let supported = LinuxNotificationCapabilities {
             actions: true,
             inline_reply: true,
-            sound: false,
+            ..Default::default()
         };
         assert!(linux_reply_eligible(
             false,
@@ -4607,8 +4684,7 @@ mod tests {
             Some("/t/123/"),
             LinuxNotificationCapabilities {
                 actions: true,
-                inline_reply: false,
-                sound: false,
+                ..Default::default()
             },
             false,
         ));
@@ -4986,6 +5062,7 @@ mod tests {
     fn linux_capabilities_and_actions_match_freedesktop_wire_shape() {
         let caps = capabilities_from_names(&[
             "body".into(),
+            "body-markup".into(),
             "actions".into(),
             "inline-reply".into(),
             "sound".into(),
@@ -4996,7 +5073,12 @@ mod tests {
                 actions: true,
                 inline_reply: true,
                 sound: true,
+                body_markup: true,
             }
+        );
+        assert_eq!(
+            escape_body_markup("A & B <3 <b>you</b>"),
+            "A &amp; B &lt;3 &lt;b&gt;you&lt;/b&gt;"
         );
         assert_eq!(
             capabilities_from_names(&["body".into()]),

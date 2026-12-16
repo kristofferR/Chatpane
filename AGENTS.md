@@ -182,6 +182,15 @@ On `main` (committed `d8a25a6`).
   section order — capture-phase listeners on the same event fire in
   registration order, so keep it.
 - **`dist/settings.html`** — the standalone Settings window.
+- **Incoming calls** — `inject/src/messenger/features/incoming-call.ts` follows
+  Messenger's own call invite and reports a ring's start and end as the signed
+  `chatpane:incoming-call` event. `src-tauri/src/notifications/call.rs` shows
+  it, whichever window is in front: Chatpane's call card on macOS
+  (`macos/call_card.rs`, an AppKit panel that never activates Chatpane), an
+  incoming-call toast on Windows, a critical notification on Linux. Debug
+  builds with the `mcp` feature (`--debug --features diagnostics`) ring a test
+  call with the `chatpane:debug-incoming-call` event
+  (`{"state":"ringing","ring":"1","name":"Test"}`, then `{"state":"ended","ring":"1"}`).
 - **IPC model (important):** the FB page is a **remote origin**. Its grants
   live in `src-tauri/capabilities/default.json`, limited to facebook.com and
   messenger.com; never the user-content hosts fbcdn.net and fbsbx.com, which

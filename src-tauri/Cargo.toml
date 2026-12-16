@@ -152,10 +152,11 @@ security-framework = "3"
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 # NSSound and NSBeep: Settings → Notification sound → Preview. NSMenu and the
 # drawing types: the quick reactions as a row of emoji in a message's menu.
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSApplication", "NSAttributedString", "NSFont", "NSGraphics", "NSImage", "NSMenu", "NSMenuItem", "NSPasteboard", "NSRunningApplication", "NSSound", "NSStringDrawing", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
+# The panel, view and layout types: the incoming-call card (macos/call_card.rs).
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["NSAnimation", "NSApplication", "NSAttributedString", "NSBezierPath", "NSBox", "NSButton", "NSCell", "NSColor", "NSControl", "NSFont", "NSFontDescriptor", "NSGlassEffectView", "NSGraphics", "NSImage", "NSImageView", "NSLayoutAnchor", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSResponder", "NSRunningApplication", "NSScreen", "NSSound", "NSStackView", "NSStringDrawing", "NSTextField", "NSUserInterfaceLayout", "NSView", "NSVisualEffectView", "NSWindow", "NSWorkspace", "block2", "libc", "objc2-core-foundation"] }
 # Communication notifications: the sender's face and group name (Ref #366).
 objc2-intents = { version = "0.3.2", default-features = false, features = ["std", "INSendMessageIntent", "INIntent", "INPerson", "INPersonHandle", "INImage", "INInteraction", "INSpeakableString", "INOutgoingMessageType", "INIntentResponse", "INSendMessageAttachment", "block2"] }
-objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSDateFormatter", "NSFormatter", "NSLocale", "NSString", "NSValue", "NSObject", "NSDictionary", "NSArray", "NSSet", "NSURL", "NSError", "NSUserDefaults"] }
+objc2-foundation = { version = "0.3", features = ["NSBundle", "NSData", "NSDateFormatter", "NSFormatter", "NSGeometry", "NSLocale", "NSString", "NSValue", "NSObject", "NSDictionary", "NSArray", "NSSet", "NSURL", "NSError", "NSUserDefaults"] }
 # Modern notifications on macOS 26/27: the legacy NSUserNotification path
 # (mac-notification-sys / notify-rust) is deprecated and no longer presents
 # banners for third-party apps — the app never even registers in System

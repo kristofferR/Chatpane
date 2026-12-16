@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "copy_share_message",
     "open_github",
     "messenger_account",
+    "messenger_supports_calls",
     "set_messenger_account",
     "messenger_profile",
     "log_out",

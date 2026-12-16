@@ -19,6 +19,7 @@
 
 use crate::i18n::t;
 use crate::notifications::NotificationAction;
+use crate::notifications::call::{AlertText, CallAction};
 #[cfg(target_os = "windows")]
 use std::collections::VecDeque;
 #[cfg(target_os = "windows")]
@@ -153,6 +154,46 @@ pub(crate) fn build_toast_xml(spec: &ToastSpec) -> String {
     xml
 }
 
+/// Build the toast for a ringing call (#347). The `incomingCall` scenario
+/// keeps it on screen until it is answered, declined or hidden, and Windows 11
+/// draws Answer and Decline in its green and red button styles. Silent:
+/// Messenger's own ringtone rings.
+pub(crate) fn build_call_toast_xml(hex_id: &str, text: &AlertText, avatar: Option<&str>) -> String {
+    let mut xml = format!(
+        "<toast launch=\"action=open&amp;id={hex_id}\" activationType=\"foreground\" scenario=\"incomingCall\" useButtonStyle=\"true\"><visual><binding template=\"ToastGeneric\"><text>{}</text>",
+        escape_xml(&text.title),
+    );
+    for line in [text.group.as_str(), text.kind] {
+        if !line.is_empty() {
+            xml.push_str(&format!("<text>{}</text>", escape_xml(line)));
+        }
+    }
+    if let Some(avatar) = avatar {
+        xml.push_str(&format!(
+            "<image placement=\"appLogoOverride\" hint-crop=\"circle\" src=\"{}\"/>",
+            escape_xml(avatar),
+        ));
+    }
+    xml.push_str("</binding></visual><actions>");
+    // Answer brings Chatpane forward; Decline never does.
+    for (action, activation, style) in [
+        (CallAction::Answer, "foreground", "Success"),
+        (CallAction::Decline, "background", "Critical"),
+    ] {
+        xml.push_str(&format!(
+            "<action content=\"{}\" arguments=\"action={}&amp;id={hex_id}\" activationType=\"{activation}\" hint-buttonStyle=\"{style}\"/>",
+            escape_xml(action.title()),
+            action.id(),
+        ));
+    }
+    xml.push_str("</actions><audio silent=\"true\"/></toast>");
+    xml
+}
+
+/// The notification-center group of call toasts, to remove an ended call by.
+#[cfg(target_os = "windows")]
+const CALL_GROUP: &str = "call";
+
 /// What a toast activation asked for. The numeric id is captured in the handler
 /// closure, so only the verb needs parsing back out of the launch args.
 #[derive(Debug, PartialEq, Eq)]
@@ -160,6 +201,8 @@ pub(crate) enum ToastActivation {
     Open,
     Reply,
     Action(NotificationAction),
+    /// Answer or Decline on an incoming-call toast.
+    Call(CallAction),
 }
 
 /// Parse the `action=<verb>&id=<hex>` launch/argument string WinRT hands the
@@ -171,7 +214,9 @@ pub(crate) fn parse_activation_args(args: &str) -> Option<ToastActivation> {
     match action {
         "open" => Some(ToastActivation::Open),
         "reply" => Some(ToastActivation::Reply),
-        other => NotificationAction::from_id(other).map(ToastActivation::Action),
+        other => CallAction::from_id(other)
+            .map(ToastActivation::Call)
+            .or_else(|| NotificationAction::from_id(other).map(ToastActivation::Action)),
     }
 }
 
@@ -223,8 +268,9 @@ pub(crate) struct WindowsToastOptions {
 struct KeepAlive {
     hex: String,
     group: Option<String>,
-    // Held only to keep the notification (and its event handlers) alive.
-    _toast: ToastNotification,
+    // Keeps the notification (and its event handlers) alive; a call toast is
+    // also hidden through it.
+    toast: ToastNotification,
 }
 
 #[cfg(target_os = "windows")]
@@ -236,11 +282,7 @@ const KEEP_ALIVE_CAP: usize = 256;
 fn remember_keep_alive(hex: String, group: Option<String>, toast: ToastNotification) {
     let mut map = KEEP_ALIVE.lock().unwrap();
     map.retain(|entry| entry.hex != hex);
-    map.push_back(KeepAlive {
-        hex,
-        group,
-        _toast: toast,
-    });
+    map.push_back(KeepAlive { hex, group, toast });
     while map.len() > KEEP_ALIVE_CAP {
         map.pop_front();
     }
@@ -409,6 +451,108 @@ fn show_toast(app: &tauri::AppHandle, opts: &WindowsToastOptions) -> WinResult<(
     }
     remember_keep_alive(hex, group, toast);
     Ok(())
+}
+
+/// Show the toast for a ringing call. Its buttons and a click on it go to
+/// [`crate::notifications::call::on_action`]; dismissing it leaves Messenger
+/// ringing in its window.
+#[cfg(target_os = "windows")]
+pub(crate) fn deliver_call_toast(
+    app: &tauri::AppHandle,
+    native_id: u64,
+    text: &AlertText,
+    avatar: Option<String>,
+) {
+    let show = || -> WinResult<()> {
+        if legacy_notifications_disabled(app) {
+            return Ok(());
+        }
+        let hex = hex_id(native_id);
+        let document = XmlDocument::new()?;
+        document.LoadXml(&HSTRING::from(build_call_toast_xml(
+            &hex,
+            text,
+            avatar.as_deref(),
+        )))?;
+        let toast = ToastNotification::CreateToastNotification(&document)?;
+        // Both fit the 16 characters older Windows allows, so every build
+        // can take the toast back out of the notification center.
+        toast.SetTag(&HSTRING::from(&hex))?;
+        toast.SetGroup(&HSTRING::from(CALL_GROUP))?;
+        let activated_app = app.clone();
+        toast.Activated(&TypedEventHandler::new(
+            move |_sender: Ref<'_, ToastNotification>,
+                  args: Ref<'_, ::windows::core::IInspectable>| {
+                let verb = args
+                    .ok()
+                    .ok()
+                    .and_then(|inspectable| inspectable.cast::<ToastActivatedEventArgs>().ok())
+                    .and_then(|activation| activation.Arguments().ok())
+                    .and_then(|arguments| parse_activation_args(&arguments.to_string()));
+                let action = match verb {
+                    Some(ToastActivation::Call(action)) => Some(action),
+                    _ => None,
+                };
+                crate::notifications::call::on_action(
+                    activated_app.clone(),
+                    native_id,
+                    action,
+                    None,
+                );
+                Ok(())
+            },
+        ))?;
+        let hex_dismissed = hex.clone();
+        toast.Dismissed(&TypedEventHandler::new(
+            move |_sender: Ref<'_, ToastNotification>, _args: Ref<'_, ToastDismissedEventArgs>| {
+                forget_keep_alive(&hex_dismissed);
+                Ok(())
+            },
+        ))?;
+        let hex_failed = hex.clone();
+        toast.Failed(&TypedEventHandler::new(
+            move |_sender: Ref<'_, ToastNotification>, _args: Ref<'_, ToastFailedEventArgs>| {
+                forget_keep_alive(&hex_failed);
+                Ok(())
+            },
+        ))?;
+        let notifier =
+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(toast_app_id(app)))?;
+        log_notifications_disabled_once(&notifier);
+        notifier.Show(&toast)?;
+        remember_keep_alive(hex, None, toast);
+        Ok(())
+    };
+    if let Err(error) = show() {
+        log::warn!("failed to present the incoming call toast (id {native_id}): {error}");
+    }
+}
+
+/// Take a call toast off the screen and out of the notification center: the
+/// ring ended, and its buttons would answer nothing. The history entry goes
+/// by its tag, so one Windows filed away without showing it goes too.
+#[cfg(target_os = "windows")]
+pub(crate) fn hide_toast(app: &tauri::AppHandle, native_id: u64) {
+    let hex = hex_id(native_id);
+    let app_id = HSTRING::from(toast_app_id(app));
+    let toast = {
+        let mut map = KEEP_ALIVE.lock().unwrap();
+        let position = map.iter().position(|entry| entry.hex == hex);
+        position.and_then(|position| map.remove(position))
+    };
+    if let Some(entry) = toast {
+        let hidden = ToastNotificationManager::CreateToastNotifierWithId(&app_id)
+            .and_then(|notifier| notifier.Hide(&entry.toast));
+        if let Err(error) = hidden {
+            log::warn!("failed to hide the incoming call toast (id {native_id}): {error}");
+        }
+    }
+    let removed = ToastNotificationManager::History().and_then(|history| {
+        history.RemoveGroupedTagWithId(&HSTRING::from(&hex), &HSTRING::from(CALL_GROUP), &app_id)
+    });
+    if let Err(error) = removed {
+        log::warn!("failed to clear the incoming call toast (id {native_id}): {error}");
+    }
 }
 
 #[cfg(target_os = "windows")]
@@ -796,6 +940,40 @@ mod tests {
         );
         assert_eq!(parse_activation_args("action=frob&id=abc"), None);
         assert_eq!(parse_activation_args("id=abc"), None);
+    }
+
+    #[test]
+    fn call_toast_stays_up_with_answer_and_decline() {
+        let text = AlertText {
+            title: "Jane <Doe>".into(),
+            group: "Book club".into(),
+            kind: "Incoming group video call",
+        };
+        let xml = build_call_toast_xml(&hex_id(0x2a), &text, Some("face & co.png"));
+        assert!(xml.contains("scenario=\"incomingCall\""));
+        assert!(xml.contains("<text>Jane &lt;Doe&gt;</text><text>Book club</text><text>Incoming group video call</text>"));
+        assert!(xml.contains("src=\"face &amp; co.png\""));
+        assert!(xml.contains(
+            "arguments=\"action=call-answer&amp;id=000000000000002a\" activationType=\"foreground\" hint-buttonStyle=\"Success\""
+        ));
+        assert!(xml.contains(
+            "arguments=\"action=call-decline&amp;id=000000000000002a\" activationType=\"background\" hint-buttonStyle=\"Critical\""
+        ));
+        // Messenger's ringtone is the sound.
+        assert!(xml.contains("<audio silent=\"true\"/>"));
+        // No group, no picture: two lines and no image.
+        let plain = AlertText {
+            title: "Messenger".into(),
+            group: String::new(),
+            kind: "Incoming call",
+        };
+        let xml = build_call_toast_xml(&hex_id(1), &plain, None);
+        assert_eq!(xml.matches("<text>").count(), 2);
+        assert!(!xml.contains("<image"));
+        assert_eq!(
+            parse_activation_args("action=call-decline&id=abc"),
+            Some(ToastActivation::Call(CallAction::Decline))
+        );
     }
 
     #[test]

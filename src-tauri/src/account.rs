@@ -150,6 +150,14 @@ fn parse_state(value: serde_json::Value) -> Result<MessengerAccountState, String
         .map_err(|_| crate::i18n::t("account.error.unexpected_answer").into())
 }
 
+/// Settings → Notifications: probe the Messenger view's call engine.
+#[tauri::command]
+pub(crate) async fn messenger_supports_calls(app: tauri::AppHandle) -> Result<bool, String> {
+    let state = page_request(&app, "call-support", serde_json::Value::Null).await?;
+    serde_json::from_value(state)
+        .map_err(|_| crate::i18n::t("account.error.unexpected_answer").into())
+}
+
 /// Settings → Account: read Messenger's own account settings.
 #[tauri::command]
 pub(crate) async fn messenger_account(
