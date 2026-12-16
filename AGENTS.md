@@ -168,7 +168,8 @@ On `main` (committed `d8a25a6`).
 - **`src-tauri/src/lib.rs`** — the Rust shell: window/tray/menu/settings/theme,
   `on_navigation` (off-site → default browser), `on_new_window` (Messenger's
   call windows open as `popup-*` windows sharing the session; Chatpane's
-  injected features skip them), `on_download` (media and file attachments,
+  injected features skip them, and on macOS they get the one call patch in
+  `inject/src/call-window.ts`), `on_download` (media and file attachments,
   blocks executables), updater.
 - **`src-tauri/inject/`** — injected at document-start: `messenger.css` (hides FB
   chrome + theme/compact/login CSS), `messenger.js` (shortcuts, zoom, image

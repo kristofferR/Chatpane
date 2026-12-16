@@ -1003,6 +1003,12 @@ const INJECT_CSS: &str = include_str!("../inject/messenger.css");
 const INJECT_JS: &str = include_str!("../inject/messenger.js");
 const INJECT_PANEL: &str = include_str!("../inject/panel.js");
 const INJECT_WEB_AUDIO_IDLE: &str = include_str!("../inject/web-audio-idle.js");
+// A call's window runs its opener's scripts on macOS only, and only WebKit
+// needs the patch (#355).
+#[cfg(target_os = "macos")]
+const INJECT_CALL_WINDOW: &str = include_str!("../inject/call-window.js");
+#[cfg(not(target_os = "macos"))]
+const INJECT_CALL_WINDOW: &str = "";
 
 // The `mcp` feature wires a JS-eval responder into the remote Facebook page and
 // opens a local control socket — strictly a dev tool. Enabling it in a release

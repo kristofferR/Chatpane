@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { CALL_ENCRYPTION_GATE, GATE_MODULE } from "../lib/calls";
 import { CALL_NOTIFICATION_MODULE, PRE_CALL_MODULE } from "../lib/incoming-call";
 import { setMessengerDndUntil } from "../lib/messenger-dnd";
 
@@ -51,9 +52,10 @@ describe("incoming-call hook", () => {
   let pageModules: Record<string, unknown>;
   let feature: typeof import("./incoming-call");
 
-  // Register the two call modules through the interceptor, as Facebook's
-  // loader would, and create the page's call context.
-  async function boot(engineHasCalls: boolean) {
+  // Register the call modules through the interceptor, as Facebook's loader
+  // would, and create the page's call context.
+  async function boot(engineHasCalls: boolean, platform = "macos") {
+    scope.chatpaneMediaPlatform = platform;
     const engine = engineHasCalls
       ? {
           RTCPeerConnection() {},
@@ -97,10 +99,15 @@ describe("incoming-call hook", () => {
       (args[6] as Record<string, unknown>).default = () => (options: unknown) =>
         shown.push(options);
     });
+    // Messenger's gatekeeper, with every gate closed.
+    define(GATE_MODULE, [], (...args: unknown[]) => {
+      (args[6] as Record<string, unknown>).default = () => false;
+    });
     feature.initIncomingCalls();
     (modules.get(PRE_CALL_MODULE)!.create as () => unknown)();
     return {
       context,
+      gate: modules.get(GATE_MODULE)!.default as (name: string) => unknown,
       notify: (
         modules.get(CALL_NOTIFICATION_MODULE)!.default as () => (options: unknown) => void
       )(),
@@ -116,6 +123,7 @@ describe("incoming-call hook", () => {
   afterEach(() => {
     Object.defineProperty(globalThis, "window", { value: original.window, configurable: true });
     scope.chatpaneCallAlert = original.chatpaneCallAlert;
+    delete scope.chatpaneMediaPlatform;
     Object.defineProperty(globalThis, "document", {
       value: original.document,
       configurable: true,
@@ -229,6 +237,14 @@ describe("incoming-call hook", () => {
     expect(feature.ringtoneSilenced()).toBe(true);
     settings = { mute_notifications: true, calls_while_muted: "ring" };
     expect(feature.ringtoneSilenced()).toBe(false);
+  });
+
+  test("the gate for WebKit's call encryption answers open on macOS only", async () => {
+    const mac = await boot(true);
+    expect(mac.gate(CALL_ENCRYPTION_GATE)).toBe(true);
+    expect(mac.gate("1")).toBe(false);
+    const windows = await boot(true, "windows");
+    expect(windows.gate(CALL_ENCRYPTION_GATE)).toBe(false);
   });
 
   test("an engine without calls leaves Messenger as it is", async () => {

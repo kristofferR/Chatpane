@@ -47,13 +47,13 @@
  */
 import { diag, invoke } from "../bridge";
 import { playsMessageSound } from "../lib/messenger-sounds";
+import { wrapFactoryExports } from "../lib/module-factory";
 import { notificationsGloballyMuted } from "../lib/mute";
 import {
   isOldNews,
   messageThreadId,
   messengerMillis,
   serverNowMs,
-  wrapFactoryExports,
 } from "../lib/page-notifications";
 import { ringtoneSilenced } from "./incoming-call";
 

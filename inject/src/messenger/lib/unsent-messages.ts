@@ -21,7 +21,7 @@
  */
 import { i64Text, revealText } from "./conversation-export";
 import { pageRequire } from "./facebook-loader";
-import { sameArity, wrapFactoryExports } from "./page-notifications";
+import { sameArity, wrapFactoryExports } from "./module-factory";
 
 type Row = Record<string, unknown>;
 type Factory = (...args: unknown[]) => unknown;

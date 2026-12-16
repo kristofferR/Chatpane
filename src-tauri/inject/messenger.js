@@ -270,6 +270,29 @@
     const encodedStreams = typeof sender.createEncodedStreams === "function";
     return scriptTransform || encodedStreams;
   }
+  var GATE_MODULE = "gkx";
+  var CALL_ENCRYPTION_GATE = "16078";
+  function openCallEncryptionGate(exports, heard) {
+    const gate = exports.default;
+    if (typeof gate !== "function") return false;
+    let told = false;
+    exports.default = new Proxy(gate, {
+      apply(target, thisArg, args) {
+        if (args[0] !== CALL_ENCRYPTION_GATE) return Reflect.apply(target, thisArg, args);
+        if (heard && !told) {
+          told = true;
+          let own = "unknown";
+          try {
+            own = Reflect.apply(target, thisArg, args) === true ? "open" : "closed";
+          } catch (_) {
+          }
+          heard(own);
+        }
+        return true;
+      }
+    });
+    return true;
+  }
 
   // inject/src/messenger/lib/facebook-loader.ts
   function pageRequire() {
@@ -5969,178 +5992,7 @@ ${button.innerHTML}`)
   }
   var pinnedChats = createPinnedChatsStore();
 
-  // inject/src/messenger/lib/page-notifications.ts
-  var CHAT_POPPER_MODULE = "useMWLSChatPopperUpper";
-  var DESKTOP_NOTIFICATIONS_MODULE = "MWDesktopNotifications";
-  var CHAT_POPPER_REWRITES = [
-    // Notify while the window is merely unfocused, not only when hidden.
-    [
-      /(\w+)\("VisibilityAPI"\)\.isVisibilityHidden\(\)===!0/,
-      '($1("VisibilityAPI").isVisibilityHidden()===!0||!document.hasFocus())'
-    ],
-    // The installed-app gate.
-    [/\w+\("isMessengerPWA"\)\(\)&&\w+\("justknobx"\)\._\("1465"\)/, "!0"]
-  ];
-  function rewriteChatPopperSource(source) {
-    let rewritten = source;
-    for (const [pattern, replacement] of CHAT_POPPER_REWRITES) {
-      if (rewritten.match(new RegExp(pattern.source, "g"))?.length !== 1) return null;
-      rewritten = rewritten.replace(pattern, replacement);
-    }
-    return rewritten;
-  }
-  function messengerId(value, i64ToString) {
-    let text2 = value;
-    if (typeof value === "number" || typeof value === "bigint") text2 = String(value);
-    else if (typeof value !== "string" && value != null && i64ToString) {
-      try {
-        text2 = i64ToString(value);
-      } catch {
-        return null;
-      }
-    }
-    return typeof text2 === "string" && /^\d+$/.test(text2) ? text2 : null;
-  }
-  var MESSAGE_LIMIT = 100;
-  var PageMessageIndex = class {
-    constructor() {
-      __publicField(this, "threads", /* @__PURE__ */ new Map());
-      __publicField(this, "stale", /* @__PURE__ */ new Set());
-      __publicField(this, "raised", /* @__PURE__ */ new Set());
-      __publicField(this, "textless", /* @__PURE__ */ new Set());
-    }
-    record(messageId, threadId, textless = false) {
-      this.threads.delete(messageId);
-      this.threads.set(messageId, threadId);
-      if (this.threads.size > MESSAGE_LIMIT) {
-        const oldest = this.threads.keys().next().value;
-        this.threads.delete(oldest);
-        this.textless.delete(oldest);
-      }
-      if (textless) this.textless.add(messageId);
-      else this.textless.delete(messageId);
-    }
-    /** The message has no text of its own, only attachments: Messenger's
-     * notification body is its translated summary of them. */
-    isTextless(tag) {
-      return typeof tag === "string" && this.textless.has(tag);
-    }
-    /** The conversation of the notification tagged with this message id. */
-    threadFor(tag) {
-      return typeof tag === "string" ? this.threads.get(tag) : void 0;
-    }
-    /** The message is old news (see {@link isOldNews}): its notification is suppressed. */
-    markStale(messageId) {
-      this.stale.add(messageId);
-      if (this.stale.size > MESSAGE_LIMIT) this.stale.delete(this.stale.values().next().value);
-    }
-    isStale(tag) {
-      return typeof tag === "string" && this.stale.has(tag);
-    }
-    /** Messenger raised a Notification for this message. */
-    wasRaised(tag) {
-      return typeof tag === "string" && this.raised.has(tag);
-    }
-    /**
-     * Whether a Notification with this tag was already raised; records it if
-     * not. Messenger can notify twice about one message, and a web notification
-     * reusing a shown tag replaces it rather than adding another.
-     */
-    repeats(tag) {
-      if (typeof tag !== "string" || !tag) return false;
-      if (this.raised.has(tag)) return true;
-      this.raised.add(tag);
-      if (this.raised.size > MESSAGE_LIMIT) this.raised.delete(this.raised.values().next().value);
-      return false;
-    }
-  };
-  var pageMessages = new PageMessageIndex();
-  var groupTitleTemplates = [];
-  function readGroupTitleTemplates(source) {
-    const templates = /* @__PURE__ */ new Set();
-    for (const [, literal = ""] of source.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
-      if (!literal.includes("{senderName}") || !literal.includes("{threadName}")) continue;
-      try {
-        templates.add(JSON.parse(`"${literal}"`));
-      } catch {
-      }
-    }
-    return [...templates];
-  }
-  function recordNotifiedMessage(message, load) {
-    if (!message || typeof message !== "object") return;
-    const row = message;
-    if (typeof row.messageId !== "string" || !row.messageId) return;
-    const threadId = messageThreadId(message, load);
-    if (threadId) pageMessages.record(row.messageId, threadId, row.text == null || row.text === "");
-  }
-  function messageThreadId(message, load) {
-    if (!message || typeof message !== "object") return null;
-    return pageId(message.threadKey, load);
-  }
-  function pageId(value, load) {
-    let i64ToString;
-    try {
-      const i64 = typeof load === "function" ? load("I64") : null;
-      if (typeof i64?.to_string === "function") {
-        i64ToString = i64.to_string.bind(i64);
-      }
-    } catch {
-    }
-    return messengerId(value, i64ToString);
-  }
-  var LATE_NOTIFICATION_MS = 2 * 6e4;
-  function isOldNews(sentMs, nowMs, readUpToMs) {
-    if (sentMs === null) return false;
-    if (nowMs !== null && nowMs - sentMs > LATE_NOTIFICATION_MS) return true;
-    return readUpToMs !== null && readUpToMs >= sentMs;
-  }
-  function messengerMillis(value, load) {
-    let i64ToString;
-    try {
-      const i64 = typeof load === "function" ? load("I64") : null;
-      if (typeof i64?.to_string === "function") i64ToString = i64.to_string.bind(i64);
-    } catch {
-    }
-    const digits = messengerId(value, i64ToString);
-    const millis = digits === null ? Number.NaN : Number(digits);
-    return Number.isSafeInteger(millis) ? millis : null;
-  }
-  function serverNowMs(load) {
-    try {
-      const time = typeof load === "function" ? load("ServerTime") : null;
-      const millis = time?.getMillis?.();
-      return typeof millis === "number" && Number.isFinite(millis) ? millis : null;
-    } catch {
-      return null;
-    }
-  }
-  async function readOldNews(db, message, load, timeoutMs = 750) {
-    if (!message || typeof message !== "object") return false;
-    const row = message;
-    const sentMs = messengerMillis(row.timestampMs, load);
-    if (sentMs === null) return false;
-    const nowMs = serverNowMs(load);
-    if (isOldNews(sentMs, nowMs, null)) return true;
-    const threads = db?.tables?.threads;
-    if (typeof threads?.get !== "function") return false;
-    let timer2;
-    const read = async () => {
-      const thread2 = await threads.get(row.threadKey);
-      if (!thread2 || typeof thread2 !== "object") return false;
-      return isOldNews(sentMs, nowMs, messengerMillis(thread2.lastReadWatermarkTimestampMs, load));
-    };
-    try {
-      return await Promise.race([
-        read().catch(() => false),
-        new Promise((resolve) => {
-          timer2 = setTimeout(() => resolve(false), timeoutMs);
-        })
-      ]);
-    } finally {
-      clearTimeout(timer2);
-    }
-  }
+  // inject/src/messenger/lib/module-factory.ts
   function sameArity(wrapped3, original) {
     try {
       Object.defineProperty(wrapped3, "length", { value: original.length });
@@ -6163,71 +6015,6 @@ ${button.innerHTML}`)
       }
       return result;
     }, factory);
-  }
-  function wrapDesktopNotificationsFactory(factory, load) {
-    const templates = readGroupTitleTemplates(Function.prototype.toString.call(factory));
-    groupTitleTemplates.splice(0, groupTitleTemplates.length, ...templates);
-    return wrapFactoryExports(factory, (exports) => {
-      const trigger = exports.triggerLocalNotification;
-      if (typeof trigger !== "function") return false;
-      exports.triggerLocalNotification = function(...args) {
-        const notify = () => Reflect.apply(trigger, this, args);
-        let check;
-        try {
-          const page2 = load();
-          recordNotifiedMessage(args[1], page2);
-          check = readOldNews(args[0], args[1], page2);
-        } catch {
-          return notify();
-        }
-        return check.then((old) => {
-          const messageId = args[1]?.messageId;
-          if (old && typeof messageId === "string") pageMessages.markStale(messageId);
-          return notify();
-        }, notify);
-      };
-      return true;
-    });
-  }
-  function wrapChatPopperFactory(factory, loadRewritten2, onUnmatched) {
-    let rewritten = null;
-    const source = rewriteChatPopperSource(Function.prototype.toString.call(factory));
-    if (source === null) onUnmatched();
-    else {
-      loadRewritten2(source, (ready2) => {
-        rewritten = ready2;
-      });
-    }
-    return sameArity(function(...args) {
-      return Reflect.apply(rewritten ?? factory, this, args);
-    }, factory);
-  }
-  var rewriteSeq = 0;
-  function loadRewrittenScript(source, ready2, doc, global, report2) {
-    const key = `__chatpaneRewritten${++rewriteSeq}`;
-    const url = URL.createObjectURL(
-      new Blob([`window[${JSON.stringify(key)}] = (${source});`], { type: "text/javascript" })
-    );
-    const script = doc.createElement("script");
-    script.src = url;
-    const done = () => {
-      URL.revokeObjectURL(url);
-      script.remove();
-    };
-    script.onload = () => {
-      const rewritten = global[key];
-      delete global[key];
-      done();
-      if (typeof rewritten === "function") {
-        ready2(rewritten);
-        report2("loaded");
-      } else report2("invalid");
-    };
-    script.onerror = () => {
-      done();
-      report2("refused");
-    };
-    (doc.head ?? doc.documentElement).append(script);
   }
 
   // inject/src/messenger/lib/pinned-chats-section.ts
@@ -9430,6 +9217,244 @@ ${button.innerHTML}`)
     }
   };
 
+  // inject/src/messenger/lib/page-notifications.ts
+  var CHAT_POPPER_MODULE = "useMWLSChatPopperUpper";
+  var DESKTOP_NOTIFICATIONS_MODULE = "MWDesktopNotifications";
+  var CHAT_POPPER_REWRITES = [
+    // Notify while the window is merely unfocused, not only when hidden.
+    [
+      /(\w+)\("VisibilityAPI"\)\.isVisibilityHidden\(\)===!0/,
+      '($1("VisibilityAPI").isVisibilityHidden()===!0||!document.hasFocus())'
+    ],
+    // The installed-app gate.
+    [/\w+\("isMessengerPWA"\)\(\)&&\w+\("justknobx"\)\._\("1465"\)/, "!0"]
+  ];
+  function rewriteChatPopperSource(source) {
+    let rewritten = source;
+    for (const [pattern, replacement] of CHAT_POPPER_REWRITES) {
+      if (rewritten.match(new RegExp(pattern.source, "g"))?.length !== 1) return null;
+      rewritten = rewritten.replace(pattern, replacement);
+    }
+    return rewritten;
+  }
+  function messengerId(value, i64ToString) {
+    let text2 = value;
+    if (typeof value === "number" || typeof value === "bigint") text2 = String(value);
+    else if (typeof value !== "string" && value != null && i64ToString) {
+      try {
+        text2 = i64ToString(value);
+      } catch {
+        return null;
+      }
+    }
+    return typeof text2 === "string" && /^\d+$/.test(text2) ? text2 : null;
+  }
+  var MESSAGE_LIMIT = 100;
+  var PageMessageIndex = class {
+    constructor() {
+      __publicField(this, "threads", /* @__PURE__ */ new Map());
+      __publicField(this, "stale", /* @__PURE__ */ new Set());
+      __publicField(this, "raised", /* @__PURE__ */ new Set());
+      __publicField(this, "textless", /* @__PURE__ */ new Set());
+    }
+    record(messageId, threadId, textless = false) {
+      this.threads.delete(messageId);
+      this.threads.set(messageId, threadId);
+      if (this.threads.size > MESSAGE_LIMIT) {
+        const oldest = this.threads.keys().next().value;
+        this.threads.delete(oldest);
+        this.textless.delete(oldest);
+      }
+      if (textless) this.textless.add(messageId);
+      else this.textless.delete(messageId);
+    }
+    /** The message has no text of its own, only attachments: Messenger's
+     * notification body is its translated summary of them. */
+    isTextless(tag) {
+      return typeof tag === "string" && this.textless.has(tag);
+    }
+    /** The conversation of the notification tagged with this message id. */
+    threadFor(tag) {
+      return typeof tag === "string" ? this.threads.get(tag) : void 0;
+    }
+    /** The message is old news (see {@link isOldNews}): its notification is suppressed. */
+    markStale(messageId) {
+      this.stale.add(messageId);
+      if (this.stale.size > MESSAGE_LIMIT) this.stale.delete(this.stale.values().next().value);
+    }
+    isStale(tag) {
+      return typeof tag === "string" && this.stale.has(tag);
+    }
+    /** Messenger raised a Notification for this message. */
+    wasRaised(tag) {
+      return typeof tag === "string" && this.raised.has(tag);
+    }
+    /**
+     * Whether a Notification with this tag was already raised; records it if
+     * not. Messenger can notify twice about one message, and a web notification
+     * reusing a shown tag replaces it rather than adding another.
+     */
+    repeats(tag) {
+      if (typeof tag !== "string" || !tag) return false;
+      if (this.raised.has(tag)) return true;
+      this.raised.add(tag);
+      if (this.raised.size > MESSAGE_LIMIT) this.raised.delete(this.raised.values().next().value);
+      return false;
+    }
+  };
+  var pageMessages = new PageMessageIndex();
+  var groupTitleTemplates = [];
+  function readGroupTitleTemplates(source) {
+    const templates = /* @__PURE__ */ new Set();
+    for (const [, literal = ""] of source.matchAll(/"((?:[^"\\\n]|\\.)*)"/g)) {
+      if (!literal.includes("{senderName}") || !literal.includes("{threadName}")) continue;
+      try {
+        templates.add(JSON.parse(`"${literal}"`));
+      } catch {
+      }
+    }
+    return [...templates];
+  }
+  function recordNotifiedMessage(message, load) {
+    if (!message || typeof message !== "object") return;
+    const row = message;
+    if (typeof row.messageId !== "string" || !row.messageId) return;
+    const threadId = messageThreadId(message, load);
+    if (threadId) pageMessages.record(row.messageId, threadId, row.text == null || row.text === "");
+  }
+  function messageThreadId(message, load) {
+    if (!message || typeof message !== "object") return null;
+    return pageId(message.threadKey, load);
+  }
+  function pageId(value, load) {
+    let i64ToString;
+    try {
+      const i64 = typeof load === "function" ? load("I64") : null;
+      if (typeof i64?.to_string === "function") {
+        i64ToString = i64.to_string.bind(i64);
+      }
+    } catch {
+    }
+    return messengerId(value, i64ToString);
+  }
+  var LATE_NOTIFICATION_MS = 2 * 6e4;
+  function isOldNews(sentMs, nowMs, readUpToMs) {
+    if (sentMs === null) return false;
+    if (nowMs !== null && nowMs - sentMs > LATE_NOTIFICATION_MS) return true;
+    return readUpToMs !== null && readUpToMs >= sentMs;
+  }
+  function messengerMillis(value, load) {
+    let i64ToString;
+    try {
+      const i64 = typeof load === "function" ? load("I64") : null;
+      if (typeof i64?.to_string === "function") i64ToString = i64.to_string.bind(i64);
+    } catch {
+    }
+    const digits = messengerId(value, i64ToString);
+    const millis = digits === null ? Number.NaN : Number(digits);
+    return Number.isSafeInteger(millis) ? millis : null;
+  }
+  function serverNowMs(load) {
+    try {
+      const time = typeof load === "function" ? load("ServerTime") : null;
+      const millis = time?.getMillis?.();
+      return typeof millis === "number" && Number.isFinite(millis) ? millis : null;
+    } catch {
+      return null;
+    }
+  }
+  async function readOldNews(db, message, load, timeoutMs = 750) {
+    if (!message || typeof message !== "object") return false;
+    const row = message;
+    const sentMs = messengerMillis(row.timestampMs, load);
+    if (sentMs === null) return false;
+    const nowMs = serverNowMs(load);
+    if (isOldNews(sentMs, nowMs, null)) return true;
+    const threads = db?.tables?.threads;
+    if (typeof threads?.get !== "function") return false;
+    let timer2;
+    const read = async () => {
+      const thread2 = await threads.get(row.threadKey);
+      if (!thread2 || typeof thread2 !== "object") return false;
+      return isOldNews(sentMs, nowMs, messengerMillis(thread2.lastReadWatermarkTimestampMs, load));
+    };
+    try {
+      return await Promise.race([
+        read().catch(() => false),
+        new Promise((resolve) => {
+          timer2 = setTimeout(() => resolve(false), timeoutMs);
+        })
+      ]);
+    } finally {
+      clearTimeout(timer2);
+    }
+  }
+  function wrapDesktopNotificationsFactory(factory, load) {
+    const templates = readGroupTitleTemplates(Function.prototype.toString.call(factory));
+    groupTitleTemplates.splice(0, groupTitleTemplates.length, ...templates);
+    return wrapFactoryExports(factory, (exports) => {
+      const trigger = exports.triggerLocalNotification;
+      if (typeof trigger !== "function") return false;
+      exports.triggerLocalNotification = function(...args) {
+        const notify = () => Reflect.apply(trigger, this, args);
+        let check;
+        try {
+          const page2 = load();
+          recordNotifiedMessage(args[1], page2);
+          check = readOldNews(args[0], args[1], page2);
+        } catch {
+          return notify();
+        }
+        return check.then((old) => {
+          const messageId = args[1]?.messageId;
+          if (old && typeof messageId === "string") pageMessages.markStale(messageId);
+          return notify();
+        }, notify);
+      };
+      return true;
+    });
+  }
+  function wrapChatPopperFactory(factory, loadRewritten2, onUnmatched) {
+    let rewritten = null;
+    const source = rewriteChatPopperSource(Function.prototype.toString.call(factory));
+    if (source === null) onUnmatched();
+    else {
+      loadRewritten2(source, (ready2) => {
+        rewritten = ready2;
+      });
+    }
+    return sameArity(function(...args) {
+      return Reflect.apply(rewritten ?? factory, this, args);
+    }, factory);
+  }
+  var rewriteSeq = 0;
+  function loadRewrittenScript(source, ready2, doc, global, report2) {
+    const key = `__chatpaneRewritten${++rewriteSeq}`;
+    const url = URL.createObjectURL(
+      new Blob([`window[${JSON.stringify(key)}] = (${source});`], { type: "text/javascript" })
+    );
+    const script = doc.createElement("script");
+    script.src = url;
+    const done = () => {
+      URL.revokeObjectURL(url);
+      script.remove();
+    };
+    script.onload = () => {
+      const rewritten = global[key];
+      delete global[key];
+      done();
+      if (typeof rewritten === "function") {
+        ready2(rewritten);
+        report2("loaded");
+      } else report2("invalid");
+    };
+    script.onerror = () => {
+      done();
+      report2("refused");
+    };
+    (doc.head ?? doc.documentElement).append(script);
+  }
+
   // inject/src/messenger/lib/avatar-image.ts
   var AVATAR_SIZE = 64;
   var loadAvatarImage = (url) => new Promise((resolve) => {
@@ -9772,6 +9797,7 @@ ${button.innerHTML}`)
   }
   function interceptCallModules(define) {
     if (!engineSupportsCalls(window)) return define;
+    const gated = chatpaneMediaPlatform === "macos";
     return new Proxy(define, {
       apply(target, thisArg, args) {
         const factory = args[2];
@@ -9780,6 +9806,11 @@ ${button.innerHTML}`)
             args[2] = wrapFactoryExports(factory, patchPreCallContext);
           } else if (args[0] === CALL_NOTIFICATION_MODULE) {
             args[2] = wrapFactoryExports(factory, patchCallNotification);
+          } else if (gated && args[0] === GATE_MODULE) {
+            args[2] = wrapFactoryExports(
+              factory,
+              (exports) => openCallEncryptionGate(exports, (own) => diag("call.encryption-gate", own))
+            );
           }
         }
         return Reflect.apply(target, thisArg, args);
@@ -10763,7 +10794,8 @@ ${time}`;
             [ERROR_BLOCK_MODULE, errorBlock],
             ...SOUND_MODULES.map((name) => [name, sounds]),
             [PRE_CALL_MODULE, calls],
-            [CALL_NOTIFICATION_MODULE, calls]
+            [CALL_NOTIFICATION_MODULE, calls],
+            [GATE_MODULE, calls]
           ]);
           return createFacebookModuleDefineInterceptor(
             define,
