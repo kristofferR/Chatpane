@@ -179,15 +179,17 @@ function patchCallNotification(exports: Record<string, unknown>): boolean {
 /**
  * Whether Messenger's ringtone stays silent right now. Only where Chatpane
  * follows the call itself: elsewhere the ringtone is all a call has.
+ *
+ * Messenger's Do Not Disturb counts as off until it has been read. Silent is
+ * the default, so a state that cannot be read must not take the ringtone
+ * from every call.
  */
 export function ringtoneSilenced(): boolean {
   const settings = window.__CHATPANE_SETTINGS__;
   return (
     context !== null &&
     settings?.calls_while_muted !== "ring" &&
-    (notificationsGloballyMuted(settings) ||
-      // Silent calls stay quiet until Messenger's Do Not Disturb is known.
-      (settings?.calls_while_muted === "silent" && !messengerDndKnown()))
+    notificationsGloballyMuted(settings)
   );
 }
 
