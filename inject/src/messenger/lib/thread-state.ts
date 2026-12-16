@@ -7,6 +7,7 @@
  * Idea from fMess (github.com/toanbku/fmess, MIT).
  */
 
+import { callFromAttachment, type ExportCall, messengerUnvault } from "./conversation-export";
 import { readMessengerDatabase } from "./messenger-db";
 import { pageId } from "./page-notifications";
 
@@ -129,4 +130,41 @@ export async function readNewestMessage(
     timeoutMs,
   );
   return newest ?? null;
+}
+
+interface MessageCallQueries {
+  fromTableAscending(table: unknown): { getKeyRange(...key: unknown[]): unknown };
+  toArrayAsync(query: unknown): Promise<unknown>;
+}
+
+/**
+ * The call a message is Messenger's record of, which it keeps as the
+ * message's attachment. Null for any other message, and when unreadable.
+ */
+export async function readMessageCall(
+  threadId: string,
+  messageId: string,
+  load: unknown,
+  timeoutMs = 750,
+): Promise<ExportCall | null> {
+  if (!/^\d+$/.test(threadId)) return null;
+  const call = await readMessengerDatabase(
+    load,
+    async ({ db, i64, load }) => {
+      const q = load("ReQL") as MessageCallQueries;
+      const attachments = (db.tables as Record<string, unknown>).attachments;
+      const rows = await q.toArrayAsync(
+        q.fromTableAscending(attachments).getKeyRange(i64.of_string(threadId), messageId),
+      );
+      const unvault = messengerUnvault(load);
+      for (const row of Array.isArray(rows) ? rows : []) {
+        if (!row || typeof row !== "object") continue;
+        const found = callFromAttachment(row as Record<string, unknown>, unvault);
+        if (found) return found;
+      }
+      return null;
+    },
+    timeoutMs,
+  );
+  return call ?? null;
 }

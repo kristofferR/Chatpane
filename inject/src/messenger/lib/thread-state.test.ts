@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { muteIsActive, readNewestMessage, readThreadStates } from "./thread-state";
+import { muteIsActive, readMessageCall, readNewestMessage, readThreadStates } from "./thread-state";
 
 const NOW = 1_800_000_000_000;
 
@@ -128,5 +128,54 @@ describe("readNewestMessage", () => {
     expect(await readNewestMessage("10", load({ "10": [{ messageId: 7 }] }))).toBeNull();
     expect(await readNewestMessage("x", load({}))).toBeNull();
     expect(await readNewestMessage("10", undefined)).toBeNull();
+  });
+});
+
+describe("readMessageCall", () => {
+  const attachments = { name: "attachments" };
+  // Attachment rows by "<thread>/<message id>".
+  const load = (byMessage: Record<string, unknown[]>) => (name: string) =>
+    ({
+      LSDatabaseSingleton: {
+        LSDatabaseSingleton: Promise.resolve({ tables: { threads: { get() {} }, attachments } }),
+      },
+      I64: { of_string: (value: string) => `i64:${value}` },
+      ReQL: {
+        fromTableAscending: (table: unknown) => ({
+          getKeyRange: (key: string, messageId: string) =>
+            table === attachments ? (byMessage[`${key.slice(4)}/${messageId}`] ?? []) : [],
+        }),
+        toArrayAsync: async (query: unknown) => query,
+      },
+    })[name];
+  const record = (call_state: string) => ({
+    xmaDataclass: JSON.stringify({
+      content: {
+        __typename: "XMSGXmaSingleContent",
+        custom_template_data: {
+          __typename: "XMSGXmaCallingTemplateData",
+          call_type: "AUDIO",
+          call_state,
+        },
+      },
+    }),
+  });
+
+  test("reads the call a message records, from that message's own attachments", async () => {
+    const db = load({ "10/mid.call": [{}, record("STARTED")], "10/mid.old": [record("ENDED")] });
+    expect(await readMessageCall("10", "mid.call", db)).toEqual({
+      type: "audio",
+      outcome: "started",
+      durationSec: null,
+    });
+    expect(await readMessageCall("10", "mid.old", db)).toMatchObject({ outcome: "ended" });
+  });
+
+  test("is null for any other message and when unreadable", async () => {
+    const db = load({ "10/mid.photo": [{ filename: "a.jpg" }] });
+    expect(await readMessageCall("10", "mid.photo", db)).toBeNull();
+    expect(await readMessageCall("10", "mid.text", db)).toBeNull();
+    expect(await readMessageCall("x", "mid.call", db)).toBeNull();
+    expect(await readMessageCall("10", "mid.call", undefined)).toBeNull();
   });
 });

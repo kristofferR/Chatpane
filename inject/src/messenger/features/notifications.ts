@@ -14,6 +14,7 @@ import { noteExplicitAction } from "../lib/composer-focus";
 import { conversationTextParts } from "../lib/conversation-row";
 import { EMOJI_SOURCE_RE } from "../lib/emoji";
 import { pageRequire } from "../lib/facebook-loader";
+import { callEntryNeedsNoNotification } from "../lib/incoming-call";
 import { reactionLabel } from "../lib/message-menu";
 import {
   ignoresMutedConversations,
@@ -70,9 +71,10 @@ import { reactionKey } from "../lib/reaction-notifications";
 import { pageReloadSafeStorage } from "../lib/reload-safe-storage";
 import { avatarPhotoId, isAvatarSize, SenderAvatarStore } from "../lib/sender-avatars";
 import { readThreadIsGroup, suppressGroupChat, ThreadKindCache } from "../lib/thread-kind";
-import { readNewestMessage, readThreadStates } from "../lib/thread-state";
+import { readMessageCall, readNewestMessage, readThreadStates } from "../lib/thread-state";
 import { accountId, accountScopedStorageKey, threadIdFromHref, threadPathId } from "../lib/threads";
 import { unreadCountFromTitle } from "../lib/unread";
+import { callRangJustNow } from "./incoming-call";
 import { messageSoundJustPlayed } from "./messenger-sounds";
 import { watchReactions } from "./reaction-notifications";
 
@@ -1066,6 +1068,12 @@ export function initNotificationBridge() {
 
   type Conversation = ReturnType<typeof conversationFromEntry>;
 
+  /** Whether the chat's row shows the same preview now as when it was read. */
+  const rowStillShows = (conversation: Conversation) => {
+    const row = chatList.snapshot().rows.find((entry) => entry.id === conversation.key);
+    return row !== undefined && conversationFromEntry(row).body === conversation.body;
+  };
+
   // Row-first page matching needs the same current-list uniqueness proof as
   // the opposite event ordering. Keep this callable empty until the scraper
   // above has initialized; an unusually early page Notification then remains
@@ -1308,6 +1316,9 @@ export function initNotificationBridge() {
             messageLinkCards(content.body, conversation.threadPath),
           ),
     );
+    // Whether a call rings as the row changes, for telling the call's own
+    // entry apart once the wait is over.
+    const rang = callRangJustNow();
     const timer = setTimeout(async () => {
       await learnThreadKind(conversation.key);
       // Messenger's database has the facts a bold row only suggests: whether
@@ -1329,12 +1340,22 @@ export function initNotificationBridge() {
         (pageMessages.wasRaised(newest.id) ||
           pageMessages.isStale(newest.id) ||
           (newest.sender !== null && newest.sender === accountId(document.cookie)));
+      // The row caught up with a call's own entry in the chat. The newest
+      // message speaks for this preview only while the row still shows it: a
+      // call that arrives during the wait must not silence an ordinary message.
+      const call =
+        newest !== null && rowStillShows(conversation)
+          ? await readMessageCall(conversation.key, newest.id, pageRequire())
+          : null;
+      const callEntry = callEntryNeedsNoNotification(call, rang || callRangJustNow());
       // A newer preview may own this conversation now; it decides, not us.
       if (notificationCorrelations.getRow(conversation.key)?.timer !== timer) return;
+      if (callEntry) diag("notify.call-entry", "left a call's own chat entry unannounced");
       const settings = window.__CHATPANE_SETTINGS__ || {};
       if (
         fresh?.unread === false ||
         announced ||
+        callEntry ||
         suppressNotificationDelivery(mutedThreads.isMuted(conversation.key), settings) ||
         groupSuppressed(conversation.key)
       ) {

@@ -5270,6 +5270,17 @@ ${button.innerHTML}`)
     if (typeof plain !== "string" || isVaulted(plain)) return { text: null, unreadable: true };
     return { text: plain.trim() === "" ? null : plain, unreadable: false };
   }
+  function messengerUnvault(load) {
+    try {
+      const vault = load("MAWVault");
+      if (typeof vault?.unvault === "function") {
+        const fn = vault.unvault;
+        return (value) => fn(value);
+      }
+    } catch (_) {
+    }
+    return void 0;
+  }
   var isRow = (value) => !!value && typeof value === "object";
   function attachmentKind(row, mimeType, filename) {
     if (mimeType?.startsWith("image/")) return "image";
@@ -5475,15 +5486,7 @@ ${button.innerHTML}`)
       const i64 = load("I64");
       const q = load("ReQL");
       const i64ToText = i64.to_string?.bind(i64);
-      let unvault;
-      try {
-        const vault = load("MAWVault");
-        if (typeof vault?.unvault === "function") {
-          const fn = vault.unvault;
-          unvault = (value) => fn(value);
-        }
-      } catch (_) {
-      }
+      const unvault = messengerUnvault(load);
       const key = i64.of_string(threadId);
       const thread2 = await db.tables.threads.get(key);
       if (!isRow(thread2)) return null;
@@ -9197,21 +9200,31 @@ ${button.innerHTML}`)
       `e2ee=${model.isE2eeMandated === true}`
     ].join(" ");
   }
+  function callEntryNeedsNoNotification(call, rangJustNow) {
+    if (!call || call.outcome === "missed") return false;
+    return call.outcome === "ended" || rangJustNow;
+  }
   var RingTracker = class {
     constructor() {
       __publicField(this, "ring", null);
+      __publicField(this, "endedAt", Number.NEGATIVE_INFINITY);
     }
     get current() {
       return this.ring;
+    }
+    /** Whether a call rings now, or stopped ringing no more than `ms` ago. */
+    rangWithin(ms, now) {
+      return this.ring !== null || now - this.endedAt <= ms;
     }
     /**
      * Feed every emission. A repeat of the ring already tracked reports nothing;
      * anything else ends it, and a new ringing invite starts the next.
      */
-    update(invite) {
+    update(invite, now = Date.now()) {
       const next = ringingInvite(invite);
       if (next && next.ringId === this.ring?.ringId) return {};
       const ended = this.ring?.ringId;
+      if (ended) this.endedAt = now;
       this.ring = next;
       return { ...ended ? { ended } : {}, ...next ? { started: next } : {} };
     }
@@ -9685,6 +9698,7 @@ ${button.innerHTML}`)
 
   // inject/src/messenger/features/incoming-call.ts
   var DETAILS_WAIT_MS = 2e3;
+  var CALL_ENTRY_GRACE_MS = 15e3;
   var context = null;
   var tracker2 = new RingTracker();
   var reports = Promise.resolve();
@@ -9794,6 +9808,9 @@ ${button.innerHTML}`)
   function ringtoneSilenced() {
     const settings = window.__CHATPANE_SETTINGS__;
     return context !== null && settings?.calls_while_muted !== "ring" && notificationsGloballyMuted(settings);
+  }
+  function callRangJustNow() {
+    return tracker2.rangWithin(CALL_ENTRY_GRACE_MS, Date.now());
   }
   function interceptCallModules(define) {
     if (!engineSupportsCalls(window)) return define;
@@ -16192,6 +16209,28 @@ ${time}`;
     );
     return newest ?? null;
   }
+  async function readMessageCall(threadId, messageId, load, timeoutMs = 750) {
+    if (!/^\d+$/.test(threadId)) return null;
+    const call = await readMessengerDatabase(
+      load,
+      async ({ db, i64, load: load2 }) => {
+        const q = load2("ReQL");
+        const attachments = db.tables.attachments;
+        const rows = await q.toArrayAsync(
+          q.fromTableAscending(attachments).getKeyRange(i64.of_string(threadId), messageId)
+        );
+        const unvault = messengerUnvault(load2);
+        for (const row of Array.isArray(rows) ? rows : []) {
+          if (!row || typeof row !== "object") continue;
+          const found = callFromAttachment(row, unvault);
+          if (found) return found;
+        }
+        return null;
+      },
+      timeoutMs
+    );
+    return call ?? null;
+  }
 
   // inject/src/messenger/lib/unread.ts
   function unreadCountFromTitle(title) {
@@ -17054,6 +17093,10 @@ ${time}`;
         muted
       };
     };
+    const rowStillShows = (conversation) => {
+      const row = chatList.snapshot().rows.find((entry) => entry.id === conversation.key);
+      return row !== void 0 && conversationFromEntry(row).body === conversation.body;
+    };
     currentPageRouteCandidates = () => chatList.snapshot().rows.map(conversationFromEntry).map((conversation) => ({
       ...conversation,
       body: conversation.draft ? "" : conversation.body
@@ -17211,6 +17254,7 @@ ${time}`;
           messageLinkCards(content.body, conversation.threadPath)
         )
       );
+      const rang = callRangJustNow();
       const timer2 = setTimeout(async () => {
         await learnThreadKind(conversation.key);
         const [states, newest] = await Promise.all([
@@ -17220,9 +17264,12 @@ ${time}`;
         const fresh = states?.get(conversation.key);
         if (fresh) observeDatabaseMute(conversation.key, fresh.muted);
         const announced = newest !== null && (pageMessages.wasRaised(newest.id) || pageMessages.isStale(newest.id) || newest.sender !== null && newest.sender === accountId(document.cookie));
+        const call = newest !== null && rowStillShows(conversation) ? await readMessageCall(conversation.key, newest.id, pageRequire()) : null;
+        const callEntry = callEntryNeedsNoNotification(call, rang || callRangJustNow());
         if (notificationCorrelations.getRow(conversation.key)?.timer !== timer2) return;
+        if (callEntry) diag("notify.call-entry", "left a call's own chat entry unannounced");
         const settings = window.__CHATPANE_SETTINGS__ || {};
-        if (fresh?.unread === false || announced || suppressNotificationDelivery(mutedThreads.isMuted(conversation.key), settings) || groupSuppressed(conversation.key)) {
+        if (fresh?.unread === false || announced || callEntry || suppressNotificationDelivery(mutedThreads.isMuted(conversation.key), settings) || groupSuppressed(conversation.key)) {
           notifiedStore.markSuppressed(conversation.key, fingerprint, bodyHash);
           if (notificationCorrelations.getRow(conversation.key)?.timer === timer2) {
             notificationCorrelations.removeRow(conversation.key);

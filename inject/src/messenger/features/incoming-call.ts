@@ -50,6 +50,9 @@ interface CallContext {
 
 // The caller's name and face are worth a short wait, not a late alert.
 const DETAILS_WAIT_MS = 2000;
+// A call's entry reaches its chat some seconds into the ring, and can trail a
+// ring that was cut short.
+const CALL_ENTRY_GRACE_MS = 15_000;
 
 let context: CallContext | null = null;
 const tracker = new RingTracker();
@@ -191,6 +194,11 @@ export function ringtoneSilenced(): boolean {
     settings?.calls_while_muted !== "ring" &&
     notificationsGloballyMuted(settings)
   );
+}
+
+/** Whether a call rings here now, or stopped ringing a moment ago. */
+export function callRangJustNow(): boolean {
+  return tracker.rangWithin(CALL_ENTRY_GRACE_MS, Date.now());
 }
 
 /** Wrap Facebook's module registration for the call modules. */

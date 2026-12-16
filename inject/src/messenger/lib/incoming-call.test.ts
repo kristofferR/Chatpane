@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { inviteShape, RingTracker, ringingInvite } from "./incoming-call";
+import {
+  callEntryNeedsNoNotification,
+  inviteShape,
+  RingTracker,
+  ringingInvite,
+} from "./incoming-call";
 
 // The invite models `ZenonCallInviteModel` emits, with made-up ids.
 const voice = {
@@ -97,6 +102,45 @@ describe("RingTracker", () => {
       ended: "7411",
       started: ringingInvite(groupVideo)!,
     });
+  });
+
+  test("knows a ring that just stopped from one long over", () => {
+    const tracker = new RingTracker();
+    expect(tracker.rangWithin(15_000, 1_000)).toBe(false);
+    tracker.update(voice, 1_000);
+    expect(tracker.rangWithin(15_000, 60_000)).toBe(true);
+    tracker.update(null, 60_000);
+    expect(tracker.rangWithin(15_000, 75_000)).toBe(true);
+    expect(tracker.rangWithin(15_000, 75_001)).toBe(false);
+  });
+});
+
+describe("callEntryNeedsNoNotification", () => {
+  const entry = (outcome: "missed" | "ended" | "started" | null) => ({
+    type: "audio" as const,
+    outcome,
+    durationSec: null,
+  });
+
+  test("a ringing call's entry is announced by the call alert", () => {
+    expect(callEntryNeedsNoNotification(entry("started"), true)).toBe(true);
+    // Older records carry no state.
+    expect(callEntryNeedsNoNotification(entry(null), true)).toBe(true);
+  });
+
+  test("a call nobody rang here for is news", () => {
+    expect(callEntryNeedsNoNotification(entry("started"), false)).toBe(false);
+    expect(callEntryNeedsNoNotification(entry(null), false)).toBe(false);
+  });
+
+  test("a finished call is not news, a missed one is", () => {
+    expect(callEntryNeedsNoNotification(entry("ended"), false)).toBe(true);
+    expect(callEntryNeedsNoNotification(entry("missed"), false)).toBe(false);
+    expect(callEntryNeedsNoNotification(entry("missed"), true)).toBe(false);
+  });
+
+  test("any other message is left to the notification rules", () => {
+    expect(callEntryNeedsNoNotification(null, true)).toBe(false);
   });
 });
 
