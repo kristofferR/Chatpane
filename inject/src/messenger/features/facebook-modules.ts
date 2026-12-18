@@ -1,4 +1,5 @@
 import { GATE_MODULE } from "../lib/calls";
+import { DARK_MODE_MODULE } from "../lib/dark-mode";
 import {
   createFacebookModuleDefineInterceptor,
   FacebookFTSIdleCoordinator,
@@ -14,6 +15,7 @@ import { nicknameMode } from "../lib/nicknames";
 import { CHAT_POPPER_MODULE, DESKTOP_NOTIFICATIONS_MODULE } from "../lib/page-notifications";
 import { THREAD_LIST_MODULE } from "../lib/pinned-chats-section";
 import { isFacebookRateLimitError } from "../lib/rate-limit";
+import { interceptDarkModeModule } from "./force-theme";
 import { interceptCallModules } from "./incoming-call";
 import { interceptErrorBlock } from "./messenger-error-block";
 import { installMessengerSoundPlayback, interceptSoundModules } from "./messenger-sounds";
@@ -198,6 +200,7 @@ export function initFacebookModuleInterception() {
         const errorBlock = interceptErrorBlock(define) as FacebookModuleDefine;
         const sounds = interceptSoundModules(define) as FacebookModuleDefine;
         const calls = interceptCallModules(define) as FacebookModuleDefine;
+        const darkMode = interceptDarkModeModule(define) as FacebookModuleDefine;
         const externalDefines = new Map<string, FacebookModuleDefine>([
           ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent] as const),
           [THREAD_LIST_MODULE, pinned],
@@ -208,6 +211,7 @@ export function initFacebookModuleInterception() {
           [PRE_CALL_MODULE, calls],
           [CALL_NOTIFICATION_MODULE, calls],
           [GATE_MODULE, calls],
+          [DARK_MODE_MODULE, darkMode],
         ]);
         return createFacebookModuleDefineInterceptor(
           define,

@@ -7635,6 +7635,38 @@ ${button.innerHTML}`)
     }
   }
 
+  // inject/src/messenger/lib/dark-mode.ts
+  var DARK_MODE_MODULE = "CometDarkMode";
+  var SETTING_MODULE = "CometDarkModeSetting";
+  var FOLLOW_SYSTEM = "USE_SYSTEM";
+  function followSystemSetting(setting) {
+    if (!setting || typeof setting !== "object") return setting;
+    const own = setting.initialSetting;
+    if (typeof own !== "string" || own === FOLLOW_SYSTEM) return setting;
+    return { ...setting, initialSetting: FOLLOW_SYSTEM };
+  }
+  function wrapDarkModeFactory(factory, onOverride) {
+    let reported = false;
+    const followSystem = (load) => {
+      if (typeof load !== "function") return load;
+      return function(...args) {
+        const setting = Reflect.apply(load, this, args);
+        if (args[0] !== SETTING_MODULE) return setting;
+        const followed = followSystemSetting(setting);
+        if (followed !== setting && !reported) {
+          reported = true;
+          const own = setting.initialSetting;
+          onOverride(/^[A-Z_]{1,20}$/.test(own) ? own : "unknown");
+        }
+        return followed;
+      };
+    };
+    return sameArity(function(...args) {
+      for (let i = 1; i <= 3; i++) args[i] = followSystem(args[i]);
+      return Reflect.apply(factory, this, args);
+    }, factory);
+  }
+
   // inject/src/messenger/lib/nicknames.ts
   function nicknameMode(settings) {
     if (settings?.nickname_scope) return settings.nickname_scope;
@@ -9468,6 +9500,67 @@ ${button.innerHTML}`)
     (doc.head ?? doc.documentElement).append(script);
   }
 
+  // inject/src/messenger/features/force-theme.ts
+  function interceptDarkModeModule(define) {
+    return new Proxy(define, {
+      apply(target, thisArg, args) {
+        if (args[0] === DARK_MODE_MODULE && typeof args[2] === "function") {
+          args[2] = wrapDarkModeFactory(
+            args[2],
+            (own) => diag("theme.account-dark-mode", `Facebook's own dark mode ${own} follows the theme`)
+          );
+        }
+        return Reflect.apply(target, thisArg, args);
+      }
+    });
+  }
+  function initForceTheme() {
+    const html = document.documentElement;
+    const system = window.matchMedia("(prefers-color-scheme: dark)");
+    let forcedClass = null;
+    let followSystem = false;
+    const show = (dark) => {
+      const want = dark ? "__fb-dark-mode" : "__fb-light-mode";
+      const other = dark ? "__fb-light-mode" : "__fb-dark-mode";
+      if (!html.classList.contains(want) || html.classList.contains(other)) {
+        html.classList.remove(other);
+        html.classList.add(want);
+      }
+      return want;
+    };
+    const apply2 = () => {
+      const forced = window.__CHATPANE_SETTINGS__?.theme;
+      if (forced !== "light" && forced !== "dark") {
+        if (forcedClass) {
+          forcedClass = null;
+          followSystem = true;
+          show(system.matches);
+        }
+        return;
+      }
+      forcedClass = show(forced === "dark");
+    };
+    apply2();
+    window.addEventListener("chatpane:settings", apply2);
+    system.addEventListener("change", () => {
+      if (followSystem && !forcedClass) show(system.matches);
+    });
+    new MutationObserver(apply2).observe(html, { attributes: true, attributeFilter: ["class"] });
+  }
+  var DARK_MARKERS = ["data-chatpane-dark", "data-fmess-dark"];
+  function initThemeMarkers() {
+    const html = document.documentElement;
+    const query = window.matchMedia("(prefers-color-scheme: dark)");
+    const apply2 = () => {
+      for (const marker of DARK_MARKERS) {
+        if (query.matches) html.setAttribute(marker, "");
+        else html.removeAttribute(marker);
+      }
+    };
+    apply2();
+    query.addEventListener("change", apply2);
+  }
+
   // inject/src/messenger/lib/avatar-image.ts
   var AVATAR_SIZE = 64;
   var loadAvatarImage = (url) => new Promise((resolve) => {
@@ -10803,6 +10896,7 @@ ${time}`;
           const errorBlock = interceptErrorBlock(define);
           const sounds = interceptSoundModules(define);
           const calls = interceptCallModules(define);
+          const darkMode = interceptDarkModeModule(define);
           const externalDefines = new Map([
             ...UNSENT_MESSAGE_MODULES.map((name) => [name, unsent]),
             [THREAD_LIST_MODULE, pinned],
@@ -10812,7 +10906,8 @@ ${time}`;
             ...SOUND_MODULES.map((name) => [name, sounds]),
             [PRE_CALL_MODULE, calls],
             [CALL_NOTIFICATION_MODULE, calls],
-            [GATE_MODULE, calls]
+            [GATE_MODULE, calls],
+            [DARK_MODE_MODULE, darkMode]
           ]);
           return createFacebookModuleDefineInterceptor(
             define,
@@ -10916,54 +11011,6 @@ ${time}`;
         );
       }
     });
-  }
-
-  // inject/src/messenger/features/force-theme.ts
-  function initForceTheme() {
-    const html = document.documentElement;
-    const system = window.matchMedia("(prefers-color-scheme: dark)");
-    let forcedClass = null;
-    let followSystem = false;
-    const show = (dark) => {
-      const want = dark ? "__fb-dark-mode" : "__fb-light-mode";
-      const other = dark ? "__fb-light-mode" : "__fb-dark-mode";
-      if (!html.classList.contains(want) || html.classList.contains(other)) {
-        html.classList.remove(other);
-        html.classList.add(want);
-      }
-      return want;
-    };
-    const apply2 = () => {
-      const forced = window.__CHATPANE_SETTINGS__?.theme;
-      if (forced !== "light" && forced !== "dark") {
-        if (forcedClass) {
-          forcedClass = null;
-          followSystem = true;
-          show(system.matches);
-        }
-        return;
-      }
-      forcedClass = show(forced === "dark");
-    };
-    apply2();
-    window.addEventListener("chatpane:settings", apply2);
-    system.addEventListener("change", () => {
-      if (followSystem && !forcedClass) show(system.matches);
-    });
-    new MutationObserver(apply2).observe(html, { attributes: true, attributeFilter: ["class"] });
-  }
-  var DARK_MARKERS = ["data-chatpane-dark", "data-fmess-dark"];
-  function initThemeMarkers() {
-    const html = document.documentElement;
-    const query = window.matchMedia("(prefers-color-scheme: dark)");
-    const apply2 = () => {
-      for (const marker of DARK_MARKERS) {
-        if (query.matches) html.setAttribute(marker, "");
-        else html.removeAttribute(marker);
-      }
-    };
-    apply2();
-    query.addEventListener("change", apply2);
   }
 
   // inject/src/messenger/features/fullscreen.ts

@@ -1,6 +1,29 @@
+import { diag } from "../bridge";
+import { DARK_MODE_MODULE, wrapDarkModeFactory } from "../lib/dark-mode";
+
+type Define = (...args: unknown[]) => unknown;
+type Factory = (...args: unknown[]) => unknown;
+
 /* --------------------------- Force theme ------------------------------ */
 // Force the Messenger page theme to the user's choice (Settings → Theme). The
 // native window chrome is driven Rust-side from the same setting.
+
+/**
+ * Messenger draws in the webview's color scheme only while the account's own
+ * dark mode setting follows the system; Chatpane makes it read that way.
+ */
+export function interceptDarkModeModule(define: Define): Define {
+  return new Proxy(define, {
+    apply(target, thisArg, args: unknown[]) {
+      if (args[0] === DARK_MODE_MODULE && typeof args[2] === "function") {
+        args[2] = wrapDarkModeFactory(args[2] as Factory, (own) =>
+          diag("theme.account-dark-mode", `Facebook's own dark mode ${own} follows the theme`),
+        );
+      }
+      return Reflect.apply(target, thisArg, args);
+    },
+  });
+}
 
 export function initForceTheme() {
   const html = document.documentElement;
