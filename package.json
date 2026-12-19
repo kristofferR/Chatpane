@@ -23,7 +23,7 @@
     "build:theme-sources": "bun scripts/themes/sources.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.10",
+    "@biomejs/biome": "^2.6.11",
     "@tauri-apps/cli": "^2.13.0",
     "@types/bun": "^1.4.5",
     "esbuild": "^0.28.2",
