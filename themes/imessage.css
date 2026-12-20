@@ -415,7 +415,9 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:
   right: 10px;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(span[aria-hidden="true"]) {
+/* No " · " before the time. A group's name sits in an aria-hidden span too,
+   one level up, so only the separator's depth matches. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(> span > span > span[aria-hidden="true"]) {
   display: none !important;
 }
 
