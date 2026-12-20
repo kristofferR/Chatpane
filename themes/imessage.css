@@ -421,6 +421,13 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[
   display: none !important;
 }
 
+/* Messenger's nudge after the preview ("Reply?", "Follow up?") keeps its
+   width, so the two-line preview gives way instead of cutting it to a letter. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(> span > span > span[aria-hidden="true"]) ~ span:not(:has(abbr, span[aria-hidden="true"])) {
+  flex-shrink: 0 !important;
+  padding-left: 6px;
+}
+
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"]:hover {
   z-index: 1;
