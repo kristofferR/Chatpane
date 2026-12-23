@@ -1166,6 +1166,12 @@ pub fn run() {
         ));
     }
 
+    // Before the window-state plugin below: see its docs.
+    #[cfg(not(target_os = "macos"))]
+    {
+        builder = builder.plugin(title_bar::hide_menu_plugin());
+    }
+
     builder
         // The summon shortcut is managed lazily in `hotkey.rs` rather than
         // through an eager global-shortcut plugin.
