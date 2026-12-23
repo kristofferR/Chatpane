@@ -302,9 +302,9 @@ v1.0.0 is released; `main` is the trunk. **Live work lives on GitHub, not here**
 
 ## Conventions
 
-- GitHub: **kristofferR** (`gh auth switch -u kristofferR`). Trigger CodeRabbit
-  **only** through `crq` (never post `@coderabbitai review` directly). A
-  `crq autoreview` daemon may be running.
+- GitHub: **kristofferR** (`gh auth switch -u kristofferR`). `crq` asks for all
+  bot reviews by itself. Never post a review command such as
+  `@coderabbitai review` directly.
 - Batch dependency maintenance into one PR per update cycle. When several
   Dependabot PRs are open, consolidate their current safe updates with the rest
   of the Bun, Cargo, and pinned GitHub Actions audit, validate the combined
