@@ -233,7 +233,7 @@ guide is [themes/README.md](themes/README.md).
 
 ## Translations
 
-Chatpane's own text ships in the landing page's 30 languages; Messenger's UI
+Chatpane's own text ships in the same locales as the landing page; Messenger's UI
 follows the Facebook account's language. The language follows the OS unless
 Settings → General → Language picks one, and it changes on restart.
 
@@ -246,7 +246,7 @@ Settings → General → Language picks one, and it changes on restart.
 - Look up text with `t("key")`/`tf(…)` in Rust, `t`/`tn` from
   `inject/src/i18n.ts` (keys are typed from en.json), and `t("key")` in
   `dist/settings.html` and `dist/index.html`. Always pass literal keys.
-- **Every new or changed user-facing string needs all 30 languages.** Add the
+- **Every new or changed user-facing string needs all locales.** Add the
   key to en.json and translate it into every other locale in the same change,
   reusing the terms already in that file and in `docs/i18n/<code>.json`.
   `bun scripts/i18n/check.ts` lists gaps; `cargo test --lib i18n` fails on

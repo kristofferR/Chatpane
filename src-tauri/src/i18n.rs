@@ -102,6 +102,7 @@ pub(crate) const LANGUAGES: &[Language] = &[
     language!("lo", "ລາວ"),
     language!("th", "ไทย"),
     language!("zh-CN", "简体中文"),
+    language!("zh-TW", "繁體中文"),
     language!("ar", "العربية", true),
     language!("ur", "اردو", true),
 ];
@@ -159,10 +160,15 @@ fn matching(tag: &str) -> Option<&'static Language> {
     if let Some(language) = find(&tag) {
         return Some(language);
     }
-    let base = tag.split('-').next()?.to_ascii_lowercase();
-    find(match base.as_str() {
+    let lowercase = tag.to_ascii_lowercase();
+    let mut parts = lowercase.split('-');
+    find(match parts.next()? {
         "pt" => "pt-BR",
-        "zh" => "zh-CN",
+        // An explicit script takes precedence over the region (e.g. zh-Hans-HK).
+        "zh" => match parts.next() {
+            Some("hant" | "tw" | "hk" | "mo") => "zh-TW",
+            _ => "zh-CN",
+        },
         "no" | "nn" => "nb",
         "tl" => "fil",
         other => other,
@@ -342,6 +348,8 @@ mod tests {
     fn a_chosen_language_wins_over_the_os() {
         assert_eq!(resolved("de", &["nb-NO"]), "de");
         assert_eq!(resolved("pt-BR", &["en-US"]), "pt-BR");
+        assert_eq!(resolved("zh-TW", &["zh-CN"]), "zh-TW");
+        assert_eq!(resolved("zh-CN", &["zh-Hant"]), "zh-CN");
     }
 
     #[test]
@@ -356,8 +364,12 @@ mod tests {
     #[test]
     fn regional_variants_follow_the_landing_page() {
         assert_eq!(resolved(SYSTEM, &["pt-PT"]), "pt-BR");
-        assert_eq!(resolved(SYSTEM, &["zh-Hans-CN"]), "zh-CN");
-        assert_eq!(resolved(SYSTEM, &["zh-TW"]), "zh-CN");
+        for tag in ["zh-TW", "zh_HK.UTF-8", "zh-MO", "zh-Hant", "zh-hant-CN"] {
+            assert_eq!(resolved(SYSTEM, &[tag]), "zh-TW", "{tag}");
+        }
+        for tag in ["zh", "zh-CN", "zh-SG", "zh-Hans-CN", "zh-Hans-HK"] {
+            assert_eq!(resolved(SYSTEM, &[tag]), "zh-CN", "{tag}");
+        }
         assert_eq!(resolved(SYSTEM, &["nn-NO"]), "nb");
         assert_eq!(resolved(SYSTEM, &["no"]), "nb");
         assert_eq!(resolved(SYSTEM, &["tl-PH"]), "fil");
