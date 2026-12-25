@@ -91,8 +91,9 @@ jobs:
       - name: Generated inject bundles are fresh
         run: git diff --exit-code src-tauri/inject
 
-  # Exercise the same signing/notarization inputs without creating release
-  # assets. This makes nested-extension acceptance testable before a version tag.
+  # Build personal diagnostics drafts in parallel with the public release;
+  # `publish` waits for this job so personal machines always have a matching
+  # debug draft before a release goes public.
   debug_builds:
     permissions:
       contents: write
@@ -255,8 +256,8 @@ jobs:
 
   # Release notes are authored with human/agent judgment before the tag is
   # pushed, like ha-adjustable-bed. Require that curated draft and pass its body
-  # to tauri-action only for latest.json; uploads target the draft by numeric id,
-  # so the action cannot create or rewrite the GitHub release.
+  # to `assemble_updater` for latest.json; uploads target the draft by numeric id,
+  # so tauri-action cannot create or rewrite the GitHub release.
   prepare_release:
     if: github.event_name != 'workflow_dispatch' || !inputs.notarization_smoke
     runs-on: ubuntu-latest
@@ -327,20 +328,15 @@ jobs:
           echo "keep_draft=$keep_draft" >> "$GITHUB_OUTPUT"
           echo "Using curated draft release: $name"
 
+  # Build Linux and Windows release bundles in parallel. Each job skips
+  # tauri-action's latest.json mutation and uploads a tiny updater fragment
+  # artifact so `assemble_updater` can write latest.json once with zero races.
   build:
-    needs: [check, prepare_release, debug_builds]
+    needs: [check, prepare_release]
     strategy:
       fail-fast: false
-      # Run targets one at a time: tauri-action's updater step reads the
-      # release's latest.json, adds this job's signatures, then re-uploads it.
-      # Concurrent jobs would clobber each other's entries.
-      max-parallel: 1
       matrix:
         include:
-          - os: macos-latest
-            target: aarch64-apple-darwin
-          - os: macos-latest
-            target: x86_64-apple-darwin
           # Linux bundles need the build host's glibc or newer (the AppImage
           # also ships the host's WebKitGTK, GTK and GStreamer). Build on the
           # oldest Ubuntu LTS in standard support, so the .AppImage, .deb and
@@ -356,12 +352,12 @@ jobs:
             target: aarch64-pc-windows-msvc
 
     runs-on: ${{ matrix.os }}
-    # Predictable, versioned asset names (e.g. Chatpane_1.0.0_mac_arm.dmg and
-    # Chatpane_1.0.0_mac_intel.dmg). The publish job rewrites the README and
-    # landing-page download links to each release's version.
+    # Predictable, versioned asset names (e.g. Chatpane_1.0.0_lin_x64.AppImage
+    # and Chatpane_1.0.0_win_x64_setup.exe). The publish job rewrites the README
+    # and landing-page download links to each release's version.
     env:
-      ASSET_PLATFORM: ${{ contains(matrix.target, 'apple-darwin') && 'mac' || contains(matrix.target, 'windows') && 'win' || 'lin' }}
-      ASSET_ARCH: ${{ contains(matrix.target, 'apple-darwin') && startsWith(matrix.target, 'x86_64') && 'intel' || startsWith(matrix.target, 'aarch64') && 'arm' || 'x64' }}
+      ASSET_PLATFORM: ${{ contains(matrix.target, 'windows') && 'win' || 'lin' }}
+      ASSET_ARCH: ${{ startsWith(matrix.target, 'aarch64') && 'arm' || 'x64' }}
 
     steps:
       - name: Checkout
@@ -392,6 +388,7 @@ jobs:
         uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: src-tauri
+          key: ${{ matrix.target }}
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -412,10 +409,115 @@ jobs:
           python3 -c 'import sys, xml.etree.ElementTree as ET; ET.parse(sys.argv[1])' \
             src-tauri/linux/app.chatpane.Chatpane.metainfo.xml
 
+      - name: Build and release
+        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Updater signing (required for auto-update artifacts).
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          # Upload to the exact pre-existing draft. With releaseId set,
+          # tauri-action cannot create or modify the GitHub release itself.
+          releaseId: ${{ needs.prepare_release.outputs.release_id }}
+          # Versioned, friendly asset names (Chatpane_1.2.1_lin_x64.AppImage,
+          # _win_x64_setup.exe, …); the publish job's README links and the
+          # Homebrew cask both reference these exact names.
+          releaseAssetNamePattern: "Chatpane_[version]_${{ env.ASSET_PLATFORM }}_${{ env.ASSET_ARCH }}[_setup][ext]"
+          # Parallel jobs never mutate latest.json directly; signatures stay on
+          # disk and are assembled once by `assemble_updater`.
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: false
+          # The release config enables createUpdaterArtifacts (kept out of the
+          # base config so a local `tauri build` doesn't require the signing key).
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.conf.release.json
+
+      - name: Collect updater metadata
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          bun scripts/release/updater-json.ts collect \
+            --target "$TARGET" \
+            --version "${GITHUB_REF_NAME#v}" \
+            --bundle-dir "src-tauri/target/${TARGET}/release/bundle" \
+            --out "updater-${TARGET}.json"
+
+      - name: Upload updater metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater-${{ matrix.target }}
+          path: updater-${{ matrix.target }}.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+      # A no-installer option for Windows: just the standalone .exe (WebView2 is
+      # provided by the OS on Win10+/11). The app exe is the only top-level *.exe
+      # in the release dir (deps/build scripts live in subfolders), so glob it
+      # rather than hardcode its name.
+      - name: Create Windows portable zip
+        if: contains(matrix.target, 'pc-windows')
+        shell: pwsh
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          $arch = if ($env:TARGET -match "aarch64") { "arm" } else { "x64" }
+          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
+          $zipName = "Chatpane_${version}_win_${arch}_portable.zip"
+          $exe = Get-ChildItem -Path "src-tauri/target/$env:TARGET/release" -Filter "*.exe" -File | Select-Object -First 1
+          if (-not $exe) { throw "No app .exe found in release dir" }
+          $staging = "portable-staging"
+          New-Item -ItemType Directory -Path $staging | Out-Null
+          Copy-Item $exe.FullName "$staging/Chatpane.exe"
+          Compress-Archive -Path "$staging/*" -DestinationPath $zipName
+          "PORTABLE_ZIP=$zipName" >> $env:GITHUB_ENV
+
+      - name: Upload Windows portable zip
+        if: contains(matrix.target, 'pc-windows')
+        # Bash (Git Bash on the Windows runner), not the Windows default of
+        # PowerShell — the command below uses `$VAR` env-var refs, which PowerShell
+        # leaves empty, so the upload ran as `gh release upload "" ""` and failed.
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # Reference the tag/asset via shell env vars rather than ${{ }} expansion
+        # so a crafted tag name can't break out of the quotes and run as code.
+        run: gh release upload "$GITHUB_REF_NAME" "$PORTABLE_ZIP" --clobber
+
+  # Build both macOS architectures on one macos-latest runner so each release
+  # acquires one fewer macOS runner, shares setup/keychain/cache work, and
+  # never builds or deletes throwaway .app.tar.gz or unstapled .dmg assets.
+  build_macos:
+    needs: [check, prepare_release]
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+        with:
+          targets: aarch64-apple-darwin, x86_64-apple-darwin
+
+      - name: Rust cache
+        uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: macos-release
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
       # Communication notifications (Ref #366) need Chatpane's Developer ID
       # provisioning profile in the bundle; tauri.conf.release.json embeds it.
       - name: Install the provisioning profile
-        if: startsWith(matrix.os, 'macos')
         env:
           APPLE_PROVISIONING_PROFILE: ${{ secrets.APPLE_PROVISIONING_PROFILE }}
         run: |
@@ -426,10 +528,9 @@ jobs:
           fi
           printf '%s' "$APPLE_PROVISIONING_PROFILE" | /usr/bin/base64 -D > src-tauri/embedded.provisionprofile
 
-      # beforeBundleCommand signs the nested appex before tauri-action reaches
-      # Tauri's outer-app certificate import.
+      # beforeBundleCommand signs the nested appex before Tauri signs the outer
+      # app, so make the identity available to codesign now.
       - name: Import the Developer ID certificate
-        if: startsWith(matrix.os, 'macos')
         env:
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
@@ -455,234 +556,170 @@ jobs:
           security list-keychains -d user -s "$KEYCHAIN_PATH"
           security default-keychain -d user -s "$KEYCHAIN_PATH"
 
-      - name: Build and release
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+      - name: Build, verify, notarize, sign, and upload macOS bundles
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Updater signing (required for auto-update artifacts).
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          # macOS code signing + notarization of the .app (only used if set).
-          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-        with:
-          # Upload to the exact pre-existing draft. releaseBody is used for the
-          # updater changelog in latest.json; with releaseId set, tauri-action
-          # cannot create or modify the GitHub release itself.
-          releaseId: ${{ needs.prepare_release.outputs.release_id }}
-          releaseBody: ${{ needs.prepare_release.outputs.release_body }}
-          # Versioned, friendly asset names (Chatpane_1.2.1_lin_x64.AppImage,
-          # _win_x64_setup.exe, …); the publish job's README links and the
-          # Homebrew cask both reference these exact names.
-          # NB: tauri-action v1.0.0 renamed this input from `assetNamePattern`
-          # to `releaseAssetNamePattern`. The old key is silently ignored (only
-          # a warning), so every tauri-action bundle (AppImage, NSIS .exe, deb,
-          # rpm) fell back to tauri's default names — which broke the "Update
-          # Homebrew tap" step and the README's Windows/Linux download links
-          # since v1.2.0. Only the DMG and portable zip stayed correct because
-          # they're renamed by explicit steps below.
-          releaseAssetNamePattern: "Chatpane_[version]_${{ env.ASSET_PLATFORM }}_${{ env.ASSET_ARCH }}[_setup][ext]"
-          # The release config enables createUpdaterArtifacts (kept out of the
-          # base config so a local `tauri build` doesn't require the signing key).
-          # macOS generates Tauri's stock .app.tar.gz updater archive first; the
-          # notarization step below rewrites latest.json to use the stapled .dmg
-          # instead, then deletes the archive so the public release stays clean.
-          args: --target ${{ matrix.target }} --config src-tauri/tauri.conf.release.json
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for var in APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID TAURI_SIGNING_PRIVATE_KEY; do
+            if [ -z "${!var:-}" ]; then
+              echo "Missing required release secret: ${var}" >&2
+              exit 1
+            fi
+          done
+
+          VERSION="${GITHUB_REF_NAME#v}"
+          mkdir -p updater-fragments
+
+          for entry in \
+            "aarch64-apple-darwin:arm:arm64" \
+            "x86_64-apple-darwin:intel:x86_64"; do
+            IFS=':' read -r target asset_arch mach_arch <<< "$entry"
+            echo "::group::Building ${target}"
+
+            bun run tauri build --target "$target" --ci \
+              --config src-tauri/tauri.conf.release.json \
+              --config '{"bundle":{"createUpdaterArtifacts":false}}'
+
+            APP=""
+            for candidate in "src-tauri/target/${target}/release/bundle/macos"/*.app; do
+              if [ -d "$candidate" ]; then
+                APP="$candidate"
+                break
+              fi
+            done
+            if [ -z "$APP" ]; then
+              echo "No macOS app bundle found for ${target}." >&2
+              exit 1
+            fi
+            PLIST="$APP/Contents/Info.plist"
+            APPEX="$APP/Contents/PlugIns/Chatpane Share.appex"
+            if [ ! -x "$APPEX/Contents/MacOS/Chatpane Share" ]; then
+              echo "The Chatpane Share extension is missing from $APP." >&2
+              exit 1
+            fi
+            codesign --verify --deep --strict --verbose=2 "$APP"
+            codesign --verify --strict --verbose=2 "$APPEX"
+            sandbox=$(codesign -d --entitlements :- "$APPEX" 2>/dev/null \
+              | plutil -extract 'com\.apple\.security\.app-sandbox' raw -)
+            if [ "$sandbox" != "true" ]; then
+              echo "The Chatpane Share extension is missing its sandbox entitlement." >&2
+              exit 1
+            fi
+            app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
+            appex_version=$(/usr/libexec/PlistBuddy \
+              -c 'Print :CFBundleShortVersionString' "$APPEX/Contents/Info.plist")
+            if [ "$appex_version" != "$app_version" ]; then
+              echo "Share extension version $appex_version does not match app $app_version." >&2
+              exit 1
+            fi
+            app_arch=$(lipo -archs "$APP/Contents/MacOS/chatpane")
+            appex_arch=$(lipo -archs "$APPEX/Contents/MacOS/Chatpane Share")
+            if [ "$app_arch" != "$mach_arch" ] || [ "$appex_arch" != "$mach_arch" ]; then
+              echo "Unexpected binary architectures for ${target}: app=${app_arch}, appex=${appex_arch}, expected=${mach_arch}." >&2
+              exit 1
+            fi
+            description=$(/usr/libexec/PlistBuddy \
+              -c 'Print :NSDownloadsFolderUsageDescription' "$PLIST")
+            if [ -z "${description//[[:space:]]/}" ]; then
+              echo "The built app has no Downloads folder usage description." >&2
+              exit 1
+            fi
+            xcrun stapler validate "$APP"
+
+            SRC=$(find "src-tauri/target/${target}/release/bundle/dmg" -maxdepth 1 -name '*.dmg' | head -n1)
+            if [ -z "$SRC" ]; then
+              echo "No .dmg found for ${target}." >&2
+              exit 1
+            fi
+            xcrun notarytool submit "$SRC" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$SRC"
+            xcrun stapler validate "$SRC"
+
+            DEST="Chatpane_${VERSION}_mac_${asset_arch}.dmg"
+            cp "$SRC" "$DEST"
+            bun run tauri signer sign --app-version "$VERSION" "$DEST"
+            gh release upload "$GITHUB_REF_NAME" "$DEST" --clobber
+            bun scripts/release/updater-json.ts collect \
+              --target "$target" \
+              --version "$VERSION" \
+              --sig "${DEST}.sig" \
+              --out "updater-fragments/${target}.json"
+            echo "::endgroup::"
+          done
 
       - name: Remove the temporary signing keychain
-        if: always() && startsWith(matrix.os, 'macos')
+        if: always()
         run: |
           security delete-keychain "$RUNNER_TEMP/chatpane-signing.keychain-db" || true
           rm -f "$RUNNER_TEMP/chatpane-signing.p12"
 
-      - name: Verify macOS bundle metadata and nested signature
-        if: startsWith(matrix.os, 'macos')
-        shell: bash
+      - name: Upload macOS updater metadata
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: updater-macos
+          path: updater-fragments/*.json
+          overwrite: true
+          if-no-files-found: error
+          retention-days: 30
+
+  # Assemble latest.json once from every target's updater fragment against the
+  # live draft release assets. Also waits for `debug_builds` so even a held
+  # (`chatpane:keep-draft`) draft only gets its complete updater manifest once
+  # personal debug builds have succeeded.
+  assemble_updater:
+    needs: [build, build_macos, prepare_release, debug_builds]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup Bun
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - name: Download updater fragments
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: updater-*
+          path: updater-fragments
+          merge-multiple: true
+
+      - name: Assemble and upload latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
+          RELEASE_BODY: ${{ needs.prepare_release.outputs.release_body }}
         run: |
           set -euo pipefail
-          APP=""
-          for candidate in "src-tauri/target/${{ matrix.target }}/release/bundle/macos"/*.app; do
-            if [ -d "$candidate" ]; then
-              APP="$candidate"
-              break
-            fi
-          done
-          if [ -z "$APP" ]; then
-            echo "No macOS app bundle found for privacy metadata verification." >&2
-            exit 1
-          fi
-          PLIST="$APP/Contents/Info.plist"
-          APPEX="$APP/Contents/PlugIns/Chatpane Share.appex"
-          if [ ! -x "$APPEX/Contents/MacOS/Chatpane Share" ]; then
-            echo "The Chatpane Share extension is missing from $APP." >&2
-            exit 1
-          fi
-          codesign --verify --strict --verbose=2 "$APPEX"
-          sandbox=$(codesign -d --entitlements :- "$APPEX" 2>/dev/null \
-            | plutil -extract 'com\.apple\.security\.app-sandbox' raw -)
-          if [ "$sandbox" != "true" ]; then
-            echo "The Chatpane Share extension is missing its sandbox entitlement." >&2
-            exit 1
-          fi
-          app_version=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")
-          appex_version=$(/usr/libexec/PlistBuddy \
-            -c 'Print :CFBundleShortVersionString' "$APPEX/Contents/Info.plist")
-          if [ "$appex_version" != "$app_version" ]; then
-            echo "Share extension version $appex_version does not match app $app_version." >&2
-            exit 1
-          fi
-          description=$(/usr/libexec/PlistBuddy \
-            -c 'Print :NSDownloadsFolderUsageDescription' "$PLIST")
-          if [ -z "${description//[[:space:]]/}" ]; then
-            echo "The built app has no Downloads folder usage description." >&2
-            exit 1
-          fi
-          echo "Verified the nested share extension and Downloads metadata in $APP"
+          assets_file="$RUNNER_TEMP/release-assets.json"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            | jq -s 'add // []' > "$assets_file"
+          bun scripts/release/updater-json.ts assemble \
+            --version "${GITHUB_REF_NAME#v}" \
+            --notes-env RELEASE_BODY \
+            --repo "$GITHUB_REPOSITORY" \
+            --fragments-dir updater-fragments \
+            --assets-file "$assets_file" \
+            --out latest.json
+          gh release upload "$GITHUB_REF_NAME" latest.json --clobber
 
-      # tauri-action notarizes the .app but not the .dmg, so a downloaded .dmg
-      # would still prompt. Notarize + staple it and re-upload under the same
-      # stable name.
-      - name: Notarize + staple the .dmg
-        if: startsWith(matrix.os, 'macos')
-        env:
-          APPLE_ID: ${{ secrets.APPLE_ID }}
-          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
-          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          TAURI_MAC_ARCH: ${{ startsWith(matrix.target, 'aarch64') && 'aarch64' || 'x64' }}
-          TAURI_UPDATER_PLATFORM: ${{ startsWith(matrix.target, 'aarch64') && 'darwin-aarch64' || 'darwin-x86_64' }}
-        run: |
-          set -euo pipefail
-          if [ -z "${APPLE_ID}" ] || [ -z "${APPLE_PASSWORD}" ] || [ -z "${APPLE_TEAM_ID}" ]; then
-            # A tagged release promises a signed, notarized download — fail rather
-            # than publish an unsigned/unstapled .dmg. Manual (workflow_dispatch)
-            # runs may still skip when the secrets aren't configured.
-            if [[ "${GITHUB_REF:-}" == refs/tags/* ]]; then
-              echo "Missing Apple notarization secrets for a tagged release." >&2
-              exit 1
-            fi
-            echo "No Apple credentials configured — skipping .dmg notarization."
-            exit 0
-          fi
-          SRC=$(find "src-tauri/target/${{ matrix.target }}/release/bundle/dmg" -name '*.dmg' | head -1)
-          if [ -z "${SRC}" ]; then echo "No .dmg found."; exit 0; fi
-          xcrun notarytool submit "${SRC}" --apple-id "${APPLE_ID}" --password "${APPLE_PASSWORD}" --team-id "${APPLE_TEAM_ID}" --wait
-          xcrun stapler staple "${SRC}"
-          DEST="Chatpane_${GITHUB_REF_NAME#v}_${ASSET_PLATFORM}_${ASSET_ARCH}.dmg"
-          cp "${SRC}" "${DEST}"
-          bun run tauri signer sign --app-version "${GITHUB_REF_NAME#v}" "${DEST}"
-          DMG_SIGNATURE=$(cat "${DEST}.sig")
-          # Use the built-in $GITHUB_REF_NAME env var, not a GitHub Actions
-          # template expansion: a crafted tag name could otherwise inject shell
-          # code here. (Don't write a literal Actions expression in this comment:
-          # it would be interpolated and an empty one fails the whole workflow.)
-          gh release upload "$GITHUB_REF_NAME" "${DEST}" --clobber
-
-          rel_id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
-            | jq -r --arg tag "$GITHUB_REF_NAME" '.[] | select(.tag_name == $tag) | .id' \
-            | head -n1)
-          if [ -z "$rel_id" ]; then
-            echo "No draft release found for $GITHUB_REF_NAME; skipping mac asset cleanup."
-            exit 0
-          fi
-
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets" --paginate)
-          dmg_asset_id=$(printf '%s\n' "$assets" \
-            | jq -r --arg name "$DEST" '.[] | select(.name == $name) | .id' \
-            | head -n1)
-          if [ -z "$dmg_asset_id" ]; then
-            echo "Uploaded .dmg asset ${DEST} was not found." >&2
-            exit 1
-          fi
-
-          latest_id=$(printf '%s\n' "$assets" \
-            | jq -r '.[] | select(.name == "latest.json") | .id' \
-            | head -n1)
-          if [ -z "$latest_id" ]; then
-            echo "latest.json was not found; cannot point mac updater at the .dmg." >&2
-            exit 1
-          fi
-
-          tmp_latest=$(mktemp -d)
-          gh api \
-            -H "Accept: application/octet-stream" \
-            "repos/$GITHUB_REPOSITORY/releases/assets/$latest_id" \
-            > "$tmp_latest/latest.json"
-          dmg_url="https://api.github.com/repos/$GITHUB_REPOSITORY/releases/assets/$dmg_asset_id"
-          jq \
-            --arg platform "$TAURI_UPDATER_PLATFORM" \
-            --arg url "$dmg_url" \
-            --arg signature "$DMG_SIGNATURE" \
-            '.platforms[$platform].url = $url
-              | .platforms[$platform].signature = $signature
-              | .platforms[($platform + "-app")].url = $url
-              | .platforms[($platform + "-app")].signature = $signature' \
-            "$tmp_latest/latest.json" > "$tmp_latest/latest.next.json"
-          mv "$tmp_latest/latest.next.json" "$tmp_latest/latest.json"
-          gh release upload "$GITHUB_REF_NAME" "$tmp_latest/latest.json" --clobber
-
-          default_dmg="Chatpane_${GITHUB_REF_NAME#v}_${TAURI_MAC_ARCH}.dmg"
-          assets=$(gh api "repos/$GITHUB_REPOSITORY/releases/$rel_id/assets" --paginate)
-          default_dmg_id=$(printf '%s\n' "$assets" \
-            | jq -r --arg name "$default_dmg" '.[] | select(.name == $name) | .id' \
-            | head -n1)
-          if [ -n "$default_dmg_id" ]; then
-            echo "Deleting unstapled default mac .dmg asset ${default_dmg}."
-            gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$default_dmg_id"
-          fi
-
-          updater_src="Chatpane_${GITHUB_REF_NAME#v}_${TAURI_MAC_ARCH}.app.tar.gz"
-          updater_dest="Chatpane_${GITHUB_REF_NAME#v}_${ASSET_PLATFORM}_${ASSET_ARCH}.app.tar.gz"
-          for updater_asset in "$updater_src" "$updater_dest"; do
-            updater_id=$(printf '%s\n' "$assets" \
-              | jq -r --arg name "$updater_asset" '.[] | select(.name == $name) | .id' \
-              | head -n1)
-            if [ -n "$updater_id" ]; then
-              echo "Deleting mac updater archive asset ${updater_asset}; latest.json uses the .dmg."
-              gh api --method DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$updater_id"
-            fi
-          done
-
-      # A no-installer option for Windows: just the standalone .exe (WebView2 is
-      # provided by the OS on Win10+/11). The app exe is the only top-level *.exe
-      # in the release dir (deps/build scripts live in subfolders), so glob it
-      # rather than hardcode its name.
-      - name: Create Windows portable zip
-        if: contains(matrix.target, 'pc-windows')
-        shell: pwsh
-        run: |
-          $arch = if ("${{ matrix.target }}" -match "aarch64") { "arm" } else { "x64" }
-          $version = (Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json).version
-          $zipName = "Chatpane_${version}_win_${arch}_portable.zip"
-          $exe = Get-ChildItem -Path "src-tauri/target/${{ matrix.target }}/release" -Filter "*.exe" -File | Select-Object -First 1
-          if (-not $exe) { throw "No app .exe found in release dir" }
-          $staging = "portable-staging"
-          New-Item -ItemType Directory -Path $staging | Out-Null
-          Copy-Item $exe.FullName "$staging/Chatpane.exe"
-          Compress-Archive -Path "$staging/*" -DestinationPath $zipName
-          "PORTABLE_ZIP=$zipName" >> $env:GITHUB_ENV
-
-      - name: Upload Windows portable zip
-        if: contains(matrix.target, 'pc-windows')
-        # Bash (Git Bash on the Windows runner), not the Windows default of
-        # PowerShell — the command below uses `$VAR` env-var refs, which PowerShell
-        # leaves empty, so the upload ran as `gh release upload "" ""` and failed.
-        shell: bash
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        # Reference the tag/asset via shell env vars rather than ${{ }} expansion
-        # so a crafted tag name can't break out of the quotes and run as code.
-        run: gh release upload "$GITHUB_REF_NAME" "$PORTABLE_ZIP" --clobber
-
-  # Flip the draft to public only after every build has uploaded its assets.
+  # Flip the draft to public only after every build, latest.json, and personal
+  # debug draft are ready.
   publish:
-    needs: [build, prepare_release]
+    needs: [assemble_updater, prepare_release, debug_builds]
     # A curated draft can opt into a manual-test hold with the hidden
     # `chatpane:keep-draft` marker. All six signed bundles still build and upload,
     # but public links, the Homebrew tap, and the release itself stay untouched.
@@ -829,6 +866,24 @@ jobs:
           fi
           if ! grep -q '^## ' <<< "$body"; then
             echo "Refusing to publish $GITHUB_REF_NAME: notes lost their curated ## sections." >&2
+            exit 1
+          fi
+          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            | jq -s 'add // []')
+          latest_id=$(jq -r '[.[] | select(.name == "latest.json")][0].id // empty' <<< "$assets")
+          if [ -z "$latest_id" ]; then
+            echo "Refusing to publish $GITHUB_REF_NAME: latest.json is missing." >&2
+            exit 1
+          fi
+          latest_json=$(gh api -H "Accept: application/octet-stream" \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$latest_id")
+          if ! jq -e --argjson assets "$assets" '
+            ($assets | map(.id | tostring)) as $live |
+            (.platforms | type == "object" and length > 0) and
+            ([.platforms[].url | capture("/releases/assets/(?<id>[0-9]+)$").id]
+              | all(. as $id | $live | index($id) != null))
+          ' <<< "$latest_json" >/dev/null; then
+            echo "Refusing to publish $GITHUB_REF_NAME: latest.json references missing or replaced release assets." >&2
             exit 1
           fi
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \

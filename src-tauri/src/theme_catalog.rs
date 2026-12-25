@@ -11,9 +11,10 @@
 //!
 //! An author writes an entry's `description`, `credit`, `version` (raised with
 //! every change to the CSS or its screenshots) and `hooks`. `bun run
-//! build:themes` fills in the rest from the files with the app's own
-//! `parse_header` and refuses a theme `check_css` would refuse, and `cargo
-//! test` fails while the index is out of date.
+//! build:themes` (`scripts/themes/index.ts`) fills in the rest from the files
+//! and refuses a theme `check_css` would refuse, and `cargo test` verifies the
+//! index with the app's own `parse_header` and `check_css` and fails while it
+//! is out of date.
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -348,8 +349,9 @@ mod tests {
         serde_json::to_string_pretty(index).unwrap() + "\n"
     }
 
-    /// The catalog checker. `bun run build:themes` runs it with
-    /// CHATPANE_UPDATE_THEME_INDEX set to rewrite the index.
+    /// The catalog checker. `bun run build:themes` rewrites the index in Bun;
+    /// this test verifies it with the app's own parser (and still accepts
+    /// CHATPANE_UPDATE_THEME_INDEX=1 as a fallback).
     #[test]
     fn the_catalog_index_matches_its_files() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../themes");
