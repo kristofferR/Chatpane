@@ -114,6 +114,25 @@ jobs:
           mkdir -p "$RUNNER_TEMP/komac"
           tar -xzf "$RUNNER_TEMP/$archive" -C "$RUNNER_TEMP/komac"
 
+      # Keep the token owner's winget-pkgs fork close to upstream before komac
+      # branches from it so a stale fork does not fail the PR submission.
+      # Best-effort: warn on failure and still let komac run.
+      - name: Sync winget-pkgs fork
+        if: steps.release.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
+        run: |
+          set -euo pipefail
+          owner=$(gh api user --jq '.login' 2>/dev/null || true)
+          if [ -z "$owner" ]; then
+            owner="$GITHUB_REPOSITORY_OWNER"
+          fi
+          if ! out=$(gh api --method POST "repos/${owner}/winget-pkgs/merge-upstream" -f branch=master 2>&1); then
+            echo "::warning::Could not sync ${owner}/winget-pkgs with upstream: ${out}"
+          else
+            echo "Synced ${owner}/winget-pkgs master with upstream."
+          fi
+
       # komac checks for an open PR for this version first, so a rerun does not
       # open a duplicate. The token owner must already have a winget-pkgs fork.
       # The `|arch` suffix pins each installer's architecture: komac reads the

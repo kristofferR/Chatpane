@@ -1,7 +1,8 @@
 name: Debug builds
 
-# Reused by the public release workflow as a mandatory first build stage.
-# Manual runs prepare unreleased main commits for personal installs.
+# Reused by the public release workflow so personal debug drafts complete
+# before public releases publish. Manual runs prepare unreleased main commits
+# for personal installs.
 on:
   workflow_call:
     inputs:
@@ -131,6 +132,11 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+
+      - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri
+          key: diagnostics
 
       - name: Install dependencies
         run: bun install --frozen-lockfile
