@@ -42,8 +42,8 @@ not a version pin. Never install public release artifacts, Homebrew casks, or AU
 packages on these machines. Public packaging remains for other users.
 
 Use the managed `chatpane-debug-update` path in [docs/debug-installs.md](docs/debug-installs.md).
-It follows CI-built debug drafts made before public builds (or manually from main),
-stages updates while Chatpane runs, and installs
+It follows CI-built debug drafts built alongside public releases (gating publish)
+or manually from main, stages updates while Chatpane runs, and installs
 only while quit. Preserve a live failure until Kris authorizes restarting it.
 Do not overwrite the app manually or drop matching symbols. MCP/DevTools, native
 logging, backtraces, and instrumentation must be enabled for every personal build.
@@ -304,7 +304,13 @@ v1.0.0 is released; `main` is the trunk. **Live work lives on GitHub, not here**
 
 - GitHub: **kristofferR** (`gh auth switch -u kristofferR`). `crq` asks for all
   bot reviews by itself. Never post a review command such as
-  `@coderabbitai review` directly.
+  `@coderabbitai review` directly. CodeRabbit is `optional` for this repo
+  (`crq reviewers kristofferR/Chatpane`), so skip `crq preflight` here.
+- Local pre-push review (`sol-loop`): skip it for CSS-only theme PRs under
+  `themes/`, docs/site-only copy edits, and locale-only PRs (CI and remote
+  Codex review cover them). On visual, theme, or performance PRs, finish live
+  visual or real-app benchmark checks before starting `sol-loop`, and cap
+  routine non-security PRs at 2 rounds.
 - Batch dependency maintenance into one PR per update cycle. When several
   Dependabot PRs are open, consolidate their current safe updates with the rest
   of the Bun, Cargo, and pinned GitHub Actions audit, validate the combined
