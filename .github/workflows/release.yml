@@ -675,10 +675,11 @@ jobs:
           retention-days: 30
 
   # Assemble latest.json once from every target's updater fragment against the
-  # live draft release assets. Runs even for `chatpane:keep-draft` releases so
-  # held drafts carry a complete updater manifest for manual testing.
+  # live draft release assets. Also waits for `debug_builds` so even a held
+  # (`chatpane:keep-draft`) draft only gets its complete updater manifest once
+  # personal debug builds have succeeded.
   assemble_updater:
-    needs: [build, build_macos, prepare_release]
+    needs: [build, build_macos, prepare_release, debug_builds]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -865,6 +866,24 @@ jobs:
           fi
           if ! grep -q '^## ' <<< "$body"; then
             echo "Refusing to publish $GITHUB_REF_NAME: notes lost their curated ## sections." >&2
+            exit 1
+          fi
+          assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
+            | jq -s 'add // []')
+          latest_id=$(jq -r '[.[] | select(.name == "latest.json")][0].id // empty' <<< "$assets")
+          if [ -z "$latest_id" ]; then
+            echo "Refusing to publish $GITHUB_REF_NAME: latest.json is missing." >&2
+            exit 1
+          fi
+          latest_json=$(gh api -H "Accept: application/octet-stream" \
+            "repos/$GITHUB_REPOSITORY/releases/assets/$latest_id")
+          if ! jq -e --argjson assets "$assets" '
+            ($assets | map(.id | tostring)) as $live |
+            (.platforms | type == "object" and length > 0) and
+            ([.platforms[].url | capture("/releases/assets/(?<id>[0-9]+)$").id]
+              | all(. as $id | $live | index($id) != null))
+          ' <<< "$latest_json" >/dev/null; then
+            echo "Refusing to publish $GITHUB_REF_NAME: latest.json references missing or replaced release assets." >&2
             exit 1
           fi
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \

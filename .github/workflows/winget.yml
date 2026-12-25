@@ -125,7 +125,8 @@ jobs:
           set -euo pipefail
           owner=$(gh api user --jq '.login' 2>/dev/null || true)
           if [ -z "$owner" ]; then
-            owner="$GITHUB_REPOSITORY_OWNER"
+            echo "::warning::Could not resolve WINGET_TOKEN owner; skipping winget-pkgs fork sync."
+            exit 0
           fi
           if ! out=$(gh api --method POST "repos/${owner}/winget-pkgs/merge-upstream" -f branch=master 2>&1); then
             echo "::warning::Could not sync ${owner}/winget-pkgs with upstream: ${out}"
