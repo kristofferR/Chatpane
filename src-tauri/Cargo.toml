@@ -96,7 +96,7 @@ tauri = { version = "2", features = ["tray-icon"] }
 # and the vibrancy material, Mica and Acrylic. The crate behind Tauri's
 # `set_effects`, which doesn't report whether an effect took; the same
 # version, so no extra build cost.
-window-vibrancy = "0.8.1"
+window-vibrancy = "0.9.0"
 
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
