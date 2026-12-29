@@ -109,7 +109,7 @@ there is no tested Windows/Linux minimum implied by this table.
 
 | OS / runtime coverage | Login | Compose | Media | Calls | Downloads | Logout |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS 10.15, configured minimum / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
+| macOS 11, configured minimum / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
 | Current supported macOS / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
 | Oldest supported Windows / compatible WebView2 | Pending | Pending | Pending | Pending | Pending | Pending |
 | Current supported Windows / current WebView2 | Pending | Pending | Pending | Pending | Pending | Pending |

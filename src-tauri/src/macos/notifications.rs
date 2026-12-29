@@ -701,8 +701,8 @@ fn communication_content(
         }
     }
 
-    // INSendMessageIntent and contentByUpdatingWithProvider: need macOS 12;
-    // Chatpane supports 10.15, where the plain notification stays.
+    // INSendMessageIntent and contentByUpdatingWithProvider: need macOS 12.
+    // Keep the plain notification on macOS 11.
     if !objc2::available!(macos = 12.0) {
         return None;
     }

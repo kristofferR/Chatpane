@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Transparenzeffekte sind in den Windows-Einstellungen aus, oder der Energiesparmodus ist an.",
   "settings.appearance.translucent.transparency_off_mac": "„Transparenz reduzieren“ ist in den macOS-Einstellungen an.",
   "settings.appearance.translucent.too_old_windows": "Erfordert Windows 10 Version 1809 oder neuer.",
-  "settings.appearance.translucent.too_old_mac": "Erfordert macOS 11 oder neuer.",
   "settings.appearance.translucent.x11": "Dein Schreibtisch kann in einer X11-Sitzung keine Fenster weichzeichnen.",
   "settings.appearance.translucent.no_blur": "Dein Schreibtisch kann nicht weichzeichnen, was hinter Fenstern liegt.",
   "settings.appearance.translucent.unsupported": "Auf diesem System nicht verfügbar.",

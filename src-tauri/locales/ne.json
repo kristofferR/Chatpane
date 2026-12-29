@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows सेटिङमा \"पारदर्शिता प्रभाव\" बन्द छ, वा \"ऊर्जा बचत\" अन छ।",
   "settings.appearance.translucent.transparency_off_mac": "macOS सेटिङमा \"पारदर्शिता घटाउनुहोस्\" अन छ।",
   "settings.appearance.translucent.too_old_windows": "Windows 10 संस्करण 1809 वा त्यसपछिको चाहिन्छ।",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 वा त्यसपछिको चाहिन्छ।",
   "settings.appearance.translucent.x11": "X11 सत्रमा तपाईंको डेस्कटपले विन्डोहरू धमिलो बनाउन सक्दैन।",
   "settings.appearance.translucent.no_blur": "तपाईंको डेस्कटपले विन्डोपछाडिको भाग धमिलो बनाउन सक्दैन।",
   "settings.appearance.translucent.unsupported": "यो प्रणालीमा उपलब्ध छैन।",

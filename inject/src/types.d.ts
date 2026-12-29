@@ -75,11 +75,7 @@ declare const chatpaneUnsentMessages: (
 
 declare const chatpaneMediaPlatform: "macos" | "windows" | "linux";
 type ChatpaneMediaPermissionState =
-  | "unknown"
-  | "not-determined"
-  | "restricted"
-  | "denied"
-  | "allowed";
+  "unknown" | "not-determined" | "restricted" | "denied" | "allowed";
 type ChatpaneMediaPermissionSnapshot = Record<
   "camera" | "microphone",
   ChatpaneMediaPermissionState

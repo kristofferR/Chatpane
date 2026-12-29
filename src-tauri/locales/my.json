@@ -526,7 +526,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows ဆက်တင်တွင် \"Transparency effects\" ပိတ်ထားသည်၊ သို့မဟုတ် \"Energy saver\" ဖွင့်ထားသည်။",
   "settings.appearance.translucent.transparency_off_mac": "macOS ဆက်တင်တွင် \"Reduce transparency\" ဖွင့်ထားသည်။",
   "settings.appearance.translucent.too_old_windows": "Windows 10 ဗားရှင်း 1809 သို့မဟုတ် နောက်ပိုင်း လိုအပ်သည်။",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 သို့မဟုတ် နောက်ပိုင်း လိုအပ်သည်။",
   "settings.appearance.translucent.x11": "X11 session တွင် သင့် desktop က ဝင်းဒိုးများကို ဝါးအောင် မလုပ်နိုင်ပါ။",
   "settings.appearance.translucent.no_blur": "သင့် desktop က ဝင်းဒိုးနောက်ကွယ်ရှိ အရာများကို ဝါးအောင် မလုပ်နိုင်ပါ။",
   "settings.appearance.translucent.unsupported": "ဤစနစ်တွင် မရနိုင်ပါ။",

@@ -2038,7 +2038,7 @@
   function translucentBlocker(selected) {
     const system = {
       transparency_off: IS_MAC ? settingsText("settings.appearance.translucent.transparency_off_mac") : settingsText("settings.appearance.translucent.transparency_off_windows"),
-      system_too_old: IS_MAC ? settingsText("settings.appearance.translucent.too_old_mac") : settingsText("settings.appearance.translucent.too_old_windows"),
+      system_too_old: settingsText("settings.appearance.translucent.too_old_windows"),
       x11: settingsText("settings.appearance.translucent.x11"),
       no_blur: settingsText("settings.appearance.translucent.no_blur"),
       unsupported: settingsText("settings.appearance.translucent.unsupported")

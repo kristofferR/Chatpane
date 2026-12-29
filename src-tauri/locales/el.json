@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Τα «Εφέ διαφάνειας» είναι απενεργοποιημένα στις ρυθμίσεις των Windows ή η «Εξοικονόμηση ενέργειας» είναι ενεργή.",
   "settings.appearance.translucent.transparency_off_mac": "Η «Μείωση διαφάνειας» είναι ενεργή στις ρυθμίσεις του macOS.",
   "settings.appearance.translucent.too_old_windows": "Απαιτεί Windows 10 έκδοση 1809 ή νεότερη.",
-  "settings.appearance.translucent.too_old_mac": "Απαιτεί macOS 11 ή νεότερο.",
   "settings.appearance.translucent.x11": "Η επιφάνεια εργασίας σου δεν μπορεί να θολώσει παράθυρα σε συνεδρία X11.",
   "settings.appearance.translucent.no_blur": "Η επιφάνεια εργασίας σου δεν μπορεί να θολώσει ό,τι βρίσκεται πίσω από τα παράθυρα.",
   "settings.appearance.translucent.unsupported": "Δεν είναι διαθέσιμο σε αυτό το σύστημα.",

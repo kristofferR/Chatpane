@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Gennemsigtighedseffekter er slået fra i Windows-indstillinger, eller energisparefunktionen er slået til.",
   "settings.appearance.translucent.transparency_off_mac": "Reducer gennemsigtighed er slået til i macOS-indstillinger.",
   "settings.appearance.translucent.too_old_windows": "Kræver Windows 10 version 1809 eller nyere.",
-  "settings.appearance.translucent.too_old_mac": "Kræver macOS 11 eller nyere.",
   "settings.appearance.translucent.x11": "Dit skrivebord kan ikke sløre vinduer i en X11-session.",
   "settings.appearance.translucent.no_blur": "Dit skrivebord kan ikke sløre det, der er bag vinduer.",
   "settings.appearance.translucent.unsupported": "Ikke tilgængelig på dette system.",
