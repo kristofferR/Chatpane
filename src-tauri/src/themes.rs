@@ -1033,8 +1033,7 @@ fn appearance_payload(
 /// Marks the page for a translucent window (#526): `t` is the appearance
 /// payload's `translucent`, `null` or `{ hint: "wallpaper" | "blur" }`.
 /// messenger.css keys every translucent rule on the attribute, so without it
-/// the theme renders solid. Engines without color-mix() (macOS 10.15's WebKit)
-/// never get it.
+/// the theme renders solid. Engines without color-mix() never get it.
 const MARK_TRANSLUCENT: &str = r#"function (t) {
     var root = document.documentElement;
     var hint = t && t.hint;

@@ -7,8 +7,7 @@
 //! whether the effect took, so Chatpane calls the crate directly.
 //!
 //! Under Reduce transparency both effects turn opaque on their own; Chatpane
-//! keeps windows solid then and Settings says why. macOS 10.15's WebKit can't
-//! render a translucent theme (no `color-mix()`), so it has no backdrop.
+//! keeps windows solid then and Settings says why.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -23,10 +22,6 @@ use super::{Apply, Effect, Unavailable};
 static REDUCES_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn offer() -> Result<&'static [Effect], Unavailable> {
-    // SAFETY: AppKit's version constant, set before main runs.
-    if unsafe { objc2_app_kit::NSAppKitVersionNumber } < objc2_app_kit::NSAppKitVersionNumber11_0 {
-        return Err(Unavailable::SystemTooOld);
-    }
     if REDUCES_TRANSPARENCY.load(Ordering::Relaxed) {
         return Err(Unavailable::TransparencyOff);
     }

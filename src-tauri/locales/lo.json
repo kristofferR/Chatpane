@@ -526,7 +526,6 @@
   "settings.appearance.translucent.transparency_off_windows": "\"ເອັບເຟັກຄວາມໂປ່ງໃສ\" ຖືກປິດໃນການຕັ້ງຄ່າ Windows, ຫຼື \"ການປະຢັດພະລັງງານ\" ເປີດຢູ່.",
   "settings.appearance.translucent.transparency_off_mac": "\"ຫຼຸດຄວາມໂປ່ງໃສ\" ເປີດຢູ່ໃນການຕັ້ງຄ່າ macOS.",
   "settings.appearance.translucent.too_old_windows": "ຕ້ອງການ Windows 10 ເວີຊັນ 1809 ຫຼື ໃໝ່ກວ່າ.",
-  "settings.appearance.translucent.too_old_mac": "ຕ້ອງການ macOS 11 ຫຼື ໃໝ່ກວ່າ.",
   "settings.appearance.translucent.x11": "ໜ້າຈໍຂອງທ່ານບໍ່ສາມາດເຮັດໃຫ້ໜ້າຕ່າງມົວໄດ້ໃນເຊດຊັນ X11.",
   "settings.appearance.translucent.no_blur": "ໜ້າຈໍຂອງທ່ານບໍ່ສາມາດເຮັດໃຫ້ສິ່ງທີ່ຢູ່ຫຼັງໜ້າຕ່າງມົວໄດ້.",
   "settings.appearance.translucent.unsupported": "ບໍ່ມີໃນລະບົບນີ້.",

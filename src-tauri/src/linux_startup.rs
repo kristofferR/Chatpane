@@ -122,7 +122,7 @@ pub(crate) fn configure() {
         // (about 35 MB), so a registry lookup is enough.
         let ranks = nvdec_demotion(|name| {
             gstreamer::ElementFactory::find(name)
-                .is_some_and(|factory| factory.rank() > gstreamer::Rank::None)
+                .is_some_and(|factory| factory.rank() > gstreamer::Rank::NONE)
         });
         // WebKit's separate web process reads these ranks during its own init.
         if !ranks.is_empty() {

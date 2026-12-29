@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Transparency effects are off in Windows settings, or energy saver is on.",
   "settings.appearance.translucent.transparency_off_mac": "Reduce transparency is on in macOS settings.",
   "settings.appearance.translucent.too_old_windows": "Needs Windows 10 version 1809 or later.",
-  "settings.appearance.translucent.too_old_mac": "Needs macOS 11 or later.",
   "settings.appearance.translucent.x11": "Your desktop can't blur windows in an X11 session.",
   "settings.appearance.translucent.no_blur": "Your desktop can't blur what is behind windows.",
   "settings.appearance.translucent.unsupported": "Not available on this system.",

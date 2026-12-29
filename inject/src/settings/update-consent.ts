@@ -1,12 +1,7 @@
 import { settingsText } from "../i18n";
 
 export type UpdatePhase =
-  | "idle"
-  | "checking"
-  | "available"
-  | "installing"
-  | "opening-manual"
-  | "up-to-date";
+  "idle" | "checking" | "available" | "installing" | "opening-manual" | "up-to-date";
 
 export interface UpdateUiState {
   phase: UpdatePhase;

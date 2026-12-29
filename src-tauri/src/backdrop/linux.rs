@@ -240,7 +240,7 @@ pub(super) fn init(app: &tauri::AppHandle) {
     WAYLAND.set(Some(wayland));
     // GTK reads the socket, and events for Chatpane's queue wait there until
     // dispatched. Capabilities can change at any time.
-    glib::source::unix_fd_add_local(fd, glib::IOCondition::IN, |_, _| {
+    glib_unix::unix_fd_add_local(fd, glib::IOCondition::IN, |_, _| {
         WAYLAND.with_borrow_mut(|wayland| {
             if let Some(wayland) = wayland
                 && let Some(guard) = wayland.queue.prepare_read()

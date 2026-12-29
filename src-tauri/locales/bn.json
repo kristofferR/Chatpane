@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows সেটিংসে \"স্বচ্ছতা প্রভাব\" বন্ধ আছে, অথবা \"শক্তি সাশ্রয়\" চালু আছে।",
   "settings.appearance.translucent.transparency_off_mac": "macOS সেটিংসে \"স্বচ্ছতা কমান\" চালু আছে।",
   "settings.appearance.translucent.too_old_windows": "Windows 10 সংস্করণ 1809 বা তার পরের সংস্করণ লাগবে।",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 বা তার পরের সংস্করণ লাগবে।",
   "settings.appearance.translucent.x11": "X11 সেশনে আপনার ডেস্কটপ উইন্ডো ঝাপসা করতে পারে না।",
   "settings.appearance.translucent.no_blur": "আপনার ডেস্কটপ উইন্ডোর পেছনের অংশ ঝাপসা করতে পারে না।",
   "settings.appearance.translucent.unsupported": "এই সিস্টেমে উপলভ্য নয়।",

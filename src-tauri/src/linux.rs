@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use ashpd::desktop::settings::{ColorScheme, Settings as PortalSettings};
 use futures_util::StreamExt;
-use gtk::prelude::{Cast, ContainerExt, GtkSettingsExt, GtkWindowExt, WidgetExt};
+use gtk::prelude::{Cast, ContainerExt, GtkSettingsExt, GtkWindowExt, WidgetExt, WidgetExtManual};
 use tauri::Manager;
 use webkit2gtk::{CacheModel, SettingsExt, WebContextExt, WebViewExt};
 

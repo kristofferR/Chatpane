@@ -29,13 +29,7 @@ type I64ToText = (value: unknown) => unknown;
 type Unvault = (value: string) => unknown;
 
 export type UnsentAttachmentKind =
-  | "image"
-  | "video"
-  | "audio"
-  | "file"
-  | "link"
-  | "sticker"
-  | "other";
+  "image" | "video" | "audio" | "file" | "link" | "sticker" | "other";
 
 export interface UnsentAttachment {
   kind: UnsentAttachmentKind;

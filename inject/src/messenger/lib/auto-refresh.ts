@@ -1,11 +1,7 @@
 import type { RealtimeStatus } from "./realtime-health";
 
 export type ScheduledRefreshReason =
-  | "rate-limit"
-  | "rate-limit-manual"
-  | "manual"
-  | "worker-replaced"
-  | "worker-stuck";
+  "rate-limit" | "rate-limit-manual" | "manual" | "worker-replaced" | "worker-stuck";
 
 /** Recovery requires the expected transport, not unrelated page MQTT traffic. */
 export function nativeRealtimeStatus(

@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Naka-off ang Transparency effects sa Windows settings, o naka-on ang Energy saver.",
   "settings.appearance.translucent.transparency_off_mac": "Naka-on ang Reduce transparency sa macOS settings.",
   "settings.appearance.translucent.too_old_windows": "Kailangan ang Windows 10 version 1809 o mas bago.",
-  "settings.appearance.translucent.too_old_mac": "Kailangan ang macOS 11 o mas bago.",
   "settings.appearance.translucent.x11": "Hindi kayang i-blur ng desktop mo ang mga window sa X11 session.",
   "settings.appearance.translucent.no_blur": "Hindi kayang i-blur ng desktop mo ang nasa likod ng mga window.",
   "settings.appearance.translucent.unsupported": "Hindi available sa system na ito.",

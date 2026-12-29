@@ -3,8 +3,8 @@
 //! really start at login, including after the user switched it off in the OS:
 //!
 //! - macOS 13+: an "Open at Login" item through `SMAppService.mainApp`. The
-//!   LaunchAgent plist earlier versions wrote is migrated away. macOS 10.15 to
-//!   12 keep the LaunchAgent.
+//!   LaunchAgent plist earlier versions wrote is migrated away. macOS 11
+//!   and 12 keep the LaunchAgent.
 //! - Windows: the per-user `Run` value, unless Task Manager or Settings → Apps →
 //!   Startup marked it disabled under `StartupApproved\Run`. Turning it on in
 //!   Chatpane clears that mark.
@@ -322,7 +322,7 @@ mod platform {
 
     pub(super) fn migrate_legacy_agent(app: &tauri::AppHandle) {
         if !has_login_items() {
-            // macOS 10.15 to 12 keep the agent: rewrite one named after Carrier
+            // macOS 11 and 12 keep the agent: rewrite one named after Carrier
             // under the current name, pointing at this app.
             if let Some(previous) = agent_path(PREVIOUS_ENTRY_NAME).filter(|path| path.exists())
                 && let Err(e) = write_legacy_agent(app).and_then(|()| {
@@ -387,7 +387,7 @@ mod platform {
         }
     }
 
-    /// macOS 10.15 to 12: a LaunchAgent that runs Chatpane once at login.
+    /// A LaunchAgent runs Chatpane once at login on macOS 11 and 12.
     fn write_legacy_agent(app: &tauri::AppHandle) -> Result<(), String> {
         let path = agent_path(&entry_name(app)).ok_or("HOME is not set")?;
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;

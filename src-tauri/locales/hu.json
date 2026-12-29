@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Az Átlátszósági effektusok ki vannak kapcsolva a Windows beállításaiban, vagy be van kapcsolva az energiatakarékos mód.",
   "settings.appearance.translucent.transparency_off_mac": "Az Átlátszóság csökkentése be van kapcsolva a macOS beállításaiban.",
   "settings.appearance.translucent.too_old_windows": "Windows 10 1809-es vagy újabb verzió szükséges.",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 vagy újabb szükséges.",
   "settings.appearance.translucent.x11": "Az asztalod X11-munkamenetben nem tudja elmosni az ablakokat.",
   "settings.appearance.translucent.no_blur": "Az asztalod nem tudja elmosni azt, ami az ablakok mögött van.",
   "settings.appearance.translucent.unsupported": "Ezen a rendszeren nem érhető el.",

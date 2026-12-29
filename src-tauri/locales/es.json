@@ -532,7 +532,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Los efectos de transparencia están desactivados en la configuración de Windows, o el ahorro de energía está activado.",
   "settings.appearance.translucent.transparency_off_mac": "Reducir transparencia está activado en los ajustes de macOS.",
   "settings.appearance.translucent.too_old_windows": "Requiere Windows 10 versión 1809 o posterior.",
-  "settings.appearance.translucent.too_old_mac": "Requiere macOS 11 o posterior.",
   "settings.appearance.translucent.x11": "Tu escritorio no puede desenfocar ventanas en una sesión X11.",
   "settings.appearance.translucent.no_blur": "Tu escritorio no puede desenfocar lo que hay detrás de las ventanas.",
   "settings.appearance.translucent.unsupported": "No disponible en este sistema.",

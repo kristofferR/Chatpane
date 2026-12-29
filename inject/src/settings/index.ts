@@ -903,8 +903,8 @@ function showDialog(
   document.body.append(dialog);
   if (typeof dialog.showModal === "function") dialog.showModal();
   else {
-    // WebKit before Safari 15.4 (macOS 10.15 as it shipped) has no <dialog>:
-    // show it over the page and a backdrop that takes the clicks, keep Tab
+    // WebKit before Safari 15.4 has no <dialog>.
+    // Show it over the page and a backdrop that takes the clicks, keep Tab
     // inside it, and close it on Esc.
     dialog.setAttribute("open", "");
     dialog.classList.add("no-modal");
@@ -1876,9 +1876,7 @@ function translucentBlocker(selected: ThemeInfo | undefined) {
     transparency_off: IS_MAC
       ? t("settings.appearance.translucent.transparency_off_mac")
       : t("settings.appearance.translucent.transparency_off_windows"),
-    system_too_old: IS_MAC
-      ? t("settings.appearance.translucent.too_old_mac")
-      : t("settings.appearance.translucent.too_old_windows"),
+    system_too_old: t("settings.appearance.translucent.too_old_windows"),
     x11: t("settings.appearance.translucent.x11"),
     no_blur: t("settings.appearance.translucent.no_blur"),
     unsupported: t("settings.appearance.translucent.unsupported"),
@@ -2930,7 +2928,7 @@ const CUSTOM_ROWS = {
 };
 
 function isCustomRow(key: RowKey): key is CustomRowKey {
-  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs Safari 15.4; macOS 10.15 ships older WebKit.
+  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs Safari 15.4 or later.
   return Object.prototype.hasOwnProperty.call(CUSTOM_ROWS, key);
 }
 

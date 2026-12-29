@@ -417,11 +417,7 @@ fn label(
     label
 }
 
-/// An SF Symbol, where macOS has them (11 and later).
 fn symbol(name: &str, point_size: f64) -> Option<Retained<NSImage>> {
-    if !objc2::available!(macos = 11.0) {
-        return None;
-    }
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(name),
         None,
@@ -435,8 +431,7 @@ fn symbol(name: &str, point_size: f64) -> Option<Retained<NSImage>> {
 
 /// A round, filled button as a call's Answer and Decline are drawn: the disc,
 /// a white symbol, and over both a button that draws nothing and takes the
-/// click. `glyph` is the symbol's name and what stands in for it before
-/// macOS 11.
+/// click. `glyph` pairs the SF Symbol name with a fallback for missing symbols.
 fn round_button(
     mtm: MainThreadMarker,
     target: &CardView,

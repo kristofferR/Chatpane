@@ -541,7 +541,6 @@
   "settings.appearance.translucent.transparency_off_windows": "«تأثيرات الشفافية» متوقفة في إعدادات Windows، أو «موفّر الطاقة» قيد التشغيل.",
   "settings.appearance.translucent.transparency_off_mac": "«تقليل الشفافية» قيد التشغيل في إعدادات macOS.",
   "settings.appearance.translucent.too_old_windows": "يتطلب Windows 10 الإصدار 1809 أو أحدث.",
-  "settings.appearance.translucent.too_old_mac": "يتطلب macOS 11 أو أحدث.",
   "settings.appearance.translucent.x11": "لا يستطيع سطح المكتب تمويه النوافذ في جلسة X11.",
   "settings.appearance.translucent.no_blur": "لا يستطيع سطح المكتب تمويه ما خلف النوافذ.",
   "settings.appearance.translucent.unsupported": "غير متاح على هذا النظام.",
