@@ -265,9 +265,11 @@ Chatpane displays your chats using the WebKit engine that comes with macOS.
 Updating Chatpane alone can't fix security flaws in that engine. We recommend
 against using these older systems for private messages.
 
-Updates pause on those Macs. To save a compatible installer, open Settings
-and choose **Download this version**. After upgrading to macOS 14 Sonoma or
-later, reopen Chatpane to resume your usual update checks.
+Updates pause on those Macs. You can [download the compatible Intel or Apple
+silicon installer](https://chatpane.app/messenger-for-mac/#older-macs) even if
+Chatpane won't open. If it's running, choose **Download this version** in
+Settings. After upgrading to macOS 14 Sonoma or later, reopen Chatpane to
+resume your usual update checks.
 
 ### Windows (winget)
 
