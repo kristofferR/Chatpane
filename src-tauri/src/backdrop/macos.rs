@@ -22,6 +22,9 @@ use super::{Apply, Effect, Unavailable};
 static REDUCES_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn offer() -> Result<&'static [Effect], Unavailable> {
+    if !objc2::available!(macos = 11.0) {
+        return Err(Unavailable::Unsupported);
+    }
     if REDUCES_TRANSPARENCY.load(Ordering::Relaxed) {
         return Err(Unavailable::TransparencyOff);
     }

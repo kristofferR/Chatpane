@@ -362,8 +362,8 @@ try {
 } catch (_) {}
 
 let settings: Settings = BOOT.settings;
-// The footer line shows the update state's message (an offered update, the
-// debug build's instructions). Other messages replace it, and with
+// The footer line shows the update state's message (an offered update
+// or download instructions). Other messages replace it, and with
 // `clearAfter` they give way to it again.
 let updateStatus = "";
 let statusTimer: ReturnType<typeof setTimeout> | undefined;
@@ -2534,6 +2534,7 @@ function switchRow(key: SwitchKey) {
     (key === "automatic_update_checks" && !runtimeCapabilities.automaticUpdateChecks);
   if ((key === "show_tray" && trayRequired) || runtimeUnavailable) {
     cb.disabled = true;
+    if (key === "automatic_update_checks") cb.checked = false;
   }
   // FIELDS is restricted to boolean wire variants; TypeScript cannot keep
   // the discriminant correlated when the key is a union.
@@ -2547,6 +2548,8 @@ function switchRow(key: SwitchKey) {
   } else if (runtimeUnavailable) {
     if (key === "automatic_update_checks" && runtimeCapabilities.debug) {
       hint = t("settings.unavailable.debug_updates");
+    } else if (key === "automatic_update_checks" && IS_MAC) {
+      hint = t("settings.update.macos_required");
     } else if (key === "multi_instance") {
       hint = t("settings.unavailable.snap_single_instance");
     } else if (runtimeCapabilities.snap) {

@@ -34,6 +34,8 @@ permissions:
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
+  # The last release for macOS 10.15–13. Keep this pin across future releases.
+  MACOS_BRIDGE_TAG: v3.6.0
 
 jobs:
   # A tag can land on a commit CI never checked (e.g. tagged before push, or CI
@@ -256,7 +258,7 @@ jobs:
 
   # Release notes are authored with human/agent judgment before the tag is
   # pushed, like ha-adjustable-bed. Require that curated draft and pass its body
-  # to `assemble_updater` for latest.json; uploads target the draft by numeric id,
+  # to `assemble_updater` for the feeds; uploads target the draft by numeric id,
   # so tauri-action cannot create or rewrite the GitHub release.
   prepare_release:
     if: github.event_name != 'workflow_dispatch' || !inputs.notarization_smoke
@@ -330,7 +332,7 @@ jobs:
 
   # Build Linux and Windows release bundles in parallel. Each job skips
   # tauri-action's latest.json mutation and uploads a tiny updater fragment
-  # artifact so `assemble_updater` can write latest.json once with zero races.
+  # artifact so `assemble_updater` can write the feeds once with zero races.
   build:
     needs: [check, prepare_release]
     strategy:
@@ -576,6 +578,9 @@ jobs:
           done
 
           VERSION="${GITHUB_REF_NAME#v}"
+          # The recovery button derives the exact DMG filename from the crate version.
+          cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps \
+            | jq -e --arg version "$VERSION" '.packages[] | select(.name == "chatpane") | .version == $version'
           mkdir -p updater-fragments
 
           for entry in \
@@ -584,6 +589,9 @@ jobs:
             IFS=':' read -r target asset_arch mach_arch <<< "$entry"
             echo "::group::Building ${target}"
 
+            if [[ "$mach_arch" == x86_64 && "$GITHUB_REF_NAME" == "$MACOS_BRIDGE_TAG" ]]; then
+              bash scripts/release/intel-bridge.sh
+            fi
             bun run tauri build --target "$target" --ci \
               --config src-tauri/tauri.conf.release.json \
               --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -619,6 +627,21 @@ jobs:
             if [ "$appex_version" != "$app_version" ]; then
               echo "Share extension version $appex_version does not match app $app_version." >&2
               exit 1
+            fi
+            if [[ "$app_version" != "$VERSION" ]]; then
+              echo "The app version must match the release tag." >&2
+              exit 1
+            fi
+            if [[ "$mach_arch" == x86_64 && "$GITHUB_REF_NAME" == "$MACOS_BRIDGE_TAG" ]]; then
+              for binary in "$APP/Contents/MacOS/chatpane" "$APPEX/Contents/MacOS/Chatpane Share"; do
+                plist="$(dirname "$binary")/../Info.plist"
+                [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" == 10.15 ]]
+                minos=$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')
+                if [[ "$minos" != 10.15 || "$(otool -L "$binary")" == *UniformTypeIdentifiers.framework* ]]; then
+                  echo "$binary is incompatible with macOS Catalina." >&2
+                  exit 1
+                fi
+              done
             fi
             app_arch=$(lipo -archs "$APP/Contents/MacOS/chatpane")
             appex_arch=$(lipo -archs "$APPEX/Contents/MacOS/Chatpane Share")
@@ -674,11 +697,13 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Assemble latest.json once from every target's updater fragment against the
+  # Assemble both feeds once from every target's updater fragment against the
   # live draft release assets. Also waits for `debug_builds` so even a held
   # (`chatpane:keep-draft`) draft only gets its complete updater manifest once
   # personal debug builds have succeeded.
   assemble_updater:
+    outputs:
+      bridge_digest: ${{ steps.feeds.outputs.bridge_digest }}
     needs: [build, build_macos, prepare_release, debug_builds]
     runs-on: ubuntu-latest
     steps:
@@ -697,7 +722,8 @@ jobs:
           path: updater-fragments
           merge-multiple: true
 
-      - name: Assemble and upload latest.json
+      - name: Assemble and upload both updater feeds
+        id: feeds
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
@@ -713,10 +739,12 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --fragments-dir updater-fragments \
             --assets-file "$assets_file" \
-            --out latest.json
-          gh release upload "$GITHUB_REF_NAME" latest.json --clobber
+            --out latest-v2.json
+          bash scripts/release/updater-feeds.sh
+          echo "bridge_digest=$(sha256sum latest.json | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          gh release upload "$GITHUB_REF_NAME" latest.json latest-v2.json --clobber
 
-  # Flip the draft to public only after every build, latest.json, and personal
+  # Flip the draft to public only after every build, both feeds, and personal
   # debug draft are ready.
   publish:
     needs: [assemble_updater, prepare_release, debug_builds]
@@ -737,10 +765,10 @@ jobs:
       # the release has been published.
       released: ${{ steps.release.outputs.released }}
     steps:
-      # The Tauri updater reads each bundle's signature from latest.json (it is
+      # The Tauri updater reads each bundle's signature from the feeds (it is
       # embedded inline there), never from the standalone *.sig files. So these
       # are pure release-page clutter — drop them before the release goes public.
-      # latest.json and every bundle are kept, so auto-update is unaffected.
+      # Both feeds and every bundle are kept, so auto-update is unaffected.
       - name: Remove vestigial .sig assets
         # Cosmetic cleanup — never block the release on it.
         continue-on-error: true
@@ -841,6 +869,7 @@ jobs:
       - name: Publish curated release
         id: release
         env:
+          BRIDGE_DIGEST: ${{ needs.assemble_updater.outputs.bridge_digest }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_ID: ${{ needs.prepare_release.outputs.release_id }}
         run: |
@@ -870,22 +899,32 @@ jobs:
           fi
           assets=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?per_page=100" \
             | jq -s 'add // []')
-          latest_id=$(jq -r '[.[] | select(.name == "latest.json")][0].id // empty' <<< "$assets")
-          if [ -z "$latest_id" ]; then
-            echo "Refusing to publish $GITHUB_REF_NAME: latest.json is missing." >&2
-            exit 1
-          fi
-          latest_json=$(gh api -H "Accept: application/octet-stream" \
-            "repos/$GITHUB_REPOSITORY/releases/assets/$latest_id")
-          if ! jq -e --argjson assets "$assets" '
-            ($assets | map(.id | tostring)) as $live |
-            (.platforms | type == "object" and length > 0) and
-            ([.platforms[].url | capture("/releases/assets/(?<id>[0-9]+)$").id]
-              | all(. as $id | $live | index($id) != null))
-          ' <<< "$latest_json" >/dev/null; then
-            echo "Refusing to publish $GITHUB_REF_NAME: latest.json references missing or replaced release assets." >&2
-            exit 1
-          fi
+          # The two feeds can refer to different releases. Check the pinned
+          # copy hasn't changed, then verify each set of live asset IDs.
+          for feed in latest-v2.json latest.json; do
+            id=$(jq -er --arg name "$feed" '.[] | select(.name == $name) | .id' <<< "$assets")
+            gh api -H "Accept: application/octet-stream" \
+              "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$feed"
+            tag="v$(jq -er .version "$feed")"
+            live="$assets"
+            if [[ "$feed" == latest.json ]]; then
+              echo "$BRIDGE_DIGEST  $feed" | sha256sum --check -
+              if [[ "$tag" != "$GITHUB_REF_NAME" ]]; then
+                live=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .assets)
+              fi
+            elif [[ "$tag" != "$GITHUB_REF_NAME" ]]; then
+              echo "$feed does not match $GITHUB_REF_NAME." >&2
+              exit 1
+            fi
+            jq -e --argjson assets "$live" '
+              ($assets | map(.url)) as $urls |
+              (.platforms | type == "object" and length > 0) and
+              all(.platforms[]; .url as $url | ($url | type == "string") and ($urls | index($url) != null))
+            ' "$feed" >/dev/null || {
+              echo "$feed references missing or replaced release assets for $tag." >&2
+              exit 1
+            }
+          done
           gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID" \
             -F draft=false >/dev/null
           echo "released=true" >> "$GITHUB_OUTPUT"

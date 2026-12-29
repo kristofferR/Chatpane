@@ -91,7 +91,7 @@ pub(crate) struct UpdateInstallMode {
     button_label: Option<String>,
     instructions: Option<String>,
     #[serde(skip)]
-    manual_url: Option<&'static str>,
+    manual_url: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
@@ -99,8 +99,10 @@ pub(crate) struct UpdateInstallMode {
 #[serde(rename_all = "kebab-case")]
 pub(crate) enum UpdateInstallKind {
     BuiltIn,
+    #[cfg(any(target_os = "linux", test))]
     Manual,
-    Debug,
+    /// Only open a fixed link. Never check for or install public updates.
+    External,
 }
 
 impl UpdateInstallMode {
@@ -126,7 +128,7 @@ impl UpdateInstallMode {
             kind: UpdateInstallKind::Manual,
             button_label: Some(t("update.aur.button").into()),
             instructions: Some(instructions),
-            manual_url: Some(AUR_PACKAGE_URL),
+            manual_url: Some(AUR_PACKAGE_URL.into()),
         }
     }
 
@@ -139,7 +141,7 @@ impl UpdateInstallMode {
                 "update.snap.instructions",
                 &[("command", &"sudo snap refresh chatpane")],
             )),
-            manual_url: Some("https://snapcraft.io/docs/keeping-snaps-up-to-date"),
+            manual_url: Some("https://snapcraft.io/docs/keeping-snaps-up-to-date".into()),
         }
     }
 
@@ -149,12 +151,12 @@ impl UpdateInstallMode {
             kind: UpdateInstallKind::Manual,
             button_label: Some(t("update.linux.button").into()),
             instructions: Some(t("update.linux.instructions").into()),
-            manual_url: Some(RELEASES_URL),
+            manual_url: Some(RELEASES_URL.into()),
         }
     }
 
     fn is_manual(&self) -> bool {
-        self.kind == UpdateInstallKind::Manual || self.kind == UpdateInstallKind::Debug
+        self.kind != UpdateInstallKind::BuiltIn
     }
 }
 
@@ -291,15 +293,81 @@ pub(crate) async fn prepare_update_install_mode() {
     let _ = current_update_install_mode_off_main().await;
 }
 
+// The bridge is the last version for these Macs. Leave the user's preference
+// intact so checks resume on the first launch after a macOS upgrade.
+fn macos_updates_paused() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        !objc2::available!(macos = 14.0)
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[cfg(target_os = "macos")]
+fn macos_bridge_installer() -> String {
+    let arch = if cfg!(target_arch = "aarch64") {
+        "arm"
+    } else {
+        "intel"
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    format!(
+        "{}/releases/download/v{version}/Chatpane_{version}_mac_{arch}.dmg",
+        crate::growth::REPO_URL
+    )
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn show_update_notice_once(main: &tauri::WebviewWindow) {
+    use objc2_foundation::{NSUserDefaults, ns_string};
+    use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogResult};
+
+    if cfg!(debug_assertions) || !macos_updates_paused() {
+        return;
+    }
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let key = ns_string!("ChatpaneMacOS14UpdateNoticeShown");
+    if defaults.boolForKey(key) {
+        return;
+    }
+    defaults.setBool_forKey(true, key);
+    let download = t("update.macos.download");
+    main.dialog()
+        .message(t("settings.update.macos_paused"))
+        .title(crate::i18n::APP_NAME)
+        .buttons(MessageDialogButtons::OkCancelCustom(
+            t("update.macos.keep").into(),
+            download.into(),
+        ))
+        .parent(main)
+        .show_with_result(move |result| {
+            if matches!(result, MessageDialogResult::Custom(label) if label == download)
+                && let Err(error) = open::that_detached(macos_bridge_installer())
+            {
+                log::warn!("Failed to open the compatible Mac installer: {error}");
+            }
+        });
+}
+
 fn detect_update_install_mode() -> UpdateInstallMode {
     if cfg!(debug_assertions) {
         return UpdateInstallMode {
-            kind: UpdateInstallKind::Debug,
+            kind: UpdateInstallKind::External,
             button_label: Some("Debug build instructions".into()),
             instructions: Some(crate::debug_install::UPDATE_INSTRUCTIONS.into()),
             manual_url: Some(
-                "https://github.com/kristofferR/Chatpane/blob/main/docs/debug-installs.md",
+                "https://github.com/kristofferR/Chatpane/blob/main/docs/debug-installs.md".into(),
             ),
+        };
+    }
+    #[cfg(target_os = "macos")]
+    if macos_updates_paused() {
+        return UpdateInstallMode {
+            kind: UpdateInstallKind::External,
+            button_label: Some(t("update.macos.download").into()),
+            instructions: Some(t("settings.update.macos_paused").into()),
+            manual_url: Some(macos_bridge_installer()),
         };
     }
     #[cfg(target_os = "linux")]
@@ -377,7 +445,7 @@ fn runtime_capabilities() -> RuntimeCapabilities {
     RuntimeCapabilities {
         snap,
         autostart: !snap,
-        automatic_update_checks: !snap && !cfg!(debug_assertions),
+        automatic_update_checks: !snap && !cfg!(debug_assertions) && !macos_updates_paused(),
         multi_instance: !snap,
         debug: cfg!(debug_assertions),
     }
@@ -585,6 +653,9 @@ async fn available_update_unlocked(
     app: &tauri::AppHandle,
 ) -> Result<Option<tauri_plugin_updater::Update>, String> {
     crate::debug_install::release_updates_allowed()?;
+    if macos_updates_paused() {
+        return Err(t("settings.update.macos_paused").into());
+    }
     use tauri_plugin_updater::UpdaterExt;
     let updater = app.updater().map_err(|e| e.to_string())?;
     updater.check().await.map_err(|e| e.to_string())
@@ -649,9 +720,8 @@ pub(crate) async fn update_install_mode() -> Result<UpdateInstallMode, String> {
     current_update_install_mode_off_main().await
 }
 
-/// Open the distribution-owned update page for installations that must remain
-/// under their system package manager. The URL is fixed here rather than
-/// accepted from the webview.
+/// Open the native install mode's download or instructions, never a URL
+/// supplied by the webview.
 #[tauri::command]
 pub(crate) async fn open_manual_update() -> Result<(), String> {
     let mode = current_update_install_mode_off_main().await?;
@@ -764,7 +834,7 @@ async fn run_automatic_update_check(app: &tauri::AppHandle) {
 /// enabled. Enabling the preference or changing the interval wakes the task
 /// immediately rather than waiting for the next periodic tick.
 pub(crate) fn spawn_automatic_update_checks(app: tauri::AppHandle) {
-    if cfg!(debug_assertions) {
+    if cfg!(debug_assertions) || macos_updates_paused() {
         return;
     }
     tauri::async_runtime::spawn(async move {
@@ -1401,7 +1471,7 @@ mod tests {
             false,
         );
         assert_eq!(mode.kind, UpdateInstallKind::Manual);
-        assert_eq!(mode.manual_url, Some(super::AUR_PACKAGE_URL));
+        assert_eq!(mode.manual_url.as_deref(), Some(super::AUR_PACKAGE_URL));
     }
 
     #[test]
@@ -1456,7 +1526,7 @@ mod tests {
             true,
         );
         assert_eq!(mode.kind, UpdateInstallKind::Manual);
-        assert_eq!(mode.manual_url, Some(super::RELEASES_URL));
+        assert_eq!(mode.manual_url.as_deref(), Some(super::RELEASES_URL));
 
         let shadowed_system_install = linux_update_install_mode(
             LinuxUpdateEvidence {

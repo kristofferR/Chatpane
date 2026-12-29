@@ -256,7 +256,18 @@ packages are about 5 MB; the self-contained AppImage is around 90 MB because it
 bundles WebKitGTK instead of using the system package.
 
 Chatpane loads `facebook.com/messages`, so you need an account that Meta permits
-to sign in there. The Mac app requires macOS 11 Big Sur or later.
+to sign in there.
+
+**Chatpane 3.6.0 is the last release for macOS 10.15 Catalina through macOS 13
+Ventura.** We're raising the minimum to macOS 14 Sonoma because older versions
+no longer get [regular security updates from Apple](https://support.apple.com/en-us/100100).
+Chatpane displays your chats using the WebKit engine that comes with macOS.
+Updating Chatpane alone can't fix security flaws in that engine. We recommend
+against using these older systems for private messages.
+
+Updates pause on those Macs. To save a compatible installer, open Settings
+and choose **Download this version**. After upgrading to macOS 14 Sonoma or
+later, reopen Chatpane to resume your usual update checks.
 
 ### Windows (winget)
 
