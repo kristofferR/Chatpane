@@ -842,6 +842,8 @@ fn palette_mapping(tokens: &[&str], chat_background: bool) -> String {
 const HOOK_MARKS: &[&str] = &[
     "data-chatpane-ui",
     "data-chatpane-list",
+    "data-chatpane-frame",
+    "data-chatpane-wallpaper",
     "data-chatpane-media",
     "data-chatpane-theme-hooks",
     "data-chatpane-sender",
@@ -1850,6 +1852,8 @@ mod tests {
         assert!(uses_hooks(r#"[data-chatpane-ui="send"] { color: red }"#));
         assert!(uses_hooks("html[data-chatpane-media] .x { display: none }"));
         assert!(uses_hooks("[data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[data-chatpane-frame] { padding-left: 60px }"));
+        assert!(uses_hooks("[data-chatpane-wallpaper] { background: none }"));
         assert!(uses_hooks("[|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[*|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[data-chatpane-ui|=send] { color: red }"));

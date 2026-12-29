@@ -260,14 +260,14 @@ html[data-chatpane-title-bar="windows"] {
 html[data-chatpane-title-bar="linux"] {
   --tm-controls: calc(var(--chatpane-title-bar-inset, 0px) * 108 / 32);
 }
-html[data-chatpane-chats] :has(> [data-chatpane-list]) {
+html[data-chatpane-chats] [data-chatpane-frame] {
   position: relative !important;
   padding-left: var(--tm-rail) !important;
   box-sizing: border-box !important;
   background: var(--tm-window) !important;
 }
-html[data-chatpane-chats] :has(> [data-chatpane-list])::before,
-html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+html[data-chatpane-chats] [data-chatpane-frame]::before,
+html[data-chatpane-chats] [data-chatpane-frame]::after {
   content: "";
   position: absolute;
   pointer-events: none;
@@ -276,7 +276,7 @@ html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
    Teams' "available" dot. Under the list's column, which lets them show
    through (the frame paints the grey): what Messenger puts in the bar's
    row while searching (its back button) covers them. */
-html[data-chatpane-chats] :has(> [data-chatpane-list])::before {
+html[data-chatpane-chats] [data-chatpane-frame]::before {
   z-index: 0;
   top: 0;
   left: 0;
@@ -293,7 +293,7 @@ html[data-chatpane-chats] :has(> [data-chatpane-list])::before {
     radial-gradient(circle 14px at calc(100% - 28px) 24px, #000 96%, transparent 100%),
     radial-gradient(circle 6px at calc(100% - 19px) 33px, #000 96%, transparent 100%);
 }
-html[data-chatpane-chats][data-chatpane-hide-avatars] :has(> [data-chatpane-list])::before {
+html[data-chatpane-chats][data-chatpane-hide-avatars] [data-chatpane-frame]::before {
   background:
     var(--tm-art-presence) right 14px top 28px / 10px 10px no-repeat,
     radial-gradient(closest-side, var(--tm-card) 92%, transparent 100%) right 13px top 27px / 12px 12px no-repeat,
@@ -303,7 +303,7 @@ html[data-chatpane-chats][data-chatpane-hide-avatars] :has(> [data-chatpane-list
 /* The app bar: Teams' logo, then Chat (lit, in Teams' gradient, with the
    brand bar at its left edge as Teams marks the open app), Meet,
    People, Copilot (its own colours), Communities, Calendar, Activity. */
-html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+html[data-chatpane-chats] [data-chatpane-frame]::after {
   top: var(--tm-band);
   left: 0;
   width: var(--tm-rail);
@@ -332,14 +332,14 @@ html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
   :root {
     --tm-rail: 0px;
   }
-  html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+  html[data-chatpane-chats] [data-chatpane-frame]::after {
     display: none;
   }
 }
-html[data-chatpane-chats] :has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"]) {
+html[data-chatpane-chats] [data-chatpane-frame]:has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"]) {
   padding-left: 0 !important;
 }
-html[data-chatpane-chats] :has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"])::after {
+html[data-chatpane-chats] [data-chatpane-frame]:has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"])::after {
   display: none;
 }
 
@@ -369,10 +369,10 @@ html[data-chatpane-chats][data-chatpane-title-bar="macos"] [data-chatpane-list-c
   padding-top: 0 !important;
 }
 /* The list's rows keep their heights now the column holds one more. */
-html[data-chatpane-chats] :is([data-chatpane-ui="list-header"], [data-chatpane-ui="list-header"] ~ div:not([role="tabpanel"])) {
+html[data-chatpane-chats] :where([data-chatpane-list]) :is([data-chatpane-ui="list-header"], [data-chatpane-ui="list-header"] ~ div:not([role="tabpanel"]):where(:not([role="tabpanel"] *, [role="row"], [role="row"] *))) {
   flex-shrink: 0 !important;
 }
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div:has(input[type="search"]) {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where([data-chatpane-list] *:not([role="tabpanel"], [role="tabpanel"] *, [role="row"], [role="row"] *)):has(input[type="search"]) {
   order: -1;
   position: relative !important;
   height: var(--tm-band) !important;
@@ -435,7 +435,7 @@ html[data-chatpane-chats][lang^="en"] [data-chatpane-ui="list-header"] h1 a::aft
 /* The pills' row: 8px above and below the pills (Messenger's row has 6 of
    its own), a line, the pills 32px in (Messenger's own 14 included), as
    Teams'; the chats start 6px under the line. */
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"]) {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] ~ div:where([data-chatpane-list] *:not([role="tabpanel"], [role="tabpanel"] *, [role="row"], [role="row"] *)):has([role="tablist"]) {
   margin: 0 0 6px !important;
   padding: 2px 0 2px 18px !important;
   border-bottom: 1px solid var(--tm-stroke-subtle) !important;
@@ -446,7 +446,7 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] h1 {
   line-height: 22px !important;
   color: var(--tm-fg1) !important;
 }
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:has(> span > :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"])) {
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:where([data-chatpane-ui="list-header"] *):has(> span > :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"])) {
   width: 32px !important;
   height: 32px !important;
   margin: 0 !important;
@@ -616,33 +616,33 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-
   --secondary-text: var(--tm-fg1) !important;
 }
 @container style(--tm-row: 1) {
-  span[dir="auto"] {
+  :where([data-chatpane-list] a[role="link"]) span[dir="auto"] {
     font-size: 12px !important;
     line-height: 16px !important;
   }
-  div > span[dir="auto"]:first-child,
-  div > span[dir="auto"]:first-child span {
+  :where([data-chatpane-list] a[role="link"]) div > span[dir="auto"]:first-child,
+  :where([data-chatpane-list] a[role="link"]) div > span[dir="auto"]:first-child span {
     font-size: 14px !important;
     line-height: 20px !important;
   }
-  div[style*="height: 8px"] {
+  :where([data-chatpane-list] a[role="link"]) div[style*="height: 8px"] {
     height: 4px !important;
   }
   /* The time on the name's line, at the right, as in Teams; the " · "
      before it goes. Names leave it room. */
-  div:has(> div[style*="height: 8px"]) {
+  div:where([data-chatpane-list] *):has(> div[style*="height: 8px"]) {
     position: relative !important;
   }
-  div[style*="height: 8px"] + div > span:has(abbr) {
+  :where([data-chatpane-list] a[role="link"]) div[style*="height: 8px"] + div > span:where([data-chatpane-list] *):has(abbr) {
     position: absolute !important;
     top: 2px !important;
     right: 0 !important;
     padding: 0 !important;
   }
-  div[style*="height: 8px"] + div > span:has(+ span abbr) {
+  :where([data-chatpane-list] a[role="link"]) div[style*="height: 8px"] + div > span:where([data-chatpane-list] *):has(+ span abbr) {
     display: none !important;
   }
-  div > span[dir="auto"]:first-child {
+  :where([data-chatpane-list] a[role="link"]) div > span[dir="auto"]:first-child {
     padding-right: 40px !important;
     box-sizing: border-box !important;
   }
@@ -652,18 +652,18 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover {
   --tm-row-hovered: 1;
 }
 @container style(--tm-row-hovered: 1) {
-  span:has(> span > span > span > abbr) {
+  span:where([data-chatpane-list] [role="row"] *):has(> span > span > span > abbr) {
     visibility: hidden !important;
   }
   /* The row's right-hand marks (the "seen by" pictures, the unread dot):
      the third box of the row's line and after. The "…" takes their place. */
-  a[role="link"] > div > div > div:nth-child(n + 3) {
+  :where([data-chatpane-list] [role="row"]) a[role="link"] > div > div > div:nth-child(n + 3) {
     visibility: hidden !important;
   }
 }
 @container style(--tm-read: 1) {
-  span[dir="auto"],
-  span[dir="auto"] span {
+  :where([data-chatpane-list] a[role="link"]) span[dir="auto"],
+  :where([data-chatpane-list] a[role="link"]) span[dir="auto"] span {
     font-weight: 400 !important;
   }
 }
@@ -722,7 +722,7 @@ html[data-chatpane-chats][data-chatpane-title-bar] body [role="main"] {
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -778,7 +778,7 @@ html[data-chatpane-chats] [data-chatpane-ui="info"]:is(:hover, [aria-expanded="t
   -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.75 10a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm5 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM15 11.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z'/%3E%3C/svg%3E");
 }
 /* Video before audio, as in Teams, and a divider before "more". */
-html[data-chatpane-chats] [data-chatpane-ui="chat-header"] div:has(> div > span > [data-chatpane-ui="video-call"]) {
+html[data-chatpane-chats] [data-chatpane-ui="chat-header"] div:where([data-chatpane-ui="chat-header"] *):has(> div > span > [data-chatpane-ui="video-call"]) {
   order: -1;
 }
 html[data-chatpane-chats] [data-chatpane-ui="info"]::before {
@@ -906,7 +906,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span 
 /* Composer: Teams' box (1px line, 6px corners, a brand line along the
    bottom while typing), its tools on the right in Teams' order: emoji,
    attach (or + while typing), a divider, then send or Messenger's like. */
-html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+html[data-chatpane-chats] [role="main"] div:where(:not([role="log"], [role="log"] *)):has(> [data-chatpane-ui="composer"]) {
   background: var(--tm-card) !important;
 }
 html[data-chatpane-chats] [data-chatpane-ui="composer"] {
@@ -928,12 +928,11 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-tools"] {
 html[data-chatpane-chats] [data-chatpane-ui="composer-field"] {
   order: 1;
   flex: 1 1 0 !important;
-  --tm-field: 1;
 }
-html[data-chatpane-chats] [data-chatpane-ui="composer"] div:has(> span :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])) {
+html[data-chatpane-chats] [data-chatpane-ui="composer"] div:where([data-chatpane-ui="composer"] *):has(> span :is([data-chatpane-ui="attach"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"])) {
   order: 2;
 }
-html[data-chatpane-chats] [data-chatpane-ui="composer"] div:has(> span :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="more-actions"])) {
+html[data-chatpane-chats] [data-chatpane-ui="composer"] div:where([data-chatpane-ui="composer"] *):has(> span :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="more-actions"])) {
   order: 3;
 }
 html[data-chatpane-chats] [data-chatpane-ui="composer"] > span {
@@ -988,22 +987,20 @@ html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="like"
 html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="like"]:hover svg {
   background: var(--tm-brand-icon);
 }
-@container style(--tm-field: 1) {
-  div[style*="margin-left: 4px"] {
-    margin-left: 0 !important;
-  }
-  /* Teams' "Type a message" over an English Facebook, in Messenger's
-     placeholder (shown only while the box is empty); Messenger's own word
-     in other languages. */
-  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div {
-    font-size: 0 !important;
-  }
-  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div::after {
-    content: "Type a message";
-    font-size: 14px;
-    line-height: 20px;
-    white-space: nowrap;
-  }
+html[data-chatpane-chats] [data-chatpane-ui="composer-field"] div[style*="margin-left: 4px"] {
+  margin-left: 0 !important;
+}
+/* Teams' "Type a message" over an English Facebook, in Messenger's
+   placeholder (shown only while the box is empty); Messenger's own word
+   in other languages. */
+html[data-chatpane-chats][lang^="en"] [data-chatpane-ui="composer-field"] [role="textbox"] + div[aria-hidden="true"] > div {
+  font-size: 0 !important;
+}
+html[data-chatpane-chats][lang^="en"] [data-chatpane-ui="composer-field"] [role="textbox"] + div[aria-hidden="true"] > div::after {
+  content: "Type a message";
+  font-size: 14px;
+  line-height: 20px;
+  white-space: nowrap;
 }
 html[data-chatpane-chats] [data-chatpane-ui="composer"] [role="textbox"] {
   font-size: 14px !important;
@@ -1040,7 +1037,7 @@ html[data-chatpane-chats] [data-chatpane-ui="edit-box"] > div {
 html[data-chatpane-chats] [data-chatpane-ui="edit-box"] > div:focus-within {
   box-shadow: inset 0 -4px 0 -2px var(--tm-focus-line) !important;
 }
-html[data-chatpane-chats] [role="main"] :is(div:has(> [data-chatpane-ui="edit-field"]), [data-chatpane-ui="edit-field"]) {
+html[data-chatpane-chats] [role="main"] :where([data-chatpane-ui="edit-composer"]) :is(div:where([data-chatpane-ui="edit-composer"] *):has(> [data-chatpane-ui="edit-field"]), [data-chatpane-ui="edit-field"]) {
   margin: 0 !important;
   border-radius: 0 !important;
   background: transparent !important;
@@ -1109,21 +1106,21 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
   box-shadow: var(--tm-shadow2) !important;
 }
 @container style(--tm-quote-card: 1) {
-  h3,
-  h3 span {
+  :where([data-chatpane-ui="composer-bar"]) h3,
+  :where([data-chatpane-ui="composer-bar"]) h3 span {
     font-size: 12px !important;
     line-height: 16px !important;
     font-weight: 400 !important;
     color: var(--tm-fg3) !important;
   }
-  span:not(h3 span),
-  span:not(h3 span) div {
+  :where([data-chatpane-ui="composer-bar"]) span:not(h3 span),
+  :where([data-chatpane-ui="composer-bar"]) span:not(h3 span) div {
     font-size: 14px !important;
     line-height: 20px !important;
     color: var(--tm-fg1) !important;
   }
   /* Messenger's 12px close button as Teams' 20px one with its thin X. */
-  [role="button"] {
+  :where([data-chatpane-ui="composer-bar"]) [role="button"] {
     flex: none !important;
     width: 20px !important;
     height: 20px !important;
@@ -1131,14 +1128,14 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
     border-radius: 4px !important;
     --hover-overlay: var(--tm-hover) !important;
   }
-  [role="button"] svg {
+  :where([data-chatpane-ui="composer-bar"]) [role="button"] svg {
     width: 14px !important;
     height: 14px !important;
     margin: 3px !important;
     background: var(--tm-fg2);
     -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='m4.09 4.22.06-.07a.5.5 0 0 1 .63-.06l.07.06L10 9.29l5.15-5.14a.5.5 0 0 1 .63-.06l.07.06c.18.17.2.44.06.63l-.06.07L10.71 10l5.14 5.15c.18.17.2.44.06.63l-.06.07a.5.5 0 0 1-.63.06l-.07-.06L10 10.71l-5.15 5.14a.5.5 0 0 1-.63.06l-.07-.06a.5.5 0 0 1-.06-.63l.06-.07L9.29 10 4.15 4.85a.5.5 0 0 1-.06-.63l.06-.07-.06.07Z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
   }
-  [role="button"] svg * {
+  :where([data-chatpane-ui="composer-bar"]) [role="button"] svg * {
     visibility: hidden;
   }
 }
@@ -1210,23 +1207,23 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
 }
 /* The card hangs over the message above, which paints over it: while a
    message has its card, its box comes first. */
-html[data-chatpane-chats] [role="main"] [role="log"] div:has(> div > [role="none"] > [role="article"] [role="toolbar"] [role="button"]) {
+html[data-chatpane-chats] [role="main"] [role="log"] div:where([role="log"] *:not([role="article"], [role="article"] *):is(:hover, :focus-within)):has(> div > [role="none"] > [role="article"] [role="toolbar"] [role="button"]) {
   z-index: 1 !important;
 }
 @container style(--tm-actions: 1) {
-  div:has(> span > div > [role="button"]),
-  span:has(> div > [role="button"]),
-  div:has(> [role="button"]) {
+  div:where([role="toolbar"] *):has(> span > div > [role="button"]),
+  span:where([role="toolbar"] *):has(> div > [role="button"]),
+  div:where([role="toolbar"] *):has(> [role="button"]) {
     flex: none !important;
     width: 32px !important;
     height: 32px !important;
   }
   /* Messenger's icons for react, reply and more; when Facebook redraws one,
      its button keeps Messenger's icon in Teams' grey. */
-  div:has(> span path[d^="M111 203a9.5"]) { order: 1; }
-  div:has(> span path[d^="M101 936.5c"]) { order: 2; margin-left: 9px !important; position: relative !important; }
-  div:has(> span path[d^="M456 410a2"]) { order: 3; }
-  div:has(> span path[d^="M101 936.5c"])::before {
+  div:where([role="toolbar"] *):has(> span path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { order: 1; }
+  div:where([role="toolbar"] *):has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { order: 2; margin-left: 9px !important; position: relative !important; }
+  div:where([role="toolbar"] *):has(> span path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { order: 3; }
+  div:where([role="toolbar"] *):has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"]))::before {
     content: "";
     position: absolute;
     left: -5px;
@@ -1235,7 +1232,7 @@ html[data-chatpane-chats] [role="main"] [role="log"] div:has(> div > [role="none
     height: 22px;
     background: var(--tm-stroke2);
   }
-  [role="button"] {
+  :where([role="toolbar"]) [role="button"] {
     width: 32px !important;
     height: 32px !important;
     border-radius: 4px !important;
@@ -1243,25 +1240,25 @@ html[data-chatpane-chats] [role="main"] [role="log"] div:has(> div > [role="none
     --primary-icon: var(--tm-fg2) !important;
     --secondary-icon: var(--tm-fg2) !important;
   }
-  [role="button"] svg {
+  :where([role="toolbar"]) [role="button"] svg {
     width: 20px !important;
     height: 20px !important;
   }
-  svg:has(path:is([d^="M111 203a9.5"], [d^="M101 936.5c"], [d^="M456 410a2"])) {
+  svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
     background: var(--tm-fg2);
   }
-  [role="button"]:hover svg:has(path:is([d^="M111 203a9.5"], [d^="M101 936.5c"], [d^="M456 410a2"])) {
+  :where([role="toolbar"]) [role="button"]:hover svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
     background: var(--tm-brand-icon);
   }
-  path:is([d^="M111 203a9.5"], [d^="M101 936.5c"], [d^="M456 410a2"]) {
+  :where([role="toolbar"]) path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"]) {
     visibility: hidden;
   }
-  svg:has(path[d^="M111 203a9.5"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.46 5.46 0 0 1 9.2 16H9a7 7 0 1 1 7-6.8c.34.1.67.23.98.39L17 9Zm-7.98 5c.03-.34.1-.68.19-1H9a4 4 0 0 1-3.11-1.49.5.5 0 1 0-.78.63A5 5 0 0 0 9 14h.02Zm3.48-6.5a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm-5 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:hover svg:has(path[d^="M111 203a9.5"]) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.48 5.48 0 0 1 9.02 14H9a5 5 0 0 1-3.89-1.86.5.5 0 1 1 .78-.63A4 4 0 0 0 9.2 13a5.5 5.5 0 0 1 7.77-3.41L17 9Zm-6.5-1.5a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm-5 0a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm13.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E"); }
-  svg:has(path[d^="M101 936.5c"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 4c.28 0 .5.22.5.5a7.5 7.5 0 0 1-7.5 7.5H3.7l3.65 3.65a.5.5 0 0 1-.7.7l-4.5-4.5a.5.5 0 0 1 0-.7l4.5-4.5a.5.5 0 1 1 .7.7L3.71 11h6.79A6.5 6.5 0 0 0 17 4.5c0-.28.22-.5.5-.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:hover svg:has(path[d^="M101 936.5c"]) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.25 4c.41 0 .75.34.75.75 0 4-3.25 7.25-7.25 7.25H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 1.06L4.56 10.5h6.19a5.75 5.75 0 0 0 5.75-5.75c0-.41.34-.75.75-.75Z'/%3E%3C/svg%3E"); }
-  svg:has(path[d^="M456 410a2"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.25 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm5 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0ZM15 11.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  [role="button"]:hover svg:has(path[d^="M456 410a2"]) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.75 10a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm5 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM15 11.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z'/%3E%3C/svg%3E"); }
+  svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.46 5.46 0 0 1 9.2 16H9a7 7 0 1 1 7-6.8c.34.1.67.23.98.39L17 9Zm-7.98 5c.03-.34.1-.68.19-1H9a4 4 0 0 1-3.11-1.49.5.5 0 1 0-.78.63A5 5 0 0 0 9 14h.02Zm3.48-6.5a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm-5 0a1 1 0 1 0-2 0 1 1 0 0 0 2 0Zm11.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  :where([role="toolbar"]) [role="button"]:hover svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17 9a8 8 0 1 0-7.41 7.98A5.48 5.48 0 0 1 9.02 14H9a5 5 0 0 1-3.89-1.86.5.5 0 1 1 .78-.63A4 4 0 0 0 9.2 13a5.5 5.5 0 0 1 7.77-3.41L17 9Zm-6.5-1.5a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm-5 0a1 1 0 1 1 2 0 1 1 0 0 1-2 0Zm13.5 7a4.5 4.5 0 1 1-9 0 4.5 4.5 0 0 1 9 0Zm-4-2a.5.5 0 0 0-1 0V14h-1.5a.5.5 0 0 0 0 1H14v1.5a.5.5 0 0 0 1 0V15h1.5a.5.5 0 0 0 0-1H15v-1.5Z'/%3E%3C/svg%3E"); }
+  svg:where([role="toolbar"] *):has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.5 4c.28 0 .5.22.5.5a7.5 7.5 0 0 1-7.5 7.5H3.7l3.65 3.65a.5.5 0 0 1-.7.7l-4.5-4.5a.5.5 0 0 1 0-.7l4.5-4.5a.5.5 0 1 1 .7.7L3.71 11h6.79A6.5 6.5 0 0 0 17 4.5c0-.28.22-.5.5-.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  :where([role="toolbar"]) [role="button"]:hover svg:where([role="toolbar"] *):has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M17.25 4c.41 0 .75.34.75.75 0 4-3.25 7.25-7.25 7.25H4.56l3.22 3.22a.75.75 0 1 1-1.06 1.06l-4.5-4.5a.75.75 0 0 1 0-1.06l4.5-4.5a.75.75 0 0 1 1.06 1.06L4.56 10.5h6.19a5.75 5.75 0 0 0 5.75-5.75c0-.41.34-.75.75-.75Z'/%3E%3C/svg%3E"); }
+  svg:where([role="toolbar"] *):has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.25 10a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0Zm5 0a1.25 1.25 0 1 1-2.5 0 1.25 1.25 0 0 1 2.5 0ZM15 11.25a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5Z'/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  :where([role="toolbar"]) [role="button"]:hover svg:where([role="toolbar"] *):has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath d='M6.75 10a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0Zm5 0a1.75 1.75 0 1 1-3.5 0 1.75 1.75 0 0 1 3.5 0ZM15 11.75a1.75 1.75 0 1 0 0-3.5 1.75 1.75 0 0 0 0 3.5Z'/%3E%3C/svg%3E"); }
 }
 
 /* Reactions under a message: Teams' pill with a thin line. */
@@ -1274,17 +1271,17 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="but
   box-shadow: none !important;
 }
 @container style(--tm-react: 1) {
-  div,
-  span {
+  :where([data-scope="messages_table"] [role="button"]) div,
+  :where([data-scope="messages_table"] [role="button"]) span {
     width: auto !important;
     height: auto !important;
     background: transparent !important;
   }
-  img {
+  :where([data-scope="messages_table"] [role="button"]) img {
     width: 16px !important;
     height: 16px !important;
   }
-  span {
+  :where([data-scope="messages_table"] [role="button"]) span {
     color: var(--tm-fg1) !important;
     font-size: 12px !important;
   }

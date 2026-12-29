@@ -45,7 +45,7 @@ html[data-chatpane-title-bar="macos"]
     :has([data-chatpane-list-column])
   ),
 html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
-  padding-top: var(--chatpane-title-bar-inset, 0px) !important;
+  padding-top: var(--chatpane-list-top-inset, var(--chatpane-title-bar-inset, 0px)) !important;
   box-sizing: border-box !important;
 }
 
@@ -53,7 +53,9 @@ html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
    card spaced from the window's edges, and marks the other pane aria-hidden.
    The window controls would sit on the card's corner, so the card starts below
    the strip instead and keeps its gap below. On Windows and Linux the chat
-   already does (below); the macOS list then needs no strip padding of its own. */
+   already does (below); the macOS list then needs no strip padding of its own.
+   Clear the column's inset through an inherited variable instead of placing
+   `:has()` left of a descendant combinator. */
 html[data-chatpane-title-bar="macos"] [role="navigation"][aria-hidden="true"] ~ [role="main"] {
   margin-top: calc(
     var(--chatpane-title-bar-inset, 0px) - var(--messenger-card-spacing, 16px)
@@ -65,10 +67,8 @@ html[data-chatpane-title-bar] [role="navigation"]:has(~ [role="main"][aria-hidde
   margin-top: var(--chatpane-title-bar-inset, 0px) !important;
   margin-bottom: var(--messenger-card-spacing, 16px) !important;
 }
-html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]),
-html[data-chatpane-title-bar="macos"]
-  [role="navigation"]:has(~ [role="main"][aria-hidden="true"])
-  [data-chatpane-list-column] {
+html[data-chatpane-title-bar="macos"] [role="navigation"]:has(~ [role="main"][aria-hidden="true"]) {
+  --chatpane-list-top-inset: 0px;
   padding-top: 0 !important;
 }
 
@@ -370,23 +370,20 @@ html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login])
   ) !important;
   --mwp-header-background-color: transparent !important;
   --chat-composer-background-color: transparent !important;
-  --mwp-message-row-background: transparent !important;
+  --mwp-message-row-background: var(--chatpane-translucent-row, transparent) !important;
 }
 /* A gradient chat paints its gradient on a box behind the messages, and its
    opaque rows leave only your bubbles to show it. Until your bubbles paint the
    gradient themselves and the box goes without (features/chat-gradient.ts),
-   the rows keep the page color, so the gradient doesn't fill the chat. */
+   the rows keep the page color, so the gradient doesn't fill the chat. Set
+   --chatpane-translucent-row on the host so nested light/dark islands inherit
+   it without putting a [style*=...] selector left of a combinator. */
 html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]):not(
     [data-chatpane-bubble-gradients]
   )
   [role="main"]
-  [style*="--chat-outgoing-message-background-gradient"],
-html[data-chatpane-translucent][data-chatpane-chats]:not([data-chatpane-login]):not(
-    [data-chatpane-bubble-gradients]
-  )
-  [role="main"]
-  [style*="--chat-outgoing-message-background-gradient"]
-  :is(.__fb-light-mode, .__fb-dark-mode) {
+  [style*="--chat-outgoing-message-background-gradient"] {
+  --chatpane-translucent-row: var(--chatpane-translucent-page);
   --mwp-message-row-background: var(--chatpane-translucent-page) !important;
 }
 
@@ -765,10 +762,13 @@ html.__fb-dark-mode[data-chatpane-authtext] body a {
 /* ----------------------- Hide names & avatars --------------------------- */
 /* `messenger.js` marks identity surfaces with these data attributes so the
    blur can stay narrow: names (conversation-list titles, the active thread's
-   header, sender labels, reply attribution) and avatars (list and header
+   header, search results, sender labels, reply attribution) and avatars (list and header
    pictures, in-thread faces, read receipts). Names and avatars are hidden
    independently (Ref #364). Message bodies and previews remain readable. */
-html[data-chatpane-hide-names] [data-chatpane-private-identity],
+html[data-chatpane-hide-names] [data-chatpane-private-identity] {
+  -webkit-filter: var(--chatpane-link-blur, blur(6px)) !important;
+  filter: var(--chatpane-link-blur, blur(6px)) !important;
+}
 html[data-chatpane-hide-avatars] [data-chatpane-private-avatar] {
   -webkit-filter: blur(6px) !important;
   filter: blur(6px) !important;
@@ -776,8 +776,11 @@ html[data-chatpane-hide-avatars] [data-chatpane-private-avatar] {
 
 /* A sender name sharing a text node with the message preview ("Name: hi")
    has no element to blur, so messenger.js covers just the name with a
-   highlight range: invisible text under a soft shadow that reads as a blur. */
-html[data-chatpane-hide-names] ::highlight(chatpane-private-identity) {
+   highlight range: invisible text under a soft shadow that reads as a blur.
+   Scope the pseudo-element to [data-chatpane-private-prefix] (which
+   messenger.js sets on every highlighted text node's parent) so engines don't
+   evaluate ::highlight across the whole document. */
+html[data-chatpane-hide-names] [data-chatpane-private-prefix]::highlight(chatpane-private-identity) {
   color: transparent;
   text-shadow: 0 0 7px rgba(128, 128, 128, 0.9);
 }
@@ -798,31 +801,22 @@ html[data-chatpane-hide-names][data-chatpane-hide-avatars]
   :is(main, [role="main"]) a[href^="/"][href$="/"]:not([href*="/messages/"]),
 html[data-chatpane-hide-names][data-chatpane-hide-avatars]
   :is(main, [role="main"]) a[href*="/profile.php"] {
+  -webkit-filter: blur(6px) !important;
   filter: blur(6px) !important;
+  --chatpane-link-blur: none;
 }
 
-/* Names only. A link with no picture is all name; in a mixed link, blur
-   each outermost element that neither is nor holds a picture, whatever its
-   tag (its parent holds one), so no blur sits inside another.
-   Pictures are image elements, inline backgrounds that load an image, and
-   anything messenger.js marked as an avatar (it also detects class-defined
-   backgrounds). A name written straight into a mixed link has no element of
-   its own, so messenger.js marks such links whole. */
+/* With names hidden, cover a profile link until the privacy scan can
+   separate its pictures from its text. Pure text links stay covered.
+   A single blur on the link is enough for all its descendants. */
 html[data-chatpane-hide-names]:not([data-chatpane-hide-avatars])
   :is(main, [role="main"])
   :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]):not(
-    :has(img, svg, image, [style*="url("], [data-chatpane-private-avatar])
-  ):not([style*="url("], [data-chatpane-private-avatar]),
-html[data-chatpane-hide-names]:not([data-chatpane-hide-avatars])
-  :is(main, [role="main"])
-  :is(
-    :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]),
-    :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]) *
-  ):has(img, svg, image, [style*="url("], [data-chatpane-private-avatar])
-  > :not(img, svg, svg *, image, [style*="url("], [data-chatpane-private-avatar]):not(
-    :has(img, svg, image, [style*="url("], [data-chatpane-private-avatar])
+    [data-chatpane-private-avatar], :has([data-chatpane-private-avatar])
   ) {
+  -webkit-filter: blur(6px) !important;
   filter: blur(6px) !important;
+  --chatpane-link-blur: none;
 }
 
 /* Avatars only: every picture in a profile link, including image
@@ -856,31 +850,21 @@ html[data-chatpane-hide-avatars]
    web process for seconds on Linux. The outer blur already covers the inner
    element, so turn the inner filters off. Everything inside a marked element
    is covered, including profile links the rules above blur; the :not() of two
-   ids only lifts specificity above those rules. */
+   ids only lifts specificity above those rules. Pure-text profile links
+   suppress inner blurs through --chatpane-link-blur above, and SVG avatars
+   narrowly clear inner <image> / marked descendants so [style*="url("] * never
+   registers subtree style-attribute invalidation across the page. */
 html[data-chatpane-hide-names] [data-chatpane-private-identity] *:not(#chatpane-nest#chatpane-nest),
 html[data-chatpane-hide-avatars] [data-chatpane-private-avatar] *:not(#chatpane-nest#chatpane-nest),
 html[data-chatpane-hide-names][data-chatpane-hide-avatars]
   :is(main, [role="main"])
   :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"])
   *,
-html[data-chatpane-hide-names]:not([data-chatpane-hide-avatars])
-  :is(main, [role="main"])
-  :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]):not(
-    :has(img, svg, image, [style*="url("], [data-chatpane-private-avatar])
-  ):not([style*="url("], [data-chatpane-private-avatar])
-  [data-chatpane-private-identity],
-html[data-chatpane-hide-names]:not([data-chatpane-hide-avatars])
-  :is(main, [role="main"])
-  :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"])
-  :not(img, svg, svg *, image, [style*="url("], [data-chatpane-private-avatar]):not(
-    :has(img, svg, image, [style*="url("], [data-chatpane-private-avatar])
-  )
-  [data-chatpane-private-identity],
 html[data-chatpane-hide-avatars]:not([data-chatpane-hide-names])
   :is(main, [role="main"])
   :is(a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"])
-  :is(img, svg, image, [style*="url("])
-  * {
+  svg
+  :is(image, [data-chatpane-private-avatar]) {
   -webkit-filter: none !important;
   filter: none !important;
 }

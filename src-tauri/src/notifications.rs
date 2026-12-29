@@ -111,8 +111,7 @@ pub(crate) struct NotifyMsg {
     /// notification stays silent. It can only take the sound away.
     #[serde(default)]
     silent: bool,
-    /// Messenger's id for the announced message, when the page knows it
-    /// exactly: what React reacts to.
+    /// Messenger's exact message id for deduplication and quick reactions.
     #[serde(default)]
     message_id: String,
     /// The signed-in Facebook account the notification arrived for.
@@ -170,14 +169,13 @@ pub(crate) struct ActionTarget {
 /// A Messenger message id as the page reports it (`mid.$…` for regular chats,
 /// `<digits>@<host>.<digits>` for encrypted ones), or empty when it is anything
 /// else.
-#[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows", test))]
-fn valid_message_id(value: &str) -> String {
+fn valid_message_id(value: &str) -> &str {
     let ok = !value.is_empty()
         && value.len() <= 128
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"._$:+/=_@-".contains(&b));
-    if ok { value.into() } else { String::new() }
+    if ok { value } else { "" }
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", target_os = "windows"))]
@@ -318,10 +316,10 @@ fn next_native_notification_id() -> u64 {
 
 /// What to do with an incoming notification after deduplication.
 enum Delivery {
-    /// Show it; it becomes the canonical notification for its fingerprint.
+    /// Show it and remember its native id.
     Show,
     /// Suppress it as a duplicate. `delivered_id` is the notification already
-    /// shown for this fingerprint, so a route this duplicate carries can be
+    /// shown for this message, so a route this duplicate carries can be
     /// attached to it — the page-first notification it duplicates may have been
     /// emitted before its conversation row (and thus its route) was known.
     Suppress { delivered_id: u64 },
@@ -341,16 +339,20 @@ pub(crate) enum NativeNotificationDelivery {
 struct SeenNotification {
     at: Instant,
     delivered_id: u64,
+    message: Option<u64>,
+    fingerprint: u64,
+    alternate: Option<u64>,
 }
 
 #[derive(Default)]
 struct NotificationDeduper {
-    seen: HashMap<u64, SeenNotification>,
+    seen: VecDeque<SeenNotification>,
 }
 
 impl NotificationDeduper {
     fn fingerprint(msg: &NotifyMsg) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        msg.account.hash(&mut hasher);
         let valid_dedupe_key = msg.dedupe_key.len() == 16
             && msg.dedupe_key.bytes().all(|byte| byte.is_ascii_hexdigit());
         if valid_dedupe_key {
@@ -370,49 +372,59 @@ impl NotificationDeduper {
     /// sightings refresh the window, so a noisy source cannot leak another
     /// copy every 30 seconds while it keeps replaying the same event. A
     /// suppressed duplicate reports the id of the notification already shown for
-    /// its fingerprint so its route can still be attached there.
+    /// this message so its route can still be attached there.
     fn classify(&mut self, msg: &NotifyMsg, delivered_id: u64, now: Instant) -> Delivery {
         self.seen
-            .retain(|_, seen| now.saturating_duration_since(seen.at) <= NOTIFICATION_DEDUPE_WINDOW);
+            .retain(|seen| now.saturating_duration_since(seen.at) <= NOTIFICATION_DEDUPE_WINDOW);
 
+        // Keep only opaque hashes, including when previews are hidden. A row
+        // fallback may arrive before or after the page knows the exact id.
+        let id = valid_message_id(&msg.message_id);
+        let message = (!id.is_empty()).then(|| {
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            (msg.account.as_str(), id).hash(&mut hasher);
+            hasher.finish()
+        });
         let fingerprint = Self::fingerprint(msg);
-        if let Some(seen) = self.seen.get_mut(&fingerprint) {
+        let exact = message.and_then(|id| self.seen.iter().position(|s| s.message == Some(id)));
+        // Two different ids can have identical previews. Only match by
+        // content when one side lacks an id, preferring the latest banner.
+        let duplicate = exact.or_else(|| {
+            self.seen.iter().rposition(|s| {
+                (message.is_none() || s.message.is_none())
+                    && (s.fingerprint == fingerprint || s.alternate == Some(fingerprint))
+            })
+        });
+        if let Some(index) = duplicate {
+            let mut seen = self.seen.remove(index).unwrap();
             seen.at = now;
-            return Delivery::Suppress {
-                delivered_id: seen.delivered_id,
-            };
+            seen.message = seen.message.or(message);
+            // The page and row may describe the same message differently.
+            if seen.fingerprint != fingerprint {
+                seen.alternate = Some(fingerprint);
+            }
+            let delivered_id = seen.delivered_id;
+            self.seen.push_back(seen);
+            return Delivery::Suppress { delivered_id };
         }
 
-        if self.seen.len() >= MAX_RECENT_NOTIFICATIONS
-            && let Some(oldest) = self
-                .seen
-                .iter()
-                .min_by_key(|(_, seen)| seen.at)
-                .map(|(fingerprint, _)| *fingerprint)
-        {
-            self.seen.remove(&oldest);
+        if self.seen.len() >= MAX_RECENT_NOTIFICATIONS {
+            self.seen.pop_front();
         }
-        self.seen.insert(
+        self.seen.push_back(SeenNotification {
+            at: now,
+            delivered_id,
+            message,
             fingerprint,
-            SeenNotification {
-                at: now,
-                delivered_id,
-            },
-        );
+            alternate: None,
+        });
         Delivery::Show
     }
 
     /// Give back a reservation whose notification was never shown, so a later
     /// copy is not mistaken for a duplicate of a banner that exists.
-    fn release(&mut self, msg: &NotifyMsg, delivered_id: u64) {
-        let fingerprint = Self::fingerprint(msg);
-        if self
-            .seen
-            .get(&fingerprint)
-            .is_some_and(|seen| seen.delivered_id == delivered_id)
-        {
-            self.seen.remove(&fingerprint);
-        }
+    fn release(&mut self, delivered_id: u64) {
+        self.seen.retain(|seen| seen.delivered_id != delivered_id);
     }
 
     /// Test helper: the delivery decision reduced to a bool.
@@ -3330,7 +3342,7 @@ pub(crate) fn show_message_notification(
         // No banner: an identical emit must not count as its duplicate, and
         // so must not reach the ledger either.
         if let Some(deduper) = NOTIFICATION_DEDUPER.get() {
-            deduper.lock().unwrap().release(&msg, native_id);
+            deduper.lock().unwrap().release(native_id);
         }
         return NativeNotificationDelivery::Suppressed;
     }
@@ -3344,7 +3356,7 @@ pub(crate) fn show_message_notification(
             native_id,
             ActionTarget {
                 account: msg.account.clone(),
-                message: valid_message_id(&msg.message_id),
+                message: valid_message_id(&msg.message_id).into(),
             },
         );
     }
@@ -5522,6 +5534,56 @@ mod tests {
     }
 
     #[test]
+    fn notification_deduper_prefers_account_scoped_message_ids_over_previews() {
+        let now = Instant::now();
+        let mut deduper = NotificationDeduper::default();
+        let mut msg = notify_msg(1, "Jane", "OK", "0123456789abcdef");
+        msg.account = "100".into();
+        msg.message_id = "mid.$one".into();
+        assert!(matches!(deduper.classify(&msg, 900, now), Delivery::Show));
+        msg.message_id = "mid.$two".into();
+        assert!(matches!(deduper.classify(&msg, 901, now), Delivery::Show));
+        msg.message_id = "mid.$one".into();
+        msg.dedupe_key = "0011223344556677".into();
+        assert!(matches!(
+            deduper.classify(&msg, 902, now),
+            Delivery::Suppress { delivered_id: 900 }
+        ));
+        msg.message_id.clear();
+        assert!(matches!(
+            deduper.classify(&msg, 903, now),
+            Delivery::Suppress { delivered_id: 900 }
+        ));
+        msg.account = "200".into();
+        msg.message_id = "mid.$one".into();
+        assert!(matches!(deduper.classify(&msg, 904, now), Delivery::Show));
+    }
+
+    #[test]
+    fn notification_deduper_pairs_an_untagged_row_in_either_order() {
+        let now = Instant::now();
+        let mut deduper = NotificationDeduper::default();
+        let mut msg = notify_msg(1, "Jane", "OK", "0123456789abcdef");
+        assert!(matches!(deduper.classify(&msg, 900, now), Delivery::Show));
+        msg.message_id = "123@msgr.456".into();
+        assert!(matches!(
+            deduper.classify(&msg, 901, now),
+            Delivery::Suppress { delivered_id: 900 }
+        ));
+        msg.message_id = "123@msgr.789".into();
+        assert!(matches!(deduper.classify(&msg, 902, now), Delivery::Show));
+        msg.message_id.clear();
+        assert!(matches!(
+            deduper.classify(&msg, 903, now),
+            Delivery::Suppress { delivered_id: 902 }
+        ));
+        msg.message_id = "malformed id".into();
+        assert!(!deduper.should_deliver_at(&msg, now));
+        msg.account = "200".into();
+        assert!(deduper.should_deliver_at(&msg, now));
+    }
+
+    #[test]
     fn a_rate_limited_notification_reserves_nothing_for_its_copies() {
         let now = Instant::now();
         let mut deduper = NotificationDeduper::default();
@@ -5532,7 +5594,7 @@ mod tests {
             Delivery::Show
         ));
 
-        deduper.release(&dropped, 900);
+        deduper.release(900);
 
         assert!(matches!(deduper.classify(&copy, 901, now), Delivery::Show));
     }

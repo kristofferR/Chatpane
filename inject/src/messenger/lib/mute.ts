@@ -166,11 +166,25 @@ export function hasMutedRowIcon(root: ParentNode): boolean {
 export class MutedThreadStore {
   private readonly states = new Map<string, boolean>();
   private readonly rowAbsences = new Map<string, { since: number; observations: number }>();
+  private inboxMute?: (id: string) => boolean | undefined;
+
+  /** Newer keyed reads and mute icons win until the next inbox snapshot. */
+  setInbox(read: ((id: string) => boolean | undefined) | undefined): void {
+    this.inboxMute = read;
+    if (!read) return;
+    for (const id of this.states.keys()) {
+      if (read(id) === undefined) continue;
+      this.states.delete(id);
+      this.rowAbsences.delete(id);
+    }
+  }
 
   observe(id: string, muted: boolean | undefined): void {
     if (!id || muted === undefined) return;
     this.rowAbsences.delete(id);
-    if (this.states.has(id)) this.states.delete(id);
+    this.states.delete(id);
+    // A duplicate boolean would outlive a finite mute in the inbox.
+    if (this.inboxMute?.(id) === muted) return;
     this.states.set(id, muted);
     if (this.states.size > MUTED_THREAD_LIMIT) {
       const oldest = this.states.keys().next().value!;
@@ -185,7 +199,7 @@ export class MutedThreadStore {
       this.observe(id, muted);
       return;
     }
-    if (!this.isMuted(id)) {
+    if (!this.states.get(id)) {
       this.rowAbsences.delete(id);
       return;
     }
@@ -204,7 +218,7 @@ export class MutedThreadStore {
   }
 
   isMuted(id: string): boolean {
-    return this.states.get(id) === true;
+    return this.states.get(id) ?? this.inboxMute?.(id) ?? false;
   }
 
   /**
@@ -228,7 +242,7 @@ export class MutedThreadStore {
 
   knownMutedUnread(unreadIds: Iterable<string>): boolean {
     for (const id of unreadIds) {
-      if (this.states.get(id) === true) return true;
+      if (this.isMuted(id)) return true;
     }
     return false;
   }

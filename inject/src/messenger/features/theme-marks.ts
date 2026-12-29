@@ -23,6 +23,8 @@ import {
 
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const LIST_ATTR = "data-chatpane-list";
+const FRAME_ATTR = "data-chatpane-frame";
+const WALLPAPER_ATTR = "data-chatpane-wallpaper";
 const PASS_MS = 1_000;
 /** On document when the marked chat list changes, for list-row-marks. */
 export const LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
@@ -36,18 +38,43 @@ function startThemeMarks() {
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
 
   let markedList: Element | null = null;
-  const listMarked = (list: Element | null) => {
+  // Mark the shared parent too. A rail styled with :has(> [data-chatpane-list])
+  // otherwise makes every new message wrapper a potential rail.
+  const markList = (list: Element | null) => {
+    const frame = list?.parentElement;
+    for (const el of document.querySelectorAll(`[${LIST_ATTR}], [${FRAME_ATTR}]`)) {
+      if (el !== list) el.removeAttribute(LIST_ATTR);
+      if (el !== frame) el.removeAttribute(FRAME_ATTR);
+    }
+    list?.toggleAttribute(LIST_ATTR, true);
+    frame?.toggleAttribute(FRAME_ATTR, true);
     if (list === markedList) return;
     markedList = list;
     document.dispatchEvent(new Event(LIST_CHANGED_EVENT));
   };
 
+  // A :has(log) wallpaper selector makes WebKit reconsider the background
+  // as messages scroll in. Keep a separate attribute here: putting the UI
+  // attribute above the log also makes Blink check header rules on every row.
+  let wallpapers: HTMLElement[] = [];
+  const markWallpapers = (log: Element | null) => {
+    const next: HTMLElement[] = [];
+    const zone = log?.parentElement?.closest("[data-mw-file-dropzone]");
+    if (zone && log) {
+      for (let el = log.parentElement; el && el !== zone; el = el.parentElement) {
+        if (el.style.backgroundImage) next.push(el);
+      }
+    }
+    for (const el of wallpapers) if (!next.includes(el)) el.removeAttribute(WALLPAPER_ATTR);
+    for (const el of next) el.toggleAttribute(WALLPAPER_ATTR, true);
+    wallpapers = next;
+  };
+
   const clear = () => {
     for (const element of document.querySelectorAll(`[${UI_ATTR}]`))
       element.removeAttribute(UI_ATTR);
-    for (const element of document.querySelectorAll(`[${LIST_ATTR}]`))
-      element.removeAttribute(LIST_ATTR);
-    listMarked(null);
+    markList(null);
+    markWallpapers(null);
   };
 
   const pass = () => {
@@ -55,12 +82,9 @@ function startThemeMarks() {
     const marks: Marks = new Map();
     const main = document.querySelector('[role="main"]');
     const log = main?.querySelector('[role="log"]') ?? null;
+    markWallpapers(log);
     const list = main?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
-    for (const element of document.querySelectorAll(`[${LIST_ATTR}]`)) {
-      if (element !== list) element.removeAttribute(LIST_ATTR);
-    }
-    if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
-    listMarked(list);
+    markList(list);
     if (list) listHeaderMarks(list, marks);
 
     // The message box has its own region (a new chat has no messages yet).

@@ -101,6 +101,19 @@ describe("isMutedRowIconShape", () => {
 });
 
 describe("MutedThreadStore", () => {
+  test("fresh reads and icons override the inbox only until its next refresh", () => {
+    const store = new MutedThreadStore();
+    const inbox = (id: string) => id === "1";
+    store.setInbox(inbox);
+    store.observe("1", false);
+    store.observeMountedRow("2", true);
+    expect(store.isMuted("1")).toBe(false);
+    expect(store.isMuted("2")).toBe(true);
+    store.setInbox(inbox);
+    expect(store.isMuted("1")).toBe(true);
+    expect(store.isMuted("2")).toBe(false);
+  });
+
   test("remembers mute while a row is virtualized, then accepts an unmuted observation", () => {
     const store = new MutedThreadStore();
     store.observe("1", true);

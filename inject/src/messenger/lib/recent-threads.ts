@@ -4,7 +4,7 @@
  * the database is complete regardless of scrolling, filters or rendering.
  * Query shape from fMess (github.com/toanbku/fmess, MIT).
  */
-import { readMessengerDatabase } from "./messenger-db";
+import { type InboxThreadTypes, isInboxThread, readMessengerDatabase } from "./messenger-db";
 import { type NicknameMode, showNicknames } from "./nicknames";
 import {
   type ConversationNotificationNames,
@@ -26,9 +26,7 @@ interface ReQL {
   fromTableAscending?(table: unknown): Query;
   toArrayAsync(query: Query): Promise<unknown>;
 }
-interface ThreadTypes {
-  isMessengerOrE2EEInbox(folderName: unknown): unknown;
-  isArmadilloSecure(threadType: unknown): unknown;
+interface ThreadTypes extends InboxThreadTypes {
   isGroup(threadType: unknown): unknown;
 }
 
@@ -166,12 +164,7 @@ export function readRecentThreads(
       const toCandidate = (row: unknown): RecentCandidate | null => {
         if (!row || typeof row !== "object") return null;
         const thread = row as Record<string, unknown>;
-        if (types.isMessengerOrE2EEInbox(thread.folderName) !== true) return null;
-        // Encrypted chats' rows are all marked hidden (the chat list shows
-        // them through other tables), so isHidden only rules out plain ones.
-        if (thread.isHidden === true && types.isArmadilloSecure(thread.threadType) !== true) {
-          return null;
-        }
+        if (!isInboxThread(thread, types)) return null;
         const id = idString(thread.threadKey);
         if (typeof id !== "string" || !/^\d+$/.test(id) || seen.has(id)) return null;
         seen.add(id);

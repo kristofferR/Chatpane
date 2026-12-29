@@ -1,66 +1,17 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { build } from "esbuild";
-
-const chromium =
-  (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
-  Bun.which("google-chrome") ||
-  Bun.which("chromium");
+import { test } from "bun:test";
+import { chromium, runBrowserHarness } from "../../../browser-harness";
 
 test.skipIf(!chromium)(
   "message marks follow the chat's structure, the gate and Hide Names & Avatars",
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "chatpane-message-marks-"));
-    const bundle = await build({
-      stdin: {
-        contents: `
-          import { initMessageMarks } from "../features/message-marks";
-          (${runFixture.toString()})(initMessageMarks);
-        `,
-        resolveDir: import.meta.dir,
-      },
-      bundle: true,
-      write: false,
-    });
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () =>
-        new Response(
-          `<!doctype html><html><body><pre id="result">RUNNING</pre>
-          <script>${bundle.outputFiles[0]!.text}</script></body></html>`,
-          { headers: { "Content-Type": "text/html" } },
-        ),
-    });
-    try {
-      const process = Bun.spawn(
-        [
-          chromium!,
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--no-first-run",
-          `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=20000",
-          "--dump-dom",
-          server.url.href,
-        ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-      );
-      const [output, errors, exit] = await Promise.all([
-        new Response(process.stdout).text(),
-        new Response(process.stderr).text(),
-        process.exited,
-      ]);
-      expect(exit, errors).toBe(0);
-      expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
-    } finally {
-      await server.stop(true);
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
+  () =>
+    runBrowserHarness(
+      "message-marks",
+      `import { initMessageMarks } from "../features/message-marks";
+       (${runFixture.toString()})(initMessageMarks);`,
+      "/",
+      "",
+      20_000,
+    ),
   60_000,
 );
 
@@ -109,10 +60,6 @@ async function runFixture(initMessageMarks: () => void) {
   window.addEventListener("error", (event) => {
     result.textContent = `ERROR: ${event.message}`;
   });
-  // Headless virtual time runs timers but no animation frames, which the
-  // marks wait for: a timer stands in for each frame.
-  window.requestAnimationFrame = (callback) =>
-    window.setTimeout(() => callback(performance.now()), 16);
   const frames = () => new Promise((resolve) => setTimeout(resolve, 100));
   let intervals = 0;
   const nativeSetInterval = window.setInterval.bind(window);
@@ -152,6 +99,18 @@ async function runFixture(initMessageMarks: () => void) {
 
     // Hovering a message adds and removes its toolbar: no pass over the rows.
     const hoverLog = document.querySelector('[role="log"]')!;
+    const inspected = new Set<string>();
+    const originals = hoverLog.querySelectorAll('[data-scope="messages_table"]');
+    for (const row of originals) {
+      const query = row.querySelector.bind(row);
+      Object.defineProperty(row, "querySelector", {
+        configurable: true,
+        value: (selector: string) => {
+          inspected.add(row.id);
+          return query(selector);
+        },
+      });
+    }
     let passes = 0;
     const rows = hoverLog.querySelectorAll.bind(hoverLog);
     Object.defineProperty(hoverLog, "querySelectorAll", {
@@ -169,10 +128,34 @@ async function runFixture(initMessageMarks: () => void) {
     toolbar.remove();
     await frames();
     assert("hover toolbar: no pass", passes, 0);
-    document.getElementById("b")!.append(document.createElement("span"));
+    assert("hover toolbar: no row reads", inspected.size, 0);
+    // A new sender picture changes the whole run, but only b needs reading.
+    const avatar = document.querySelector("#b img")!;
+    avatar.setAttribute("alt", "Bo Bergen");
     await frames();
-    assert("other row changes: a pass", passes > 0, true);
+    assert("renamed in place", attr("a", "data-chatpane-sender-name"), "Bo Bergen");
+    // The picture selector depends on its styling, even if src and alt stay the same.
+    avatar.removeAttribute("style");
+    await frames();
+    assert("no longer a sender picture", style("a", "--chatpane-sender-picture"), null);
+    avatar.setAttribute("style", "border-radius: 50%");
+    await frames();
+    assert("picture restored", attr("a", "data-chatpane-sender-name"), "Bo Bergen");
+    assert("no whole-log query", passes, 0);
+    assert("only the changed row inspected", [...inspected].join(), "b");
     Reflect.deleteProperty(hoverLog, "querySelectorAll");
+    for (const row of originals) Reflect.deleteProperty(row, "querySelector");
+
+    // The same element can return, changed while outside the observer, before the frame.
+    const b = document.getElementById("b")!;
+    b.remove();
+    await Promise.resolve();
+    avatar.setAttribute("alt", "Bo Berg");
+    const wrapper = document.createElement("div");
+    wrapper.append(b);
+    document.getElementById("date")!.before(wrapper);
+    await frames();
+    assert("renamed while detached", attr("a", "data-chatpane-sender-name"), "Bo Berg");
     const box = (id: string, name: string) => document.getElementById(id)!.hasAttribute(name);
     assert("k: bubble box", box("k-bubble-box", "data-chatpane-bubble-box"), true);
     assert("k: reactions box", box("k-reactions-box", "data-chatpane-reactions-box"), true);
@@ -181,6 +164,12 @@ async function runFixture(initMessageMarks: () => void) {
       document.querySelectorAll("[data-chatpane-bubble-box], [data-chatpane-reactions-box]").length,
       2,
     );
+    // The reaction stays, but Messenger replaces its boxes.
+    const oldBox = document.getElementById("k-reactions-box")!;
+    document.getElementById("k")!.innerHTML = reacted;
+    await frames();
+    assert("k: old box cleared", oldBox.hasAttribute("data-chatpane-reactions-box"), false);
+    assert("k: new box marked", box("k-reactions-box", "data-chatpane-reactions-box"), true);
     // The reaction goes: so do the boxes.
     document.querySelector("#k-reactions-box img")!.remove();
     await frames();
@@ -220,10 +209,11 @@ async function runFixture(initMessageMarks: () => void) {
     assert("e: no longer the end", attr("e", "data-chatpane-run-end"), null);
     assert("g: the new end", attr("g", "data-chatpane-run-end"), "");
 
-    // Facebook changes a row in place: a new sender picture renames the run.
-    document.querySelector("#b img")!.setAttribute("alt", "Bo Bergen");
+    // Messenger can also reuse the element for something other than a message.
+    document.getElementById("g")!.removeAttribute("data-scope");
     await frames();
-    assert("renamed in place", attr("a", "data-chatpane-sender-name"), "Bo Bergen");
+    assert("g: recycled element cleared", attr("g", "data-chatpane-sender"), null);
+    assert("e: end again", attr("e", "data-chatpane-run-end"), "");
 
     // Another chat: a new log. The old one, taken out and put back, keeps no marks.
     const oldLog = document.querySelector('[role="log"]')!;
@@ -407,7 +397,7 @@ async function runFixture(initMessageMarks: () => void) {
     assert("m3: delivered", attr("m3", "data-chatpane-receipt"), "delivered");
     assert("m1: theirs has none", attr("m1", "data-chatpane-receipt"), null);
     // Your newest message spells it out (the fixture has no translations).
-    assert("m3: label", style("m3", "--chatpane-receipt-label"), '"page.receipt.delivered"');
+    assert("m3: label", style("m3", "--chatpane-receipt-label"), '"Delivered"');
     assert("m2: no label", style("m2", "--chatpane-receipt-label"), null);
     // A receipt arrives: Messenger's notice reads the chat again.
     members[1]!.readWatermarkTimestampMs = minute(3);

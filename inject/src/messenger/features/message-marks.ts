@@ -1,7 +1,7 @@
 /* ---------------------------- Message marks ----------------------------- */
 // Per-message marks for layout themes (lib/message-marks.ts), under the
 // theme-marks gate: html[data-chatpane-theme-hooks]. One MutationObserver on
-// the open chat's log, batched per frame; nothing while the gate is off.
+// the open chat's log, batched before paint; nothing while the gate is off.
 //
 // On each message row: data-chatpane-sender ("me" or "them"),
 // data-chatpane-sender-name, data-chatpane-sender-repeat, data-chatpane-time
@@ -86,23 +86,23 @@ const NAMES_KEEP = 500;
 const WATCH_MS = 1_000;
 const TOOLBAR = '[role="toolbar"]';
 
-/** A message's hover toolbar coming or going: it changes no marks. */
-const isToolbarNode = (node: Node) =>
-  node instanceof Element &&
-  (node.matches(TOOLBAR) ||
-    (!node.matches(MESSAGE_ROW) &&
-      node.querySelector(TOOLBAR) !== null &&
-      node.querySelector(MESSAGE_ROW) === null));
+/** The toolbar or its wrappers, but never a row that also contains a toolbar. */
+function isToolbarNode(node: Node): boolean {
+  while (node instanceof Element && !node.matches(MESSAGE_ROW)) {
+    if (node.matches(TOOLBAR)) return true;
+    if (node.childElementCount !== 1) return false;
+    node = node.firstElementChild!;
+  }
+  return false;
+}
 
-/** Whether a batch of log mutations is only hover toolbars. */
-function onlyToolbarChanges(records: readonly MutationRecord[]): boolean {
-  return records.every((record) => {
-    const target = record.target instanceof Element ? record.target : record.target.parentElement;
-    if (target?.closest(TOOLBAR)) return true;
-    if (record.type !== "childList") return false;
-    const nodes = [...record.addedNodes, ...record.removedNodes];
-    return nodes.length > 0 && nodes.every(isToolbarNode);
-  });
+/** All marks are scalar, including the URL of a run's picture. */
+function sameMarks(previous: RowMarks, next: RowMarks): boolean {
+  for (const key in next) {
+    const field = key as keyof RowMarks;
+    if (previous[field] !== next[field]) return false;
+  }
+  return true;
 }
 
 function readRow(element: Element): MessageRow {
@@ -135,7 +135,7 @@ function startMessageMarks() {
   const root = document.documentElement;
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
   let log: Element | null = null;
-  let frame = 0;
+  let scheduled = false;
 
   // What Messenger's database says about the open chat. A message it doesn't
   // hold yet is asked for again, a few times (an old one never comes).
@@ -145,6 +145,7 @@ function startMessageMarks() {
   // Messages a read that worked didn't hold: older than the database keeps.
   const missing = new Set<string>();
   let readAt = 0;
+  let retryTimer = 0;
   let reading = false;
   const names = new Map<string, string>();
   const namesAsked = new Set<string>();
@@ -180,6 +181,8 @@ function startMessageMarks() {
 
   /** Read the chat's newest messages; each of `asked` it doesn't answer counts a try. */
   const readChat = async (id: string, load: Load, asked: string[]) => {
+    clearTimeout(retryTimer);
+    retryTimer = 0;
     reading = true;
     readAt = Date.now();
     const notices = messageNotices;
@@ -488,6 +491,8 @@ function startMessageMarks() {
       } catch {}
     }
     unwatch = [];
+    clearTimeout(retryTimer);
+    retryTimer = 0;
     clearTimeout(receiptsTimer);
     receiptsTimer = 0;
     receipts = null;
@@ -519,7 +524,8 @@ function startMessageMarks() {
   // Every row that carries marks, in the page or not: Facebook takes rows and
   // logs out and may put them back, and their marks must go with a theme
   // change, and their names and pictures with Hide Names & Avatars.
-  const marked = new Set<HTMLElement>();
+  const marked = new Map<HTMLElement, { row: MessageRow | null; marks: RowMarks }>();
+  let elements: HTMLElement[] | null = null;
   // The boxes each row's reactions were placed with, to take their marks off.
   const boxes = new WeakMap<HTMLElement, Element[]>();
 
@@ -540,8 +546,7 @@ function startMessageMarks() {
   };
 
   const apply = (element: HTMLElement, marks: RowMarks | null) => {
-    if (marks) marked.add(element);
-    else marked.delete(element);
+    if (!marks) marked.delete(element);
     const hideNames = root.hasAttribute(HIDE_NAMES);
     const hideAvatars = root.hasAttribute(HIDE_AVATARS);
     put(element, "data-chatpane-sender", marks?.sender ?? null);
@@ -572,17 +577,15 @@ function startMessageMarks() {
     );
   };
 
-  /** Take every mark off the rows under `scope`. */
-  const clearRows = (scope: ParentNode) => {
-    for (const element of scope.querySelectorAll<HTMLElement>(MESSAGE_ROW)) apply(element, null);
+  const clearRows = () => {
+    elements = null;
+    for (const element of marked.keys()) apply(element, null);
   };
 
   const mark = () => {
-    frame = 0;
+    scheduled = false;
     if (!hooked()) return;
-    // Rows that left the page lose their marks, and aren't kept.
-    for (const element of marked) if (!element.isConnected) apply(element, null);
-    if (!log?.isConnected) return;
+    if (!log?.isConnected) return clearRows();
     const load = pageRequire();
     const id = threadIdFromHref(location.pathname);
     if (id !== thread) {
@@ -597,8 +600,14 @@ function startMessageMarks() {
     }
     showKind();
     me.id ??= accountId(document.cookie);
-    const elements = [...log.querySelectorAll<HTMLElement>(MESSAGE_ROW)];
-    const rows = elements.map(readRow);
+    // A run's last picture can name its first row, and a later receipt can
+    // update older rows. Regroup in memory, reading only changed rows.
+    if (!elements) {
+      elements = [...log.querySelectorAll<HTMLElement>(MESSAGE_ROW)];
+      const current = new Set(elements);
+      for (const element of marked.keys()) if (!current.has(element)) apply(element, null);
+    }
+    const rows = elements.map((element) => marked.get(element)?.row ?? readRow(element));
     const marks = messageMarks(rows, {
       me: me.id,
       meName: me.name,
@@ -607,7 +616,14 @@ function startMessageMarks() {
       receipts,
       missing,
     });
-    elements.forEach((element, at) => apply(element, marks[at] ?? null));
+    elements.forEach((element, at) => {
+      const previous = marked.get(element);
+      const next = marks[at]!;
+      // Even identical marks can belong to newly mounted reaction boxes.
+      if (previous?.row && sameMarks(previous.marks, next)) return;
+      apply(element, next);
+      marked.set(element, { row: rows[at]!, marks: next });
+    });
     if (!id || !load) return;
     if (!kindAsked) {
       kindAsked = true;
@@ -624,8 +640,13 @@ function startMessageMarks() {
     if ((unknown.length || messagesChanged) && !reading) {
       const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
       messagesChanged = false;
-      if (wait > 0) setTimeout(schedule, wait);
-      else
+      if (wait > 0) {
+        // Scrolling past unknown messages shouldn't queue a retry per frame.
+        retryTimer ||= window.setTimeout(() => {
+          retryTimer = 0;
+          schedule();
+        }, wait);
+      } else
         readChat(
           id,
           load,
@@ -647,18 +668,52 @@ function startMessageMarks() {
   };
 
   const schedule = () => {
-    if (!frame && hooked()) frame = requestAnimationFrame(mark);
+    if (scheduled || !hooked()) return;
+    scheduled = true;
+    // Messenger mounts rows during animation frames. Give them their layout
+    // before that frame paints, so a theme doesn't move them a frame later.
+    if (!elements && !document.hidden) queueMicrotask(mark);
+    else requestAnimationFrame(mark);
+  };
+  const invalidate = (element: HTMLElement) => {
+    const previous = marked.get(element);
+    if (previous) previous.row = null;
   };
   // New rows, and rows Facebook reuses for another message or sender. Hovering
   // a message adds and removes its toolbar, which changes no marks.
   const observer = new MutationObserver((records) => {
-    if (!onlyToolbarChanges(records)) schedule();
+    for (const record of records) {
+      const target = record.target;
+      if (!(target instanceof Element)) continue;
+      // Only a picture's style matters, never the custom properties we write.
+      if (record.attributeName === "style" && !(target instanceof HTMLImageElement)) continue;
+      if (target.closest(TOOLBAR)) continue;
+      if (
+        record.type === "childList" &&
+        [...record.addedNodes, ...record.removedNodes].every(isToolbarNode)
+      )
+        continue;
+      const row = target.closest<HTMLElement>(MESSAGE_ROW);
+      if (row) invalidate(row);
+      if (record.attributeName === "data-scope" || (!row && record.type === "childList")) {
+        elements = null;
+        // A virtualized row may have changed while outside the observed log.
+        for (const node of record.addedNodes) {
+          if (!(node instanceof HTMLElement)) continue;
+          if (node.matches(MESSAGE_ROW)) invalidate(node);
+          else {
+            for (const child of node.querySelectorAll<HTMLElement>(MESSAGE_ROW)) invalidate(child);
+          }
+        }
+      } else if (!row) continue;
+      schedule();
+    }
   });
 
   const clear = () => {
     observer.disconnect();
     log = null;
-    for (const element of marked) apply(element, null);
+    clearRows();
     for (const name of ME_VARS) root.style.removeProperty(name);
     root.removeAttribute(KIND_ATTR);
     unwatchThread();
@@ -673,10 +728,14 @@ function startMessageMarks() {
     const load = pageRequire();
     if (load && !profileRead) readMe(load).catch(() => {});
     const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
-    if (next === log) return;
+    if (next === log) {
+      // The same log can return after a frame cleared it while detached.
+      if (log && !elements) schedule();
+      return;
+    }
     observer.disconnect();
     // Also when Facebook already took it out: it may put it back.
-    if (log) clearRows(log);
+    clearRows();
     log = next;
     if (!log) showKind();
     if (log) {
@@ -684,7 +743,7 @@ function startMessageMarks() {
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ["data-message-id", "src", "alt"],
+        attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"],
       });
       schedule();
     }
@@ -701,6 +760,7 @@ function startMessageMarks() {
     }
   };
   syncTimer();
+  watch();
   document.addEventListener("visibilitychange", () => {
     syncTimer();
     if (!document.hidden) {
@@ -711,10 +771,10 @@ function startMessageMarks() {
     // left the page lose their marks now instead of on the next pass.
     if (log && !log.isConnected) {
       observer.disconnect();
-      clearRows(log);
+      clearRows();
       log = null;
     }
-    for (const element of marked) if (!element.isConnected) apply(element, null);
+    for (const element of marked.keys()) if (!element.isConnected) apply(element, null);
   });
 
   new MutationObserver(() => {
@@ -723,7 +783,8 @@ function startMessageMarks() {
     // Hide Names & Avatars changed too: names and pictures follow at once,
     // on every marked row, in the page or not.
     showMe();
-    for (const element of marked) {
+    for (const [element, previous] of marked) {
+      previous.row = null;
       if (root.hasAttribute(HIDE_NAMES)) {
         element.removeAttribute("data-chatpane-sender-name");
         element.style.removeProperty("--chatpane-sender-name");

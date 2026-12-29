@@ -1,62 +1,18 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { build } from "esbuild";
+import { test } from "bun:test";
+import { chromium, runBrowserHarness } from "../../../browser-harness";
 
-const chromium =
-  (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
-  Bun.which("google-chrome") ||
-  Bun.which("chromium");
-
-async function runInBrowser(fixture: (initBadge: () => void) => Promise<void>) {
-  const directory = await mkdtemp(join(tmpdir(), "chatpane-unread-test-"));
-  let server: ReturnType<typeof Bun.serve> | undefined;
-  try {
-    const entry = fileURLToPath(new URL("../features/unread-badge.ts", import.meta.url));
-    const bundle = await build({
-      stdin: {
-        contents: `import { initUnreadBadge } from ${JSON.stringify(entry)}; (${fixture.toString()})(initUnreadBadge);`,
-        resolveDir: import.meta.dir,
-      },
-      bundle: true,
-      write: false,
-    });
-    server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () =>
-        new Response(
-          `<!doctype html><html><head><style>a, span { display: block; } span { font-weight: 400; } span.unread { font-weight: 600; }</style></head><body><pre id="result">RUNNING</pre><script>${bundle.outputFiles[0]!.text}</script></body></html>`,
-          { headers: { "Content-Type": "text/html" } },
-        ),
-    });
-    const process = Bun.spawn(
-      [
-        chromium!,
-        "--headless",
-        "--disable-gpu",
-        "--no-sandbox",
-        "--no-first-run",
-        `--user-data-dir=${join(directory, "profile")}`,
-        "--virtual-time-budget=1000",
-        "--dump-dom",
-        `${server.url}messages`,
-      ],
-      { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-    );
-    const [output, errors, exit] = await Promise.all([
-      new Response(process.stdout).text(),
-      new Response(process.stderr).text(),
-      process.exited,
-    ]);
-    expect(exit, errors).toBe(0);
-    expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
-  } finally {
-    server?.stop(true);
-    await rm(directory, { recursive: true, force: true });
-  }
+function runInBrowser(
+  fixture: (initBadge: () => void, isMuted: (id: string) => boolean) => Promise<void>,
+) {
+  return runBrowserHarness(
+    "unread",
+    `import { initUnreadBadge } from "../features/unread-badge";
+     import { mutedThreads } from "./mute";
+     (${fixture.toString()})(initUnreadBadge, id => mutedThreads.isMuted(id));`,
+    "/messages",
+    "<style>a, span { display: block; } span { font-weight: 400; } span.unread { font-weight: 600; }</style>",
+    2000,
+  );
 }
 
 test.skipIf(!chromium)(
@@ -70,6 +26,172 @@ test.skipIf(!chromium)(
   () => runInBrowser(runFiniteMuteFixture),
   60_000,
 );
+
+test.skipIf(!chromium)(
+  "a filtered or empty list tracks the local inbox, including unmounted mute expiry",
+  () => runInBrowser(runInboxFixture),
+  60_000,
+);
+
+async function runInboxFixture(initBadge: () => void, isMuted: (id: string) => boolean) {
+  const result = document.getElementById("result")!;
+  const tick = (ms = 20) => new Promise((resolve) => setTimeout(resolve, ms));
+  const rows = Array.from({ length: 510 }, (_, index) => ({
+    threadKey: String(index + 1),
+    folderName: "inbox",
+    unread: true,
+    muteExpireTimeMs: 0,
+    isHidden: false,
+    threadType: "plain",
+  }));
+  rows[0]!.unread = false;
+  rows[1]!.folderName = "archive";
+  rows[2]!.folderName = "requests";
+  rows[3]!.isHidden = true;
+  rows[4]!.isHidden = true;
+  rows[4]!.threadType = "secure";
+  rows[4]!.folderName = "encrypted";
+  rows[5]!.muteExpireTimeMs = -1;
+  rows[6]!.muteExpireTimeMs = Date.now() + 400;
+  let reads = 0;
+  let subscriptions = 0;
+  let invalidate!: () => void;
+  const threads = { get: async () => null };
+  const modules: Record<string, unknown> = {
+    LSDatabaseSingleton: { LSDatabaseSingleton: Promise.resolve({ tables: { threads } }) },
+    I64: { of_string: String, to_string: String },
+    MWPIsThreadUnread: { isThreadUnreadForViewer: (row: (typeof rows)[number]) => row.unread },
+    LSMessagingThreadTypeUtil: {
+      isMessengerOrE2EEInbox: (name: string) => ["inbox", "encrypted"].includes(name),
+      isArmadilloSecure: (type: string) => type === "secure",
+    },
+    ReQL: {
+      fromTableAscending: (table: unknown) => {
+        if (table !== threads) throw new Error("unexpected table");
+        return {
+          subscribe: (callback: () => void) => {
+            subscriptions++;
+            invalidate = callback;
+          },
+        };
+      },
+      toArrayAsync: async () => {
+        reads++;
+        return rows;
+      },
+    },
+  };
+  Object.assign(window, { require: (name: string) => modules[name] });
+  window.__CHATPANE_SETTINGS__ = {
+    unread_badge: true,
+    badge_mode: "conversations",
+    muted_conversations: "ignore",
+  };
+  let badge: unknown;
+  window.__TAURI_INTERNALS__ = {
+    invoke: async (cmd, args) => {
+      if (cmd === "plugin:event|emit" && args?.event === "chatpane:unread") badge = args.payload;
+    },
+  } as typeof window.__TAURI_INTERNALS__;
+  const check = (label: string, count: number) => {
+    if (badge !== count) throw new Error(`${label} expected ${count}, got ${badge}`);
+  };
+  try {
+    document.title = "(800) Messenger";
+    initBadge();
+    await tick();
+    check("unmounted inbox", 504);
+    if (!isMuted("6") || !isMuted("7"))
+      throw new Error("offscreen mutes missing for notifications");
+    const grid = document.createElement("div");
+    grid.setAttribute("role", "grid");
+    grid.innerHTML =
+      '<a href="/messages/t/1/"><span>Only a read chat</span><span>Preview</span></a>';
+    document.body.append(grid);
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    check("filtered", 504);
+    rows[509]!.unread = false;
+    invalidate();
+    invalidate();
+    await tick(180);
+    check("offscreen read", 503);
+    if (subscriptions !== 1 || reads !== 2)
+      throw new Error(`${subscriptions} watches, ${reads} reads`);
+    await tick(300);
+    check("offscreen mute expired", 504);
+    if (isMuted("7")) throw new Error("expired offscreen mute still suppresses notifications");
+    window.__CHATPANE_SETTINGS__!.badge_mode = "messages";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    check("title includes muted messages", 504);
+    window.__CHATPANE_SETTINGS__!.muted_conversations = "badge";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    check("per-message total", 800);
+    window.__CHATPANE_SETTINGS__!.badge_mode = "conversations";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    check("muted chat included", 505);
+    const query = modules.ReQL;
+    delete modules.ReQL;
+    invalidate();
+    await tick(160);
+    check("unavailable inbox falls back to the visible read row", 0);
+    modules.ReQL = query;
+    window.dispatchEvent(new Event("focus"));
+    await tick();
+    check("recovered without a second subscription", 505);
+    if (subscriptions !== 1) throw new Error("resubscribed to the same table");
+    window.__CHATPANE_SETTINGS__!.unread_badge = false;
+    window.dispatchEvent(new Event("chatpane:settings"));
+    grid.remove();
+    for (const row of rows) row.unread = false;
+    rows[5]!.muteExpireTimeMs = 0;
+    invalidate();
+    await tick(160);
+    if (isMuted("6")) throw new Error("offscreen unmute missed with badge off");
+    check("disabled badge", 0);
+    window.__CHATPANE_SETTINGS__!.unread_badge = true;
+    window.__CHATPANE_SETTINGS__!.badge_mode = "messages";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    check("positive title precedes list hydration", 800);
+    // One locally read chat, one archived chat and one not yet in the DB.
+    grid.innerHTML = ["1", "2", "123456"]
+      .map(
+        (id) =>
+          `<a href="/messages/t/${id}/"><span class="unread">Chat</span><span class="unread">Preview</span></a>`,
+      )
+      .join("");
+    document.body.append(grid);
+    document.title = "(2) Messenger";
+    await tick(180);
+    check("partial inbox preserves message total", 2);
+    window.__CHATPANE_SETTINGS__!.badge_mode = "conversations";
+    window.__CHATPANE_SETTINGS__!.muted_conversations = "ignore";
+    window.dispatchEvent(new Event("chatpane:settings"));
+    check("only the unread chat missing from the inbox contributes", 1);
+    const pending = grid.lastElementChild!;
+    pending.remove();
+    await tick(160);
+    check("a filter hides the new chat before the inbox catches up", 1);
+    const other = pending.cloneNode(true) as HTMLAnchorElement;
+    other.href = "/messages/t/123457/";
+    grid.append(other);
+    window.dispatchEvent(new Event("focus"));
+    check("a second unread adds to the hidden chat", 2);
+    other.remove();
+    const arrived = { ...rows[0]!, threadKey: "123456", unread: true };
+    rows.push(arrived, { ...arrived, threadKey: "123457", folderName: "archive" });
+    invalidate();
+    await tick(160);
+    check("the inbox takes over once and excludes the archived chat", 1);
+    arrived.unread = false;
+    invalidate();
+    await tick(160);
+    check("an offscreen read clears the new chat", 0);
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
 
 async function runFixtures(initBadge: () => void) {
   const result = document.getElementById("result")!;
@@ -371,7 +493,9 @@ async function runFiniteMuteFixture(initBadge: () => void) {
   }) as typeof window.clearInterval;
 
   const flushMicrotasks = async () => {
-    for (let i = 0; i < 10; i++) await Promise.resolve();
+    // Let both the inbox lookup and its keyed fallback settle before
+    // advancing the virtual clock past the database timeout.
+    for (let i = 0; i < 24; i++) await Promise.resolve();
   };
   const advanceTo = async (target: number) => {
     await flushMicrotasks();

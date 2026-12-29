@@ -3566,17 +3566,18 @@
         return (el.textContent || "").replace(/\s+/g, " ").trim().length;
       }
 
+      function hrefShape(el) {
+        var href = el && el.getAttribute("href");
+        return !href ? "" : /\/t\//.test(href) ? "[thread]" : "[present]";
+      }
+
       function attrs(el) {
         var out = {};
         Array.prototype.forEach.call(el.attributes || [], function (attr) {
-          if (attr.name === "src" || attr.name === "alt" || attr.name === "aria-label") {
-            out[attr.name] = attr.value ? "[present]" : "";
-          } else if (attr.name === "href") {
-            out.href = maskedHref(el);
-          } else if (attr.value.length < 80) {
+          if (/^(role|dir|aria-hidden|aria-expanded|aria-selected|tabindex)$/.test(attr.name)) {
             out[attr.name] = attr.value;
           } else {
-            out[attr.name] = "[long]";
+            out[attr.name] = attr.value ? "[present]" : "";
           }
         });
         return out;
@@ -3588,7 +3589,7 @@
           out.push({
             tag: n.tagName.toLowerCase(),
             role: n.getAttribute("role") || "",
-            href: maskedHref(n),
+            href: hrefShape(n),
             aria: n.getAttribute("aria-label") ? "[present]" : "",
             style: n.getAttribute("style") ? "[present]" : "",
             className: n.getAttribute("class") ? "[present]" : "",
@@ -3608,13 +3609,13 @@
         return {
           tag: el.tagName.toLowerCase(),
           role: el.getAttribute("role") || "",
-          href: maskedHref(el),
+          href: hrefShape(el),
           aria: el.getAttribute("aria-label") ? "[present]" : "",
           textLength: text.length,
           rect: rect(el),
           filter: cs.filter || "",
           backgroundImage: cs.backgroundImage && cs.backgroundImage !== "none" ? "[present]" : "",
-          closestHref: maskedHref(closestHref),
+          closestHref: hrefShape(closestHref),
           attrs: attrs(el),
           ancestors: ancestors(el),
           flags: {
@@ -3684,10 +3685,29 @@
 
       var mainRoot = document.querySelector('[role="main"]') || document.querySelector("main");
 
+      // The sidebar picker is a portal. Report only shape and coverage,
+      // never its input, id, search term or the matching text.
+      function searchCoverage(selector) {
+        var results = Array.from(document.querySelectorAll(selector)).filter(visible);
+        return {
+          rows: results.length,
+          markedNames: results.filter(function (row) {
+            return row.querySelector("[data-chatpane-private-identity]");
+          }).length,
+          markedAvatars: results.filter(function (row) {
+            return row.querySelector("[data-chatpane-private-avatar]");
+          }).length,
+        };
+      }
+
       return {
-        url: location.href.replace(/\d{3,}/g, "{id}"),
+        url: location.origin + location.pathname.replace(/\d+/g, "{id}"),
         hasHideAttr: document.documentElement.hasAttribute("data-chatpane-hide-names"),
         hasHideAvatarsAttr: document.documentElement.hasAttribute("data-chatpane-hide-avatars"),
+        search: {
+          options: searchCoverage('[role="listbox"] [role="option"]'),
+          details: searchCoverage('[data-chatpane-chat-row] > :nth-child(2) [role="button"]:not([aria-expanded]):has(h3)'),
+        },
         selectors: {
           conversationRows: rows(5),
           identityMarkers: list(IDENTITY_SEL, 40),
