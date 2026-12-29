@@ -578,7 +578,7 @@ jobs:
           done
 
           VERSION="${GITHUB_REF_NAME#v}"
-          # The recovery button derives the exact DMG filename from the crate version.
+          minimum_macos=$(jq -er '.bundle.macOS.minimumSystemVersion' src-tauri/tauri.conf.json)
           cargo metadata --manifest-path src-tauri/Cargo.toml --format-version 1 --no-deps \
             | jq -e --arg version "$VERSION" '.packages[] | select(.name == "chatpane") | .version == $version'
           mkdir -p updater-fragments
@@ -589,9 +589,6 @@ jobs:
             IFS=':' read -r target asset_arch mach_arch <<< "$entry"
             echo "::group::Building ${target}"
 
-            if [[ "$mach_arch" == x86_64 && "$GITHUB_REF_NAME" == "$MACOS_BRIDGE_TAG" ]]; then
-              bash scripts/release/intel-bridge.sh
-            fi
             bun run tauri build --target "$target" --ci \
               --config src-tauri/tauri.conf.release.json \
               --config '{"bundle":{"createUpdaterArtifacts":false}}'
@@ -632,17 +629,15 @@ jobs:
               echo "The app version must match the release tag." >&2
               exit 1
             fi
-            if [[ "$mach_arch" == x86_64 && "$GITHUB_REF_NAME" == "$MACOS_BRIDGE_TAG" ]]; then
-              for binary in "$APP/Contents/MacOS/chatpane" "$APPEX/Contents/MacOS/Chatpane Share"; do
-                plist="$(dirname "$binary")/../Info.plist"
-                [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")" == 10.15 ]]
-                minos=$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')
-                if [[ "$minos" != 10.15 || "$(otool -L "$binary")" == *UniformTypeIdentifiers.framework* ]]; then
-                  echo "$binary is incompatible with macOS Catalina." >&2
-                  exit 1
-                fi
-              done
-            fi
+            for binary in "$APP/Contents/MacOS/chatpane" "$APPEX/Contents/MacOS/Chatpane Share"; do
+              plist="$(dirname "$binary")/../Info.plist"
+              declared=$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$plist")
+              minos=$(xcrun vtool -show-build "$binary" | awk '$1 == "minos" {print $2}')
+              if [[ "$declared" != "$minimum_macos" || "$minos" != "$minimum_macos" ]]; then
+                echo "Wrong macOS minimum for $binary (plist=$declared, binary=$minos, expected=$minimum_macos)." >&2
+                exit 1
+              fi
+            done
             app_arch=$(lipo -archs "$APP/Contents/MacOS/chatpane")
             appex_arch=$(lipo -archs "$APPEX/Contents/MacOS/Chatpane Share")
             if [ "$app_arch" != "$mach_arch" ] || [ "$appex_arch" != "$mach_arch" ]; then
@@ -697,8 +692,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # Assemble both feeds once from every target's updater fragment against the
-  # live draft release assets. Also waits for `debug_builds` so even a held
+  # Assemble the current feed from every target's updater fragment and copy
+  # the legacy feed from 3.6.0. Also waits for `debug_builds` so even a held
   # (`chatpane:keep-draft`) draft only gets its complete updater manifest once
   # personal debug builds have succeeded.
   assemble_updater:
@@ -812,8 +807,7 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
-          # The older-Mac links start on the live release. Publish 3.6.0
-          # there once and keep those links pinned on every future release.
+          # Keep the older-Mac installers pinned to 3.6.0 as other downloads advance.
           bridge_path="/releases/download/${MACOS_BRIDGE_TAG}/Chatpane_${MACOS_BRIDGE_TAG#v}_"
           base=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
           base_tree=$(gh api "repos/${REPO}/git/commits/${base}" --jq '.tree.sha')
@@ -913,9 +907,7 @@ jobs:
             live="$assets"
             if [[ "$feed" == latest.json ]]; then
               echo "$BRIDGE_DIGEST  $feed" | sha256sum --check -
-              if [[ "$tag" != "$GITHUB_REF_NAME" ]]; then
-                live=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq .assets)
-              fi
+              live=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$MACOS_BRIDGE_TAG" --jq .assets)
             elif [[ "$tag" != "$GITHUB_REF_NAME" ]]; then
               echo "$feed does not match $GITHUB_REF_NAME." >&2
               exit 1
@@ -984,6 +976,7 @@ jobs:
                    x86_64_linux: "${SHA_LIN_X64}"
 
             on_macos do
+              depends_on macos: :sonoma
               app "Chatpane.app"
 
               zap trash: [

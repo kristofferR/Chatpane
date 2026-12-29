@@ -10,7 +10,7 @@
 //! |-------------|---------------------------------------------|-----------|
 //! | Windows 11  | Mica, Mica Alt or Acrylic (Settings' pick)  | `wallpaper` for Mica and Mica Alt, else `blur` |
 //! | Windows 10  | Acrylic                                     | `blur` |
-//! | macOS 26+   | Liquid Glass (vibrancy on macOS 11 to 15)   | `blur` |
+//! | macOS 26+   | Liquid Glass (vibrancy on macOS 14 and 15)   | `blur` |
 //! | Wayland     | Compositor blur                             | `blur` |
 //!
 //! Fail safe: a window turns transparent only once its effect is confirmed,

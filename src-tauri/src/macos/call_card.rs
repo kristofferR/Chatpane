@@ -418,9 +418,6 @@ fn label(
 }
 
 fn symbol(name: &str, point_size: f64) -> Option<Retained<NSImage>> {
-    if !objc2::available!(macos = 11.0) {
-        return None;
-    }
     let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
         &NSString::from_str(name),
         None,

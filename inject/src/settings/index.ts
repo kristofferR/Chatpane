@@ -881,13 +881,11 @@ function showDialog(
   focus: () => HTMLElement | null,
 ) {
   let closed = false;
-  let backdrop: HTMLElement | null = null;
   const close = () => {
     if (closed) return;
     closed = true;
     if (dialog.open) dialog.close();
     dialog.remove();
-    backdrop?.remove();
     onClose();
     setTimeout(() => focus()?.focus());
   };
@@ -901,40 +899,8 @@ function showDialog(
     if (event.target === dialog) close();
   });
   document.body.append(dialog);
-  if (typeof dialog.showModal === "function") dialog.showModal();
-  else {
-    // WebKit before Safari 15.4 has no <dialog>.
-    // Show it over the page and a backdrop that takes the clicks, keep Tab
-    // inside it, and close it on Esc.
-    dialog.setAttribute("open", "");
-    dialog.classList.add("no-modal");
-    backdrop = el("div", "dialog-backdrop");
-    backdrop.onclick = close;
-    dialog.before(backdrop);
-    dialog.addEventListener("keydown", (event) => {
-      if (event.key === "Escape") close();
-      else if (event.key === "Tab") keepTabInside(dialog, event);
-    });
-  }
+  dialog.showModal();
   return close;
-}
-
-// Tab and Shift+Tab wrap around inside a dialog shown without showModal().
-function keepTabInside(dialog: HTMLElement, event: KeyboardEvent) {
-  const stops = [
-    ...dialog.querySelectorAll<HTMLElement>("button, input, select, textarea, a[href], [tabindex]"),
-  ].filter(
-    (stop) =>
-      stop.tabIndex >= 0 && !stop.hasAttribute("disabled") && stop.getClientRects().length > 0,
-  );
-  const first = stops[0];
-  const last = stops[stops.length - 1];
-  if (!first || !last) return;
-  const edge = event.shiftKey ? first : last;
-  if (document.activeElement === edge || !dialog.contains(document.activeElement)) {
-    event.preventDefault();
-    (event.shiftKey ? last : first).focus();
-  }
 }
 
 function closeButton(onClick: () => void) {
@@ -2548,8 +2514,6 @@ function switchRow(key: SwitchKey) {
   } else if (runtimeUnavailable) {
     if (key === "automatic_update_checks" && runtimeCapabilities.debug) {
       hint = t("settings.unavailable.debug_updates");
-    } else if (key === "automatic_update_checks" && IS_MAC) {
-      hint = t("settings.update.macos_required");
     } else if (key === "multi_instance") {
       hint = t("settings.unavailable.snap_single_instance");
     } else if (runtimeCapabilities.snap) {
@@ -2931,8 +2895,7 @@ const CUSTOM_ROWS = {
 };
 
 function isCustomRow(key: RowKey): key is CustomRowKey {
-  // biome-ignore lint/suspicious/noPrototypeBuiltins: Object.hasOwn needs Safari 15.4 or later.
-  return Object.prototype.hasOwnProperty.call(CUSTOM_ROWS, key);
+  return Object.hasOwn(CUSTOM_ROWS, key);
 }
 
 function renderBody() {

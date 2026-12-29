@@ -13,15 +13,8 @@ const MACOS_WEBKIT_IDENTITY: &str =
 
 /// WebKit release families (`<major>.<minor>` after the OS prefix of
 /// `CFBundleVersion`) and the Safari release each shipped as, oldest first.
-/// Starts at Safari 16, the oldest Messenger accepts for calls.
+/// Starts at Safari 17, the version shipped with macOS Sonoma.
 const SAFARI_RELEASES: &[((u32, u32), &str)] = &[
-    ((614, 1), "16.0"),
-    ((614, 2), "16.1"),
-    ((614, 3), "16.2"),
-    ((614, 4), "16.3"),
-    ((615, 1), "16.4"),
-    ((615, 2), "16.5"),
-    ((615, 3), "16.6"),
     ((616, 1), "17.0"),
     ((616, 2), "17.1"),
     ((617, 1), "17.2"),
@@ -133,9 +126,8 @@ fn is_plain_version(version: &str) -> bool {
             .all(|part| (1..=4).contains(&part.len()) && part.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// `/Applications/Safari.app` is the system Safari (a link into the system
-/// cryptex on macOS 13+). A LaunchServices lookup could instead pick a copy on
-/// another volume.
+/// `/Applications/Safari.app` links to Safari in the system cryptex.
+/// A LaunchServices lookup could pick a copy on another volume.
 #[cfg(target_os = "macos")]
 fn webkit_builds() -> Option<WebKitBuilds> {
     use objc2::runtime::AnyClass;
@@ -239,12 +231,12 @@ mod tests {
     fn unlisted_engines_take_the_newest_release_not_above_them() {
         assert_eq!(safari_release("20624.3.1.1.1"), Some("26.5"));
         assert_eq!(safari_release("22630.1.2"), Some("27.2"));
-        assert_eq!(safari_release("614.1.25"), Some("16.0"));
+        assert_eq!(safari_release("19616.1.27"), Some("17.0"));
     }
 
     #[test]
-    fn engines_older_than_safari_16_or_unreadable_have_no_release() {
-        for build in ["17613.3.9.1.5", "", "20621", "abc.1", "20621.x.1"] {
+    fn engines_older_than_sonoma_or_unreadable_have_no_release() {
+        for build in ["18615.3.9.1.5", "", "20621", "abc.1", "20621.x.1"] {
             assert_eq!(safari_release(build), None, "{build:?}");
         }
     }
@@ -254,10 +246,7 @@ mod tests {
     fn reads_the_system_webkit() {
         let builds = webkit_builds().expect("WebKit is loaded");
         assert!(builds.engine.split('.').count() >= 3, "{}", builds.engine);
-        // An engine older than Safari 16 has no release; the fixtures above
-        // cover the mapping itself.
-        if let Some(version) = engine_safari_version(&builds) {
-            assert!(is_plain_version(version), "{version}");
-        }
+        let version = engine_safari_version(&builds).expect("supported system WebKit");
+        assert!(is_plain_version(version), "{version}");
     }
 }

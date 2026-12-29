@@ -220,7 +220,7 @@ objc2::define_class!(
 /// Set up macOS notifications once the app is ready: request authorization
 /// (including the **badge** option) and install the centre's delegate.
 ///
-/// Authorization — since macOS 12 (Monterey), `[[NSApp dockTile] setBadgeLabel:]`
+/// Authorization — `[[NSApp dockTile] setBadgeLabel:]`
 /// (what Tauri's `set_badge_count` calls) is silently ignored unless the app has
 /// requested `UNUserNotificationCenter` authorization with the badge option, and
 /// macOS won't present banners (or register the app under System Settings →
@@ -701,11 +701,6 @@ fn communication_content(
         }
     }
 
-    // INSendMessageIntent and contentByUpdatingWithProvider: need macOS 12.
-    // Keep the plain notification on macOS 11.
-    if !objc2::available!(macos = 12.0) {
-        return None;
-    }
     let picture = sender.avatar.and_then(|path| std::fs::read(path).ok());
     let from = person(sender.name, picture.as_deref(), sender.identifier);
     let conversation = NSString::from_str(conversation);

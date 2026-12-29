@@ -101,20 +101,15 @@ export function prefixRange(text: string, prefix: string): [number, number] | nu
 // combining marks count as letters ("José" written decomposed).
 const NAME_CHAR = "[\\p{L}\\p{M}\\p{N}_.'-]";
 const PARTICLE = "(?:van|von|der|den|de|del|della|di|da|du|dos|das|la|le|ten|ter|bin|ibn|al)";
-// No lookbehind: WebKit before Safari 16.4 (older macOS) cannot parse it,
-// and a throw here would stop every injected feature from starting.
 const MENTION_RE = new RegExp(
-  `(^|[^\\p{L}\\p{M}\\p{N}_])(@${NAME_CHAR}+(?:[ \\u00a0](?:${PARTICLE}[ \\u00a0])*\\p{Lu}${NAME_CHAR}*){0,3})`,
+  `(?<![\\p{L}\\p{M}\\p{N}_])@${NAME_CHAR}+(?:[ \\u00a0](?:${PARTICLE}[ \\u00a0])*\\p{Lu}${NAME_CHAR}*){0,3}`,
   "gu",
 );
 
 /** Offsets of @mentions in preview text. A capitalized word right after a
  * name counts as part of it, erring on the side of hiding. */
 export function mentionRanges(text: string): [number, number][] {
-  return [...text.matchAll(MENTION_RE)].map((m) => {
-    const start = m.index + m[1]!.length;
-    return [start, start + m[2]!.length];
-  });
+  return [...text.matchAll(MENTION_RE)].map((m) => [m.index, m.index + m[0].length]);
 }
 
 type IdentitySettings = {

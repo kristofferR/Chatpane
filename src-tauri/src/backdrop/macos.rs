@@ -1,5 +1,5 @@
 //! macOS: Liquid Glass on macOS 26 and later, and the frosted window
-//! material (vibrancy) on macOS 11 to 15.
+//! material (vibrancy) on macOS 14 and 15.
 //!
 //! window-vibrancy, the crate behind Tauri's `set_effects`, puts the effect
 //! view at the bottom of the window's content view, under the webview, which
@@ -22,9 +22,6 @@ use super::{Apply, Effect, Unavailable};
 static REDUCES_TRANSPARENCY: AtomicBool = AtomicBool::new(false);
 
 pub(super) fn offer() -> Result<&'static [Effect], Unavailable> {
-    if !objc2::available!(macos = 11.0) {
-        return Err(Unavailable::Unsupported);
-    }
     if REDUCES_TRANSPARENCY.load(Ordering::Relaxed) {
         return Err(Unavailable::TransparencyOff);
     }

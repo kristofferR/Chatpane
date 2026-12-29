@@ -89,7 +89,6 @@ export function captureFailureMessage(
   }
 }
 
-// A trusted button click is the synchronous input fallback on older WebKit.
 export function canActivateMediaPrivacy(isTrusted: boolean, isActive: boolean | undefined) {
-  return isTrusted && (isActive ?? true);
+  return isTrusted && isActive === true;
 }

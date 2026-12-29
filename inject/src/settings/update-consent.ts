@@ -23,7 +23,7 @@ type StateListener = (state: UpdateUiState) => void;
 
 type UpdateInstallMode =
   | { kind: "built-in" }
-  | { kind: "external"; buttonLabel: string; instructions: string }
+  | { kind: "debug"; buttonLabel: string; instructions: string }
   | { kind: "manual"; buttonLabel: string; instructions: string };
 
 function parseInstallMode(value: unknown): UpdateInstallMode {
@@ -32,7 +32,7 @@ function parseInstallMode(value: unknown): UpdateInstallMode {
   }
   if (value.kind === "built-in") return { kind: "built-in" };
   if (
-    (value.kind === "manual" || value.kind === "external") &&
+    (value.kind === "manual" || value.kind === "debug") &&
     "buttonLabel" in value &&
     typeof value.buttonLabel === "string" &&
     value.buttonLabel &&
@@ -117,7 +117,7 @@ export class UpdateConsentController {
       ? [known.installMode, known.discovered]
       : await Promise.all([this.invoke("update_install_mode"), this.invoke("discovered_update")]);
     this.installMode = parseInstallMode(rawInstallMode);
-    if (this.installMode.kind === "external") {
+    if (this.installMode.kind === "debug") {
       return this.publish({
         phase: "idle",
         buttonLabel: this.installMode.buttonLabel,
@@ -152,7 +152,7 @@ export class UpdateConsentController {
    * Returns null when nothing changed.
    */
   async refresh(): Promise<UpdateUiState | null> {
-    if (!this.installMode || this.installMode.kind === "external" || this.operationActive()) {
+    if (!this.installMode || this.installMode.kind === "debug" || this.operationActive()) {
       return null;
     }
     const discovered = await this.invoke("discovered_update");
@@ -171,7 +171,7 @@ export class UpdateConsentController {
 
   async activate(): Promise<UpdateUiState> {
     if (!this.installMode) throw new Error("update controller was not initialized");
-    if (this.installMode.kind === "external") {
+    if (this.installMode.kind === "debug") {
       await this.invoke("open_manual_update");
       return this.publish({
         phase: "idle",
@@ -239,7 +239,7 @@ export class UpdateConsentController {
   fail(error?: unknown): UpdateUiState {
     const detail = failureDetail(error);
     let status: string;
-    if (this.installMode?.kind === "external") {
+    if (this.installMode?.kind === "debug") {
       return this.publish({
         phase: "idle",
         buttonLabel: this.installMode.buttonLabel,

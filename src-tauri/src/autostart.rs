@@ -2,9 +2,8 @@
 //! reads the registration back, so the setting shows whether Chatpane will
 //! really start at login, including after the user switched it off in the OS:
 //!
-//! - macOS 13+: an "Open at Login" item through `SMAppService.mainApp`. The
-//!   LaunchAgent plist earlier versions wrote is migrated away. macOS 11
-//!   and 12 keep the LaunchAgent.
+//! - macOS: an "Open at Login" item through `SMAppService.mainApp`. Older
+//!   LaunchAgents migrate to Login Items once the new registration works.
 //! - Windows: the per-user `Run` value, unless Task Manager or Settings → Apps →
 //!   Startup marked it disabled under `StartupApproved\Run`. Turning it on in
 //!   Chatpane clears that mark.
@@ -96,7 +95,7 @@ pub(crate) fn set(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
     platform::set(app, enabled)
 }
 
-/// macOS 13+: open System Settings → General → Login Items.
+/// macOS: open System Settings → General → Login Items.
 pub(crate) fn open_login_items() {
     #[cfg(target_os = "macos")]
     platform::open_login_items();
@@ -144,19 +143,19 @@ fn same_program(a: &std::path::Path, b: &std::path::Path) -> bool {
 
 // ---------------------------------------------------------------- macOS ---
 
-/// The LaunchAgent plist an older Carrier wrote.
+/// The LaunchAgent plist an older Chatpane or Carrier wrote.
 #[cfg(any(test, target_os = "macos"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum LegacyAgent {
     Missing,
     /// It starts Chatpane at login.
     Enabled,
-    /// macOS 13+: the user switched it off under "Allow in the Background";
-    /// the plist stays but doesn't run.
+    /// The user switched it off under "Allow in the Background".
+    /// The plist stays but doesn't run.
     Disabled,
 }
 
-/// macOS 13+: what to do with a LaunchAgent an older Carrier installed.
+/// How to migrate an existing LaunchAgent to Login Items.
 #[cfg(any(test, target_os = "macos"))]
 #[derive(Debug, PartialEq, Eq)]
 enum LegacyAgentPlan {
@@ -180,8 +179,7 @@ fn legacy_agent_plan(agent: LegacyAgent, service: Status) -> LegacyAgentPlan {
     }
 }
 
-/// macOS 13+: an agent kept while the login item can't run still starts
-/// Chatpane.
+/// An agent kept while the login item can't run still starts Chatpane.
 #[cfg(any(test, target_os = "macos"))]
 fn macos_status(service: Status, agent: LegacyAgent) -> Status {
     if agent == LegacyAgent::Enabled {
@@ -204,13 +202,8 @@ mod platform {
         macos_status,
     };
 
-    fn has_login_items() -> bool {
-        objc2::available!(macos = 13.0)
-    }
-
-    /// Callers check [`has_login_items`] first.
     fn service_status() -> Status {
-        // SAFETY: SMAppService exists on macOS 13+, which callers check.
+        // SAFETY: SMAppService is available on all supported macOS versions.
         let status = unsafe { SMAppService::mainAppService().status() };
         match status {
             SMAppServiceStatus::Enabled => Status::On,
@@ -220,7 +213,7 @@ mod platform {
     }
 
     fn register(enabled: bool) -> Result<(), String> {
-        // SAFETY: SMAppService exists on macOS 13+, which callers check.
+        // SAFETY: SMAppService is available on all supported macOS versions.
         let result = unsafe {
             let service = SMAppService::mainAppService();
             if enabled {
@@ -232,31 +225,16 @@ mod platform {
         result.map_err(|e| e.localizedDescription().to_string())
     }
 
-    fn agent_path(name: &str) -> Option<PathBuf> {
-        let home = std::env::var_os("HOME")?;
-        Some(
-            PathBuf::from(home)
-                .join("Library/LaunchAgents")
-                .join(format!("{name}.plist")),
-        )
-    }
-
-    /// The agent under the current name, else one still named after Carrier.
-    fn legacy_agent(app: &tauri::AppHandle) -> Option<PathBuf> {
-        let current = agent_path(&entry_name(app))?;
-        if current.exists() {
-            return Some(current);
-        }
-        agent_path(PREVIOUS_ENTRY_NAME)
-            .filter(|path| path.exists())
-            .or(Some(current))
+    fn legacy_agent_paths(app: &tauri::AppHandle) -> impl Iterator<Item = PathBuf> {
+        let current = entry_name(app);
+        std::env::var_os("HOME").into_iter().flat_map(move |home| {
+            let dir = PathBuf::from(home).join("Library/LaunchAgents");
+            [current.as_str(), PREVIOUS_ENTRY_NAME].map(|name| dir.join(format!("{name}.plist")))
+        })
     }
 
     fn remove_legacy_agent(app: &tauri::AppHandle) -> Result<(), String> {
-        for path in [entry_name(app).as_str(), PREVIOUS_ENTRY_NAME]
-            .into_iter()
-            .filter_map(agent_path)
-        {
+        for path in legacy_agent_paths(app) {
             match std::fs::remove_file(&path) {
                 Ok(()) => log::info!("removed the old Start on System Startup LaunchAgent"),
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -266,18 +244,15 @@ mod platform {
         Ok(())
     }
 
-    /// Whether the agent exists and, on macOS 13+, whether the user allows it.
+    /// Whether the agent exists and the user allows it.
     /// Only an explicit "requires approval" counts as switched off, so an
     /// unclear answer never removes an agent that still works.
     fn legacy_agent_state(app: &tauri::AppHandle) -> LegacyAgent {
-        let Some(path) = legacy_agent(app).filter(|path| path.exists()) else {
+        let Some(path) = legacy_agent_paths(app).find(|path| path.exists()) else {
             return LegacyAgent::Missing;
         };
-        if !has_login_items() {
-            return LegacyAgent::Enabled;
-        }
         let url = NSURL::from_file_path(&path);
-        // SAFETY: SMAppService exists on macOS 13+, checked above.
+        // SAFETY: the URL points to the existing LaunchAgent plist.
         let status = url.map(|url| unsafe { SMAppService::statusForLegacyURL(&url) });
         if status == Some(SMAppServiceStatus::RequiresApproval) {
             LegacyAgent::Disabled
@@ -305,35 +280,15 @@ mod platform {
         {
             return;
         }
-        let result = if has_login_items() {
-            // Unregistering forgets the old path; failing it is harmless.
-            let _ = register(false);
-            register(true)
-        } else if legacy_agent(app).is_some_and(|path| path.exists()) {
-            write_legacy_agent(app)
-        } else {
-            Ok(())
-        };
-        match result {
+        // Unregistering forgets the old path. A missing registration is fine.
+        let _ = register(false);
+        match register(true) {
             Ok(()) => log::info!("Start on System Startup now opens Chatpane"),
             Err(e) => log::warn!("couldn't move Start on System Startup to Chatpane: {e}"),
         }
     }
 
     pub(super) fn migrate_legacy_agent(app: &tauri::AppHandle) {
-        if !has_login_items() {
-            // macOS 11 and 12 keep the agent: rewrite one named after Carrier
-            // under the current name, pointing at this app.
-            if let Some(previous) = agent_path(PREVIOUS_ENTRY_NAME).filter(|path| path.exists())
-                && let Err(e) = write_legacy_agent(app).and_then(|()| {
-                    std::fs::remove_file(&previous)
-                        .map_err(|e| format!("couldn't remove {}: {e}", previous.display()))
-                })
-            {
-                log::warn!("couldn't rename the Start on System Startup LaunchAgent: {e}");
-            }
-            return;
-        }
         let remove = match legacy_agent_plan(legacy_agent_state(app), service_status()) {
             LegacyAgentPlan::Nothing => false,
             LegacyAgentPlan::Remove => true,
@@ -351,24 +306,10 @@ mod platform {
     }
 
     pub(super) fn status(app: &tauri::AppHandle) -> Result<Status, String> {
-        let agent = legacy_agent_state(app);
-        Ok(if has_login_items() {
-            macos_status(service_status(), agent)
-        } else if agent == LegacyAgent::Enabled {
-            Status::On
-        } else {
-            Status::Off
-        })
+        Ok(macos_status(service_status(), legacy_agent_state(app)))
     }
 
     pub(super) fn set(app: &tauri::AppHandle, enabled: bool) -> Result<(), String> {
-        if !has_login_items() {
-            return if enabled {
-                write_legacy_agent(app)
-            } else {
-                remove_legacy_agent(app)
-            };
-        }
         let service = service_status();
         if !enabled {
             // Unregistering what isn't registered fails.
@@ -387,37 +328,9 @@ mod platform {
         }
     }
 
-    /// A LaunchAgent runs Chatpane once at login on macOS 11 and 12.
-    fn write_legacy_agent(app: &tauri::AppHandle) -> Result<(), String> {
-        let path = agent_path(&entry_name(app)).ok_or("HOME is not set")?;
-        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let escape = |s: &str| {
-            s.replace('&', "&amp;")
-                .replace('<', "&lt;")
-                .replace('>', "&gt;")
-        };
-        let plist = format!(
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-             <plist version=\"1.0\">\n<dict>\n\
-             \t<key>Label</key>\n\t<string>{}</string>\n\
-             \t<key>ProgramArguments</key>\n\t<array><string>{}</string></array>\n\
-             \t<key>RunAtLoad</key>\n\t<true/>\n\
-             </dict>\n</plist>\n",
-            escape(&entry_name(app)),
-            escape(&exe.to_string_lossy()),
-        );
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        std::fs::write(&path, plist).map_err(|e| format!("couldn't write {}: {e}", path.display()))
-    }
-
     pub(super) fn open_login_items() {
-        if has_login_items() {
-            // SAFETY: SMAppService exists on macOS 13+, checked above.
-            unsafe { SMAppService::openSystemSettingsLoginItems() };
-        }
+        // SAFETY: SMAppService is available on all supported macOS versions.
+        unsafe { SMAppService::openSystemSettingsLoginItems() };
     }
 }
 

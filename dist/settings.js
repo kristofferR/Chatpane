@@ -299,7 +299,7 @@
       throw new Error("missing update install mode");
     }
     if (value.kind === "built-in") return { kind: "built-in" };
-    if ((value.kind === "manual" || value.kind === "external") && "buttonLabel" in value && typeof value.buttonLabel === "string" && value.buttonLabel && "instructions" in value && typeof value.instructions === "string" && value.instructions) {
+    if ((value.kind === "manual" || value.kind === "debug") && "buttonLabel" in value && typeof value.buttonLabel === "string" && value.buttonLabel && "instructions" in value && typeof value.instructions === "string" && value.instructions) {
       return {
         kind: value.kind,
         buttonLabel: value.buttonLabel,
@@ -352,7 +352,7 @@
     async initialize(known) {
       const [rawInstallMode, discovered] = known ? [known.installMode, known.discovered] : await Promise.all([this.invoke("update_install_mode"), this.invoke("discovered_update")]);
       this.installMode = parseInstallMode(rawInstallMode);
-      if (this.installMode.kind === "external") {
+      if (this.installMode.kind === "debug") {
         return this.publish({
           phase: "idle",
           buttonLabel: this.installMode.buttonLabel,
@@ -382,7 +382,7 @@
      * Returns null when nothing changed.
      */
     async refresh() {
-      if (!this.installMode || this.installMode.kind === "external" || this.operationActive()) {
+      if (!this.installMode || this.installMode.kind === "debug" || this.operationActive()) {
         return null;
       }
       const discovered = await this.invoke("discovered_update");
@@ -400,7 +400,7 @@
     }
     async activate() {
       if (!this.installMode) throw new Error("update controller was not initialized");
-      if (this.installMode.kind === "external") {
+      if (this.installMode.kind === "debug") {
         await this.invoke("open_manual_update");
         return this.publish({
           phase: "idle",
@@ -463,7 +463,7 @@
     fail(error) {
       const detail = failureDetail(error);
       let status;
-      if (this.installMode?.kind === "external") {
+      if (this.installMode?.kind === "debug") {
         return this.publish({
           phase: "idle",
           buttonLabel: this.installMode.buttonLabel,
@@ -1193,13 +1193,11 @@
   }
   function showDialog(dialog, onClose, focus) {
     let closed = false;
-    let backdrop2 = null;
     const close = () => {
       if (closed) return;
       closed = true;
       if (dialog.open) dialog.close();
       dialog.remove();
-      backdrop2?.remove();
       onClose();
       setTimeout(() => focus()?.focus());
     };
@@ -1212,34 +1210,8 @@
       if (event.target === dialog) close();
     });
     document.body.append(dialog);
-    if (typeof dialog.showModal === "function") dialog.showModal();
-    else {
-      dialog.setAttribute("open", "");
-      dialog.classList.add("no-modal");
-      backdrop2 = el("div", "dialog-backdrop");
-      backdrop2.onclick = close;
-      dialog.before(backdrop2);
-      dialog.addEventListener("keydown", (event) => {
-        if (event.key === "Escape") close();
-        else if (event.key === "Tab") keepTabInside(dialog, event);
-      });
-    }
+    dialog.showModal();
     return close;
-  }
-  function keepTabInside(dialog, event) {
-    const stops = [
-      ...dialog.querySelectorAll("button, input, select, textarea, a[href], [tabindex]")
-    ].filter(
-      (stop) => stop.tabIndex >= 0 && !stop.hasAttribute("disabled") && stop.getClientRects().length > 0
-    );
-    const first = stops[0];
-    const last = stops[stops.length - 1];
-    if (!first || !last) return;
-    const edge = event.shiftKey ? first : last;
-    if (document.activeElement === edge || !dialog.contains(document.activeElement)) {
-      event.preventDefault();
-      (event.shiftKey ? last : first).focus();
-    }
   }
   function closeButton(onClick) {
     const close = el("button", "dialog-close");
@@ -2624,8 +2596,6 @@
     } else if (runtimeUnavailable) {
       if (key === "automatic_update_checks" && runtimeCapabilities.debug) {
         hint = settingsText("settings.unavailable.debug_updates");
-      } else if (key === "automatic_update_checks" && IS_MAC) {
-        hint = settingsText("settings.update.macos_required");
       } else if (key === "multi_instance") {
         hint = settingsText("settings.unavailable.snap_single_instance");
       } else if (runtimeCapabilities.snap) {
@@ -2944,7 +2914,7 @@
     account_notice: accountNotice
   };
   function isCustomRow(key) {
-    return Object.prototype.hasOwnProperty.call(CUSTOM_ROWS, key);
+    return Object.hasOwn(CUSTOM_ROWS, key);
   }
   function renderBody() {
     const root = byId("rows");

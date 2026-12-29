@@ -149,7 +149,7 @@ objc2 = "0.6"
 # The Keychain item holding the unsent messages key (keystore.rs). The
 # version rustls-platform-verifier already uses, so no extra build cost.
 security-framework = "3"
-# Start on System Startup as an "Open at Login" item (SMAppService, macOS 13+).
+# Start on System Startup as an "Open at Login" item (SMAppService).
 objc2-service-management = { version = "0.3.2", default-features = false, features = ["std", "SMAppService", "objc2", "objc2-foundation"] }
 # NSSound and NSBeep: Settings → Notification sound → Preview. NSMenu and the
 # drawing types: the quick reactions as a row of emoji in a message's menu.

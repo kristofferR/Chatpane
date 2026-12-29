@@ -53,7 +53,7 @@ xcrun clang \
   -target "$ARCH-apple-macos$MIN_MACOS" \
   -framework Foundation \
   -framework AppKit \
-  -framework CoreServices \
+  -framework UniformTypeIdentifiers \
   -Wl,-e,_NSExtensionMain \
   -o "$APPEX/Contents/MacOS/Chatpane Share" \
   "$SCRIPT_DIR/main.m"

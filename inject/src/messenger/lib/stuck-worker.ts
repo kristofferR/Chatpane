@@ -27,25 +27,13 @@ export async function probeFacebook(fetch: typeof globalThis.fetch): Promise<boo
       signal: controller.signal,
     });
   try {
-    // First answer wins, like Promise.any (absent before Safari 14).
-    return await new Promise<boolean>((resolve) => {
-      let failures = 0;
-      const probes = [
-        request("/favicon.ico", { method: "HEAD" }),
-        // Cross-origin, so no-cors: an opaque response still proves
-        // reachability. Fetch rejects no-cors requests that don't follow
-        // redirects, so this one does.
-        request(SECOND_PROBE_URL, { mode: "no-cors", redirect: "follow" }),
-      ];
-      for (const probe of probes) {
-        probe.then(
-          () => resolve(true),
-          () => {
-            if (++failures === probes.length) resolve(false);
-          },
-        );
-      }
-    });
+    await Promise.any([
+      request("/favicon.ico", { method: "HEAD" }),
+      // An opaque response proves reachability. Cross-origin no-cors
+      // requests must follow redirects.
+      request(SECOND_PROBE_URL, { mode: "no-cors", redirect: "follow" }),
+    ]);
+    return true;
   } catch (_) {
     return false;
   } finally {

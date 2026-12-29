@@ -15,6 +15,7 @@
 
 #import <AppKit/AppKit.h>
 #import <Foundation/Foundation.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 static NSString *const kChatpanePasteboardPrefix = @"app.chatpane.Chatpane.share.";
 static NSString *const kChatpaneHandoffURLPrefix = @"chatpane://share-pasteboard";
@@ -57,9 +58,7 @@ static const NSUInteger kChatpaneMaxBytes = 100 * 1024 * 1024;
   if (!typeIdentifier) {
     return nil;
   }
-  CFStringRef ext = UTTypeCopyPreferredTagWithClass((__bridge CFStringRef)typeIdentifier,
-                                                    kUTTagClassFilenameExtension);
-  return ext ? (__bridge_transfer NSString *)ext : nil;
+  return [UTType typeWithIdentifier:typeIdentifier].preferredFilenameExtension;
 }
 
 // A flat, traversal-free name for one incoming attachment.
