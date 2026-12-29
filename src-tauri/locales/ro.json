@@ -532,7 +532,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Efectele de transparență sunt dezactivate în setările Windows sau economizorul de energie este activat.",
   "settings.appearance.translucent.transparency_off_mac": "Redu transparența este activat în configurările macOS.",
   "settings.appearance.translucent.too_old_windows": "Necesită Windows 10 versiunea 1809 sau mai nouă.",
-  "settings.appearance.translucent.too_old_mac": "Necesită macOS 11 sau mai nou.",
   "settings.appearance.translucent.x11": "Desktopul tău nu poate estompa ferestrele într-o sesiune X11.",
   "settings.appearance.translucent.no_blur": "Desktopul tău nu poate estompa ce se află în spatele ferestrelor.",
   "settings.appearance.translucent.unsupported": "Indisponibil pe acest sistem.",

@@ -526,7 +526,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Hiệu ứng trong suốt đang tắt trong cài đặt Windows, hoặc Trình tiết kiệm năng lượng đang bật.",
   "settings.appearance.translucent.transparency_off_mac": "Giảm độ trong suốt đang bật trong cài đặt macOS.",
   "settings.appearance.translucent.too_old_windows": "Cần Windows 10 phiên bản 1809 trở lên.",
-  "settings.appearance.translucent.too_old_mac": "Cần macOS 11 trở lên.",
   "settings.appearance.translucent.x11": "Màn hình nền không thể làm mờ cửa sổ trong phiên X11.",
   "settings.appearance.translucent.no_blur": "Màn hình nền không thể làm mờ những gì phía sau cửa sổ.",
   "settings.appearance.translucent.unsupported": "Không khả dụng trên hệ thống này.",

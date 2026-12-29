@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows සැකසීම්වල \"විනිවිදභාව ප්‍රයෝග\" අක්‍රියයි, නැතහොත් \"බලශක්ති ඉතිරිකරණය\" සක්‍රියයි.",
   "settings.appearance.translucent.transparency_off_mac": "macOS සැකසීම්වල \"විනිවිදභාවය අඩු කරන්න\" සක්‍රියයි.",
   "settings.appearance.translucent.too_old_windows": "Windows 10 අනුවාදය 1809 හෝ ඊට පසු අනුවාදයක් අවශ්‍යයි.",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 හෝ ඊට පසු අනුවාදයක් අවශ්‍යයි.",
   "settings.appearance.translucent.x11": "X11 සැසියක ඔබේ ඩෙස්ක්ටොපයට කවුළු බොඳ කළ නොහැක.",
   "settings.appearance.translucent.no_blur": "ඔබේ ඩෙස්ක්ටොපයට කවුළු පිටුපස ඇති දේ බොඳ කළ නොහැක.",
   "settings.appearance.translucent.unsupported": "මෙම පද්ධතියේ ලබා ගත නොහැක.",

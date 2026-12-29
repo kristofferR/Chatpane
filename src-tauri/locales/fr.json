@@ -532,7 +532,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Les effets de transparence sont désactivés dans les paramètres Windows, ou l'économiseur d'énergie est activé.",
   "settings.appearance.translucent.transparency_off_mac": "Réduire la transparence est activé dans les réglages de macOS.",
   "settings.appearance.translucent.too_old_windows": "Nécessite Windows 10 version 1809 ou ultérieure.",
-  "settings.appearance.translucent.too_old_mac": "Nécessite macOS 11 ou ultérieur.",
   "settings.appearance.translucent.x11": "Ton bureau ne peut pas flouter les fenêtres dans une session X11.",
   "settings.appearance.translucent.no_blur": "Ton bureau ne peut pas flouter ce qui se trouve derrière les fenêtres.",
   "settings.appearance.translucent.unsupported": "Non disponible sur ce système.",

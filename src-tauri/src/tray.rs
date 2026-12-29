@@ -595,15 +595,8 @@ pub(crate) fn build_tray_with_menu(
     menu: Menu<tauri::Wry>,
     icon_style: TrayIconStyle,
 ) -> tauri::Result<PlatformTrayIcon> {
-    #[cfg(target_os = "macos")]
-    let (icon, symbolic) = macos_tray_icon(app, icon_style)?;
-    // Windows (the only other non-Linux target): full-colour icon or the
-    // taskbar-tinted symbolic mark, per the Tray icon style setting.
-    #[cfg(not(target_os = "macos"))]
-    let icon = windows_tray_image(app, icon_style, tray_icon_size(), taskbar_prefers_dark());
     let builder = TrayIconBuilder::with_id("chatpane-tray")
         .tooltip(APP_TITLE)
-        .icon(icon)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
             if event.id.as_ref() == "quit" {
@@ -629,11 +622,19 @@ pub(crate) fn build_tray_with_menu(
         });
 
     #[cfg(not(target_os = "macos"))]
-    let builder = builder.menu(&menu);
+    let builder = {
+        let icon = windows_tray_image(app, icon_style, tray_icon_size(), taskbar_prefers_dark());
+        builder.icon(icon).menu(&menu)
+    };
     #[cfg(target_os = "macos")]
     let builder = {
         let _ = &menu;
-        builder.icon_as_template(symbolic)
+        let (icon, symbolic) = macos_tray_icon(app, icon_style)?;
+        if symbolic {
+            builder.icon_templated(icon)
+        } else {
+            builder.icon(icon)
+        }
     };
 
     builder.build(app)
@@ -663,7 +664,11 @@ pub(crate) fn set_macos_tray_icon_style(
     icon_style: TrayIconStyle,
 ) -> tauri::Result<()> {
     let (icon, symbolic) = macos_tray_icon(app, icon_style)?;
-    tray.set_icon_with_as_template(Some(icon), symbolic)
+    if symbolic {
+        tray.set_icon_templated(Some(icon))
+    } else {
+        tray.set_icon(Some(icon))
+    }
 }
 
 /// The tight bounding box `(x0, y0, x1, y1)` (exclusive ends) of the non-zero

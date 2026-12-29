@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows सेटिंग्स में \"पारदर्शिता प्रभाव\" बंद है, या \"ऊर्जा बचत\" चालू है।",
   "settings.appearance.translucent.transparency_off_mac": "macOS सेटिंग्स में \"पारदर्शिता कम करें\" चालू है।",
   "settings.appearance.translucent.too_old_windows": "Windows 10 वर्शन 1809 या उसके बाद का वर्शन चाहिए।",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 या उसके बाद का वर्शन चाहिए।",
   "settings.appearance.translucent.x11": "X11 सेशन में आपका डेस्कटॉप विंडो को धुंधला नहीं कर सकता।",
   "settings.appearance.translucent.no_blur": "आपका डेस्कटॉप विंडो के पीछे की चीज़ों को धुंधला नहीं कर सकता।",
   "settings.appearance.translucent.unsupported": "इस सिस्टम पर उपलब्ध नहीं है।",

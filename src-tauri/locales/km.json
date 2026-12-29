@@ -526,7 +526,6 @@
   "settings.appearance.translucent.transparency_off_windows": "«បែបផែនភាពថ្លា» ត្រូវបានបិទក្នុងការកំណត់ Windows ឬ «ការសន្សំថាមពល» កំពុងបើក។",
   "settings.appearance.translucent.transparency_off_mac": "«កាត់បន្ថយភាពថ្លា» កំពុងបើកក្នុងការកំណត់ macOS។",
   "settings.appearance.translucent.too_old_windows": "ត្រូវការ Windows 10 កំណែ 1809 ឬថ្មីជាងនេះ។",
-  "settings.appearance.translucent.too_old_mac": "ត្រូវការ macOS 11 ឬថ្មីជាងនេះ។",
   "settings.appearance.translucent.x11": "ផ្ទៃតុរបស់អ្នកមិនអាចធ្វើឱ្យបង្អួចព្រិលបានទេ ក្នុងវគ្គ X11។",
   "settings.appearance.translucent.no_blur": "ផ្ទៃតុរបស់អ្នកមិនអាចធ្វើឱ្យអ្វីដែលនៅពីក្រោយបង្អួចព្រិលបានទេ។",
   "settings.appearance.translucent.unsupported": "មិនមាននៅលើប្រព័ន្ធនេះទេ។",

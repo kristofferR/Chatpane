@@ -256,7 +256,7 @@ packages are about 5 MB; the self-contained AppImage is around 90 MB because it
 bundles WebKitGTK instead of using the system package.
 
 Chatpane loads `facebook.com/messages`, so you need an account that Meta permits
-to sign in there. The macOS build supports macOS 10.15 and later.
+to sign in there. The Mac app requires macOS 11 Big Sur or later.
 
 ### Windows (winget)
 

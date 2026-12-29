@@ -535,7 +535,6 @@
   "settings.appearance.translucent.transparency_off_windows": "«Ефекти прозорості» вимкнено в параметрах Windows або ввімкнено «Енергозбереження».",
   "settings.appearance.translucent.transparency_off_mac": "«Зменшити прозорість» увімкнено в параметрах macOS.",
   "settings.appearance.translucent.too_old_windows": "Потрібна Windows 10 версії 1809 або новіша.",
-  "settings.appearance.translucent.too_old_mac": "Потрібна macOS 11 або новіша.",
   "settings.appearance.translucent.x11": "Ваш робочий стіл не може розмивати вікна в сеансі X11.",
   "settings.appearance.translucent.no_blur": "Ваш робочий стіл не може розмивати те, що за вікнами.",
   "settings.appearance.translucent.unsupported": "Недоступно в цій системі.",
