@@ -355,7 +355,7 @@ html[data-chatpane-chats] :is(body, body *):not([data-chatpane-system-emoji-glyp
 }
 html[data-chatpane-chats],
 html[data-chatpane-chats] body,
-html[data-chatpane-chats] :has(> [data-chatpane-list]) {
+html[data-chatpane-chats] [data-chatpane-frame] {
   background: var(--sl-window) !important;
   background-attachment: fixed !important;
   background-color: var(--sl-b) !important;
@@ -371,11 +371,17 @@ html[data-chatpane-chats] {
   --sl-top: max(var(--sl-band), var(--chatpane-title-bar-inset, 0px));
 }
 html[data-chatpane-chats],
-html[data-chatpane-chats] * {
+html[data-chatpane-chats] body,
+html[data-chatpane-chats] .__fb-light-mode,
+html[data-chatpane-chats] .__fb-dark-mode,
+html[data-chatpane-chats] [style*="--header-height"] {
   --header-height: var(--sl-top) !important;
 }
-html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]),
-html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]) * {
+html[data-chatpane-chats] [role="dialog"][data-chatpane-media-viewer],
+html[data-chatpane-chats] div[role="banner"],
+html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]) .__fb-light-mode,
+html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]) .__fb-dark-mode,
+html[data-chatpane-chats] :is([role="dialog"][data-chatpane-media-viewer], div[role="banner"]) [style*="--header-height"] {
   --header-height: 56px !important;
 }
 html[data-chatpane-chats][data-chatpane-title-bar] body :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"]), [data-chatpane-list-column][data-chatpane-list-column]) {
@@ -391,6 +397,7 @@ html[data-chatpane-chats][data-chatpane-title-bar] body [role="main"][role="main
    so help moves left of them). */
 html[data-chatpane-chats]::before {
   content: "";
+  contain: layout style paint;
   position: fixed;
   z-index: 2147483000;
   top: 0;
@@ -422,6 +429,7 @@ html[data-chatpane-chats][data-chatpane-title-bar="linux"] {
    Messenger's English placeholder, over an English Facebook only. */
 html[data-chatpane-chats]:not([data-chatpane-media]) body::after {
   content: "";
+  contain: layout style;
   position: fixed;
   z-index: 2147483000;
   top: 6px;
@@ -482,6 +490,7 @@ html[data-chatpane-chats] [data-chatpane-list] {
    apps' names (Slack's own words), 11px bold, under their tiles. */
 html[data-chatpane-chats] [data-chatpane-list]::before {
   content: "Home\A DMs\A Activity\A Files\A More";
+  contain: layout style paint;
   white-space: pre;
   box-sizing: border-box;
   padding-top: calc(121px - var(--sl-band));
@@ -504,6 +513,7 @@ html[data-chatpane-chats] [data-chatpane-list]::before {
    Hide Names & Avatars leaves your picture out, and the tile shows empty. */
 html[data-chatpane-chats] [data-chatpane-list]::after {
   content: "";
+  contain: layout style paint;
   position: absolute;
   z-index: 5;
   left: 17px;
@@ -519,6 +529,7 @@ html[data-chatpane-chats] [data-chatpane-list]::after {
 /* Unread chats: Slack's badge on DMs, while the list (and its rail) shows. */
 html[data-chatpane-chats][data-chatpane-unread]:has([data-chatpane-list]:not([aria-hidden="true"]))::after {
   content: attr(data-chatpane-unread);
+  contain: layout style;
   position: fixed;
   z-index: 2147483000;
   left: 43px;
@@ -590,14 +601,16 @@ html[data-chatpane-chats] [data-chatpane-list] h1 {
   line-height: 24px !important;
   color: var(--sl-on-chrome) !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) {
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-menu"],
+html[data-chatpane-chats] [data-chatpane-list] a[href="/messages/new/"] {
   width: 32px !important;
   height: 32px !important;
   border-radius: 6px !important;
   background: transparent !important;
   --hover-overlay: transparent !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]):hover {
+html[data-chatpane-chats] [data-chatpane-list] [data-chatpane-ui="list-menu"]:hover,
+html[data-chatpane-chats] [data-chatpane-list] a[href="/messages/new/"]:hover {
   background: var(--sl-tile) !important;
 }
 html[data-chatpane-chats] [data-chatpane-list] :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"]) svg {
@@ -629,12 +642,12 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] > div > div > div > d
   flex: 1 1 auto !important;
   padding: 0 !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] div:has(> div > span > [data-chatpane-ui="list-menu"]) {
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:where([data-chatpane-ui="list-header"] *):has(> div > span > [data-chatpane-ui="list-menu"]) {
   gap: 2px !important;
   margin: 0 !important;
   padding: 0 !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] div:has(> span > :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"])) {
+html[data-chatpane-chats] [data-chatpane-ui="list-header"] div:where([data-chatpane-ui="list-header"] *):has(> span > :is([data-chatpane-ui="list-menu"], a[href="/messages/new/"])) {
   width: 32px !important;
   height: 32px !important;
   margin: 0 !important;
@@ -724,7 +737,6 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] {
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
   border-radius: 0 !important;
   box-shadow: inset 0 -1px 0 var(--sl-chrome-sep) !important;
-  --sl-row: 1;
   /* Messenger's own hover layer covers part of the row only: the row's
      fill is the theme's alone. */
   --hover-overlay: transparent !important;
@@ -752,7 +764,9 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
 /* As Slack's rounded squares (8px on 36px; Messenger draws them at 56px
    before the zoom), not Messenger's circles: its picture's clip, the ring
    over the picture, and a group's front picture's border. */
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child :is(div:has(> div > div[style*="--x-paddingTop: 100%"]), div:has(> div > div > div[style*="--x-paddingTop: 100%"]), [style*="--x-paddingTop: 100%"] > div > img + div) {
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child div:has(> div > div[style*="--x-paddingTop: 100%"]),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child div:has(> div > div > div[style*="--x-paddingTop: 100%"]),
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:first-child [style*="--x-paddingTop: 100%"] > div > img + div {
   border-radius: 12px !important;
 }
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div > div > div:nth-child(2) > div {
@@ -763,50 +777,42 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
    (a button). */
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:not(:has([role="button"])) {
   --primary-text: var(--sl-on-chrome-2) !important;
-  --sl-read: 1;
+  --sl-row-weight: 700;
 }
-@container style(--sl-row: 1) {
-  span[dir="auto"] {
-    font-size: 15px !important;
-    line-height: 22px !important;
-  }
-  div > span[dir="auto"]:first-child,
-  div > span[dir="auto"]:first-child span {
-    font-size: 15px !important;
-    line-height: 22px !important;
-    font-weight: 900 !important;
-  }
-  /* Facebook trims its lines to the letters: 5px between name and message
-     make Slack's two lines. */
-  div[style*="height: 8px"] {
-    height: 5px !important;
-  }
-  /* The time on the name's line, at the right, as in Slack's DMs; the " · "
-     before it goes. Names leave it room. */
-  div:has(> div[style*="height: 8px"]) {
-    position: relative !important;
-  }
-  div[style*="height: 8px"] + div > span:last-child:has(abbr) {
-    position: absolute !important;
-    top: 0 !important;
-    right: 0 !important;
-    padding: 0 !important;
-    font-size: 13px !important;
-    color: var(--sl-on-chrome-3) !important;
-  }
-  div[style*="height: 8px"] + div > span:has(+ span:last-child abbr) {
-    display: none !important;
-  }
-  div > span[dir="auto"]:first-child {
-    padding-right: 48px !important;
-    box-sizing: border-box !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) span[dir="auto"] {
+  font-size: 15px !important;
+  line-height: 22px !important;
 }
-@container style(--sl-read: 1) {
-  div > span[dir="auto"]:first-child,
-  div > span[dir="auto"]:first-child span {
-    font-weight: 700 !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div > span[dir="auto"]:first-child,
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div > span[dir="auto"]:first-child span {
+  font-size: 15px !important;
+  line-height: 22px !important;
+  font-weight: var(--sl-row-weight, 900) !important;
+}
+/* Facebook trims its lines to the letters: 5px between name and message
+   make Slack's two lines. */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] {
+  height: 5px !important;
+}
+/* The time on the name's line, at the right, as in Slack's DMs; the " · "
+   before it goes. Names leave it room. */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div:has(> div[style*="height: 8px"]) {
+  position: relative !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:last-child:has(abbr) {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+  padding: 0 !important;
+  font-size: 13px !important;
+  color: var(--sl-on-chrome-3) !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:has(+ span:last-child abbr) {
+  display: none !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div > span[dir="auto"]:first-child {
+  padding-right: 48px !important;
+  box-sizing: border-box !important;
 }
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:hover {
   background: var(--sl-row-hover) !important;
@@ -820,10 +826,8 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-
   --secondary-text: var(--sl-on-selected) !important;
   --primary-icon: var(--sl-on-selected) !important;
 }
-@container style(--sl-row: 1) {
-  a[aria-current="page"] div[style*="height: 8px"] + div > span:last-child:has(abbr) {
-    color: var(--sl-on-selected) !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"]) a[aria-current="page"]:where([role="link"]) div[style*="height: 8px"] + div > span:last-child:has(abbr) {
+  color: var(--sl-on-selected) !important;
 }
 /* The row's "…" (Messenger's menu for the chat): flat, without Messenger's
    white circle. */
@@ -864,7 +868,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--sl-base) !important;
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -886,7 +890,9 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] a[role=
 }
 /* The name takes the room it has: sized to its text, Messenger's boxes
    came out a little narrower than the larger type and cut it short. */
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is(a[role="link"], a[role="link"] div:has(h3), h3) {
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] a[role="link"],
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] a[role="link"] div:has(h3),
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] h3 {
   flex-grow: 1 !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is(h1, h2, h3) span {
@@ -895,14 +901,18 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="chat-header"] :is(h1,
   line-height: 24px !important;
   color: var(--sl-text-strong) !important;
 }
-html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]) {
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="audio-call"],
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="video-call"],
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="info"] {
   width: 28px !important;
   height: 28px !important;
   border-radius: 6px !important;
   background: transparent !important;
   --hover-overlay: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] :is([data-chatpane-ui="audio-call"], [data-chatpane-ui="video-call"], [data-chatpane-ui="info"]):hover {
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="audio-call"]:hover,
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="video-call"]:hover,
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="info"]:hover {
   background: var(--sl-press) !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="audio-call"] {
@@ -978,9 +988,6 @@ html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([d
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"]:has(> [role="presentation"]:first-child[style*="--x-paddingInlineStart"]) {
   flex-direction: row !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] {
-  --sl-own: 1;
-}
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"] > [role="presentation"]:first-child:is([style*="--x-paddingInlineStart"], [style*="--x-paddingInlineEnd"]) {
   flex: none !important;
   width: 60px !important;
@@ -990,14 +997,13 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="pre
 /* Inside your message, Messenger stacks the bubble and what hangs off it
    (reactions, a quote) to the right: to the left, in the two columns that
    hold them only (a call's card, a button inside, keep their centring). */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > :is(div, span),
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > div,
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > span,
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="presentation"] > [role="presentation"]:nth-child(2) > div > [role="presentation"] > div > span {
   align-items: flex-start !important;
 }
-@container style(--sl-own: 1) {
-  [dir="auto"] {
-    text-align: start !important;
-  }
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"]) [dir="auto"] {
+  text-align: start !important;
 }
 /* The line over a run (a reply's "… replied to …", "You forwarded a
    message"), at the text's start. */
@@ -1124,7 +1130,6 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not(
   margin: 0 !important;
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"] {
-  --sl-quote-msg: 1;
   display: flex !important;
   align-items: flex-start !important;
   max-width: 100% !important;
@@ -1147,49 +1152,47 @@ html[data-chatpane-chats][lang^="en"]:not([data-chatpane-hide-names]) [role="mai
   --sl-reply: 1;
 }
 @container style(--sl-reply: 1) {
-  h4 > div {
+  :where([data-scope="messages_table"][data-chatpane-run-start]) h4 > div {
     display: none !important;
   }
-  h4::before {
+  :where([data-scope="messages_table"][data-chatpane-run-start]) h4::before {
     content: var(--chatpane-sender-name);
     display: inline-block;
     padding-top: 4px;
     font: 900 15px/22px var(--sl-font);
     color: var(--sl-text-strong);
   }
-  h4::after {
+  :where([data-scope="messages_table"][data-chatpane-run-start]) h4::after {
     content: var(--sl-name-time);
     white-space: pre;
     font: 400 12px/22px var(--sl-font);
     color: var(--sl-text-3);
   }
 }
-@container style(--sl-quote-msg: 1) {
-  [role="button"] > div {
-    flex: 0 1 auto !important;
-    min-width: 0 !important;
-  }
-  div,
-  span {
-    padding: 0 !important;
-    background: transparent !important;
-    border-radius: 0 !important;
-  }
-  div[dir="auto"],
-  span[dir="auto"],
-  span:not(:has(*)),
-  div:not(:has(*)) {
-    color: var(--sl-link) !important;
-    font-size: 15px !important;
-    line-height: 22px !important;
-    font-weight: 700 !important;
-  }
-  img,
-  video {
-    max-height: 72px !important;
-    width: auto !important;
-    border-radius: 6px !important;
-  }
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role])) [role="button"] > div {
+  flex: 0 1 auto !important;
+  min-width: 0 !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) div,
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) span {
+  padding: 0 !important;
+  background: transparent !important;
+  border-radius: 0 !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) div[dir="auto"],
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) span[dir="auto"],
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) span:not(:has(> *)),
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) div:not(:has(> *)) {
+  color: var(--sl-link) !important;
+  font-size: 15px !important;
+  line-height: 22px !important;
+  font-weight: 700 !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) img,
+:where(html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > div:not([role]) [role="button"]) video {
+  max-height: 72px !important;
+  width: auto !important;
+  border-radius: 6px !important;
 }
 /* Dates: Slack's day divider: a line across the chat, the day in a
    bordered pill on it, 13px bold. Messenger's divider is narrower than the
@@ -1227,7 +1230,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span 
 /* Composer: Slack's box (1px line, 8px corners, darker while typing): the
    message box, then the tools along the bottom, and at the right
    Messenger's like, which turns into Slack's green send once there is text. */
-html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
+html[data-chatpane-chats] [role="main"] div:where(:not([role="log"] *, [role="log"])):has(> [data-chatpane-ui="composer"]) {
   background: var(--sl-base) !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
@@ -1270,7 +1273,6 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
 [data-chatpane-ui="composer-field"] {
   order: 0;
   flex: 1 0 100% !important;
-  --sl-field: 1;
 }
 [data-chatpane-ui="composer-tools"] {
   order: 1;
@@ -1286,14 +1288,27 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
   position: relative !important;
   margin-left: auto !important;
 }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="send"], [data-chatpane-ui="like"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) {
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="emoji"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="send"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="like"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="sticker"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="gif"] {
   width: 28px !important;
   height: 28px !important;
   border-radius: 4px !important;
   background: transparent !important;
   --hover-overlay: transparent !important;
 }
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="like"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]):hover {
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="emoji"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="like"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="sticker"]:hover,
+[data-chatpane-ui="composer"] [data-chatpane-ui="gif"]:hover {
   background: var(--sl-press) !important;
 }
 [data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="send"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"]) svg {
@@ -1303,16 +1318,27 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
 /* The tools in Slack's grey and Slack's icons. The GIF button and the like
    (👍, or the chat's emoji, from an empty box) stay Messenger's, greyed:
    Chatpane's shortcuts use them. */
-[data-chatpane-ui="composer"] :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"], [data-chatpane-ui="gif"], [data-chatpane-ui="like"]) {
+[data-chatpane-ui="composer"] [data-chatpane-ui="attach"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="more-actions"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="emoji"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="voice-clip"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="sticker"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="gif"],
+[data-chatpane-ui="composer"] [data-chatpane-ui="like"] {
   --chat-composer-button-color: var(--sl-text-2) !important;
   --primary-icon: var(--sl-text-2) !important;
   color: var(--sl-text-2) !important;
 }
 /* Slack's order: +, the canvas note (stickers), then the microphone. */
-[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], :has(:is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]))) { order: 1; }
-[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="sticker"], :has([data-chatpane-ui="sticker"])) { order: 2; }
-[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="voice-clip"], :has([data-chatpane-ui="voice-clip"])) { order: 3; }
-[data-chatpane-ui="composer-tools"] > :is([data-chatpane-ui="gif"], :has([data-chatpane-ui="gif"])) { order: 4; }
+[data-chatpane-ui="composer-tools"] > [data-chatpane-ui="attach"],
+[data-chatpane-ui="composer-tools"] > [data-chatpane-ui="more-actions"],
+[data-chatpane-ui="composer-tools"] > *:has([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"]) { order: 1; }
+[data-chatpane-ui="composer-tools"] > [data-chatpane-ui="sticker"],
+[data-chatpane-ui="composer-tools"] > *:has([data-chatpane-ui="sticker"]) { order: 2; }
+[data-chatpane-ui="composer-tools"] > [data-chatpane-ui="voice-clip"],
+[data-chatpane-ui="composer-tools"] > *:has([data-chatpane-ui="voice-clip"]) { order: 3; }
+[data-chatpane-ui="composer-tools"] > [data-chatpane-ui="gif"],
+[data-chatpane-ui="composer-tools"] > *:has([data-chatpane-ui="gif"]) { order: 4; }
 [data-chatpane-ui="composer"] :is([data-chatpane-ui="more-actions"], [data-chatpane-ui="emoji"], [data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]) svg {
   background: var(--sl-text-2);
 }
@@ -1386,23 +1412,21 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"]::before {
 [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg * {
   visibility: hidden;
 }
-@container style(--sl-field: 1) {
-  div[style*="margin-left: 4px"] {
-    margin-left: 0 !important;
-  }
-  /* Slack's "Message" over an English Facebook, in Messenger's placeholder
-     (shown only while the box is empty); Messenger's own word in other
-     languages. */
-  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div {
-    font-size: 0 !important;
-    line-height: 22px !important;
-  }
-  html[lang^="en"] [role="textbox"] + div[aria-hidden="true"] > div::after {
-    content: "Message";
-    font-size: 15px;
-    line-height: 22px;
-    white-space: nowrap;
-  }
+:where([data-chatpane-ui="composer-field"]) div[style*="margin-left: 4px"] {
+  margin-left: 0 !important;
+}
+/* Slack's "Message" over an English Facebook, in Messenger's placeholder
+   (shown only while the box is empty); Messenger's own word in other
+   languages. */
+html[lang^="en"] :where([data-chatpane-ui="composer-field"]) [role="textbox"] + div[aria-hidden="true"] > div {
+  font-size: 0 !important;
+  line-height: 22px !important;
+}
+html[lang^="en"] :where([data-chatpane-ui="composer-field"]) [role="textbox"] + div[aria-hidden="true"] > div::after {
+  content: "Message";
+  font-size: 15px;
+  line-height: 22px;
+  white-space: nowrap;
 }
 [data-chatpane-ui="composer"] [role="textbox"] {
   font-size: 15px !important;
@@ -1428,45 +1452,42 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] + [dat
   border-radius: 0 0 8px 8px !important;
 }
 html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div {
-  --sl-quote: 1;
   align-items: flex-start !important;
   box-sizing: border-box !important;
   margin: 0 !important;
   padding: 4px 8px 4px 16px !important;
   background: linear-gradient(var(--sl-line-strong), var(--sl-line-strong)) 0 0 / 4px 100% no-repeat !important;
 }
-@container style(--sl-quote: 1) {
-  h3,
-  h3 span {
-    font-size: 13px !important;
-    line-height: 18px !important;
-    font-weight: 700 !important;
-    color: var(--sl-text-strong) !important;
-  }
-  span:not(h3 span),
-  span:not(h3 span) div {
-    font-size: 15px !important;
-    line-height: 22px !important;
-    color: var(--sl-text) !important;
-  }
-  [role="button"] {
-    flex: none !important;
-    width: 24px !important;
-    height: 24px !important;
-    margin-left: 12px !important;
-    border-radius: 4px !important;
-    --hover-overlay: var(--sl-press) !important;
-  }
-  [role="button"] svg {
-    width: 14px !important;
-    height: 14px !important;
-    margin: 5px !important;
-    background: var(--sl-text-2);
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M15.47 3.47a.75.75 0 1 1 1.06 1.06L11.06 10l5.47 5.47a.75.75 0 0 1-1.06 1.06L10 11.06l-5.47 5.47a.75.75 0 1 1-1.06-1.06L8.94 10 3.47 4.53a.75.75 0 1 1 1.06-1.06L10 8.94z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
-  }
-  [role="button"] svg * {
-    visibility: hidden;
-  }
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) h3,
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) h3 span {
+  font-size: 13px !important;
+  line-height: 18px !important;
+  font-weight: 700 !important;
+  color: var(--sl-text-strong) !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) span:not(h3 span),
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) span:not(h3 span) div {
+  font-size: 15px !important;
+  line-height: 22px !important;
+  color: var(--sl-text) !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) [role="button"] {
+  flex: none !important;
+  width: 24px !important;
+  height: 24px !important;
+  margin-left: 12px !important;
+  border-radius: 4px !important;
+  --hover-overlay: var(--sl-press) !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) [role="button"] svg {
+  width: 14px !important;
+  height: 14px !important;
+  margin: 5px !important;
+  background: var(--sl-text-2);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='nonzero' d='M15.47 3.47a.75.75 0 1 1 1.06 1.06L11.06 10l5.47 5.47a.75.75 0 0 1-1.06 1.06L10 11.06l-5.47 5.47a.75.75 0 1 1-1.06-1.06L8.94 10 3.47 4.53a.75.75 0 1 1 1.06-1.06L10 8.94z'/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+:where(html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer-bar"] > div) [role="button"] svg * {
+  visibility: hidden;
 }
 
 /* A message's hover actions (react, reply, more): Slack's card (12px
@@ -1480,8 +1501,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="p
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="presentation"]:has(> [role="presentation"] > [role="presentation"] > [role="toolbar"]) {
   position: relative !important;
 }
-html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
-  --sl-actions: 1;
+html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:where([role="toolbar"] *):has([role="button"]) {
   position: absolute !important;
   z-index: 2 !important;
   top: -28px !important;
@@ -1499,7 +1519,7 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
 }
 /* A bridge to the card: the strip the card hangs in counts as the message,
    so the pointer reaches the card on its way up. */
-html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])::before {
+html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:where([role="toolbar"] *):has([role="button"])::before {
   content: "";
   position: absolute;
   z-index: -1;
@@ -1508,52 +1528,55 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
   right: -20px;
   width: 100vw;
 }
-@container style(--sl-actions: 1) {
-  div:has(> span > div > [role="button"]),
-  span:has(> div > [role="button"]),
-  div:has(> [role="button"]) {
-    flex: none !important;
-    width: 32px !important;
-    height: 32px !important;
-  }
-  [role="button"] {
-    width: 32px !important;
-    height: 32px !important;
-    border-radius: 8px !important;
-    --hover-overlay: var(--sl-press) !important;
-    --primary-icon: var(--sl-text-3) !important;
-    --secondary-icon: var(--sl-text-3) !important;
-  }
-  [role="button"] svg {
-    width: 18px !important;
-    height: 18px !important;
-  }
-  /* React, reply and more, found by their icons' paths (they break when
-     Facebook redraws one: that button keeps Messenger's icon), in Slack's
-     order and Slack's icons. */
-  div:has(> span :is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { order: 1; }
-  div:has(> span :is(path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"])) { order: 2; }
-  div:has(> span :is(path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { order: 3; }
-  [role="button"] svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"], path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"], path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
-    background: var(--sl-text-3);
-    --sl-icon: 1;
-  }
-  /* Messenger's own drawing in those three goes (the icon is the mask). */
-  @container style(--sl-icon: 1) {
-    :is(path, g, circle, rect, ellipse, polygon) {
-      visibility: hidden;
-    }
-  }
-  [role="button"]:hover svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"], path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"], path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
-    background: var(--sl-text-strong);
-  }
-  [role="button"] svg:has(:is(path[d^="M111 203a9.5"], path[d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.75 1.75a.75.75 0 0 1 1.5 0v2h2a.75.75 0 0 1 0 1.5h-2v2a.75.75 0 0 1-1.5 0v-2h-2a.75.75 0 0 1 0-1.5h2zM9 3a8 8 0 1 0 7.958 7.18.75.75 0 1 0-1.492.152A7 7 0 0 1 15.5 11a6.5 6.5 0 1 1-5.834-6.467.75.75 0 1 0 .152-1.492A8 8 0 0 0 9 3m-2.25 7.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5m4.5 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5M9 15c1.277 0 2.553-.724 3.06-2.173.148-.426-.209-.827-.66-.827H6.6c-.452 0-.808.4-.66.827C6.448 14.276 7.724 15 9 15'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
-  [role="button"] svg:has(:is(path[d^="M101 936.5c"], path[d^="M6.497 1.035C7.593"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17 10a7 7 0 1 0-3.605 6.124l.128-.057a.8.8 0 0 1 .274-.037l.138.02 2.795.68-.68-2.795-.02-.138a.75.75 0 0 1 .094-.402A7 7 0 0 0 17 10m1.5 0a8.5 8.5 0 0 1-.925 3.857l.904 3.715a.75.75 0 0 1-.907.907l-3.715-.904A8.5 8.5 0 1 1 18.5 10m-5.25-2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5zM12 11.75a.75.75 0 0 0-.75-.75h-4.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 .75-.75'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
-  [role="button"] svg:has(:is(path[d^="M456 410a2"], path[d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) div:where([role="toolbar"] *):has(> span > div > [role="button"]),
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) span:where([role="toolbar"] *):has(> div > [role="button"]),
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) div:where([role="toolbar"] *):has(> [role="button"]) {
+  flex: none !important;
+  width: 32px !important;
+  height: 32px !important;
 }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] {
+  width: 32px !important;
+  height: 32px !important;
+  border-radius: 8px !important;
+  --hover-overlay: var(--sl-press) !important;
+  --primary-icon: var(--sl-text-3) !important;
+  --secondary-icon: var(--sl-text-3) !important;
+}
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] svg {
+  width: 18px !important;
+  height: 18px !important;
+}
+/* React, reply and more, found by their icons' paths (they break when
+   Facebook redraws one: that button keeps Messenger's icon), in Slack's
+   order and Slack's icons. */
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) > div:where([role="toolbar"] *):has(> span path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { order: 1; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) > div:where([role="toolbar"] *):has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { order: 2; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) > div:where([role="toolbar"] *):has(> span path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { order: 3; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] svg:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
+  background: var(--sl-text-3);
+  --sl-icon: 1;
+}
+/* Messenger's own drawing in those three goes (the icon is the mask). */
+@container style(--sl-icon: 1) {
+  :where([role="toolbar"]) path,
+  :where([role="toolbar"]) g,
+  :where([role="toolbar"]) circle,
+  :where([role="toolbar"]) rect,
+  :where([role="toolbar"]) ellipse,
+  :where([role="toolbar"]) polygon {
+    visibility: hidden;
+  }
+}
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"]:hover svg:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
+  background: var(--sl-text-strong);
+}
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] svg:has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M14.75 1.75a.75.75 0 0 1 1.5 0v2h2a.75.75 0 0 1 0 1.5h-2v2a.75.75 0 0 1-1.5 0v-2h-2a.75.75 0 0 1 0-1.5h2zM9 3a8 8 0 1 0 7.958 7.18.75.75 0 1 0-1.492.152A7 7 0 0 1 15.5 11a6.5 6.5 0 1 1-5.834-6.467.75.75 0 1 0 .152-1.492A8 8 0 0 0 9 3m-2.25 7.5a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5m4.5 0a1.25 1.25 0 1 0 0-2.5 1.25 1.25 0 0 0 0 2.5M9 15c1.277 0 2.553-.724 3.06-2.173.148-.426-.209-.827-.66-.827H6.6c-.452 0-.808.4-.66.827C6.448 14.276 7.724 15 9 15'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] svg:has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M17 10a7 7 0 1 0-3.605 6.124l.128-.057a.8.8 0 0 1 .274-.037l.138.02 2.795.68-.68-2.795-.02-.138a.75.75 0 0 1 .094-.402A7 7 0 0 0 17 10m1.5 0a8.5 8.5 0 0 1-.925 3.857l.904 3.715a.75.75 0 0 1-.907.907l-3.715-.904A8.5 8.5 0 1 1 18.5 10m-5.25-2.5a.75.75 0 0 1 0 1.5h-6.5a.75.75 0 0 1 0-1.5zM12 11.75a.75.75 0 0 0-.75-.75h-4.5a.75.75 0 0 0 0 1.5h4.5a.75.75 0 0 0 .75-.75'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
+:where(html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]) [role="button"] svg:has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 20 20'%3E%3Cpath fill='%23000' fill-rule='evenodd' d='M10 5.5A1.75 1.75 0 1 1 10 2a1.75 1.75 0 0 1 0 3.5m0 6.25a1.75 1.75 0 1 1 0-3.5 1.75 1.75 0 0 1 0 3.5m-1.75 4.5a1.75 1.75 0 1 0 3.5 0 1.75 1.75 0 0 0-3.5 0'/%3E%3C/svg%3E") center / 18px 18px no-repeat; }
 /* Slack's quick reactions (✅ 👀 🙌) first in the card: a picture of them.
    Chatpane can't react from a theme; Messenger's react button is beside. */
-html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"])::after {
+html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:where([role="toolbar"] *):has([role="button"])::after {
   content: "\2705\FE0F\1F440\1F64C";
   order: 0;
   flex: none;
@@ -1570,7 +1593,7 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
 }
 
 /* Reactions under a message: Slack's grey pill, 24px, the count 12px. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
   --sl-react: 1;
   height: 24px !important;
   box-sizing: border-box !important;
@@ -1579,21 +1602,21 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="but
   background: var(--sl-reaction) !important;
   box-shadow: none !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"]:hover > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"]:hover > span > div[role="none"]:has(> div > div > span > img) {
   box-shadow: inset 0 0 0 1px var(--sl-reaction-line) !important;
 }
 @container style(--sl-react: 1) {
-  div,
-  span {
+  :where([data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]) div,
+  :where([data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]) span {
     width: auto !important;
     height: auto !important;
     background: transparent !important;
   }
-  img {
+  :where([data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]) img {
     width: 16px !important;
     height: 16px !important;
   }
-  span {
+  :where([data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]) span {
     color: var(--sl-text) !important;
     font-size: 12px !important;
   }
@@ -1622,8 +1645,10 @@ html [role="tooltip"] span {
   font-weight: 700 !important;
   color: var(--sl-on-tooltip) !important;
 }
-html [role="tooltip"] :is(.__fb-dark-mode, .__fb-light-mode),
-html [role="tooltip"]:is(.__fb-dark-mode, .__fb-light-mode) {
+html [role="tooltip"] .__fb-dark-mode,
+html [role="tooltip"] .__fb-light-mode,
+html [role="tooltip"].__fb-dark-mode,
+html [role="tooltip"].__fb-light-mode {
   --primary-text: var(--sl-on-tooltip) !important;
   --secondary-text: var(--sl-on-tooltip) !important;
   --primary-icon: var(--sl-on-tooltip) !important;

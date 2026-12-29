@@ -8,7 +8,12 @@
  */
 
 import { callFromAttachment, type ExportCall, messengerUnvault } from "./conversation-export";
-import { readMessengerDatabase } from "./messenger-db";
+import {
+  type InboxThreadTypes,
+  isInboxThread,
+  type MessengerDatabaseAccess,
+  readMessengerDatabase,
+} from "./messenger-db";
 import { pageId } from "./page-notifications";
 
 export interface ThreadState {
@@ -45,6 +50,117 @@ export function muteIsActive(
   return value === -1n || value > BigInt(Math.floor(now));
 }
 
+function stateReader({ i64, load }: MessengerDatabaseAccess, now: number) {
+  const { isThreadUnreadForViewer } = load("MWPIsThreadUnread") as {
+    isThreadUnreadForViewer?: (thread: unknown) => unknown;
+  };
+  if (typeof isThreadUnreadForViewer !== "function")
+    throw new Error("Messenger thread APIs changed");
+  const nowBig = BigInt(Math.floor(now));
+  const i64ToString = i64.to_string?.bind(i64);
+  return (thread: unknown): ThreadState | null => {
+    if (!thread || typeof thread !== "object") return null;
+    const unread = isThreadUnreadForViewer(thread);
+    const expiry = parseMuteExpiry(
+      (thread as { muteExpireTimeMs?: unknown }).muteExpireTimeMs ?? 0,
+      i64ToString,
+    );
+    if (typeof unread !== "boolean" || expiry === null) return null;
+    const state: ThreadState = { unread, muted: expiry === -1n || expiry > nowBig };
+    if (expiry > nowBig && expiry <= BigInt(Number.MAX_SAFE_INTEGER))
+      state.muteUntil = Number(expiry);
+    return state;
+  };
+}
+
+interface InboxQueries {
+  fromTableAscending(table: unknown): { subscribe?(listener: () => void): unknown };
+  toArrayAsync(query: unknown): Promise<unknown>;
+}
+
+export interface InboxSnapshot {
+  states: ReadonlyMap<string, ThreadState>;
+  /** Archived, hidden and request rows must not re-enter through the visible list. */
+  excluded: ReadonlySet<string>;
+  /** Keep badge updates on scroll proportional to unread chats, not the whole history. */
+  unread: ReadonlyMap<string, ThreadState>;
+}
+
+/**
+ * One local threads snapshot, independent of the selected filter and which
+ * rows Messenger has mounted. Only reuse it while ReQL can invalidate it.
+ * An empty or unreadable inbox during startup leaves the DOM fallback intact.
+ */
+export function createInboxReader(onChange: () => void) {
+  let watched: unknown;
+  let unsubscribe: unknown;
+  let generation = 0;
+  let cached: InboxSnapshot | null = null;
+  return (load: unknown, now: number) =>
+    readMessengerDatabase(load, async (access) => {
+      const { db, i64, load } = access;
+      const table = db.tables.threads;
+      if (watched === table && cached) return cached;
+      const q = load("ReQL") as InboxQueries;
+      const types = load("LSMessagingThreadTypeUtil") as InboxThreadTypes;
+      if (
+        typeof types?.isMessengerOrE2EEInbox !== "function" ||
+        typeof types.isArmadilloSecure !== "function" ||
+        !i64.to_string
+      )
+        return null;
+      const read = stateReader(access, now);
+      const query = q.fromTableAscending(table);
+      if (watched !== table) {
+        cached = null;
+        watched = undefined;
+        if (typeof unsubscribe === "function") unsubscribe();
+        unsubscribe = undefined;
+        if (query.subscribe) {
+          try {
+            unsubscribe = query.subscribe(() => {
+              if (watched !== table) return;
+              cached = null;
+              generation++;
+              onChange();
+            });
+            watched = table;
+          } catch {
+            // Still read on title, list and focus changes.
+          }
+        }
+      }
+      const started = generation;
+      const rows = await q.toArrayAsync(query);
+      if (!Array.isArray(rows)) return null;
+      const states = new Map<string, ThreadState>();
+      const excluded = new Set<string>();
+      const unread = new Map<string, ThreadState>();
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        try {
+          const thread = row as Record<string, unknown>;
+          const id = i64.to_string(thread.threadKey);
+          if (typeof id !== "string" || !/^\d+$/.test(id)) continue;
+          if (!isInboxThread(thread, types)) {
+            if (thread.folderName != null) excluded.add(id);
+            continue;
+          }
+          const state = read(thread);
+          if (!state) continue;
+          states.set(id, state);
+          if (state.unread) unread.set(id, state);
+        } catch {
+          // A partial thread must not discard the rest of the inbox.
+        }
+      }
+      if (!states.size || started !== generation) return null;
+      const snapshot = { states, excluded, unread };
+      if (watched === table) cached = snapshot;
+      return snapshot;
+    });
+}
+
 /**
  * Reads the given chats' state. Chats missing from the database, or whose
  * fields are not understood, are left out so the caller keeps its own
@@ -59,32 +175,14 @@ export function readThreadStates(
 ): Promise<Map<string, ThreadState> | null> {
   return readMessengerDatabase(
     load,
-    async ({ db, i64, load }) => {
-      const { isThreadUnreadForViewer } = load("MWPIsThreadUnread") as {
-        isThreadUnreadForViewer?: (thread: unknown) => unknown;
-      };
-      if (typeof isThreadUnreadForViewer !== "function") {
-        throw new Error("Messenger thread APIs changed");
-      }
+    async (access) => {
+      const { db, i64 } = access;
+      const read = stateReader(access, now);
       const states = new Map<string, ThreadState>();
-      const nowBig = BigInt(Math.floor(now));
-      const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
       for (const id of ids) {
         if (!/^\d+$/.test(id)) continue;
-        const thread = await db.tables.threads.get(i64.of_string(id));
-        if (!thread || typeof thread !== "object") continue;
-        const unread = isThreadUnreadForViewer(thread);
-        const expiry = parseMuteExpiry(
-          (thread as { muteExpireTimeMs?: unknown }).muteExpireTimeMs,
-          i64.to_string?.bind(i64),
-        );
-        if (typeof unread !== "boolean" || expiry === null) continue;
-        const muted = expiry === -1n || expiry > nowBig;
-        const state: ThreadState = { unread, muted };
-        if (expiry > nowBig && expiry <= maxSafe) {
-          state.muteUntil = Number(expiry);
-        }
-        states.set(id, state);
+        const state = read(await db.tables.threads.get(i64.of_string(id)));
+        if (state) states.set(id, state);
       }
       return states;
     },

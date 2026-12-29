@@ -1,66 +1,17 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { build } from "esbuild";
-
-const chromium =
-  (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
-  Bun.which("google-chrome") ||
-  Bun.which("chromium");
+import { test } from "bun:test";
+import { chromium, runBrowserHarness } from "../../../browser-harness";
 
 test.skipIf(!chromium)(
   "theme marks follow Messenger's structure and only run while a theme uses them",
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "chatpane-theme-marks-"));
-    const bundle = await build({
-      stdin: {
-        contents: `
-          import { initThemeMarks } from "../features/theme-marks";
-          (${runFixture.toString()})(initThemeMarks);
-        `,
-        resolveDir: import.meta.dir,
-      },
-      bundle: true,
-      write: false,
-    });
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () =>
-        new Response(
-          `<!doctype html><html><body><pre id="result">RUNNING</pre>
-          <script>${bundle.outputFiles[0]!.text}</script></body></html>`,
-          { headers: { "Content-Type": "text/html" } },
-        ),
-    });
-    try {
-      const process = Bun.spawn(
-        [
-          chromium!,
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--no-first-run",
-          `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=5000",
-          "--dump-dom",
-          server.url.href,
-        ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-      );
-      const [output, errors, exit] = await Promise.all([
-        new Response(process.stdout).text(),
-        new Response(process.stderr).text(),
-        process.exited,
-      ]);
-      expect(exit, errors).toBe(0);
-      expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
-    } finally {
-      await server.stop(true);
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
+  () =>
+    runBrowserHarness(
+      "theme-marks",
+      `import { initThemeMarks } from "../features/theme-marks";
+       (${runFixture.toString()})(initThemeMarks);`,
+      "/",
+      "",
+      5_000,
+    ),
   60_000,
 );
 
@@ -100,7 +51,10 @@ async function runFixture(initThemeMarks: () => void) {
           ${icon("M6.304 2h-.108c-1.133 0-2.058", 'id="video"')}
           ${icon("M18,10 C16.6195,10 15.5,11.119", 'id="info" aria-expanded="false"')}
         </div>
-        <div id="chat"><div role="log" id="log"><div>a message</div></div>
+        <div id="chat" data-mw-file-dropzone>
+          <div id="wallpaper" style="background-image: linear-gradient(red, blue)">
+            <div role="log" id="log"><div id="photo" style="background-image: linear-gradient(red, blue)">a message</div></div>
+          </div>
           <div id="composer-host"><div id="bar"><div><div id="reply-text">
             <div id="reply-title"><h3>title</h3></div><div id="reply-quote">quote</div>
           </div></div></div>${composer(TOOLS, icon(LIKE, 'id="like"'))}</div>
@@ -114,10 +68,6 @@ async function runFixture(initThemeMarks: () => void) {
       throw new Error(`${name}: ${String(actual)}, expected ${String(expected)}`);
   };
   const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
-  // Headless virtual time runs timers but not always animation frames, which
-  // the marks wait for after typing: a timer stands in for each frame.
-  window.requestAnimationFrame = (callback) =>
-    window.setTimeout(() => callback(performance.now()), 16);
   const frame = () => new Promise((resolve) => setTimeout(resolve, 50));
   let intervals = 0;
   let listChanges = 0;
@@ -142,9 +92,15 @@ async function runFixture(initThemeMarks: () => void) {
     assert("marks on: one timer", intervals, 1);
     assert("marked list announced", listChanges, 1);
     assert("list", document.getElementById("list")!.hasAttribute("data-chatpane-list"), true);
+    assert("frame", document.getElementById("app")!.hasAttribute("data-chatpane-frame"), true);
     assert("list-header", ui("list-header"), "list-header");
     assert("list-menu", ui("list-menu"), "list-menu");
     assert("chat-header", ui("header"), "chat-header");
+    const hasWallpaper = (id: string) =>
+      document.getElementById(id)!.hasAttribute("data-chatpane-wallpaper");
+    assert("chat wallpaper", hasWallpaper("wallpaper"), true);
+    assert("message picture", hasWallpaper("photo"), false);
+    document.getElementById("wallpaper")!.style.removeProperty("background-image");
     assert("info", ui("info"), "info");
     assert("audio-call", ui("audio"), "audio-call");
     assert("video-call", ui("video"), "video-call");
@@ -177,6 +133,7 @@ async function runFixture(initThemeMarks: () => void) {
     document.getElementById("main")!.click();
     await new Promise((resolve) => setTimeout(resolve, 100));
     assert("replaced audio-call", ui("audio2"), "audio-call");
+    assert("wallpaper removed", hasWallpaper("wallpaper"), false);
 
     // A theme that hides a call button keeps it marked, pass after pass.
     const hide = document.createElement("style");
@@ -257,7 +214,9 @@ async function runFixture(initThemeMarks: () => void) {
     await tick();
     assert(
       "all marks gone",
-      document.querySelectorAll("[data-chatpane-ui], [data-chatpane-list]").length,
+      document.querySelectorAll(
+        "[data-chatpane-ui], [data-chatpane-list], [data-chatpane-frame], [data-chatpane-wallpaper]",
+      ).length,
       0,
     );
     assert("unmarked list announced", listChanges, 2);

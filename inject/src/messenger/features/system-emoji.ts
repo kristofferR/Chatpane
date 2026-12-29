@@ -11,6 +11,7 @@ import {
   SYSTEM_EMOJI_GLYPH_ATTR,
 } from "../lib/emoji";
 import { whenMessengerReady } from "../lib/messenger-surface";
+import { SCROLL_INDICATOR_ID } from "./scrollbars";
 
 const SOURCE_ATTR = "data-chatpane-emoji-sprite";
 const GLYPH_ATTR = SYSTEM_EMOJI_GLYPH_ATTR;
@@ -119,12 +120,10 @@ function startSystemEmoji() {
     root.closest(MENU_OR_DIALOG) !== null || root.querySelector(MENU) !== null;
 
   // Subtrees to scan whole (added nodes), elements to scan with their
-  // children only (changed child lists and attributes), and the passes only
-  // some changes need: the orphan sweep after removals, the reaction marks
-  // after menu changes.
+  // children only (changed child lists and attributes). A sprite's glyph is
+  // its sibling, so scanning the changed parent catches any orphan too.
   const queuedRoots = new Set<Element>();
   const queuedTargets = new Set<Element>();
-  let sweepNeeded = false;
   let menusChanged = false;
 
   function drain() {
@@ -144,9 +143,7 @@ function startSystemEmoji() {
       scanShallow(target);
       if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
     }
-    if (sweepNeeded) document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach(removeOrphanGlyph);
     if (menus) markReactionGlyphs();
-    sweepNeeded = false;
     menusChanged = false;
     // What this pass changed (glyphs placed, moved or removed) is no change
     // of Facebook's to rescan.
@@ -167,17 +164,13 @@ function startSystemEmoji() {
     queuedRoots.clear();
     queuedTargets.clear();
     queuedRoots.add(document.documentElement);
-    sweepNeeded = true;
     menusChanged = true;
   }
 
   function schedule(root: Element = document.documentElement) {
     if (!on()) return;
     queuedRoots.add(root);
-    if (root === document.documentElement) {
-      sweepNeeded = true;
-      menusChanged = true;
-    }
+    if (root === document.documentElement) menusChanged = true;
     collapseIfFull();
     flush();
   }
@@ -191,7 +184,7 @@ function startSystemEmoji() {
       for (const m of muts) {
         const target = m.target as Element;
         if (m.type === "attributes") {
-          if (isGlyph(target)) continue;
+          if (isGlyph(target) || target.id === SCROLL_INDICATOR_ID) continue;
           if (m.attributeName === "role") menusChanged = true;
           queuedTargets.add(target);
           continue;
@@ -201,7 +194,6 @@ function startSystemEmoji() {
         for (const n of m.removedNodes) {
           if (n.nodeType !== 1 || isGlyph(n)) continue;
           changed = true;
-          sweepNeeded = true;
           if (n instanceof Element && (n.matches(MENU) || n.querySelector(MENU)))
             menusChanged = true;
         }
@@ -214,7 +206,7 @@ function startSystemEmoji() {
         if (changed || [...m.removedNodes].some(isGlyph)) queuedTargets.add(target);
       }
       collapseIfFull();
-      if (queuedRoots.size || queuedTargets.size || sweepNeeded || menusChanged) flush();
+      if (queuedRoots.size || queuedTargets.size || menusChanged) flush();
     });
     observer.observe(document.documentElement, {
       childList: true,
@@ -230,7 +222,6 @@ function startSystemEmoji() {
     pending = false;
     queuedRoots.clear();
     queuedTargets.clear();
-    sweepNeeded = false;
     menusChanged = false;
     document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach((el) => el.remove());
     document.querySelectorAll(`[${SOURCE_ATTR}]`).forEach((el) => {

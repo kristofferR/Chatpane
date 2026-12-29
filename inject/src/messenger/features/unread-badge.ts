@@ -2,7 +2,7 @@
 // Mirror the unread count onto the Dock / taskbar badge, and tell Rust so the
 // tray tooltip can show it too. The count is either unread *messages*
 // (Facebook's total, parsed from the "(N)" it puts in the page title) or
-// unread *conversations* (chats in the list rendered bold), per `badge_mode`.
+// unread *conversations* in the local inbox, per `badge_mode`.
 import { diag, invoke } from "../bridge";
 import {
   CHAT_LIST_TOP_TOLERANCE,
@@ -10,6 +10,7 @@ import {
   sharedChatListCache,
 } from "../lib/chat-list-cache";
 import { conversationTextParts } from "../lib/conversation-row";
+import { pageRequire } from "../lib/facebook-loader";
 import {
   badgeIgnoresMutedConversations,
   mutedThreads,
@@ -17,8 +18,13 @@ import {
   observeDatabaseMute,
 } from "../lib/mute";
 import { pageReloadSafeStorage } from "../lib/reload-safe-storage";
-import { readThreadStates, type ThreadState } from "../lib/thread-state";
-import { threadIdFromHref } from "../lib/threads";
+import {
+  createInboxReader,
+  type InboxSnapshot,
+  readThreadStates,
+  type ThreadState,
+} from "../lib/thread-state";
+import { isMessengerContentPath, threadIdFromHref } from "../lib/threads";
 import {
   didMutedFilterPolicyChange,
   type MutedUnreadObservation,
@@ -38,62 +44,78 @@ export function initUnreadBadge() {
   const accountStorageKey = mutedUnreadStorageKey(document.cookie);
   const listReadiness = new UnreadListReadiness();
 
-  // Messenger's database is the source of truth for listed chats; the
-  // rendering heuristics below remain the fallback for chats it cannot answer
-  // for (module changes, an unready database). Reads are async, so the count
-  // uses the latest snapshot and re-applies when a refresh changes it.
+  // Only the fallback cache is bounded by the number of recently listed
+  // chats. The inbox covers every local conversation, even with a filter on.
+  let inbox: InboxSnapshot | null = null;
+  const readInbox = createInboxReader(() => {
+    stateEpoch++;
+    // Notifications still need current mute state while the badge is off.
+    lastAppliedVersion = -1;
+    schedule();
+  });
   const THREAD_STATE_LIMIT = 500;
   const threadStates = new Map<string, ThreadState>();
   let refreshingStates = false;
   let pendingStateIds: string[] | null = null;
   let statesFailing = false;
-  // Bumped by an explicit mute action, so a read that started before it
-  // cannot restore the old state. Messenger may also take a moment to write
-  // the change, so the action's mute state holds briefly over the database.
+  // A database change or explicit mute action invalidates in-flight reads.
+  // Hold the action briefly while Messenger writes the change.
   let stateEpoch = 0;
   const MUTE_ACTION_HOLD_MS = 5_000;
   const muteActions = new Map<string, { muted: boolean; at: number }>();
-  const heldMute = (id: string, muted: boolean) => {
+  const heldMute = (id: string, muted: boolean, now: number) => {
     const action = muteActions.get(id);
     if (!action) return muted;
-    if (Date.now() - action.at < MUTE_ACTION_HOLD_MS) return action.muted;
+    if (now - action.at < MUTE_ACTION_HOLD_MS) return action.muted;
     muteActions.delete(id);
     return muted;
   };
+  const activeMute = (id: string, state: ThreadState, now: number) =>
+    heldMute(id, state.muted && (state.muteUntil ?? Infinity) > now, now);
+  const inboxMute = (id: string) => {
+    const state = inbox?.states.get(id);
+    return state && activeMute(id, state, Date.now());
+  };
   const refreshThreadStates = (ids: string[]) => {
+    if (!isMessengerContentPath(location.pathname)) return;
     if (refreshingStates) {
       // Each request covers the whole mounted list. Only the latest matters.
       pendingStateIds = ids;
       return;
     }
-    if (!ids.length) return;
     refreshingStates = true;
     const epoch = stateEpoch;
-    readThreadStates(ids, (window as unknown as { require?: unknown }).require, Date.now())
-      .then((states) => {
+    const load = pageRequire();
+    readInbox(load, Date.now())
+      .then(async (snapshot) => {
         if (epoch !== stateEpoch) return;
-        if (states === null) {
+        // An open archived chat can still need a mute lookup for notifications.
+        const missing = snapshot ? ids.filter((id) => !snapshot.states.has(id)) : ids;
+        const states = missing.length ? await readThreadStates(missing, load, Date.now()) : null;
+        if (epoch !== stateEpoch) return;
+        if (!snapshot && states === null && ids.length) {
           if (!statesFailing) diag("badge.thread-state", "Messenger database unavailable");
           statesFailing = true;
         } else statesFailing = false;
         // Every requested chat ends up with a current answer or none: chats
         // the database could not answer for fall back to rendered evidence.
-        let changed = false;
+        let changed = inbox !== snapshot;
+        if (changed) {
+          inbox = snapshot;
+          mutedThreads.setInbox(inbox ? inboxMute : undefined);
+        }
+        const now = Date.now();
         for (const id of ids) {
           const read = states?.get(id);
-          const held = read ? heldMute(id, read.muted) : false;
-          const state: ThreadState | undefined = read
-            ? {
-                unread: read.unread,
-                muted: held,
-                ...(held && read.muteUntil !== undefined ? { muteUntil: read.muteUntil } : {}),
-              }
-            : undefined;
-          const old = threadStates.get(id);
-          if (!state) {
+          if (!read) {
             if (threadStates.delete(id)) changed = true;
             continue;
           }
+          const expiry = read.muteUntil ?? Infinity;
+          const muted = activeMute(id, read, now);
+          const state: ThreadState = { unread: read.unread, muted };
+          if (muted && expiry > now && Number.isFinite(expiry)) state.muteUntil = expiry;
+          const old = threadStates.get(id);
           if (
             old?.unread !== state.unread ||
             old?.muted !== state.muted ||
@@ -107,7 +129,7 @@ export function initUnreadBadge() {
             threadStates.delete(threadStates.keys().next().value!);
           }
         }
-        if (changed) apply(true, false);
+        if (changed) apply(false, false);
       })
       .finally(() => {
         refreshingStates = false;
@@ -125,33 +147,31 @@ export function initUnreadBadge() {
     if (scrolledList && scrolledList.scrollTop <= CHAT_LIST_TOP_TOLERANCE) schedule();
   };
 
-  // Unread conversations: Facebook renders a chat's name/preview bold only
-  // while it has unread messages. The class names are hashed and unstable, so
-  // we key off the computed font-weight of each list row instead. Rows come
-  // from the shared observer-backed chat-list snapshot cache.
+  // Mounted rows still feed mute detection and provide a fallback count
+  // when Messenger's local inbox is unavailable.
   const unreadConversationState = (snapshot: ChatListSnapshot, skipScrollCheck = false) => {
     const now = Date.now();
     const resolveKnownState = (id: string): ThreadState | undefined => {
-      const known = threadStates.get(id);
+      const state = inbox?.states.get(id);
+      if (state) return { unread: state.unread, muted: activeMute(id, state, now) };
+      let known = threadStates.get(id);
       if (!known) return undefined;
       if (known.muted && known.muteUntil !== undefined && known.muteUntil <= now) {
-        const expired: ThreadState = { unread: known.unread, muted: heldMute(id, false) };
-        threadStates.set(id, expired);
-        return expired;
+        known = { unread: known.unread, muted: heldMute(id, false, now) };
+        threadStates.set(id, known);
       }
+      observeDatabaseMute(id, known.muted);
       return known;
     };
     const ignoreMuted = badgeIgnoresMutedConversations(window.__CHATPANE_SETTINGS__);
     // The open chat is read from the database even when its row is not
     // mounted, so a mute changed there reaches the cache too.
     const openId = threadIdFromHref(location.pathname);
-    if (openId) {
-      const known = resolveKnownState(openId);
-      if (known) observeDatabaseMute(openId, known.muted);
-    }
+    if (openId && !inbox?.states.has(openId)) resolveKnownState(openId);
     const listedIds: string[] = [];
     const seen = new Set<string>();
-    let count = 0;
+    let count = inbox?.unread.size ?? 0;
+    let hasMutedUnread = false;
     const rowObservations: (MutedUnreadObservation & { hasTitle: boolean })[] = [];
     for (const entry of snapshot.rows) {
       const { id } = entry;
@@ -169,7 +189,7 @@ export function initUnreadBadge() {
         unread = known.unread;
         hydrated = true;
         hasTitle = true;
-        muted = observeDatabaseMute(id, known.muted);
+        muted = known.muted;
       } else {
         const scraped = entry.scrape();
         unread = scraped.unread;
@@ -178,9 +198,10 @@ export function initUnreadBadge() {
         muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
       }
       rowObservations.push({ id, unread, muted, hydrated, hasTitle });
-      if (!unread) continue;
-      if (ignoreMuted && muted) continue;
-      count++;
+      // A newly mounted chat may reach the list before the local database.
+      if (!unread || inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+      if (ignoreMuted && muted) hasMutedUnread = true;
+      else count++;
     }
 
     // A virtualized list only represents the newest chats while it is at the
@@ -188,7 +209,8 @@ export function initUnreadBadge() {
     // count merely because the unread rows are temporarily outside the DOM.
     // A return to the top need not change which rows are mounted. Listen
     // only while we're retaining a baseline because the list is scrolled.
-    const scrolled = skipScrollCheck ? null : snapshot.scrolledContainer();
+    const checkList = !inbox?.unread.size;
+    const scrolled = skipScrollCheck || !checkList ? null : snapshot.scrolledContainer();
     if (scrolled !== scrolledList) {
       scrolledList?.removeEventListener("scroll", onScroll);
       scrolledList = scrolled;
@@ -196,9 +218,21 @@ export function initUnreadBadge() {
     }
     const listHydrated =
       rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
-    const ready = listReadiness.observe(rowObservations);
+    const ready = listReadiness.observe(checkList ? rowObservations : []);
+    let nextExpiry = Infinity;
+    if (inbox && ignoreMuted) {
+      for (const [id, state] of inbox.unread) {
+        if (!activeMute(id, state, now)) continue;
+        count--;
+        hasMutedUnread = true;
+        const expiry = state.muteUntil ?? Infinity;
+        if (expiry > now) nextExpiry = Math.min(nextExpiry, expiry);
+      }
+    }
     return {
       count,
+      hasMutedUnread,
+      nextExpiry,
       stateIds: openId && !seen.has(openId) ? [...listedIds, openId] : listedIds,
       // Settled title-only rows can drive the badge, but keep the stricter
       // preview requirement before retiring persisted muted-unread evidence.
@@ -206,8 +240,10 @@ export function initUnreadBadge() {
         ...observation,
         hydrated: listHydrated,
       })),
-      ready,
-      trustworthy: ready && !scrolled,
+      ready: !!inbox || ready,
+      trustworthy: !!inbox || (ready && !scrolled),
+      // During startup a positive title can precede the first local unreads.
+      canReconcileTitle: !checkList || (ready && !scrolled),
     };
   };
 
@@ -261,6 +297,7 @@ export function initUnreadBadge() {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastAppliedVersion = -1;
   let lastAppliedBadgeOff = false;
+  let nextInboxExpiry = Infinity;
 
   const hasExpiredDbMute = (mountedIds: ReadonlySet<string>, now: number): boolean => {
     for (const id of mountedIds) {
@@ -280,7 +317,8 @@ export function initUnreadBadge() {
   ): number | null => {
     if (badgeDisabled && knownMutedUnreads.size === 0) return null;
     if (!badgeDisabled && !ignoreMuted && knownMutedUnreads.size === 0) return null;
-    let soonest = Number.POSITIVE_INFINITY;
+    let soonest =
+      ignoreMuted && !badgeDisabled ? Math.max(50, nextInboxExpiry - now + 50) : Infinity;
     for (const id of mountedIds) {
       const state = threadStates.get(id);
       if (!state?.unread || !state.muted || state.muteUntil === undefined) continue;
@@ -291,7 +329,7 @@ export function initUnreadBadge() {
   };
 
   // Bounded retries run only while a time-gated confirmation or finite DB mute
-  // expiry is in flight for a currently mounted row (title-only settling,
+  // expiry is in flight (title-only settling,
   // persisted muted-unread clearing, mute-icon absence confirmation, or a
   // finite unread mute expiring). Once settled, an idle list runs zero timers.
   const syncRetryTimer = (
@@ -338,6 +376,7 @@ export function initUnreadBadge() {
     const now = Date.now();
     if (
       badgeDisabled &&
+      refreshStates &&
       !force &&
       lastAppliedBadgeOff &&
       lastAppliedVersion === snapshot.version &&
@@ -350,6 +389,7 @@ export function initUnreadBadge() {
       return;
     }
     const conversations = unreadConversationState(snapshot, badgeDisabled);
+    nextInboxExpiry = conversations.nextExpiry;
     if (refreshStates) refreshThreadStates(conversations.stateIds);
     lastAppliedVersion = snapshot.version;
     lastAppliedBadgeOff = badgeDisabled;
@@ -377,8 +417,8 @@ export function initUnreadBadge() {
       : reconcileUnreadMessageCount(
           titleCount,
           conversations.count,
-          conversations.trustworthy,
-          ignoreMuted && knownMutedUnreads.size > 0,
+          conversations.canReconcileTitle,
+          ignoreMuted && (inbox ? conversations.hasMutedUnread : knownMutedUnreads.size > 0),
           filteredUnreadBaseline,
         );
     // While Facebook is reloading the page, the title carries no "(N)" and the
@@ -408,6 +448,7 @@ export function initUnreadBadge() {
     // The user's action outranks any database answer read before it.
     stateEpoch++;
     muteActions.set(detail.id, { muted: detail.muted, at: Date.now() });
+    mutedThreads.observe(detail.id, detail.muted);
     if (muteActions.size > THREAD_STATE_LIMIT) {
       muteActions.delete(muteActions.keys().next().value!);
     }

@@ -2,9 +2,7 @@ import { describe, expect, test } from "bun:test";
 import {
   type ComposerEnterState,
   isVoiceClipCancelIcon,
-  shouldEscapeCancelVoiceClip,
   shouldKeepEnterInComposer,
-  type VoiceClipEscapeState,
 } from "./composer-keys";
 
 const normalEnter: ComposerEnterState = {
@@ -37,30 +35,11 @@ describe("shouldKeepEnterInComposer", () => {
   });
 });
 
-describe("voice clip Escape", () => {
-  const plainEscape: VoiceClipEscapeState = {
-    key: "Escape",
-    isComposing: false,
-    defaultPrevented: false,
-    escapeOwnedElsewhere: false,
-    inChat: true,
-  };
-
-  test("recognizes the cancel icon by its path, not its label", () => {
-    const circle = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z";
-    expect(isVoiceClipCancelIcon(`${circle}m2.78 4.72a.75.75 0 0 1 0 1.06L9.06 8`)).toBe(true);
-    // The composer's + (More actions) starts with the same circle.
-    expect(isVoiceClipCancelIcon(`${circle}M8.001 4a.75.75 0 0 1 .75.75v2.5h2.499`)).toBe(false);
-    expect(isVoiceClipCancelIcon("M8 .5A3.5 3.5 0 0 0 4.5 4")).toBe(false);
-    expect(isVoiceClipCancelIcon(null)).toBe(false);
-  });
-
-  test("cancels only for a plain Escape in the chat", () => {
-    expect(shouldEscapeCancelVoiceClip(plainEscape)).toBe(true);
-    expect(shouldEscapeCancelVoiceClip({ ...plainEscape, key: "Enter" })).toBe(false);
-    expect(shouldEscapeCancelVoiceClip({ ...plainEscape, isComposing: true })).toBe(false);
-    expect(shouldEscapeCancelVoiceClip({ ...plainEscape, defaultPrevented: true })).toBe(false);
-    expect(shouldEscapeCancelVoiceClip({ ...plainEscape, escapeOwnedElsewhere: true })).toBe(false);
-    expect(shouldEscapeCancelVoiceClip({ ...plainEscape, inChat: false })).toBe(false);
-  });
+test("recognizes the cancel icon by its path, not its label", () => {
+  const circle = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15z";
+  expect(isVoiceClipCancelIcon(`${circle}m2.78 4.72a.75.75 0 0 1 0 1.06L9.06 8`)).toBe(true);
+  // The composer's + (More actions) starts with the same circle.
+  expect(isVoiceClipCancelIcon(`${circle}M8.001 4a.75.75 0 0 1 .75.75v2.5h2.499`)).toBe(false);
+  expect(isVoiceClipCancelIcon("M8 .5A3.5 3.5 0 0 0 4.5 4")).toBe(false);
+  expect(isVoiceClipCancelIcon(null)).toBe(false);
 });

@@ -50,6 +50,7 @@
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0"
         ],
+        "recommends": ["gstreamer1.0-libav"],
         "files": {
           "/usr/share/metainfo/app.chatpane.Chatpane.metainfo.xml": "linux/app.chatpane.Chatpane.metainfo.xml"
         },

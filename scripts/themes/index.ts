@@ -9,7 +9,7 @@ import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "
 import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 
-export const THEME_HOOKS_VERSION = 1;
+export const THEME_HOOKS_VERSION = 2;
 export const INDEX_FORMAT = 1;
 export const THEME_MAX_BYTES = 2 * 1024 * 1024;
 export const PREVIEW_MAX_BYTES = 1024 * 1024;
