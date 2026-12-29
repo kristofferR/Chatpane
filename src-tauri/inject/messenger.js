@@ -22589,6 +22589,7 @@ ${text2}`)) {
     });
     const THREAD_STATE_LIMIT = 500;
     const threadStates = /* @__PURE__ */ new Map();
+    const pendingUnreads = /* @__PURE__ */ new Set();
     let refreshingStates = false;
     let pendingStateIds = null;
     let statesFailing = false;
@@ -22711,11 +22712,35 @@ ${text2}`)) {
           muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
         }
         rowObservations.push({ id, unread, muted, hydrated, hasTitle });
-        if (!unread || inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+        if (inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+        if (!unread) {
+          pendingUnreads.delete(id);
+          continue;
+        }
+        if (inbox) {
+          pendingUnreads.add(id);
+          if (pendingUnreads.size > THREAD_STATE_LIMIT) {
+            pendingUnreads.delete(pendingUnreads.keys().next().value);
+          }
+        }
         if (ignoreMuted && muted) hasMutedUnread = true;
         else count++;
       }
-      const checkList = !inbox?.unread.size;
+      let nextExpiry = Infinity;
+      for (const id of pendingUnreads) {
+        if (!inbox || inbox.states.has(id) || inbox.excluded.has(id)) {
+          pendingUnreads.delete(id);
+          continue;
+        }
+        if (seen.has(id)) continue;
+        const state3 = resolveKnownState(id);
+        if (state3?.unread === false) pendingUnreads.delete(id);
+        else if (ignoreMuted && (state3?.muted ?? mutedThreads.isMuted(id))) {
+          hasMutedUnread = true;
+          nextExpiry = Math.min(nextExpiry, state3?.muteUntil ?? Infinity);
+        } else count++;
+      }
+      const checkList = !inbox?.unread.size && !pendingUnreads.size;
       const scrolled = skipScrollCheck || !checkList ? null : snapshot.scrolledContainer();
       if (scrolled !== scrolledList) {
         scrolledList?.removeEventListener("scroll", onScroll);
@@ -22724,7 +22749,6 @@ ${text2}`)) {
       }
       const listHydrated = rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
       const ready2 = listReadiness.observe(checkList ? rowObservations : []);
-      let nextExpiry = Infinity;
       if (inbox && ignoreMuted) {
         for (const [id, state3] of inbox.unread) {
           if (!activeMute(id, state3, now)) continue;

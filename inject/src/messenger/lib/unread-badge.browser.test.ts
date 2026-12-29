@@ -165,8 +165,28 @@ async function runInboxFixture(initBadge: () => void, isMuted: (id: string) => b
     await tick(180);
     check("partial inbox preserves message total", 2);
     window.__CHATPANE_SETTINGS__!.badge_mode = "conversations";
+    window.__CHATPANE_SETTINGS__!.muted_conversations = "ignore";
     window.dispatchEvent(new Event("chatpane:settings"));
     check("only the unread chat missing from the inbox contributes", 1);
+    const pending = grid.lastElementChild!;
+    pending.remove();
+    await tick(160);
+    check("a filter hides the new chat before the inbox catches up", 1);
+    const other = pending.cloneNode(true) as HTMLAnchorElement;
+    other.href = "/messages/t/123457/";
+    grid.append(other);
+    window.dispatchEvent(new Event("focus"));
+    check("a second unread adds to the hidden chat", 2);
+    other.remove();
+    const arrived = { ...rows[0]!, threadKey: "123456", unread: true };
+    rows.push(arrived, { ...arrived, threadKey: "123457", folderName: "archive" });
+    invalidate();
+    await tick(160);
+    check("the inbox takes over once and excludes the archived chat", 1);
+    arrived.unread = false;
+    invalidate();
+    await tick(160);
+    check("an offscreen read clears the new chat", 0);
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);

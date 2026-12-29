@@ -55,6 +55,7 @@ export function initUnreadBadge() {
   });
   const THREAD_STATE_LIMIT = 500;
   const threadStates = new Map<string, ThreadState>();
+  const pendingUnreads = new Set<string>();
   let refreshingStates = false;
   let pendingStateIds: string[] | null = null;
   let statesFailing = false;
@@ -198,10 +199,35 @@ export function initUnreadBadge() {
         muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
       }
       rowObservations.push({ id, unread, muted, hydrated, hasTitle });
-      // A newly mounted chat may reach the list before the local database.
-      if (!unread || inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+      if (inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+      if (!unread) {
+        pendingUnreads.delete(id);
+        continue;
+      }
+      // A new chat can appear and be filtered out before the inbox catches up.
+      if (inbox) {
+        pendingUnreads.add(id);
+        if (pendingUnreads.size > THREAD_STATE_LIMIT) {
+          pendingUnreads.delete(pendingUnreads.keys().next().value!);
+        }
+      }
       if (ignoreMuted && muted) hasMutedUnread = true;
       else count++;
+    }
+
+    let nextExpiry = Infinity;
+    for (const id of pendingUnreads) {
+      if (!inbox || inbox.states.has(id) || inbox.excluded.has(id)) {
+        pendingUnreads.delete(id);
+        continue;
+      }
+      if (seen.has(id)) continue;
+      const state = resolveKnownState(id);
+      if (state?.unread === false) pendingUnreads.delete(id);
+      else if (ignoreMuted && (state?.muted ?? mutedThreads.isMuted(id))) {
+        hasMutedUnread = true;
+        nextExpiry = Math.min(nextExpiry, state?.muteUntil ?? Infinity);
+      } else count++;
     }
 
     // A virtualized list only represents the newest chats while it is at the
@@ -209,7 +235,7 @@ export function initUnreadBadge() {
     // count merely because the unread rows are temporarily outside the DOM.
     // A return to the top need not change which rows are mounted. Listen
     // only while we're retaining a baseline because the list is scrolled.
-    const checkList = !inbox?.unread.size;
+    const checkList = !inbox?.unread.size && !pendingUnreads.size;
     const scrolled = skipScrollCheck || !checkList ? null : snapshot.scrolledContainer();
     if (scrolled !== scrolledList) {
       scrolledList?.removeEventListener("scroll", onScroll);
@@ -219,7 +245,6 @@ export function initUnreadBadge() {
     const listHydrated =
       rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
     const ready = listReadiness.observe(checkList ? rowObservations : []);
-    let nextExpiry = Infinity;
     if (inbox && ignoreMuted) {
       for (const [id, state] of inbox.unread) {
         if (!activeMute(id, state, now)) continue;
