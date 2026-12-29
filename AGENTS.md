@@ -92,6 +92,17 @@ types come from Rust via `bun run build:settings-types`; `cargo test --lib`
 checks the committed types for drift. Pure logic lives in `inject/src/messenger/lib/` with
 `bun test` coverage; add tests there when extending it.
 
+Version 3.6.0 is the macOS update bridge. Its Intel release build
+uses `scripts/release/intel-bridge.sh` to support Catalina for one last update.
+Keep the published release and all its installers. Old installations on every
+platform read `latest.json`, which stays pinned to that release. The bridge and
+newer versions use `latest-v2.json`. Always publish both feeds.
+
+For the following release, raise the app, share extension and Homebrew cask
+minimum to 14.0 and remove the Intel bridge build step and pre-14 workarounds.
+Keep the Mac download page's `data-macos-bridge` links on their own lines so
+the release workflow continues to pin both installers to 3.6.0.
+
 Releases use curated notes, not a generator. Before pushing a `v*` tag, inspect
 the exact tag range and merged PRs and write the release title/body with human or
 agent judgment, using direct sections such as **What's New**, **Bug Fixes**, and

@@ -299,7 +299,7 @@
       throw new Error("missing update install mode");
     }
     if (value.kind === "built-in") return { kind: "built-in" };
-    if ((value.kind === "manual" || value.kind === "debug") && "buttonLabel" in value && typeof value.buttonLabel === "string" && value.buttonLabel && "instructions" in value && typeof value.instructions === "string" && value.instructions) {
+    if ((value.kind === "manual" || value.kind === "external") && "buttonLabel" in value && typeof value.buttonLabel === "string" && value.buttonLabel && "instructions" in value && typeof value.instructions === "string" && value.instructions) {
       return {
         kind: value.kind,
         buttonLabel: value.buttonLabel,
@@ -352,7 +352,7 @@
     async initialize(known) {
       const [rawInstallMode, discovered] = known ? [known.installMode, known.discovered] : await Promise.all([this.invoke("update_install_mode"), this.invoke("discovered_update")]);
       this.installMode = parseInstallMode(rawInstallMode);
-      if (this.installMode.kind === "debug") {
+      if (this.installMode.kind === "external") {
         return this.publish({
           phase: "idle",
           buttonLabel: this.installMode.buttonLabel,
@@ -382,7 +382,7 @@
      * Returns null when nothing changed.
      */
     async refresh() {
-      if (!this.installMode || this.installMode.kind === "debug" || this.operationActive()) {
+      if (!this.installMode || this.installMode.kind === "external" || this.operationActive()) {
         return null;
       }
       const discovered = await this.invoke("discovered_update");
@@ -400,7 +400,7 @@
     }
     async activate() {
       if (!this.installMode) throw new Error("update controller was not initialized");
-      if (this.installMode.kind === "debug") {
+      if (this.installMode.kind === "external") {
         await this.invoke("open_manual_update");
         return this.publish({
           phase: "idle",
@@ -463,6 +463,14 @@
     fail(error) {
       const detail = failureDetail(error);
       let status;
+      if (this.installMode?.kind === "external") {
+        return this.publish({
+          phase: "idle",
+          buttonLabel: this.installMode.buttonLabel,
+          status: detail || this.installMode.instructions,
+          busy: false
+        });
+      }
       if (this.phase === "installing") {
         status = detail ? settingsText("settings.update.install_failed_detail", { detail }) : settingsText("settings.update.install_failed");
       } else if (this.phase === "opening-manual") {
@@ -2604,6 +2612,7 @@
     const runtimeUnavailable = key === "multi_instance" && !runtimeCapabilities.multiInstance || key === "autostart" && !runtimeCapabilities.autostart || key === "automatic_update_checks" && !runtimeCapabilities.automaticUpdateChecks;
     if (key === "show_tray" && trayRequired || runtimeUnavailable) {
       cb.disabled = true;
+      if (key === "automatic_update_checks") cb.checked = false;
     }
     cb.onchange = () => persist({ key, value: cb.checked });
     let hint = meta.hint;
@@ -2615,6 +2624,8 @@
     } else if (runtimeUnavailable) {
       if (key === "automatic_update_checks" && runtimeCapabilities.debug) {
         hint = settingsText("settings.unavailable.debug_updates");
+      } else if (key === "automatic_update_checks" && IS_MAC) {
+        hint = settingsText("settings.update.macos_required");
       } else if (key === "multi_instance") {
         hint = settingsText("settings.unavailable.snap_single_instance");
       } else if (runtimeCapabilities.snap) {

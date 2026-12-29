@@ -334,7 +334,25 @@ pub(crate) fn clamp_zoom(zoom: i32) -> i32 {
 pub(crate) fn apply_page_zoom(window: &tauri::WebviewWindow, zoom: i32) {
     let zoom = clamp_zoom(zoom);
     crate::title_bar::zoom_changed(window, zoom);
-    if let Err(e) = window.set_zoom(f64::from(zoom) / 100.0) {
+    let factor = f64::from(zoom) / 100.0;
+    // Only the Intel bridge still runs on Catalina, before WKWebView.pageZoom.
+    #[cfg(target_os = "macos")]
+    if !objc2::available!(macos = 11.0) {
+        let _ = window.with_webview(move |view| {
+            use objc2::{msg_send, runtime::AnyObject, sel};
+            let webview = view.inner().cast::<AnyObject>();
+            // SAFETY: with_webview lends the live WKWebView on the main thread.
+            unsafe {
+                if !webview.is_null()
+                    && msg_send![webview, respondsToSelector: sel!(_setPageZoomFactor:)]
+                {
+                    let _: () = msg_send![webview, _setPageZoomFactor: factor];
+                }
+            }
+        });
+        return;
+    }
+    if let Err(e) = window.set_zoom(factor) {
         log::warn!("failed to set page zoom on {}: {e}", window.label());
     }
 }

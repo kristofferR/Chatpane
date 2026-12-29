@@ -1,5 +1,5 @@
 // Collect per-target Tauri updater signatures during parallel release builds
-// and assemble latest.json once against the live draft release assets.
+// and assemble latest-v2.json once against the live draft release assets.
 //
 // Usage:
 //   bun scripts/release/updater-json.ts collect \

@@ -381,6 +381,6 @@ export type MessengerProfile = { name: string | null,
  */
 picture: string | null, };
 
-export type UpdateInstallKind = "built-in" | "manual" | "debug";
+export type UpdateInstallKind = "built-in" | "manual" | "external";
 
 export type UpdateInstallMode = { kind: UpdateInstallKind, buttonLabel: string | null, instructions: string | null, };
