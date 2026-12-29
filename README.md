@@ -81,7 +81,7 @@ global shortcuts, and cryptographically verified updates.
 - **Right-click menus**: react to, reply to, forward or pin a message; mute,
   archive or mark a conversation as read.
 - **Hide that you're typing**: the people you chat with don't see "typing…".
-- **In your language**: menus, notifications and Settings in 30 languages.
+- **In your language**: menus, notifications and Settings in 30 languages, including both Simplified and Traditional Chinese.
 - **Themes and app icons**: nine built-in themes or your own, an accent color,
   a message font and four app icons.
 - **Your notification sound**: the system's own sounds or a file of your own.

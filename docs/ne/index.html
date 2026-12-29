@@ -9,7 +9,7 @@
   // Every language is a prerendered page (scripts/site/build.ts): English at
   // the root, the rest in <lang>/. The root also serves as x-default, so it
   // sends visitors on to their stored or browser language.
-  var I18N_LOCALES = ["en", "ar", "bn", "cs", "da", "de", "el", "es", "fil", "fr", "hi", "hu", "id", "it", "km", "lo", "my", "nb", "ne", "pl", "pt-BR", "ro", "si", "sv", "th", "tr", "uk", "ur", "vi", "zh-CN"];
+  var I18N_LOCALES = ["en", "ar", "bn", "cs", "da", "de", "el", "es", "fil", "fr", "hi", "hu", "id", "it", "km", "lo", "my", "nb", "ne", "pl", "pt-BR", "ro", "si", "sv", "th", "tr", "uk", "ur", "vi", "zh-CN", "zh-TW"];
   var I18N_PAGE = document.documentElement.lang;
   var I18N_ROOT = I18N_PAGE === 'en' ? '' : '../';
   (function () {
@@ -19,7 +19,9 @@
     var navs = navigator.languages || [navigator.language || 'en'];
     for (var i = 0; i < navs.length && !pick; i++) {
       var n = String(navs[i]);
-      pick = has(n) ? n : /^pt/i.test(n) ? 'pt-BR' : /^zh/i.test(n) ? 'zh-CN' : has(n.slice(0, 2)) ? n.slice(0, 2)
+      pick = has(n) ? n : /^pt/i.test(n) ? 'pt-BR'
+        : /^zh-(Hant|TW|HK|MO)(-|$)/i.test(n) ? 'zh-TW' : /^zh/i.test(n) ? 'zh-CN'
+        : has(n.slice(0, 2)) ? n.slice(0, 2)
         : /^(tl|fil)/i.test(n) ? 'fil' : /^(nb|nn|no)/i.test(n) ? 'nb' : null;
     }
     if (!pick || pick === 'en') return;
@@ -62,6 +64,7 @@
 <link rel="alternate" hreflang="ur" href="https://chatpane.app/ur/">
 <link rel="alternate" hreflang="vi" href="https://chatpane.app/vi/">
 <link rel="alternate" hreflang="zh-CN" href="https://chatpane.app/zh-CN/">
+<link rel="alternate" hreflang="zh-TW" href="https://chatpane.app/zh-TW/">
 <link rel="alternate" hreflang="x-default" href="https://chatpane.app/">
 <!-- /i18n-alternates -->
 <meta property="og:type" content="website">
@@ -1730,6 +1733,7 @@
         <option value="ne" selected="">🇳🇵 नेपाली</option>
         <option value="km">🇰🇭 ខ្មែរ</option>
         <option value="zh-CN">🇨🇳 简体中文</option>
+        <option value="zh-TW">🇹🇼 繁體中文</option>
         <option value="hu">🇭🇺 Magyar</option>
         <option value="si">🇱🇰 සිංහල</option>
         <option value="cs">🇨🇿 Čeština</option>
@@ -2623,6 +2627,7 @@
       <a href="../ro/" hreflang="ro" lang="ro">🇷🇴 Română</a>
       <a href="../km/" hreflang="km" lang="km">🇰🇭 ខ្មែរ</a>
       <a href="../zh-CN/" hreflang="zh-CN" lang="zh-CN">🇨🇳 简体中文</a>
+      <a href="../zh-TW/" hreflang="zh-TW" lang="zh-TW">🇹🇼 繁體中文</a>
       <a href="../hu/" hreflang="hu" lang="hu">🇭🇺 Magyar</a>
       <a href="../si/" hreflang="si" lang="si">🇱🇰 සිංහල</a>
       <a href="../cs/" hreflang="cs" lang="cs">🇨🇿 Čeština</a>
@@ -2701,7 +2706,8 @@
     "uk": "Підписані перевірки оновлень",
     "ur": "دستخط شدہ اپ ڈیٹ جانچیں",
     "vi": "Kiểm tra bản cập nhật có chữ ký",
-    "zh-CN": "已签名的更新检查"
+    "zh-CN": "已签名的更新检查",
+    "zh-TW": "檢查更新時驗證數位簽章"
   };
   function i18nPatchTrust(locale) {
     if (!I18N_SIGNED_UPDATE_CHECKS[locale] || !I18N[locale]) return;

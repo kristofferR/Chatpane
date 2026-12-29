@@ -56,6 +56,7 @@ const OG_LOCALES: Record<string, string> = {
   ur: "ur_PK",
   vi: "vi_VN",
   "zh-CN": "zh_CN",
+  "zh-TW": "zh_TW",
 };
 
 export type Guide = {

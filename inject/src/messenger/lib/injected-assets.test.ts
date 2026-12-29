@@ -3,6 +3,7 @@ import { mkdtemp, readdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 
 const repoUrl = (path: string) => new URL(`../../../../${path}`, import.meta.url);
 const repoAsset = (path: string) => Bun.file(repoUrl(path)).text();
@@ -139,6 +140,37 @@ describe("hand-maintained injected assets", () => {
     expect(settings.indexOf('src="settings.js"')).toBeGreaterThan(settings.indexOf('id="check"'));
   });
 
+  test("the landing page respects Chinese script, region and saved language", async () => {
+    const landing = await repoAsset("docs/index.html");
+    const script = landing.match(/<script>([\s\S]*?)<\/script>/)?.[1];
+    if (!script) throw new Error("Missing language redirect");
+    const redirect = (language: string, saved?: string) => {
+      let target = "";
+      runInNewContext(script, {
+        document: { documentElement: { lang: "en", classList: { add() {} } } },
+        localStorage: { getItem: () => saved },
+        navigator: { languages: [language] },
+        location: {
+          search: "",
+          hash: "",
+          replace: (url: string) => {
+            target = url;
+          },
+        },
+        setTimeout() {},
+      });
+      return target;
+    };
+    for (const tag of ["zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-hant-CN"]) {
+      expect(redirect(tag)).toBe("zh-TW/");
+    }
+    for (const tag of ["zh", "zh-CN", "zh-SG", "zh-Hans-HK"]) {
+      expect(redirect(tag)).toBe("zh-CN/");
+    }
+    expect(redirect("zh-TW", "zh-CN")).toBe("zh-CN/");
+    expect(redirect("zh-CN", "zh-TW")).toBe("zh-TW/");
+  });
+
   test("every landing locale exposes signed checks and audited consent copy", async () => {
     const landing = await repoAsset("docs/index.html");
     const payload = landing.match(/var I18N = \/\*__I18N_LOCALES__\*\/ (\{.*\});\r?\n/)?.[1];
@@ -186,6 +218,7 @@ describe("hand-maintained injected assets", () => {
       "ur",
       "vi",
       "zh-CN",
+      "zh-TW",
     ]);
 
     const staleQuietHours = [
@@ -211,6 +244,7 @@ describe("hand-maintained injected assets", () => {
       "pt-BR": "verificação automática de atualizações está ativada",
       th: "เปิดการตรวจหาอัปเดตอัตโนมัติ",
       vi: "bật Tự động kiểm tra cập nhật",
+      "zh-TW": "開啟「自動檢查更新」後",
     };
     const signedCheckPayload = landing.match(
       /var I18N_SIGNED_UPDATE_CHECKS = (\{[\s\S]*?\});/,

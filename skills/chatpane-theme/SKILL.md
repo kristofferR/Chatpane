@@ -166,7 +166,7 @@ away.
    which systems it was tested on.
 
 Built-in palette themes in `src-tauri/themes/` also need an entry in `BUILT_IN`,
-a translated name (`theme.name.<id>` in all 30 locales, see AGENTS.md) and
+a translated name (`theme.name.<id>` in all locales, see AGENTS.md) and
 `cargo test --lib themes`. New themes go to the catalog instead.
 
 ## 6. Licensing and credit

@@ -259,7 +259,8 @@ function renderPage(lang: string, locale: Locale): string {
     () => `var I18N = /*__I18N_LOCALES__*/ ${payload};\n`,
   );
   html = withLanguageLinks(html, lang);
-  html = html.replaceAll("url(avatars/en/", `url(../avatars/${lang}/`);
+  const avatars = lang === "zh-TW" ? "zh-CN" : lang;
+  html = html.replaceAll("url(avatars/en/", `url(../avatars/${avatars}/`);
   html = html.replace(
     "<!DOCTYPE html>\n",
     `<!DOCTYPE html>\n${GENERATED} from index.html and i18n/${lang}.json. Do not edit. -->\n`,
