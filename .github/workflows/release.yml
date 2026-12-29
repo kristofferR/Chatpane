@@ -812,6 +812,9 @@ jobs:
         run: |
           set -euo pipefail
           VERSION="${TAG#v}"
+          # The older-Mac links start on the live release. Publish 3.6.0
+          # there once and keep those links pinned on every future release.
+          bridge_path="/releases/download/${MACOS_BRIDGE_TAG}/Chatpane_${MACOS_BRIDGE_TAG#v}_"
           base=$(gh api "repos/${REPO}/git/ref/heads/main" --jq '.object.sha')
           base_tree=$(gh api "repos/${REPO}/git/commits/${base}" --jq '.tree.sha')
           tree_entries='[]'
@@ -834,6 +837,7 @@ jobs:
             # one-component SVG path commands (e.g. the Windows logo's `v9.451`),
             # which the broader `v[0-9]+(\.[0-9]+)+` corrupted on every release.
             sed -i -E \
+              -e "/data-macos-bridge/ { s#/releases/download/v[0-9.]+/Chatpane_[0-9.]+_#${bridge_path}#g; b; }" \
               -e "s#/releases/download/v[0-9]+(\\.[0-9]+)+/#/releases/download/${TAG}/#g" \
               -e "s/(Carrier|Chatpane)_[0-9]+(\\.[0-9]+)+_/Chatpane_${VERSION}_/g" \
               -e "s/v[0-9]+\\.[0-9]+\\.[0-9]+/v${VERSION}/g" \

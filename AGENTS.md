@@ -99,9 +99,9 @@ platform read `latest.json`, which stays pinned to that release. The bridge and
 newer versions use `latest-v2.json`. Always publish both feeds.
 
 For the following release, raise the app, share extension and Homebrew cask
-minimum to 14.0, remove the Intel bridge build step and pre-14 workarounds,
-and link the 3.6.0 Intel and Apple silicon installers from the Mac download
-page. Exclude those links from the workflow's automatic version rewrites.
+minimum to 14.0 and remove the Intel bridge build step and pre-14 workarounds.
+Keep the Mac download page's `data-macos-bridge` links on their own lines so
+the release workflow continues to pin both installers to 3.6.0.
 
 Releases use curated notes, not a generator. Before pushing a `v*` tag, inspect
 the exact tag range and merged PRs and write the release title/body with human or
