@@ -6,6 +6,19 @@
 
 export type Load = (name: string) => unknown;
 
+export interface InboxThreadTypes {
+  isMessengerOrE2EEInbox(folderName: unknown): unknown;
+  isArmadilloSecure(threadType: unknown): unknown;
+}
+
+/** Messenger marks encrypted chats hidden even when they appear in the inbox. */
+export function isInboxThread(thread: Record<string, unknown>, types: InboxThreadTypes): boolean {
+  return (
+    types.isMessengerOrE2EEInbox(thread.folderName) === true &&
+    (thread.isHidden !== true || types.isArmadilloSecure(thread.threadType) === true)
+  );
+}
+
 export interface MessengerDatabase {
   tables: {
     threads: { get(key: unknown): Promise<unknown>; index(name: string): unknown };

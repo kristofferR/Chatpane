@@ -4,6 +4,7 @@
 // never by Facebook's labels, which are translated. Adapted from fMess's
 // 09-marks.js and the record-bar mark of toanbku/fmess#50
 // (github.com/toanbku/fmess, MIT; notice in lib/typing-block.ts).
+import { replyParts } from "./composer-keys";
 
 export const UI_ATTR = "data-chatpane-ui";
 
@@ -110,9 +111,10 @@ export function composerMarks(composer: Element, marks: Marks): void {
   // quoted message after it. Marked so that a theme needn't find it with a
   // :has() left of a combinator, which restyles the whole chat in WebKit
   // whenever a message arrives.
-  const title = bar?.querySelector("h3")?.parentElement;
-  if (title?.parentElement && title !== bar && title.parentElement !== bar) {
-    marks.set(title.parentElement, "reply-text");
+  const reply = replyParts(bar);
+  if (reply) {
+    const { title, text } = reply;
+    marks.set(text, "reply-text");
     marks.set(title, "reply-title");
     if (title.nextElementSibling) marks.set(title.nextElementSibling, "reply-quote");
   }

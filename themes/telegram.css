@@ -102,7 +102,7 @@
 /* With an accent, the open chat is the accent colour in both modes. Its text,
    and the time in your bubbles, take the colour Chatpane picks for text on
    the accent (black or white). */
-:root:has(style[data-chatpane-accent]:not(:empty)) {
+:root:has(> :where(head) > style[data-chatpane-accent]:not(:empty), > style[data-chatpane-accent]:not(:empty)) {
   --tg-selected: var(--chatpane-brand);
   --tg-on-selected: var(--chatpane-out-text);
   --tg-on-selected-2: var(--chatpane-out-text);
@@ -110,7 +110,7 @@
   --tg-meta-out: var(--chatpane-out-text);
 }
 @supports (color: color-mix(in srgb, red, blue)) {
-  :root:has(style[data-chatpane-accent]:not(:empty)) {
+  :root:has(> :where(head) > style[data-chatpane-accent]:not(:empty), > style[data-chatpane-accent]:not(:empty)) {
     --tg-on-selected-2: color-mix(in srgb, var(--chatpane-out-text) 85%, transparent);
   }
 }
@@ -292,6 +292,7 @@ html[data-chatpane-chats] [role="main"]::after {
   position: absolute;
   inset: 0;
   z-index: -1;
+  contain: strict;
   will-change: transform;
   pointer-events: none;
 }
@@ -306,12 +307,12 @@ html[data-chatpane-chats] [role="main"]::after {
 }
 
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone][data-mw-file-dropzone],
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
 /* The details beside the chat keep the solid page colour. */
-html[data-chatpane-chats] [data-chatpane-chat-row] > :nth-child(2) {
+html[data-chatpane-chats] [data-chatpane-chat-row] > [data-chatpane-ui="details"] {
   --messenger-card-background: var(--chatpane-page) !important;
   background: var(--chatpane-page) !important;
 }

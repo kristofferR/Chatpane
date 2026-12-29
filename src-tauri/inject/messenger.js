@@ -647,6 +647,9 @@
   }
 
   // inject/src/messenger/lib/messenger-db.ts
+  function isInboxThread(thread2, types) {
+    return types.isMessengerOrE2EEInbox(thread2.folderName) === true && (thread2.isHidden !== true || types.isArmadilloSecure(thread2.threadType) === true);
+  }
   async function readMessengerDatabase(load, read, timeoutMs = 750) {
     if (typeof load !== "function") return null;
     const run2 = async () => {
@@ -4405,11 +4408,13 @@ ${button.innerHTML}`)
     if (state3.isComposing || state3.compositionActive || state3.keyCode === 229) return true;
     return state3.requireAccelerator && !state3.acceleratorPressed && !state3.shiftKey;
   }
+  function replyParts(bar) {
+    const title = bar?.querySelector("h3")?.parentElement;
+    const text2 = title?.parentElement;
+    return title && text2 && title !== bar && text2 !== bar ? { title, text: text2 } : null;
+  }
   var VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.78 4.72";
   var isVoiceClipCancelIcon = (path) => !!path?.startsWith(VOICE_CLIP_CANCEL_ICON);
-  function shouldEscapeCancelVoiceClip(state3) {
-    return state3.key === "Escape" && !state3.isComposing && !state3.defaultPrevented && !state3.escapeOwnedElsewhere && state3.inChat;
-  }
 
   // inject/src/messenger/lib/emoji-images.ts
   var FACEBOOK_EMOJI_PATH = "/images/emoji.php/";
@@ -4753,30 +4758,91 @@ ${button.innerHTML}`)
     const editor = target.closest(composerSelector);
     return !!editor?.closest('[role="main"]');
   }
-  var isShown2 = (element2) => {
-    const rect = element2.getBoundingClientRect();
-    return rect.width > 0 && rect.height > 0;
-  };
+  var overlaySelector = '[role="dialog"], [role="menu"], [role="listbox"]';
+  var textboxSelector = '[role="main"] [role="textbox"][contenteditable="true"]';
+  function composerRegion2(box) {
+    const region = box.closest('[role="region"]');
+    return region && box.closest('[role="main"]')?.contains(region) && !region.querySelector('[role="log"]') ? region : null;
+  }
+  function keepComposerFocus(box, from, picker = false) {
+    const guard = new AbortController();
+    const stop = () => guard.abort();
+    const options = { capture: true, signal: guard.signal };
+    window.addEventListener("pointerdown", stop, options);
+    window.addEventListener("keydown", stop, options);
+    const timer2 = setTimeout(stop, picker ? 400 : 100);
+    guard.signal.addEventListener("abort", () => clearTimeout(timer2));
+    const restore2 = () => {
+      if (guard.signal.aborted) return;
+      if (!box.isConnected || !isShown(box)) return stop();
+      if (picker && (from.getAttribute("aria-expanded") === "true" && from.isConnected || firstShown(overlaySelector))) {
+        requestAnimationFrame(restore2);
+        return;
+      }
+      const active = document.activeElement;
+      if (active && !box.contains(active) && active !== document.body && active !== document.documentElement && !from.contains(active) && isShown(active) && !active.matches(
+        '[role="main"] :is([role="log"], [role="grid"], [role="row"], [role="gridcell"], [data-scope="messages_table"])'
+      )) {
+        return stop();
+      }
+      if (!box.contains(active)) box.focus({ preventScroll: true });
+      if (picker) {
+        window.addEventListener(
+          "focusin",
+          (event) => {
+            if (event.target === from && !firstShown(overlaySelector) && box.isConnected) {
+              box.focus({ preventScroll: true });
+            }
+            stop();
+          },
+          options
+        );
+      } else stop();
+    };
+    requestAnimationFrame(restore2);
+  }
   function voiceClipCancelButton() {
     return [...document.querySelectorAll('[role="main"] [role="button"]')].find(
-      (button) => isVoiceClipCancelIcon(button.querySelector("svg path")?.getAttribute("d")) && isShown2(button)
+      (button) => isVoiceClipCancelIcon(button.querySelector("svg path")?.getAttribute("d")) && isShown(button)
     );
   }
-  function onVoiceClipEscape(event) {
-    if (event.key !== "Escape") return;
+  function replyCancelButton(bar) {
+    const reply = replyParts(bar);
+    if (!bar || !reply || !isShown(bar)) return;
+    return [...bar.querySelectorAll('[role="button"]')].reverse().find((button) => !reply.text.contains(button) && isShown(button));
+  }
+  function onComposerEscape(event, opener) {
+    if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || isMediaZoomActive() || document.fullscreenElement || firstShown(`[${MEDIA_VIEWER_ATTR}]`))
+      return;
+    const box = document.activeElement?.closest(textboxSelector) ?? firstShown(textboxSelector);
+    const region = box && composerRegion2(box);
+    let picker = region && firstShown('[role="button"][aria-expanded="true"]', region);
+    const popup = document.activeElement?.closest(overlaySelector) ?? firstShown(overlaySelector);
+    if (region && popup && !picker) {
+      if (popup.id)
+        picker = firstShown(`[role="button"][aria-controls~="${CSS.escape(popup.id)}"]`, region);
+      if (!picker && opener && region.contains(opener)) picker = opener;
+    }
+    if (picker && box) {
+      keepComposerFocus(box, picker, true);
+      return;
+    }
     const target = event.target;
     const inChat = target === document.body || target === document.documentElement || target instanceof Element && !!target.closest('[role="main"]');
-    const escapeOwnedElsewhere = isMediaZoomActive() || !!document.fullscreenElement || [...document.querySelectorAll(`[role="dialog"], [role="menu"], [${MEDIA_VIEWER_ATTR}]`)].some(
-      isShown2
-    );
-    if (!shouldEscapeCancelVoiceClip({
-      key: event.key,
-      isComposing: event.isComposing,
-      defaultPrevented: event.defaultPrevented,
-      escapeOwnedElsewhere,
-      inChat
-    }))
-      return;
+    if (!inChat || popup) return;
+    if (box && region && box.contains(document.activeElement) && target instanceof Element && box.contains(target)) {
+      if (box.getAttribute("aria-expanded") === "true" || box.hasAttribute("aria-activedescendant"))
+        return;
+      const bar = region.previousElementSibling;
+      const close = replyCancelButton(bar);
+      if (close && bar) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        close.click();
+        keepComposerFocus(box, bar);
+        return;
+      }
+    }
     const cancel = voiceClipCancelButton();
     if (!cancel) return;
     event.preventDefault();
@@ -4817,7 +4883,26 @@ ${button.innerHTML}`)
       },
       true
     );
-    document.addEventListener("keydown", onVoiceClipEscape, true);
+    let opener;
+    document.addEventListener(
+      "click",
+      (event) => {
+        if (!(event.target instanceof Element) || event.target.closest(overlaySelector)) return;
+        const trigger = event.target.closest('[role="button"][aria-haspopup]');
+        opener = trigger ? new WeakRef(trigger) : void 0;
+      },
+      true
+    );
+    window.addEventListener(
+      "keydown",
+      (event) => {
+        if (event.key !== "Escape" || compositionActive || event.isComposing || event.keyCode === 229)
+          return;
+        onComposerEscape(event, opener?.deref());
+        opener = void 0;
+      },
+      true
+    );
   }
 
   // inject/src/messenger/lib/chat-row-menu.ts
@@ -7498,16 +7583,10 @@ ${button.innerHTML}`)
     const rect = element2.getBoundingClientRect();
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
   }
-  function visibleClipFor(image) {
-    let clip = {
-      top: -PREFETCH_MARGIN,
-      right: innerWidth + PREFETCH_MARGIN,
-      bottom: innerHeight + PREFETCH_MARGIN,
-      left: -PREFETCH_MARGIN
-    };
+  function visibleClipFor(image, viewport) {
     const dialog = image.closest('[role="dialog"]');
-    if (!dialog) return clip;
-    clip = intersectImageClips(clip, expandedImageClip(rectOf2(dialog), PREFETCH_MARGIN));
+    if (!dialog) return viewport;
+    let clip = intersectImageClips(viewport, expandedImageClip(rectOf2(dialog), PREFETCH_MARGIN));
     let ancestor = image.parentElement;
     while (ancestor && ancestor !== dialog) {
       if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
@@ -7525,6 +7604,7 @@ ${button.innerHTML}`)
     const pending = /* @__PURE__ */ new Set();
     const previousLoading = /* @__PURE__ */ new WeakMap();
     let scanTimer2;
+    let scrolled = null;
     let watching = false;
     const applyLoading = (image, applied2) => {
       const entry = previousLoading.get(image);
@@ -7552,20 +7632,34 @@ ${button.innerHTML}`)
     });
     const scan = () => {
       scanTimer2 = void 0;
+      const pane = scrolled;
+      scrolled = null;
+      const viewport = expandedImageClip(
+        { top: 0, right: innerWidth, bottom: innerHeight, left: 0 },
+        PREFETCH_MARGIN
+      );
+      const visible = [];
       for (const image of pending) {
         if (!image.isConnected) {
           pending.delete(image);
           continue;
         }
-        const imageRect = rectOf2(image);
-        if (hasImageArea(imageRect) && intersectsImageClip(imageRect, visibleClipFor(image))) {
-          promote(image);
-        }
+        if (pane && !pane.contains(image)) continue;
+        const rect = rectOf2(image);
+        if (!hasImageArea(rect) || !intersectsImageClip(rect, viewport)) continue;
+        if (intersectsImageClip(rect, visibleClipFor(image, viewport))) visible.push(image);
       }
+      for (const image of visible) promote(image);
       syncWatchers();
     };
-    const scheduleScan = () => {
-      if (pending.size === 0 || scanTimer2 !== void 0) return;
+    const scheduleScan = (event) => {
+      if (pending.size === 0) return;
+      const pane = event?.type === "scroll" && event.target instanceof Element ? event.target : null;
+      if (scanTimer2 !== void 0) {
+        if (pane !== scrolled) scrolled = null;
+        return;
+      }
+      scrolled = pane;
       scanTimer2 = setTimeout(scan, SCAN_DELAY_MS);
     };
     const startWatching = () => {
@@ -7584,6 +7678,7 @@ ${button.innerHTML}`)
       if (scanTimer2 !== void 0) {
         clearTimeout(scanTimer2);
         scanTimer2 = void 0;
+        scrolled = null;
       }
     };
     const syncWatchers = () => {
@@ -9720,11 +9815,23 @@ ${button.innerHTML}`)
     constructor() {
       __publicField(this, "states", /* @__PURE__ */ new Map());
       __publicField(this, "rowAbsences", /* @__PURE__ */ new Map());
+      __publicField(this, "inboxMute");
+    }
+    /** Newer keyed reads and mute icons win until the next inbox snapshot. */
+    setInbox(read) {
+      this.inboxMute = read;
+      if (!read) return;
+      for (const id of this.states.keys()) {
+        if (read(id) === void 0) continue;
+        this.states.delete(id);
+        this.rowAbsences.delete(id);
+      }
     }
     observe(id, muted) {
       if (!id || muted === void 0) return;
       this.rowAbsences.delete(id);
-      if (this.states.has(id)) this.states.delete(id);
+      this.states.delete(id);
+      if (this.inboxMute?.(id) === muted) return;
       this.states.set(id, muted);
       if (this.states.size > MUTED_THREAD_LIMIT) {
         const oldest = this.states.keys().next().value;
@@ -9738,7 +9845,7 @@ ${button.innerHTML}`)
         this.observe(id, muted);
         return;
       }
-      if (!this.isMuted(id)) {
+      if (!this.states.get(id)) {
         this.rowAbsences.delete(id);
         return;
       }
@@ -9753,7 +9860,7 @@ ${button.innerHTML}`)
       }
     }
     isMuted(id) {
-      return this.states.get(id) === true;
+      return this.states.get(id) ?? this.inboxMute?.(id) ?? false;
     }
     /**
      * Milliseconds until the next mute-icon absence confirmation for a currently
@@ -9774,7 +9881,7 @@ ${button.innerHTML}`)
     }
     knownMutedUnread(unreadIds) {
       for (const id of unreadIds) {
-        if (this.states.get(id) === true) return true;
+        if (this.isMuted(id)) return true;
       }
       return false;
     }
@@ -11126,10 +11233,111 @@ ${time}`;
     return (settings?.hide_avatars ?? settings?.hide_names_avatars) === true;
   }
 
+  // inject/src/messenger/lib/scrollbars.ts
+  var INDICATOR_MIN_HEIGHT = 24;
+  var INDICATOR_INSET = 9;
+  function indicatorPlace(box, scroll) {
+    const range = scroll.scrollHeight - scroll.clientHeight;
+    if (range <= 1 || box.height <= 0 || scroll.scrollHeight <= 0) return null;
+    const height = Math.min(
+      box.height,
+      Math.max(INDICATOR_MIN_HEIGHT, box.height * scroll.clientHeight / scroll.scrollHeight)
+    );
+    const progress = Math.min(1, Math.max(0, scroll.scrollTop / range));
+    return {
+      left: box.right - INDICATOR_INSET,
+      top: box.top + (box.height - height) * progress,
+      height
+    };
+  }
+
+  // inject/src/messenger/features/scrollbars.ts
+  var KIND_ATTR = "data-chatpane-scrollbars";
+  var SCROLL_INDICATOR_ID = "chatpane-scroll-indicator";
+  var CHATS_ATTR = "data-chatpane-chats";
+  var COVER_CHECK_MS = 250;
+  var HIDE_AFTER_MS = 800;
+  function drawsOverlayScrollbars(root) {
+    const host = document.createElement("div");
+    host.style.cssText = "position:absolute;top:-200px;left:0;width:0;height:0;overflow:hidden;";
+    const box = document.createElement("div");
+    box.style.cssText = "width:100px;height:100px;overflow:scroll;";
+    host.attachShadow({ mode: "closed" }).append(box);
+    root.append(host);
+    const overlay = box.offsetWidth === box.clientWidth;
+    host.remove();
+    return overlay;
+  }
+  function initScrollbars() {
+    const html = document.documentElement;
+    const overlay = drawsOverlayScrollbars(html);
+    html.setAttribute(KIND_ATTR, overlay ? "overlay" : "classic");
+    if (overlay) return;
+    const indicator = document.createElement("div");
+    indicator.id = SCROLL_INDICATOR_ID;
+    indicator.setAttribute("aria-hidden", "true");
+    html.append(indicator);
+    let scrolled = null;
+    let frame = 0;
+    let shownHeight = 0;
+    let coverPane = null;
+    let coverCheckedAt = Number.NEGATIVE_INFINITY;
+    let covered = false;
+    let hideTimer = 0;
+    const hide = () => {
+      indicator.style.opacity = "0";
+    };
+    const draw = (now) => {
+      frame = 0;
+      const pane = scrolled;
+      scrolled = null;
+      if (!pane?.isConnected) return;
+      const rect = pane.getBoundingClientRect();
+      const place = indicatorPlace(rect, pane);
+      if (!place) return;
+      if (pane !== coverPane || now - coverCheckedAt > COVER_CHECK_MS) {
+        coverPane = pane;
+        coverCheckedAt = now;
+        const x = place.left + 3;
+        covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
+          (y) => {
+            const hit = document.elementFromPoint(x, y);
+            return hit !== null && hit !== indicator && !pane.contains(hit);
+          }
+        );
+      }
+      clearTimeout(hideTimer);
+      if (covered) return hide();
+      if (place.height !== shownHeight) {
+        shownHeight = place.height;
+        indicator.style.height = `${place.height}px`;
+      }
+      indicator.style.transform = `translate(${place.left}px, ${place.top}px)`;
+      indicator.style.opacity = "1";
+      hideTimer = setTimeout(() => {
+        hide();
+        coverPane = null;
+      }, HIDE_AFTER_MS);
+    };
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (!html.hasAttribute(CHATS_ATTR) || !(event.target instanceof Element)) return;
+        scrolled = event.target;
+        if (!frame) frame = requestAnimationFrame(draw);
+      },
+      { capture: true, passive: true }
+    );
+  }
+
   // inject/src/messenger/features/hide-names.ts
   var IDENTITY_ATTR = "data-chatpane-private-identity";
   var AVATAR_ATTR = "data-chatpane-private-avatar";
   var THREAD_ROW_SEL = '[role="grid"] a[href*="/t/"], [role="navigation"] a[href*="/t/"]';
+  var PROFILE_LINK_SEL = 'a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]';
+  var DETAILS_SEL = '[data-chatpane-chat-row] > :nth-child(2), [data-chatpane-ui="details"]';
+  var SEARCH_HEADING = 'h3[dir="auto"], h3 [dir="auto"]';
+  var SEARCH_INPUT = 'input[type="search"], input[role="searchbox"], input[role="combobox"]';
   var TEXT_SURFACE_SEL = "span, div, h1, h2, h3, h4";
   var VISUAL_SEL = 'img, svg, image, [style*="background-image"]';
   var PREFIX_HIGHLIGHT = "chatpane-private-identity";
@@ -11370,10 +11578,56 @@ ${time}`;
         markDeepest(firstLine);
       }
     }
+    function markSearchResult(row, name) {
+      mark(name);
+      for (const picture of row.querySelectorAll(
+        'img:not([src*="emoji.php"]), svg image, [role="img"], [style*="background-image"]'
+      )) {
+        const line = picture.closest('[dir="auto"]');
+        if (line && row.contains(line) && textValue(line)) continue;
+        if (picture.parentElement?.closest('[role="img"]')) continue;
+        const rect = visibleRect(picture);
+        if (rect && rect.width >= 20 && rect.height >= 20) markAvatar(picture);
+      }
+      if (!namesHidden()) return;
+      for (const snippet of row.querySelectorAll('[dir="auto"]')) {
+        if (name.contains(snippet) || snippet.contains(name) || snippet.querySelector('[dir="auto"]'))
+          continue;
+        const rect = visibleRect(snippet);
+        if (rect) markPreviewNames(snippet, rect, row.matches('[role="option"]') ? null : []);
+      }
+    }
+    function markSearchResults() {
+      for (const input of document.querySelectorAll(`[role="navigation"] :is(${SEARCH_INPUT})`)) {
+        const ids = input.getAttribute("aria-controls")?.trim().split(/\s+/) ?? [];
+        const lists = ids.map((id) => document.getElementById(id));
+        const inline = input.closest('[role="navigation"]')?.querySelector('[role="listbox"]');
+        if (inline && !lists.includes(inline)) lists.push(inline);
+        for (const list of lists) {
+          if (!list?.matches('[role="listbox"]')) continue;
+          for (const row of list.querySelectorAll('[role="option"]')) {
+            const name = row.querySelector(SEARCH_HEADING) ?? [...row.querySelectorAll('[dir="auto"]')].find(
+              (el) => textValue(el) && !el.querySelector('[dir="auto"]')
+            );
+            if (name) markSearchResult(row, name);
+          }
+        }
+      }
+      const searchPanes = [...document.querySelectorAll(DETAILS_SEL)].filter(
+        (pane) => pane.querySelector(`${SEARCH_INPUT}, input[type="text"], input:not([type])`)
+      );
+      for (const details of searchPanes) {
+        for (const row of details.querySelectorAll('[role="button"]:not([aria-expanded])')) {
+          const name = row.querySelector(SEARCH_HEADING);
+          if (name) markSearchResult(row, name);
+        }
+      }
+      return searchPanes;
+    }
     function mainPane() {
       return document.querySelector('[role="main"]') || document.querySelector("main");
     }
-    function markThreadHeader(main3) {
+    function markThreadHeader(main3, searchPanes) {
       const mr = main3.getBoundingClientRect();
       const headerBottom = mr.top + 96;
       const actionStart = mr.right - 150;
@@ -11390,15 +11644,15 @@ ${time}`;
         }
         a = a.parentElement;
       }
-      const scrolledContent = (el) => Boolean(el.closest('[role="article"]')) || Boolean(list?.contains(el));
+      const outsideHeader = (el) => Boolean(list?.contains(el)) || Boolean(el.closest('[role="article"], [role="log"]')) || searchPanes.some((pane) => pane.contains(el));
       main3.querySelectorAll(TEXT_SURFACE_SEL).forEach((el) => {
-        if (!inHeader(el) || !visible(el) || el.closest('[contenteditable="true"]')) return;
+        if (outsideHeader(el) || !inHeader(el) || !visible(el) || el.closest('[contenteditable="true"]'))
+          return;
         if (!textValue(el) || [...el.children].some((child) => textValue(child))) return;
-        if (scrolledContent(el)) return;
         mark(el);
       });
       main3.querySelectorAll(VISUAL_SEL).forEach((el) => {
-        if (!inHeader(el) || !visible(el) || scrolledContent(el)) return;
+        if (outsideHeader(el) || !inHeader(el) || !visible(el)) return;
         const r = el.getBoundingClientRect();
         if (r.width >= 20 && r.height >= 20) markAvatar(el);
       });
@@ -11409,17 +11663,21 @@ ${time}`;
       );
     }
     function markMixedProfileLinks(main3) {
-      main3.querySelectorAll(
-        'a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]'
-      ).forEach((link) => {
-        if (!visible(link)) return;
+      for (const link of main3.querySelectorAll(PROFILE_LINK_SEL)) {
+        if (!visible(link)) continue;
         const nodes = [link, ...link.querySelectorAll("*")];
         const pictures = nodes.filter(isPicture);
         pictures.forEach(markAvatar);
-        if (!textValue(link) || !pictures.length) return;
-        const textBesidePicture = pictures[0] === link || hasBareText(link) || nodes.some((el) => hasBareText(el) && pictures.some((pic) => el.contains(pic)));
-        if (textBesidePicture) mark(link);
-      });
+        if (!textValue(link) || !pictures.length) continue;
+        for (const el of nodes) {
+          if (!hasBareText(el)) continue;
+          if (pictures[0] === link || pictures.some((picture) => el.contains(picture))) {
+            want(link, IDENTITY_ATTR);
+            break;
+          }
+          want(el, IDENTITY_ATTR);
+        }
+      }
     }
     function markThreadMessages(main3) {
       main3.querySelectorAll('[role="article"]').forEach((article) => {
@@ -11474,9 +11732,10 @@ ${time}`;
         wantedRanges = [];
         if (on2()) {
           markConversationRows();
+          const searchPanes = markSearchResults();
           const main3 = mainPane();
           if (main3) {
-            markThreadHeader(main3);
+            markThreadHeader(main3, searchPanes);
             markThreadMessages(main3);
             markMixedProfileLinks(main3);
           }
@@ -11515,10 +11774,15 @@ ${time}`;
         if (records.some((record5) => record5.removedNodes.length > 0)) {
           pruneDetachedRanges();
         }
-        if (records.some(
-          (record5) => record5.type !== "characterData" || record5.target.parentElement?.closest(THREAD_ROW_SEL)
-        )) {
+        for (const record5 of records) {
+          const target = record5.target;
+          if (target instanceof Element && target.id === SCROLL_INDICATOR_ID) continue;
+          if (record5.type === "characterData" && !target.parentElement?.closest(
+            `${THREAD_ROW_SEL}, [role="option"], ${DETAILS_SEL}, ${PROFILE_LINK_SEL}`
+          ))
+            continue;
           schedule2();
+          break;
         }
       });
       observer.observe(document.documentElement, {
@@ -11526,7 +11790,17 @@ ${time}`;
         subtree: true,
         characterData: true,
         attributes: true,
-        attributeFilter: ["aria-label", "href", "role", "src", "style"]
+        attributeFilter: [
+          "aria-label",
+          "aria-controls",
+          "aria-expanded",
+          "data-chatpane-chat-row",
+          "dir",
+          "href",
+          "role",
+          "src",
+          "style"
+        ]
       });
       window.addEventListener("resize", schedule2);
       document.addEventListener("visibilitychange", onVisibilityChange);
@@ -11981,9 +12255,10 @@ ${time}`;
     marks.set(composer2, "composer");
     const bar = composer2.previousElementSibling;
     if (bar) marks.set(bar, "composer-bar");
-    const title = bar?.querySelector("h3")?.parentElement;
-    if (title?.parentElement && title !== bar && title.parentElement !== bar) {
-      marks.set(title.parentElement, "reply-text");
+    const reply = replyParts(bar);
+    if (reply) {
+      const { title, text: text2 } = reply;
+      marks.set(text2, "reply-text");
       marks.set(title, "reply-title");
       if (title.nextElementSibling) marks.set(title.nextElementSibling, "reply-quote");
     }
@@ -12082,6 +12357,8 @@ ${time}`;
   // inject/src/messenger/features/theme-marks.ts
   var HOOKS_ATTR = "data-chatpane-theme-hooks";
   var LIST_ATTR = "data-chatpane-list";
+  var FRAME_ATTR = "data-chatpane-frame";
+  var WALLPAPER_ATTR = "data-chatpane-wallpaper";
   var PASS_MS = 1e3;
   var LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
   function initThemeMarks() {
@@ -12091,29 +12368,45 @@ ${time}`;
     const root = document.documentElement;
     const hooked = () => root.hasAttribute(HOOKS_ATTR);
     let markedList = null;
-    const listMarked = (list) => {
+    const markList = (list) => {
+      const frame = list?.parentElement;
+      for (const el of document.querySelectorAll(`[${LIST_ATTR}], [${FRAME_ATTR}]`)) {
+        if (el !== list) el.removeAttribute(LIST_ATTR);
+        if (el !== frame) el.removeAttribute(FRAME_ATTR);
+      }
+      list?.toggleAttribute(LIST_ATTR, true);
+      frame?.toggleAttribute(FRAME_ATTR, true);
       if (list === markedList) return;
       markedList = list;
       document.dispatchEvent(new Event(LIST_CHANGED_EVENT));
     };
+    let wallpapers = [];
+    const markWallpapers = (log) => {
+      const next = [];
+      const zone = log?.parentElement?.closest("[data-mw-file-dropzone]");
+      if (zone && log) {
+        for (let el = log.parentElement; el && el !== zone; el = el.parentElement) {
+          if (el.style.backgroundImage) next.push(el);
+        }
+      }
+      for (const el of wallpapers) if (!next.includes(el)) el.removeAttribute(WALLPAPER_ATTR);
+      for (const el of next) el.toggleAttribute(WALLPAPER_ATTR, true);
+      wallpapers = next;
+    };
     const clear = () => {
       for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
         element2.removeAttribute(UI_ATTR);
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`))
-        element2.removeAttribute(LIST_ATTR);
-      listMarked(null);
+      markList(null);
+      markWallpapers(null);
     };
     const pass = () => {
       if (document.hidden || !hooked()) return;
       const marks = /* @__PURE__ */ new Map();
       const main3 = document.querySelector('[role="main"]');
       const log = main3?.querySelector('[role="log"]') ?? null;
+      markWallpapers(log);
       const list = main3?.parentElement?.querySelector(':scope > [role="navigation"]') ?? null;
-      for (const element2 of document.querySelectorAll(`[${LIST_ATTR}]`)) {
-        if (element2 !== list) element2.removeAttribute(LIST_ATTR);
-      }
-      if (list && !list.hasAttribute(LIST_ATTR)) list.setAttribute(LIST_ATTR, "");
-      listMarked(list);
+      markList(list);
       if (list) listHeaderMarks(list, marks);
       const textbox = main3?.querySelector('[role="textbox"][contenteditable="true"]');
       const region = textbox?.closest('[role="region"]');
@@ -13440,7 +13733,7 @@ ${time}`;
   var HIDE_AVATARS = "data-chatpane-hide-avatars";
   var BUBBLE_BOX = "data-chatpane-bubble-box";
   var REACTIONS_BOX = "data-chatpane-reactions-box";
-  var KIND_ATTR = "data-chatpane-chat-kind";
+  var KIND_ATTR2 = "data-chatpane-chat-kind";
   var ME_VARS = [
     "--chatpane-me-name",
     "--chatpane-me-picture",
@@ -13459,15 +13752,20 @@ ${time}`;
   var NAMES_KEEP = 500;
   var WATCH_MS = 1e3;
   var TOOLBAR = '[role="toolbar"]';
-  var isToolbarNode = (node) => node instanceof Element && (node.matches(TOOLBAR) || !node.matches(MESSAGE_ROW) && node.querySelector(TOOLBAR) !== null && node.querySelector(MESSAGE_ROW) === null);
-  function onlyToolbarChanges(records) {
-    return records.every((record5) => {
-      const target = record5.target instanceof Element ? record5.target : record5.target.parentElement;
-      if (target?.closest(TOOLBAR)) return true;
-      if (record5.type !== "childList") return false;
-      const nodes = [...record5.addedNodes, ...record5.removedNodes];
-      return nodes.length > 0 && nodes.every(isToolbarNode);
-    });
+  function isToolbarNode(node) {
+    while (node instanceof Element && !node.matches(MESSAGE_ROW)) {
+      if (node.matches(TOOLBAR)) return true;
+      if (node.childElementCount !== 1) return false;
+      node = node.firstElementChild;
+    }
+    return false;
+  }
+  function sameMarks(previous, next) {
+    for (const key in next) {
+      const field = key;
+      if (previous[field] !== next[field]) return false;
+    }
+    return true;
   }
   function readRow2(element2) {
     const picture = element2.querySelector(SENDER_PICTURE);
@@ -13495,12 +13793,13 @@ ${time}`;
     const root = document.documentElement;
     const hooked = () => root.hasAttribute(HOOKS_ATTR3);
     let log = null;
-    let frame = 0;
+    let scheduled = false;
     let thread2 = null;
     const sent = /* @__PURE__ */ new Map();
     const tries = /* @__PURE__ */ new Map();
     const missing = /* @__PURE__ */ new Set();
     let readAt = 0;
+    let retryTimer = 0;
     let reading = false;
     const names = /* @__PURE__ */ new Map();
     const namesAsked = /* @__PURE__ */ new Set();
@@ -13520,6 +13819,8 @@ ${time}`;
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
     );
     const readChat = async (id, load, asked) => {
+      clearTimeout(retryTimer);
+      retryTimer = 0;
       reading = true;
       readAt = Date.now();
       const notices = messageNotices;
@@ -13757,12 +14058,14 @@ ${time}`;
         }
       }
       unwatch = [];
+      clearTimeout(retryTimer);
+      retryTimer = 0;
       clearTimeout(receiptsTimer);
       receiptsTimer = 0;
       receipts = null;
       messagesChanged = false;
     };
-    const showKind = () => put(root, KIND_ATTR, hooked() && log?.isConnected && kind ? kind : null);
+    const showKind = () => put(root, KIND_ATTR2, hooked() && log?.isConnected && kind ? kind : null);
     const showMe = () => {
       const on2 = hooked();
       const hideNames = root.hasAttribute(HIDE_NAMES);
@@ -13780,7 +14083,8 @@ ${time}`;
         on2 && !root.hasAttribute(HIDE_AVATARS) && me.picture ? cssUrl(me.picture) : null
       );
     };
-    const marked = /* @__PURE__ */ new Set();
+    const marked = /* @__PURE__ */ new Map();
+    let elements = null;
     const boxes = /* @__PURE__ */ new WeakMap();
     const markBoxes = (element2, reactions) => {
       const found = reactions ? reactionBoxes(element2) : null;
@@ -13796,8 +14100,7 @@ ${time}`;
       } else boxes.delete(element2);
     };
     const apply2 = (element2, marks) => {
-      if (marks) marked.add(element2);
-      else marked.delete(element2);
+      if (!marks) marked.delete(element2);
       const hideNames = root.hasAttribute(HIDE_NAMES);
       const hideAvatars = root.hasAttribute(HIDE_AVATARS);
       put(element2, "data-chatpane-sender", marks?.sender ?? null);
@@ -13827,14 +14130,14 @@ ${time}`;
         marks?.runStart && marks.name && !hideNames ? cssString(marks.name) : null
       );
     };
-    const clearRows = (scope) => {
-      for (const element2 of scope.querySelectorAll(MESSAGE_ROW)) apply2(element2, null);
+    const clearRows = () => {
+      elements = null;
+      for (const element2 of marked.keys()) apply2(element2, null);
     };
     const mark = () => {
-      frame = 0;
+      scheduled = false;
       if (!hooked()) return;
-      for (const element2 of marked) if (!element2.isConnected) apply2(element2, null);
-      if (!log?.isConnected) return;
+      if (!log?.isConnected) return clearRows();
       const load = pageRequire();
       const id = threadIdFromHref(location.pathname);
       if (id !== thread2) {
@@ -13849,8 +14152,12 @@ ${time}`;
       }
       showKind();
       me.id ?? (me.id = accountId(document.cookie));
-      const elements = [...log.querySelectorAll(MESSAGE_ROW)];
-      const rows = elements.map(readRow2);
+      if (!elements) {
+        elements = [...log.querySelectorAll(MESSAGE_ROW)];
+        const current2 = new Set(elements);
+        for (const element2 of marked.keys()) if (!current2.has(element2)) apply2(element2, null);
+      }
+      const rows = elements.map((element2) => marked.get(element2)?.row ?? readRow2(element2));
       const marks = messageMarks(rows, {
         me: me.id,
         meName: me.name,
@@ -13859,7 +14166,13 @@ ${time}`;
         receipts,
         missing
       });
-      elements.forEach((element2, at) => apply2(element2, marks[at] ?? null));
+      elements.forEach((element2, at) => {
+        const previous = marked.get(element2);
+        const next = marks[at];
+        if (previous?.row && sameMarks(previous.marks, next)) return;
+        apply2(element2, next);
+        marked.set(element2, { row: rows[at], marks: next });
+      });
       if (!id || !load) return;
       if (!kindAsked) {
         kindAsked = true;
@@ -13872,8 +14185,12 @@ ${time}`;
       if ((unknown.length || messagesChanged) && !reading) {
         const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
         messagesChanged = false;
-        if (wait > 0) setTimeout(schedule2, wait);
-        else
+        if (wait > 0) {
+          retryTimer || (retryTimer = setTimeout(() => {
+            retryTimer = 0;
+            schedule2();
+          }, wait));
+        } else
           readChat(
             id,
             load,
@@ -13896,17 +14213,44 @@ ${time}`;
       });
     };
     const schedule2 = () => {
-      if (!frame && hooked()) frame = requestAnimationFrame(mark);
+      if (scheduled || !hooked()) return;
+      scheduled = true;
+      if (!elements && !document.hidden) queueMicrotask(mark);
+      else requestAnimationFrame(mark);
+    };
+    const invalidate = (element2) => {
+      const previous = marked.get(element2);
+      if (previous) previous.row = null;
     };
     const observer = new MutationObserver((records) => {
-      if (!onlyToolbarChanges(records)) schedule2();
+      for (const record5 of records) {
+        const target = record5.target;
+        if (!(target instanceof Element)) continue;
+        if (record5.attributeName === "style" && !(target instanceof HTMLImageElement)) continue;
+        if (target.closest(TOOLBAR)) continue;
+        if (record5.type === "childList" && [...record5.addedNodes, ...record5.removedNodes].every(isToolbarNode))
+          continue;
+        const row = target.closest(MESSAGE_ROW);
+        if (row) invalidate(row);
+        if (record5.attributeName === "data-scope" || !row && record5.type === "childList") {
+          elements = null;
+          for (const node of record5.addedNodes) {
+            if (!(node instanceof HTMLElement)) continue;
+            if (node.matches(MESSAGE_ROW)) invalidate(node);
+            else {
+              for (const child of node.querySelectorAll(MESSAGE_ROW)) invalidate(child);
+            }
+          }
+        } else if (!row) continue;
+        schedule2();
+      }
     });
     const clear = () => {
       observer.disconnect();
       log = null;
-      for (const element2 of marked) apply2(element2, null);
+      clearRows();
       for (const name of ME_VARS) root.style.removeProperty(name);
-      root.removeAttribute(KIND_ATTR);
+      root.removeAttribute(KIND_ATTR2);
       unwatchThread();
       thread2 = null;
     };
@@ -13916,9 +14260,12 @@ ${time}`;
       if (load && !profileRead) readMe(load).catch(() => {
       });
       const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
-      if (next === log) return;
+      if (next === log) {
+        if (log && !elements) schedule2();
+        return;
+      }
       observer.disconnect();
-      if (log) clearRows(log);
+      clearRows();
       log = next;
       if (!log) showKind();
       if (log) {
@@ -13926,7 +14273,7 @@ ${time}`;
           childList: true,
           subtree: true,
           attributes: true,
-          attributeFilter: ["data-message-id", "src", "alt"]
+          attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"]
         });
         schedule2();
       }
@@ -13941,6 +14288,7 @@ ${time}`;
       }
     };
     syncTimer();
+    watch2();
     document.addEventListener("visibilitychange", () => {
       syncTimer();
       if (!document.hidden) {
@@ -13949,16 +14297,17 @@ ${time}`;
       }
       if (log && !log.isConnected) {
         observer.disconnect();
-        clearRows(log);
+        clearRows();
         log = null;
       }
-      for (const element2 of marked) if (!element2.isConnected) apply2(element2, null);
+      for (const element2 of marked.keys()) if (!element2.isConnected) apply2(element2, null);
     });
     new MutationObserver(() => {
       syncTimer();
       if (!hooked()) return clear();
       showMe();
-      for (const element2 of marked) {
+      for (const [element2, previous] of marked) {
+        previous.row = null;
         if (root.hasAttribute(HIDE_NAMES)) {
           element2.removeAttribute("data-chatpane-sender-name");
           element2.style.removeProperty("--chatpane-sender-name");
@@ -16205,33 +16554,99 @@ ${time}`;
       return null;
     }
   }
+  function stateReader({ i64, load }, now) {
+    const { isThreadUnreadForViewer } = load("MWPIsThreadUnread");
+    if (typeof isThreadUnreadForViewer !== "function")
+      throw new Error("Messenger thread APIs changed");
+    const nowBig = BigInt(Math.floor(now));
+    const i64ToString = i64.to_string?.bind(i64);
+    return (thread2) => {
+      if (!thread2 || typeof thread2 !== "object") return null;
+      const unread = isThreadUnreadForViewer(thread2);
+      const expiry = parseMuteExpiry(
+        thread2.muteExpireTimeMs ?? 0,
+        i64ToString
+      );
+      if (typeof unread !== "boolean" || expiry === null) return null;
+      const state3 = { unread, muted: expiry === -1n || expiry > nowBig };
+      if (expiry > nowBig && expiry <= BigInt(Number.MAX_SAFE_INTEGER))
+        state3.muteUntil = Number(expiry);
+      return state3;
+    };
+  }
+  function createInboxReader(onChange) {
+    let watched;
+    let unsubscribe;
+    let generation2 = 0;
+    let cached = null;
+    return (load, now) => readMessengerDatabase(load, async (access) => {
+      const { db, i64, load: load2 } = access;
+      const table = db.tables.threads;
+      if (watched === table && cached) return cached;
+      const q = load2("ReQL");
+      const types = load2("LSMessagingThreadTypeUtil");
+      if (typeof types?.isMessengerOrE2EEInbox !== "function" || typeof types.isArmadilloSecure !== "function" || !i64.to_string)
+        return null;
+      const read = stateReader(access, now);
+      const query = q.fromTableAscending(table);
+      if (watched !== table) {
+        cached = null;
+        watched = void 0;
+        if (typeof unsubscribe === "function") unsubscribe();
+        unsubscribe = void 0;
+        if (query.subscribe) {
+          try {
+            unsubscribe = query.subscribe(() => {
+              if (watched !== table) return;
+              cached = null;
+              generation2++;
+              onChange();
+            });
+            watched = table;
+          } catch {
+          }
+        }
+      }
+      const started2 = generation2;
+      const rows = await q.toArrayAsync(query);
+      if (!Array.isArray(rows)) return null;
+      const states = /* @__PURE__ */ new Map();
+      const excluded = /* @__PURE__ */ new Set();
+      const unread = /* @__PURE__ */ new Map();
+      for (const row of rows) {
+        if (!row || typeof row !== "object") continue;
+        try {
+          const thread2 = row;
+          const id = i64.to_string(thread2.threadKey);
+          if (typeof id !== "string" || !/^\d+$/.test(id)) continue;
+          if (!isInboxThread(thread2, types)) {
+            if (thread2.folderName != null) excluded.add(id);
+            continue;
+          }
+          const state3 = read(thread2);
+          if (!state3) continue;
+          states.set(id, state3);
+          if (state3.unread) unread.set(id, state3);
+        } catch {
+        }
+      }
+      if (!states.size || started2 !== generation2) return null;
+      const snapshot = { states, excluded, unread };
+      if (watched === table) cached = snapshot;
+      return snapshot;
+    });
+  }
   function readThreadStates(ids, load, now, timeoutMs = 750) {
     return readMessengerDatabase(
       load,
-      async ({ db, i64, load: load2 }) => {
-        const { isThreadUnreadForViewer } = load2("MWPIsThreadUnread");
-        if (typeof isThreadUnreadForViewer !== "function") {
-          throw new Error("Messenger thread APIs changed");
-        }
+      async (access) => {
+        const { db, i64 } = access;
+        const read = stateReader(access, now);
         const states = /* @__PURE__ */ new Map();
-        const nowBig = BigInt(Math.floor(now));
-        const maxSafe = BigInt(Number.MAX_SAFE_INTEGER);
         for (const id of ids) {
           if (!/^\d+$/.test(id)) continue;
-          const thread2 = await db.tables.threads.get(i64.of_string(id));
-          if (!thread2 || typeof thread2 !== "object") continue;
-          const unread = isThreadUnreadForViewer(thread2);
-          const expiry = parseMuteExpiry(
-            thread2.muteExpireTimeMs,
-            i64.to_string?.bind(i64)
-          );
-          if (typeof unread !== "boolean" || expiry === null) continue;
-          const muted = expiry === -1n || expiry > nowBig;
-          const state3 = { unread, muted };
-          if (expiry > nowBig && expiry <= maxSafe) {
-            state3.muteUntil = Number(expiry);
-          }
-          states.set(id, state3);
+          const state3 = read(await db.tables.threads.get(i64.of_string(id)));
+          if (state3) states.set(id, state3);
         }
         return states;
       },
@@ -19039,10 +19454,7 @@ ${text2}`)) {
         const toCandidate = (row) => {
           if (!row || typeof row !== "object") return null;
           const thread2 = row;
-          if (types.isMessengerOrE2EEInbox(thread2.folderName) !== true) return null;
-          if (thread2.isHidden === true && types.isArmadilloSecure(thread2.threadType) !== true) {
-            return null;
-          }
+          if (!isInboxThread(thread2, types)) return null;
           const id = idString(thread2.threadKey);
           if (typeof id !== "string" || !/^\d+$/.test(id) || seen.has(id)) return null;
           seen.add(id);
@@ -20222,103 +20634,6 @@ ${text2}`)) {
     if (document.readyState === "loading")
       document.addEventListener("DOMContentLoaded", start2, { once: true });
     else start2();
-  }
-
-  // inject/src/messenger/lib/scrollbars.ts
-  var INDICATOR_MIN_HEIGHT = 24;
-  var INDICATOR_INSET = 9;
-  function indicatorPlace(box, scroll) {
-    const range = scroll.scrollHeight - scroll.clientHeight;
-    if (range <= 1 || box.height <= 0 || scroll.scrollHeight <= 0) return null;
-    const height = Math.min(
-      box.height,
-      Math.max(INDICATOR_MIN_HEIGHT, box.height * scroll.clientHeight / scroll.scrollHeight)
-    );
-    const progress = Math.min(1, Math.max(0, scroll.scrollTop / range));
-    return {
-      left: box.right - INDICATOR_INSET,
-      top: box.top + (box.height - height) * progress,
-      height
-    };
-  }
-
-  // inject/src/messenger/features/scrollbars.ts
-  var KIND_ATTR2 = "data-chatpane-scrollbars";
-  var INDICATOR_ID = "chatpane-scroll-indicator";
-  var CHATS_ATTR = "data-chatpane-chats";
-  var COVER_CHECK_MS = 250;
-  var HIDE_AFTER_MS = 800;
-  function drawsOverlayScrollbars(root) {
-    const host = document.createElement("div");
-    host.style.cssText = "position:absolute;top:-200px;left:0;width:0;height:0;overflow:hidden;";
-    const box = document.createElement("div");
-    box.style.cssText = "width:100px;height:100px;overflow:scroll;";
-    host.attachShadow({ mode: "closed" }).append(box);
-    root.append(host);
-    const overlay = box.offsetWidth === box.clientWidth;
-    host.remove();
-    return overlay;
-  }
-  function initScrollbars() {
-    const html = document.documentElement;
-    const overlay = drawsOverlayScrollbars(html);
-    html.setAttribute(KIND_ATTR2, overlay ? "overlay" : "classic");
-    if (overlay) return;
-    const indicator = document.createElement("div");
-    indicator.id = INDICATOR_ID;
-    indicator.setAttribute("aria-hidden", "true");
-    html.append(indicator);
-    let scrolled = null;
-    let frame = 0;
-    let shownHeight = 0;
-    let coverPane = null;
-    let coverCheckedAt = Number.NEGATIVE_INFINITY;
-    let covered = false;
-    let hideTimer = 0;
-    const hide = () => {
-      indicator.style.opacity = "0";
-    };
-    const draw = (now) => {
-      frame = 0;
-      const pane = scrolled;
-      scrolled = null;
-      if (!pane?.isConnected) return;
-      const rect = pane.getBoundingClientRect();
-      const place = indicatorPlace(rect, pane);
-      if (!place) return;
-      if (pane !== coverPane || now - coverCheckedAt > COVER_CHECK_MS) {
-        coverPane = pane;
-        coverCheckedAt = now;
-        const x = place.left + 3;
-        covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
-          (y) => {
-            const hit = document.elementFromPoint(x, y);
-            return hit !== null && hit !== indicator && !pane.contains(hit);
-          }
-        );
-      }
-      clearTimeout(hideTimer);
-      if (covered) return hide();
-      if (place.height !== shownHeight) {
-        shownHeight = place.height;
-        indicator.style.height = `${place.height}px`;
-      }
-      indicator.style.transform = `translate(${place.left}px, ${place.top}px)`;
-      indicator.style.opacity = "1";
-      hideTimer = setTimeout(() => {
-        hide();
-        coverPane = null;
-      }, HIDE_AFTER_MS);
-    };
-    document.addEventListener(
-      "scroll",
-      (event) => {
-        if (!html.hasAttribute(CHATS_ATTR) || !(event.target instanceof Element)) return;
-        scrolled = event.target;
-        if (!frame) frame = requestAnimationFrame(draw);
-      },
-      { capture: true, passive: true }
-    );
   }
 
   // inject/src/messenger/features/selection.ts
@@ -21827,7 +22142,6 @@ ${text2}`)) {
     const touchesMenu = (root) => root.closest(MENU_OR_DIALOG) !== null || root.querySelector(MENU) !== null;
     const queuedRoots = /* @__PURE__ */ new Set();
     const queuedTargets = /* @__PURE__ */ new Set();
-    let sweepNeeded = false;
     let menusChanged = false;
     function drain() {
       pending = false;
@@ -21846,9 +22160,7 @@ ${text2}`)) {
         scanShallow(target);
         if (!menus && target.isConnected && target.closest(MENU_OR_DIALOG)) menus = true;
       }
-      if (sweepNeeded) document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach(removeOrphanGlyph);
       if (menus) markReactionGlyphs();
-      sweepNeeded = false;
       menusChanged = false;
       observer?.takeRecords();
     }
@@ -21862,16 +22174,12 @@ ${text2}`)) {
       queuedRoots.clear();
       queuedTargets.clear();
       queuedRoots.add(document.documentElement);
-      sweepNeeded = true;
       menusChanged = true;
     }
     function schedule2(root = document.documentElement) {
       if (!on2()) return;
       queuedRoots.add(root);
-      if (root === document.documentElement) {
-        sweepNeeded = true;
-        menusChanged = true;
-      }
+      if (root === document.documentElement) menusChanged = true;
       collapseIfFull();
       flush();
     }
@@ -21883,7 +22191,7 @@ ${text2}`)) {
         for (const m of muts) {
           const target = m.target;
           if (m.type === "attributes") {
-            if (isGlyph(target)) continue;
+            if (isGlyph(target) || target.id === SCROLL_INDICATOR_ID) continue;
             if (m.attributeName === "role") menusChanged = true;
             queuedTargets.add(target);
             continue;
@@ -21892,7 +22200,6 @@ ${text2}`)) {
           for (const n of m.removedNodes) {
             if (n.nodeType !== 1 || isGlyph(n)) continue;
             changed = true;
-            sweepNeeded = true;
             if (n instanceof Element && (n.matches(MENU) || n.querySelector(MENU)))
               menusChanged = true;
           }
@@ -21904,7 +22211,7 @@ ${text2}`)) {
           if (changed || [...m.removedNodes].some(isGlyph)) queuedTargets.add(target);
         }
         collapseIfFull();
-        if (queuedRoots.size || queuedTargets.size || sweepNeeded || menusChanged) flush();
+        if (queuedRoots.size || queuedTargets.size || menusChanged) flush();
       });
       observer.observe(document.documentElement, {
         childList: true,
@@ -21919,7 +22226,6 @@ ${text2}`)) {
       pending = false;
       queuedRoots.clear();
       queuedTargets.clear();
-      sweepNeeded = false;
       menusChanged = false;
       document.querySelectorAll(`[${GLYPH_ATTR}]`).forEach((el) => el.remove());
       document.querySelectorAll(`[${SOURCE_ATTR}]`).forEach((el) => {
@@ -22275,49 +22581,68 @@ ${text2}`)) {
     const unreadStorage = pageReloadSafeStorage();
     const accountStorageKey = mutedUnreadStorageKey(document.cookie);
     const listReadiness = new UnreadListReadiness();
+    let inbox = null;
+    const readInbox = createInboxReader(() => {
+      stateEpoch++;
+      lastAppliedVersion = -1;
+      schedule2();
+    });
     const THREAD_STATE_LIMIT = 500;
     const threadStates = /* @__PURE__ */ new Map();
+    const pendingUnreads = /* @__PURE__ */ new Set();
     let refreshingStates = false;
     let pendingStateIds = null;
     let statesFailing = false;
     let stateEpoch = 0;
     const MUTE_ACTION_HOLD_MS = 5e3;
     const muteActions = /* @__PURE__ */ new Map();
-    const heldMute = (id, muted) => {
+    const heldMute = (id, muted, now) => {
       const action2 = muteActions.get(id);
       if (!action2) return muted;
-      if (Date.now() - action2.at < MUTE_ACTION_HOLD_MS) return action2.muted;
+      if (now - action2.at < MUTE_ACTION_HOLD_MS) return action2.muted;
       muteActions.delete(id);
       return muted;
     };
+    const activeMute = (id, state3, now) => heldMute(id, state3.muted && (state3.muteUntil ?? Infinity) > now, now);
+    const inboxMute = (id) => {
+      const state3 = inbox?.states.get(id);
+      return state3 && activeMute(id, state3, Date.now());
+    };
     const refreshThreadStates = (ids) => {
+      if (!isMessengerContentPath(location.pathname)) return;
       if (refreshingStates) {
         pendingStateIds = ids;
         return;
       }
-      if (!ids.length) return;
       refreshingStates = true;
       const epoch2 = stateEpoch;
-      readThreadStates(ids, window.require, Date.now()).then((states) => {
+      const load = pageRequire();
+      readInbox(load, Date.now()).then(async (snapshot) => {
         if (epoch2 !== stateEpoch) return;
-        if (states === null) {
+        const missing = snapshot ? ids.filter((id) => !snapshot.states.has(id)) : ids;
+        const states = missing.length ? await readThreadStates(missing, load, Date.now()) : null;
+        if (epoch2 !== stateEpoch) return;
+        if (!snapshot && states === null && ids.length) {
           if (!statesFailing) diag("badge.thread-state", "Messenger database unavailable");
           statesFailing = true;
         } else statesFailing = false;
-        let changed = false;
+        let changed = inbox !== snapshot;
+        if (changed) {
+          inbox = snapshot;
+          mutedThreads.setInbox(inbox ? inboxMute : void 0);
+        }
+        const now = Date.now();
         for (const id of ids) {
           const read = states?.get(id);
-          const held = read ? heldMute(id, read.muted) : false;
-          const state3 = read ? {
-            unread: read.unread,
-            muted: held,
-            ...held && read.muteUntil !== void 0 ? { muteUntil: read.muteUntil } : {}
-          } : void 0;
-          const old = threadStates.get(id);
-          if (!state3) {
+          if (!read) {
             if (threadStates.delete(id)) changed = true;
             continue;
           }
+          const expiry = read.muteUntil ?? Infinity;
+          const muted = activeMute(id, read, now);
+          const state3 = { unread: read.unread, muted };
+          if (muted && expiry > now && Number.isFinite(expiry)) state3.muteUntil = expiry;
+          const old = threadStates.get(id);
           if (old?.unread !== state3.unread || old?.muted !== state3.muted || old?.muteUntil !== state3.muteUntil) {
             changed = true;
           }
@@ -22327,7 +22652,7 @@ ${text2}`)) {
             threadStates.delete(threadStates.keys().next().value);
           }
         }
-        if (changed) apply2(true, false);
+        if (changed) apply2(false, false);
       }).finally(() => {
         refreshingStates = false;
         if (pendingStateIds) {
@@ -22345,24 +22670,24 @@ ${text2}`)) {
     const unreadConversationState = (snapshot, skipScrollCheck = false) => {
       const now = Date.now();
       const resolveKnownState = (id) => {
-        const known = threadStates.get(id);
+        const state3 = inbox?.states.get(id);
+        if (state3) return { unread: state3.unread, muted: activeMute(id, state3, now) };
+        let known = threadStates.get(id);
         if (!known) return void 0;
         if (known.muted && known.muteUntil !== void 0 && known.muteUntil <= now) {
-          const expired = { unread: known.unread, muted: heldMute(id, false) };
-          threadStates.set(id, expired);
-          return expired;
+          known = { unread: known.unread, muted: heldMute(id, false, now) };
+          threadStates.set(id, known);
         }
+        observeDatabaseMute(id, known.muted);
         return known;
       };
       const ignoreMuted = badgeIgnoresMutedConversations(window.__CHATPANE_SETTINGS__);
       const openId = threadIdFromHref(location.pathname);
-      if (openId) {
-        const known = resolveKnownState(openId);
-        if (known) observeDatabaseMute(openId, known.muted);
-      }
+      if (openId && !inbox?.states.has(openId)) resolveKnownState(openId);
       const listedIds = [];
       const seen = /* @__PURE__ */ new Set();
-      let count = 0;
+      let count = inbox?.unread.size ?? 0;
+      let hasMutedUnread = false;
       const rowObservations = [];
       for (const entry of snapshot.rows) {
         const { id } = entry;
@@ -22378,7 +22703,7 @@ ${text2}`)) {
           unread = known.unread;
           hydrated = true;
           hasTitle = true;
-          muted = observeDatabaseMute(id, known.muted);
+          muted = known.muted;
         } else {
           const scraped = entry.scrape();
           unread = scraped.unread;
@@ -22387,20 +22712,56 @@ ${text2}`)) {
           muted = observeConversationMuteSignal(id, entry.hasMutedIcon());
         }
         rowObservations.push({ id, unread, muted, hydrated, hasTitle });
-        if (!unread) continue;
-        if (ignoreMuted && muted) continue;
-        count++;
+        if (inbox?.states.has(id) || inbox?.excluded.has(id)) continue;
+        if (!unread) {
+          pendingUnreads.delete(id);
+          continue;
+        }
+        if (inbox) {
+          pendingUnreads.add(id);
+          if (pendingUnreads.size > THREAD_STATE_LIMIT) {
+            pendingUnreads.delete(pendingUnreads.keys().next().value);
+          }
+        }
+        if (ignoreMuted && muted) hasMutedUnread = true;
+        else count++;
       }
-      const scrolled = skipScrollCheck ? null : snapshot.scrolledContainer();
+      let nextExpiry = Infinity;
+      for (const id of pendingUnreads) {
+        if (!inbox || inbox.states.has(id) || inbox.excluded.has(id)) {
+          pendingUnreads.delete(id);
+          continue;
+        }
+        if (seen.has(id)) continue;
+        const state3 = resolveKnownState(id);
+        if (state3?.unread === false) pendingUnreads.delete(id);
+        else if (ignoreMuted && (state3?.muted ?? mutedThreads.isMuted(id))) {
+          hasMutedUnread = true;
+          nextExpiry = Math.min(nextExpiry, state3?.muteUntil ?? Infinity);
+        } else count++;
+      }
+      const checkList = !inbox?.unread.size && !pendingUnreads.size;
+      const scrolled = skipScrollCheck || !checkList ? null : snapshot.scrolledContainer();
       if (scrolled !== scrolledList) {
         scrolledList?.removeEventListener("scroll", onScroll);
         scrolledList = scrolled;
         scrolledList?.addEventListener("scroll", onScroll, { passive: true });
       }
       const listHydrated = rowObservations.length > 0 && rowObservations.every(({ hydrated }) => hydrated === true);
-      const ready2 = listReadiness.observe(rowObservations);
+      const ready2 = listReadiness.observe(checkList ? rowObservations : []);
+      if (inbox && ignoreMuted) {
+        for (const [id, state3] of inbox.unread) {
+          if (!activeMute(id, state3, now)) continue;
+          count--;
+          hasMutedUnread = true;
+          const expiry = state3.muteUntil ?? Infinity;
+          if (expiry > now) nextExpiry = Math.min(nextExpiry, expiry);
+        }
+      }
       return {
         count,
+        hasMutedUnread,
+        nextExpiry,
         stateIds: openId && !seen.has(openId) ? [...listedIds, openId] : listedIds,
         // Settled title-only rows can drive the badge, but keep the stricter
         // preview requirement before retiring persisted muted-unread evidence.
@@ -22408,8 +22769,10 @@ ${text2}`)) {
           ...observation,
           hydrated: listHydrated
         })),
-        ready: ready2,
-        trustworthy: ready2 && !scrolled
+        ready: !!inbox || ready2,
+        trustworthy: !!inbox || ready2 && !scrolled,
+        // During startup a positive title can precede the first local unreads.
+        canReconcileTitle: !checkList || ready2 && !scrolled
       };
     };
     let last = null;
@@ -22444,6 +22807,7 @@ ${text2}`)) {
     let retryTimer;
     let lastAppliedVersion = -1;
     let lastAppliedBadgeOff = false;
+    let nextInboxExpiry = Infinity;
     const hasExpiredDbMute = (mountedIds, now) => {
       for (const id of mountedIds) {
         const state3 = threadStates.get(id);
@@ -22456,7 +22820,7 @@ ${text2}`)) {
     const nextMuteExpiryDelay = (mountedIds, now, badgeDisabled, ignoreMuted) => {
       if (badgeDisabled && knownMutedUnreads.size === 0) return null;
       if (!badgeDisabled && !ignoreMuted && knownMutedUnreads.size === 0) return null;
-      let soonest = Number.POSITIVE_INFINITY;
+      let soonest = ignoreMuted && !badgeDisabled ? Math.max(50, nextInboxExpiry - now + 50) : Infinity;
       for (const id of mountedIds) {
         const state3 = threadStates.get(id);
         if (!state3?.unread || !state3.muted || state3.muteUntil === void 0) continue;
@@ -22499,12 +22863,13 @@ ${text2}`)) {
       const snapshot = chatList.snapshot();
       const mountedIds = new Set(snapshot.rows.map((entry) => entry.id));
       const now = Date.now();
-      if (badgeDisabled && !force && lastAppliedBadgeOff && lastAppliedVersion === snapshot.version && knownMutedUnreads.nextClearCheckDelay(now, mountedIds) === null && mutedThreads.nextAbsenceCheckDelay(mountedIds, now) === null && !hasExpiredDbMute(mountedIds, now)) {
+      if (badgeDisabled && refreshStates && !force && lastAppliedBadgeOff && lastAppliedVersion === snapshot.version && knownMutedUnreads.nextClearCheckDelay(now, mountedIds) === null && mutedThreads.nextAbsenceCheckDelay(mountedIds, now) === null && !hasExpiredDbMute(mountedIds, now)) {
         setBadge(0, false);
         syncRetryTimer(true, ignoreMuted, mountedIds);
         return;
       }
       const conversations = unreadConversationState(snapshot, badgeDisabled);
+      nextInboxExpiry = conversations.nextExpiry;
       if (refreshStates) refreshThreadStates(conversations.stateIds);
       lastAppliedVersion = snapshot.version;
       lastAppliedBadgeOff = badgeDisabled;
@@ -22527,8 +22892,8 @@ ${text2}`)) {
       ) : reconcileUnreadMessageCount(
         titleCount,
         conversations.count,
-        conversations.trustworthy,
-        ignoreMuted && knownMutedUnreads.size > 0,
+        conversations.canReconcileTitle,
+        ignoreMuted && (inbox ? conversations.hasMutedUnread : knownMutedUnreads.size > 0),
         filteredUnreadBaseline
       );
       const ready2 = conv ? conversations.ready : document.readyState === "complete" && (document.title || "").trim().length > 0;
@@ -22547,6 +22912,7 @@ ${text2}`)) {
       if (!detail.muted) knownMutedUnreads.invalidate(detail.id);
       stateEpoch++;
       muteActions.set(detail.id, { muted: detail.muted, at: Date.now() });
+      mutedThreads.observe(detail.id, detail.muted);
       if (muteActions.size > THREAD_STATE_LIMIT) {
         muteActions.delete(muteActions.keys().next().value);
       }

@@ -206,15 +206,16 @@ html[data-chatpane-chats][data-chatpane-dark] {
 html[data-chatpane-chats] {
   --dc-band-h: var(--chatpane-title-bar-inset, 0px);
 }
-html[data-chatpane-chats] :has(> [data-chatpane-list]) {
+html[data-chatpane-chats] [data-chatpane-frame] {
   --chatpane-title-bar-inset: 0px;
   position: relative !important;
   box-sizing: border-box !important;
   padding-top: var(--dc-band-h) !important;
   background: var(--dc-title) !important;
 }
-html[data-chatpane-chats][lang^="en"] :has(> [data-chatpane-list])::before {
+html[data-chatpane-chats][lang^="en"] [data-chatpane-frame]::before {
   content: "Direct Messages";
+  contain: layout style paint;
   position: absolute;
   top: 0;
   left: 0;
@@ -226,7 +227,7 @@ html[data-chatpane-chats][lang^="en"] :has(> [data-chatpane-list])::before {
   text-align: center;
   pointer-events: none;
 }
-html[data-chatpane-media] :has(> [data-chatpane-list])::before {
+html[data-chatpane-media] [data-chatpane-frame]::before {
   display: none !important;
 }
 /* The window buttons in the title bar's colours. */
@@ -282,6 +283,7 @@ html[data-chatpane-chats] [data-chatpane-list]::before {
    moves the list (and the logo) to the other side. */
 html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media], [dir="rtl"]):has([data-chatpane-list]:not([aria-hidden="true"]))::after {
   content: attr(data-chatpane-unread);
+  contain: layout style paint;
   position: fixed;
   z-index: 2147483000;
   left: 30px;
@@ -450,7 +452,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--dc-chat) !important;
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -774,7 +776,7 @@ html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"]
 
 /* Reactions under a message: Discord's pills, 8px corners, the count in
    12px. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
   height: 26px !important;
   box-sizing: border-box !important;
   padding: 0 6px !important;
@@ -783,26 +785,26 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="but
   box-shadow: inset 0 0 0 1px transparent !important;
 }
 /* Under the text, from its start, rather than over the bubble's corner. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] div[role="none"]:has(> div[role="none"] > [role="button"] > span > div[role="none"] > div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) div[role="none"]:has(> div[role="none"] > [role="button"] > span > div[role="none"] > div > div > span > img) {
   justify-content: flex-start !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] div[role="none"]:has(> [role="button"] > span > div[role="none"] > div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) div[role="none"]:has(> [role="button"] > span > div[role="none"] > div > div > span > img) {
   transform: none !important;
   margin: 4px 0 2px !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"]:hover > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"]:hover > span > div[role="none"]:has(> div > div > span > img) {
   box-shadow: inset 0 0 0 1px var(--dc-line) !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"] :is(div, span) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"] > span > div[role="none"] :is(div, span) {
   width: auto !important;
   height: auto !important;
   background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"] img {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"] > span > div[role="none"] img {
   width: 16px !important;
   height: 16px !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"] span {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:where([data-chatpane-reactions]) [role="button"] > span > div[role="none"] span {
   color: var(--dc-text) !important;
   font-size: 12px !important;
   font-weight: 600 !important;

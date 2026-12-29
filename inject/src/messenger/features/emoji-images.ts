@@ -18,17 +18,11 @@ function rectOf(element: Element): ImageRect {
   return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
 }
 
-function visibleClipFor(image: HTMLImageElement): ImageRect {
-  let clip: ImageRect = {
-    top: -PREFETCH_MARGIN,
-    right: innerWidth + PREFETCH_MARGIN,
-    bottom: innerHeight + PREFETCH_MARGIN,
-    left: -PREFETCH_MARGIN,
-  };
+function visibleClipFor(image: HTMLImageElement, viewport: ImageRect): ImageRect {
   const dialog = image.closest('[role="dialog"]');
-  if (!dialog) return clip;
+  if (!dialog) return viewport;
 
-  clip = intersectImageClips(clip, expandedImageClip(rectOf(dialog), PREFETCH_MARGIN));
+  let clip = intersectImageClips(viewport, expandedImageClip(rectOf(dialog), PREFETCH_MARGIN));
   let ancestor = image.parentElement;
   while (ancestor && ancestor !== dialog) {
     if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
@@ -56,6 +50,7 @@ export function initEmojiImageLoading() {
     { original: string | null; applied: "lazy" | "eager" }
   >();
   let scanTimer: number | undefined;
+  let scrolled: Element | null = null;
   let watching = false;
 
   const applyLoading = (image: HTMLImageElement, applied: "lazy" | "eager") => {
@@ -90,21 +85,38 @@ export function initEmojiImageLoading() {
 
   const scan = () => {
     scanTimer = undefined;
+    const pane = scrolled;
+    scrolled = null;
+    const viewport = expandedImageClip(
+      { top: 0, right: innerWidth, bottom: innerHeight, left: 0 },
+      PREFETCH_MARGIN,
+    );
+    const visible: HTMLImageElement[] = [];
     for (const image of pending) {
       if (!image.isConnected) {
         pending.delete(image);
         continue;
       }
-      const imageRect = rectOf(image);
-      if (hasImageArea(imageRect) && intersectsImageClip(imageRect, visibleClipFor(image))) {
-        promote(image);
-      }
+      if (pane && !pane.contains(image)) continue;
+      const rect = rectOf(image);
+      if (!hasImageArea(rect) || !intersectsImageClip(rect, viewport)) continue;
+      if (intersectsImageClip(rect, visibleClipFor(image, viewport))) visible.push(image);
     }
+    // Assigning sources can dirty layout. Finish measuring the batch first.
+    for (const image of visible) promote(image);
     syncWatchers();
   };
 
-  const scheduleScan = () => {
-    if (pending.size === 0 || scanTimer !== undefined) return;
+  const scheduleScan = (event?: Event) => {
+    if (pending.size === 0) return;
+    // Scrolling a chat doesn't move images in a separate picker. New images,
+    // resizes and multiple scrolling panes still require the whole batch.
+    const pane = event?.type === "scroll" && event.target instanceof Element ? event.target : null;
+    if (scanTimer !== undefined) {
+      if (pane !== scrolled) scrolled = null;
+      return;
+    }
+    scrolled = pane;
     scanTimer = window.setTimeout(scan, SCAN_DELAY_MS);
   };
 
@@ -125,6 +137,7 @@ export function initEmojiImageLoading() {
     if (scanTimer !== undefined) {
       window.clearTimeout(scanTimer);
       scanTimer = undefined;
+      scrolled = null;
     }
   };
 

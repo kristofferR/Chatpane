@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Transparenseffekter är avstängda i Windows-inställningarna, eller så är energisparläget på.",
   "settings.appearance.translucent.transparency_off_mac": "Minska genomskinlighet är på i macOS-inställningarna.",
   "settings.appearance.translucent.too_old_windows": "Kräver Windows 10 version 1809 eller senare.",
-  "settings.appearance.translucent.too_old_mac": "Kräver macOS 11 eller senare.",
   "settings.appearance.translucent.x11": "Skrivbordet kan inte göra fönster suddiga i en X11-session.",
   "settings.appearance.translucent.no_blur": "Skrivbordet kan inte göra det som är bakom fönster suddigt.",
   "settings.appearance.translucent.unsupported": "Inte tillgängligt på det här systemet.",

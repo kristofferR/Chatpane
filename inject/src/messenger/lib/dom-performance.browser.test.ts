@@ -3,6 +3,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "esbuild";
+import { chromium, runBrowserHarness } from "../../../browser-harness";
 import type { initComposerFocus } from "../features/composer-focus";
 import type { initDownloadAnchors, registerAddedNodeSweep } from "../features/download-anchors";
 import type { initListRowMarks } from "../features/list-row-marks";
@@ -13,11 +14,6 @@ import type { initSystemEmoji } from "../features/system-emoji";
 import type { initThemeMarks } from "../features/theme-marks";
 import type { initViewerControls } from "../features/viewer-controls";
 import type { connectedRoots } from "./dom-roots";
-
-const chromium =
-  (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
-  Bun.which("google-chrome") ||
-  Bun.which("chromium");
 
 test.skipIf(!chromium)(
   "chat churn avoids document sweeps while header and dialog replacements still work",
@@ -171,7 +167,7 @@ async function runFixtures(
 // A viewer ResizeObserver can scan for dialogs after a later animation frame.
 // Measure emoji sweeps in a document with only the emoji observer installed.
 test.skipIf(!chromium)(
-  "system emoji repairs cloned and moved sprites without global scans on additions",
+  "system emoji repairs cloned and moved sprites without global scans on additions or removals",
   async () => {
     await runBrowserHarness(
       "system-emoji",
@@ -225,6 +221,7 @@ async function runEmojiFixture(systemEmoji: typeof initSystemEmoji) {
     assert("cloning needs no global sweep", documentSweeps === 0);
     clone.remove();
     await settle();
+    assert("removing a subtree needs no global emoji sweep", documentSweeps === 0);
     clone.querySelector("img")!.remove();
     documentSweeps = 0;
     emojiBox.append(clone);
@@ -241,6 +238,7 @@ async function runEmojiFixture(systemEmoji: typeof initSystemEmoji) {
     emojiBox.querySelector("img")!.remove();
     await settle();
     assert("removed sprite loses its glyph", emojiBox.querySelectorAll(glyphs).length === 1);
+    assert("orphan cleanup stays in the changed parent", documentSweeps === 0);
     const remaining = emojiBox.querySelector("img")!;
     emojiBox.prepend(remaining.parentElement!);
     remaining.removeAttribute("alt");
@@ -252,65 +250,6 @@ async function runEmojiFixture(systemEmoji: typeof initSystemEmoji) {
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);
-  }
-}
-
-async function runBrowserHarness(
-  name: string,
-  entryContents: string,
-  path: string,
-  bodyHtml: string,
-  virtualTimeBudget = 12000,
-) {
-  const directory = await mkdtemp(join(tmpdir(), `chatpane-${name}-`));
-  try {
-    const bundle = await build({
-      stdin: { contents: entryContents, resolveDir: import.meta.dir },
-      bundle: true,
-      write: false,
-    });
-    const file = join(directory, "index.html");
-    await writeFile(
-      file,
-      `<!doctype html><html><body>${bodyHtml}<pre id="result">RUNNING</pre>
-        <script>
-        globalThis.__CHATPANE_I18N__ = ${JSON.stringify(globalThis.__CHATPANE_I18N__)};
-        window.requestAnimationFrame = callback => setTimeout(() => callback(performance.now()), 16);
-        ${bundle.outputFiles[0]!.text}
-        </script></body></html>`,
-    );
-    const server = Bun.serve({
-      hostname: "127.0.0.1",
-      port: 0,
-      fetch: () => new Response(Bun.file(file)),
-    });
-    try {
-      const process = Bun.spawn(
-        [
-          chromium!,
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--no-first-run",
-          `--user-data-dir=${join(directory, "profile")}`,
-          `--virtual-time-budget=${virtualTimeBudget}`,
-          "--dump-dom",
-          new URL(path, server.url).href,
-        ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-      );
-      const [output, errors, exit] = await Promise.all([
-        new Response(process.stdout).text(),
-        new Response(process.stderr).text(),
-        process.exited,
-      ]);
-      expect(exit, errors).toBe(0);
-      expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
-    } finally {
-      await server.stop(true);
-    }
-  } finally {
-    await rm(directory, { recursive: true, force: true });
   }
 }
 

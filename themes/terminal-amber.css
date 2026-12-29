@@ -244,6 +244,7 @@ html[data-chatpane-chats]::before {
   right: 0;
   height: var(--chatpane-title-bar-inset, 0px);
   overflow: hidden;
+  contain: layout style paint;
   background: var(--t-bg-2);
   box-shadow: inset 0 -1px 0 var(--t-line);
   color: var(--t-dim);
@@ -272,6 +273,7 @@ html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::afte
   right: var(--t-mail-right, 12px);
   height: var(--chatpane-title-bar-inset, 0px);
   overflow: hidden;
+  contain: layout style paint;
   color: var(--t-warn);
   font: 600 12px/1 var(--t-mono);
   line-height: var(--chatpane-title-bar-inset, 0px);
@@ -401,7 +403,6 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] {
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
   position: relative !important;
   border-radius: 0 !important;
-  --t-row: 1;
   --hover-overlay: transparent !important;
 }
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div {
@@ -441,21 +442,19 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:has([
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-current="page"]:has([role="button"])::before {
   color: var(--t-sel-fg);
 }
-@container style(--t-row: 1) {
-  span[dir="auto"] {
-    font-size: 12px !important;
-    line-height: 16px !important;
-  }
-  div > span[dir="auto"]:first-child,
-  div > span[dir="auto"]:first-child span {
-    font-size: 13px !important;
-    line-height: 18px !important;
-  }
-  /* Just the name: no line 2 (the latest message and its time). */
-  div[style*="height: 8px"],
-  div[style*="height: 8px"] + div {
-    display: none !important;
-  }
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"] {
+  font-size: 12px !important;
+  line-height: 16px !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child,
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child span {
+  font-size: 13px !important;
+  line-height: 18px !important;
+}
+/* Just the name: no line 2 (the latest message and its time). */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div[style*="height: 8px"],
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div[style*="height: 8px"] + div {
+  display: none !important;
 }
 /* Hide Names & Avatars finds a row's name to the right of its picture;
    without pictures the name starts at the row's edge, so it is blurred here
@@ -469,7 +468,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--t-bg) !important;
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -681,7 +680,7 @@ html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([d
 /* Reactions under a message: [boxes]. Messenger tucks the pill over the
    bubble's bottom edge; with no bubble that edge is the text's, so the pill
    goes 8px lower, clear of it. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
   border: 1px solid var(--t-line) !important;
   border-radius: 0 !important;
   background: var(--t-bg-2) !important;
@@ -794,7 +793,8 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] {
   order: 3;
 }
 [data-chatpane-ui="composer-tools"] :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]),
-[data-chatpane-ui="composer-tools"] > :has(:is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"])):not(:has(:is([data-chatpane-ui="attach"], [data-chatpane-ui="more-actions"], [data-chatpane-ui="gif"]))) {
+[data-chatpane-ui="composer-tools"] > :is(div, span):has(> :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]):only-child),
+[data-chatpane-ui="composer-tools"] > :is(div, span):has(> :is(div, span):only-child > :is([data-chatpane-ui="voice-clip"], [data-chatpane-ui="sticker"]):only-child) {
   display: none !important;
 }
 [data-chatpane-ui="composer-tools"] [role="button"],

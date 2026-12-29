@@ -145,19 +145,21 @@ worked examples; themes/README.md has the block they share):
 Layout themes need names for Messenger's parts. Chatpane puts its own marks on
 them (`features/theme-marks.ts`, `lib/theme-marks.ts`), found by structure and
 icons, never by translated labels. They cost a little on every page change, so
-they are only on the page while the theme's CSS names one of
-`data-chatpane-ui`, `data-chatpane-list`, `data-chatpane-media` or
-`data-chatpane-theme-hooks` (`uses_hooks` in `themes.rs`). Then `<html>`
-carries `data-chatpane-theme-hooks`.
+Chatpane enables them only when the theme's CSS uses a hook such as
+`data-chatpane-ui`, `data-chatpane-list`, `data-chatpane-frame` or
+`data-chatpane-wallpaper`. See `HOOK_MARKS` in `themes.rs` for the full list.
+When enabled, `<html>` carries `data-chatpane-theme-hooks`.
 
 | Hook | What |
 |---|---|
 | `html[data-chatpane-theme-hooks]` | the theme uses the marks. With its CSS (in its `mode`, if it has one) it also gets a layout baseline (`HOOKED_LAYOUT` in `themes.rs`): the chats lose Facebook's card gaps, corners and shadows (`--messenger-card-spacing: 0` and friends), the chat starts right below Chatpane's window controls on Windows and Linux, and the bar above the message box loses its fixed heights |
 | `html[data-chatpane-media]` | a photo or video viewer is open (always set, also without a theme) |
 | `[data-chatpane-list]` | the chat list beside `[role="main"]` |
+| `[data-chatpane-frame]` | the parent of the chat list and main pane, for title bars and rails (hooks 2) |
 | `[data-chatpane-ui="list-header"]`, `"list-menu"` | the row with the "Chats" title, ⋯ and new message; its ⋯ |
 | `[data-chatpane-ui="chat-header"]`, `"info"`, `"audio-call"`, `"video-call"` | the chat's header; its buttons for the details and the calls |
 | `[data-chatpane-ui="details"]` | the details beside the messages, once the window has shown them |
+| `[data-chatpane-wallpaper]` | an ancestor of the log with an inline wallpaper inside the chat drop zone (hooks 2) |
 | `[data-chatpane-ui="composer"]` | the message box's region; in it `composer-tools` (the buttons before the field: `more-actions`, `attach`, `sticker`, `gif`, `voice-clip`), `composer-field` (the field and its `emoji`), and `like`, which turns into `send` while there is text |
 | `[data-chatpane-ui="composer-bar"]` | the bar above the box while replying or with a link's preview; replying, `reply-text` holds `reply-title` and `reply-quote` |
 | `record-bar`, `record-play`, `record-stop`, `record-cancel` | recording a voice clip: the bar with its timer, and its buttons |
@@ -254,7 +256,7 @@ every deploy.
 | `[role="navigation"] [role="row"] a[role="link"]`, `a[aria-current="page"]` | chat rows, the open chat |
 | `[role="main"]` | the chat pane (messages and details) |
 | `[role="main"] [data-mw-file-dropzone]` | the message area; the chat background goes here |
-| `[data-mw-file-dropzone] [style*="background-image"]:has([role="log"])` | a chat's own background picture |
+| `[data-chatpane-wallpaper]` | a chat's own background picture (hooks 2) |
 | `[role="log"]` | the message list |
 | `[data-scope="messages_table"]` | a message row |
 | `[data-message-id]`, `[data-message-id] [role="presentation"]`, `[data-message-id] [dir="auto"]` | a message, its bubble, its text |
@@ -307,6 +309,9 @@ Measured in WebKit by fMess and Chatpane, not guessed:
   @container style(--details: 1) { h2 { font-size: 16px !important; } }
   ```
 - **No `:has()` inside `:has()`.** WebKit drops the whole rule.
+- **Chat wallpapers.** Target `[data-chatpane-wallpaper]` to clear Messenger's
+  own picture. Searching every background for `:has([role="log"])` makes
+  scrolling messages trigger style checks throughout the chat.
 - **A picture behind the whole chat** as a background or mask on the scrolling
   area cut scrolling to 7–20 fps. Put it on a `::before` of the dropzone:
   ```css

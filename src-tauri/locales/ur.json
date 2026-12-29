@@ -529,7 +529,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows سیٹنگز میں \"شفافیت کے اثرات\" بند ہیں، یا \"توانائی کی بچت\" آن ہے۔",
   "settings.appearance.translucent.transparency_off_mac": "macOS سیٹنگز میں \"شفافیت کم کریں\" آن ہے۔",
   "settings.appearance.translucent.too_old_windows": "Windows 10 ورژن 1809 یا اس کے بعد کا ورژن درکار ہے۔",
-  "settings.appearance.translucent.too_old_mac": "macOS 11 یا اس کے بعد کا ورژن درکار ہے۔",
   "settings.appearance.translucent.x11": "X11 سیشن میں آپ کا ڈیسک ٹاپ ونڈوز کو دھندلا نہیں کر سکتا۔",
   "settings.appearance.translucent.no_blur": "آپ کا ڈیسک ٹاپ ونڈوز کے پیچھے کی چیزوں کو دھندلا نہیں کر سکتا۔",
   "settings.appearance.translucent.unsupported": "اس سسٹم پر دستیاب نہیں۔",

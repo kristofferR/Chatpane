@@ -19,10 +19,16 @@ import {
 } from "../lib/privacy";
 import { isRenderedBy, moduleExport } from "../lib/react-fiber";
 import { threadIdFromHref } from "../lib/threads";
+import { SCROLL_INDICATOR_ID } from "./scrollbars";
 
 const IDENTITY_ATTR = "data-chatpane-private-identity";
 const AVATAR_ATTR = "data-chatpane-private-avatar";
 const THREAD_ROW_SEL = '[role="grid"] a[href*="/t/"], [role="navigation"] a[href*="/t/"]';
+const PROFILE_LINK_SEL =
+  'a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]';
+const DETAILS_SEL = '[data-chatpane-chat-row] > :nth-child(2), [data-chatpane-ui="details"]';
+const SEARCH_HEADING = 'h3[dir="auto"], h3 [dir="auto"]';
+const SEARCH_INPUT = 'input[type="search"], input[role="searchbox"], input[role="combobox"]';
 const TEXT_SURFACE_SEL = "span, div, h1, h2, h3, h4";
 const VISUAL_SEL = 'img, svg, image, [style*="background-image"]';
 // Sender names that share a text node with the message, hidden through the
@@ -354,17 +360,73 @@ export function initHideNames() {
     }
   }
 
+  // Search results don't need a conversation link. The list picker is
+  // portalled outside navigation, and a match inside the chat is a button
+  // in the details pane. Keep the matching message and controls readable.
+  function markSearchResult(row: Element, name: Element) {
+    mark(name);
+    for (const picture of row.querySelectorAll(
+      'img:not([src*="emoji.php"]), svg image, [role="img"], [style*="background-image"]',
+    )) {
+      // A face can itself be wrapped in a direction marker. Leave inline
+      // pictures in the matching text (usually emoji) alone.
+      const line = picture.closest('[dir="auto"]');
+      if (line && row.contains(line) && textValue(line)) continue;
+      if (picture.parentElement?.closest('[role="img"]')) continue;
+      const rect = visibleRect(picture);
+      if (rect && rect.width >= 20 && rect.height >= 20) markAvatar(picture);
+    }
+    if (!namesHidden()) return;
+    for (const snippet of row.querySelectorAll('[dir="auto"]')) {
+      if (name.contains(snippet) || snippet.contains(name) || snippet.querySelector('[dir="auto"]'))
+        continue;
+      const rect = visibleRect(snippet);
+      // An in-chat result has a separate sender. "Agenda: …" is message
+      // text there, while a sidebar preview can start with "Sender: …".
+      if (rect) markPreviewNames(snippet, rect, row.matches('[role="option"]') ? null : []);
+    }
+  }
+
+  function markSearchResults() {
+    for (const input of document.querySelectorAll(`[role="navigation"] :is(${SEARCH_INPUT})`)) {
+      const ids = input.getAttribute("aria-controls")?.trim().split(/\s+/) ?? [];
+      const lists: (Element | null)[] = ids.map((id) => document.getElementById(id));
+      const inline = input.closest('[role="navigation"]')?.querySelector('[role="listbox"]');
+      if (inline && !lists.includes(inline)) lists.push(inline);
+      for (const list of lists) {
+        if (!list?.matches('[role="listbox"]')) continue;
+        for (const row of list.querySelectorAll('[role="option"]')) {
+          const name =
+            row.querySelector(SEARCH_HEADING) ??
+            [...row.querySelectorAll('[dir="auto"]')].find(
+              (el) => textValue(el) && !el.querySelector('[dir="auto"]'),
+            );
+          if (name) markSearchResult(row, name);
+        }
+      }
+    }
+    const searchPanes = [...document.querySelectorAll(DETAILS_SEL)].filter((pane) =>
+      pane.querySelector(`${SEARCH_INPUT}, input[type="text"], input:not([type])`),
+    );
+    for (const details of searchPanes) {
+      for (const row of details.querySelectorAll('[role="button"]:not([aria-expanded])')) {
+        const name = row.querySelector(SEARCH_HEADING);
+        if (name) markSearchResult(row, name);
+      }
+    }
+    return searchPanes;
+  }
+
   function mainPane() {
     return document.querySelector('[role="main"]') || document.querySelector("main");
   }
 
-  function markThreadHeader(main: Element) {
+  function markThreadHeader(main: Element, searchPanes: Element[]) {
     const mr = main.getBoundingClientRect();
     const headerBottom = mr.top + 96;
     const actionStart = mr.right - 150;
 
-    // Position first: the pane holds thousands of elements, and the style
-    // reads in visible() are only worth doing for the few in the header.
+    // Only measure candidates outside the message list.
     const inHeader = (el: Element) => {
       const r = el.getBoundingClientRect();
       return r.top >= mr.top && r.bottom <= headerBottom && r.left < actionStart;
@@ -381,17 +443,24 @@ export function initHideNames() {
       }
       a = a.parentElement;
     }
-    const scrolledContent = (el: Element) =>
-      Boolean(el.closest('[role="article"]')) || Boolean(list?.contains(el));
+    const outsideHeader = (el: Element) =>
+      Boolean(list?.contains(el)) ||
+      Boolean(el.closest('[role="article"], [role="log"]')) ||
+      searchPanes.some((pane) => pane.contains(el));
     main.querySelectorAll(TEXT_SURFACE_SEL).forEach((el) => {
-      if (!inHeader(el) || !visible(el) || el.closest('[contenteditable="true"]')) return;
+      if (
+        outsideHeader(el) ||
+        !inHeader(el) ||
+        !visible(el) ||
+        el.closest('[contenteditable="true"]')
+      )
+        return;
       if (!textValue(el) || [...el.children].some((child) => textValue(child))) return;
-      if (scrolledContent(el)) return;
       mark(el);
     });
 
     main.querySelectorAll(VISUAL_SEL).forEach((el) => {
-      if (!inHeader(el) || !visible(el) || scrolledContent(el)) return;
+      if (outsideHeader(el) || !inHeader(el) || !visible(el)) return;
       const r = el.getBoundingClientRect();
       if (r.width >= 20 && r.height >= 20) markAvatar(el);
     });
@@ -404,33 +473,25 @@ export function initHideNames() {
     );
   }
 
-  /**
-   * Profile links whose name shares an element with a picture (bare text in
-   * the link or in a picture-bearing descendant, or text on a link drawn as a
-   * background image) have no element holding just the name, so mark the
-   * whole link as a name. Names-only then blurs its picture too, erring on the
-   * side of hiding; links whose name sits in its own element stay precise.
-   */
+  // Cover each text-bearing element, including names split by formatting.
+  // If text shares a box with a picture, only the whole link is safe.
   function markMixedProfileLinks(main: Element) {
-    main
-      .querySelectorAll(
-        'a[href^="/"][href$="/"]:not([href*="/messages/"]), a[href*="/profile.php"]',
-      )
-      .forEach((link) => {
-        if (!visible(link)) return;
-        // Every picture in a profile link is an avatar, however it is drawn
-        // (the CSS only sees inline backgrounds). Computed styles are read
-        // once per element here, not again per text-bearing ancestor below.
-        const nodes = [link, ...link.querySelectorAll("*")];
-        const pictures = nodes.filter(isPicture);
-        pictures.forEach(markAvatar);
-        if (!textValue(link) || !pictures.length) return;
-        const textBesidePicture =
-          pictures[0] === link ||
-          hasBareText(link) ||
-          nodes.some((el) => hasBareText(el) && pictures.some((pic) => el.contains(pic)));
-        if (textBesidePicture) mark(link);
-      });
+    for (const link of main.querySelectorAll(PROFILE_LINK_SEL)) {
+      if (!visible(link)) continue;
+      // Include faces drawn with a class-defined background image.
+      const nodes = [link, ...link.querySelectorAll("*")];
+      const pictures = nodes.filter(isPicture);
+      pictures.forEach(markAvatar);
+      if (!textValue(link) || !pictures.length) continue;
+      for (const el of nodes) {
+        if (!hasBareText(el)) continue;
+        if (pictures[0] === link || pictures.some((picture) => el.contains(picture))) {
+          want(link, IDENTITY_ATTR);
+          break;
+        }
+        want(el, IDENTITY_ATTR);
+      }
+    }
   }
 
   function markThreadMessages(main: Element) {
@@ -511,9 +572,10 @@ export function initHideNames() {
       wantedRanges = [];
       if (on()) {
         markConversationRows();
+        const searchPanes = markSearchResults();
         const main = mainPane();
         if (main) {
-          markThreadHeader(main);
+          markThreadHeader(main, searchPanes);
           markThreadMessages(main);
           markMixedProfileLinks(main);
         }
@@ -565,13 +627,19 @@ export function initHideNames() {
       // rewritten in place and a highlight range would not follow a new
       // sender's name. Messenger rewrites other text constantly, and
       // rescanning for it kept the page busy (a full core).
-      if (
-        records.some(
-          (record) =>
-            record.type !== "characterData" || record.target.parentElement?.closest(THREAD_ROW_SEL),
+      for (const record of records) {
+        const target = record.target;
+        // On classic scrollbars this transform changes every frame.
+        if (target instanceof Element && target.id === SCROLL_INDICATOR_ID) continue;
+        if (
+          record.type === "characterData" &&
+          !target.parentElement?.closest(
+            `${THREAD_ROW_SEL}, [role="option"], ${DETAILS_SEL}, ${PROFILE_LINK_SEL}`,
+          )
         )
-      ) {
+          continue;
         schedule();
+        break;
       }
     });
     observer.observe(document.documentElement, {
@@ -579,7 +647,17 @@ export function initHideNames() {
       subtree: true,
       characterData: true,
       attributes: true,
-      attributeFilter: ["aria-label", "href", "role", "src", "style"],
+      attributeFilter: [
+        "aria-label",
+        "aria-controls",
+        "aria-expanded",
+        "data-chatpane-chat-row",
+        "dir",
+        "href",
+        "role",
+        "src",
+        "style",
+      ],
     });
     window.addEventListener("resize", schedule);
     document.addEventListener("visibilitychange", onVisibilityChange);

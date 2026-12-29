@@ -241,7 +241,7 @@ request that adds:
   in them (leave out the mode the theme doesn't have);
 - its entry in `themes/index.json`.
 
-Run `bun run build:themes` (it needs Rust, like a Chatpane build). It adds an
+Run `bun run build:themes`. It adds an
 entry for a new theme and fills in what comes from the files: the name,
 author, mode and colors from the header, the size and SHA-256, and the
 previews. It refuses a theme Chatpane would refuse and lists what is still

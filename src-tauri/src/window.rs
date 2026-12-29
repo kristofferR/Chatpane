@@ -927,8 +927,6 @@ fn build_app_window_with_render_budget(
         // New windows inherit the current always-on-top preference and zoom.
         let _ = window.set_always_on_top(settings.always_on_top);
         apply_page_zoom(window, settings.zoom);
-        #[cfg(not(target_os = "macos"))]
-        crate::title_bar::sync_menu(window);
         // The menu's shortcuts must outlive a hidden menu bar.
         #[cfg(target_os = "linux")]
         crate::linux::keep_menu_shortcuts(window);

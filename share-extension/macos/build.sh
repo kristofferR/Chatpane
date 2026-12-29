@@ -16,10 +16,8 @@ ARCH="${2:-$(uname -m)}"
 IDENTITY="${3:--}"
 VERSION="${4:-}"
 
-# Match the app's minimum macOS (tauri.conf.json: 10.15); arm64 begins at 11.
 case "$ARCH" in
-  arm64) MIN_MACOS="11.0" ;;
-  x86_64) MIN_MACOS="10.15" ;;
+  arm64|x86_64) ;;
   *)
     echo "unsupported macOS architecture: $ARCH" >&2
     exit 1
@@ -48,6 +46,7 @@ if [ -n "$VERSION" ]; then
     "$APPEX/Contents/Info.plist"
 fi
 
+MIN_MACOS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$APPEX/Contents/Info.plist")"
 xcrun clang \
   -fobjc-arc \
   -fapplication-extension \

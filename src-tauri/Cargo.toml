@@ -1,10 +1,10 @@
 [package]
 name = "chatpane"
-version = "3.4.1"
+version = "3.5.0"
 description = "An unofficial desktop app for Facebook Messenger"
 authors = ["kristofferR"]
 edition = "2024"
-# At least the highest dependency MSRV (Tauri 2 + plugins: 1.90) and the
+# At least the highest dependency MSRV (Tauri 2 + plugins: 1.94) and the
 # first release with stable `AtomicUsize::try_update` (1.95).
 rust-version = "1.95"
 
@@ -14,7 +14,7 @@ name = "chatpane_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8", features = [] }
 # Deflates the locale files (build.rs); already in the tree through png.
 miniz_oxide = "0.9"
 
@@ -26,7 +26,7 @@ mcp = ["dep:tauri-plugin-mcp"]
 diagnostics = ["mcp", "tauri-plugin-mcp/devtools"]
 
 [dependencies]
-tauri = { version = "2", features = ["image-png"] }
+tauri = { version = "2.13", features = ["image-png"] }
 # Inflates the one or two locales a launch uses (i18n.rs).
 miniz_oxide = "0.9"
 # No `zip` feature: it only unpacks v1-style `.msi.zip`/`.exe.zip` and compressed
@@ -36,7 +36,7 @@ tauri-plugin-updater = { version = "2.14", default-features = false, features = 
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
-tauri-plugin-dialog = "2"
+tauri-plugin-dialog = "2.9"
 tauri-plugin-window-state = "2"
 tauri-plugin-log = "2"
 # The `log` macros behind tauri-plugin-log; failures that used to vanish into
@@ -91,36 +91,36 @@ libc = "0.2"
 [target.'cfg(not(target_os = "linux"))'.dependencies]
 dark-light = "3"
 # Keep Tauri's native tray path on macOS and Windows; Linux uses KSNI below.
-tauri = { version = "2", features = ["tray-icon"] }
+tauri = { version = "2.13", features = ["tray-icon"] }
 # Translucent windows (backdrop/macos.rs, backdrop/windows.rs): Liquid Glass
 # and the vibrancy material, Mica and Acrylic. The crate behind Tauri's
-# `set_effects`, which doesn't report whether an effect took; the same
-# version, so no extra build cost.
-window-vibrancy = "0.8.1"
+# `set_effects`, which doesn't report whether an effect took. Version 0.9
+# clips the macOS glass view to its corner radius.
+window-vibrancy = "0.9"
 
 # Linux system-theme observation and detection, straight from the
 # `org.freedesktop.appearance` settings portal (see linux.rs). `async-io`
 # supplies the `block_on` for the synchronous point-in-time read. ashpd 0.14
-# and zbus 6 wait with ksni and Tauri's Linux plugins for one zbus stack.
+# and ksni 0.4 use zbus 6. Stay on zbus 5 with Tauri's Linux plugins.
 [target.'cfg(target_os = "linux")'.dependencies]
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "settings"] }
 async-io = "2"
 futures-util = "0.3"
 # Apply the GlobalShortcuts portal activation token to GTK's native window
 # before revealing it, so Wayland compositors permit the focus transfer.
-gtk = "0.18"
+gtk = "0.19"
 # The context menu is built with muda directly (the crate Tauri's menus wrap,
 # with Tauri's own features) to reach its GTK menu: the quick reactions sit in
 # one row of it.
-muda = { version = "0.20", default-features = false, features = ["gtk3"] }
+muda = { version = "0.22", default-features = false, features = ["gtk3"] }
 # Configure the WebKitGTK instance Tauri already embeds without adding another
 # WebKit build. Keep normal document caching, but use the smaller browser cache
 # model and opt out of the in-memory back/forward page cache. 2.34 adds the
 # network process's memory pressure settings (webview_memory.rs).
-webkit2gtk = { version = "2.0.2", features = ["v2_34"] }
+webkit2gtk = { version = "3", features = ["v2_34"] }
 # Query usable software decoders before disabling NVDEC. Keep this on GTK's
-# GLib 0.18 bindings; newer GStreamer bindings add a second GLib dependency tree.
-gstreamer = "0.21"
+# GLib 0.22 bindings to avoid a second GLib dependency tree.
+gstreamer = "0.25"
 # Tauri's AppIndicator tray backend cannot emit click events or expose a real
 # tooltip on Linux. KSNI implements the StatusNotifierItem protocol directly.
 ksni = { version = "0.3.6", default-features = false, features = ["async-io"] }
@@ -132,7 +132,8 @@ zbus = "5"
 # blur over GTK's own connection, with the standard ext-background-effect-v1
 # request or KDE's older one. GDK's Wayland calls reach the display and the
 # window surfaces.
-gdkwayland-sys = "0.18"
+gdkwayland-sys = "0.19"
+glib-unix = "0.22"
 wayland-backend = { version = "0.3", features = ["client_system"] }
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -170,7 +171,7 @@ objc2-user-notifications = { version = "0.3.2", features = ["UNUserNotificationC
 # version, shared event handler) and served via an `applicationDockMenu:` hook.
 # Menu events still flow through Tauri's regular menu-event plumbing. The
 # context menu is built the same way, to reach its NSMenu.
-muda = "0.20"
+muda = "0.22"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # Win32_System_Registry: read the taskbar's light/dark preference for the

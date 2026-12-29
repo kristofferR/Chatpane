@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { muteIsActive, readMessageCall, readNewestMessage, readThreadStates } from "./thread-state";
+import {
+  createInboxReader,
+  muteIsActive,
+  readMessageCall,
+  readNewestMessage,
+  readThreadStates,
+} from "./thread-state";
 
 const NOW = 1_800_000_000_000;
 
@@ -36,6 +42,36 @@ function harness(threads: Record<string, unknown>) {
   };
   return { modules, load: (name: string) => modules[name] };
 }
+
+test("an inbox change during a read cannot cache the superseded count", async () => {
+  const h = harness({});
+  const row = { threadKey: "123", folderName: "inbox", unread: true };
+  let invalidate!: () => void;
+  let reads = 0;
+  h.modules.LSMessagingThreadTypeUtil = {
+    isMessengerOrE2EEInbox: (name: string) => name === "inbox",
+    isArmadilloSecure: () => false,
+  };
+  h.modules.ReQL = {
+    fromTableAscending: () => ({
+      subscribe(listener: () => void) {
+        invalidate = listener;
+      },
+    }),
+    toArrayAsync: async () => {
+      if (++reads > 1) return [null, { ...row, threadKey: "?" }, { ...row, unread: false }];
+      invalidate();
+      return [row];
+    },
+  };
+  const read = createInboxReader(() => {});
+  expect(await read(h.load, NOW)).toBeNull();
+  const current = await read(h.load, NOW);
+  expect(current?.unread.size).toBe(0);
+  expect(current?.states.get("123")).toEqual({ unread: false, muted: false });
+  expect(await read(h.load, NOW)).toBe(current);
+  expect(reads).toBe(2);
+});
 
 describe("readThreadStates", () => {
   test("reads unread and mute state for known chats and skips the rest", async () => {

@@ -285,12 +285,7 @@ interface RetiredFingerprint {
 }
 
 export type FingerprintReconciliation =
-  | "missing"
-  | "matched"
-  | "suppressed"
-  | "migrated"
-  | "mismatched"
-  | "repeated";
+  "missing" | "matched" | "suppressed" | "migrated" | "mismatched" | "repeated";
 
 /**
  * Remembers the last handled preview fingerprint (a [[notificationDedupeKey]]

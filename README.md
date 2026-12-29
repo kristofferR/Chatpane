@@ -26,21 +26,21 @@
 <table align="center">
   <tr>
     <td align="center" width="220">
-      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.4.1/Chatpane_3.4.1_mac_arm.dmg">
+      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.5.0/Chatpane_3.5.0_mac_arm.dmg">
         <img src="docs/icons/download.svg" width="56" height="56" alt=""><br>
         <strong>Download for macOS</strong><br>
         <sub>Apple Silicon &middot; .dmg</sub>
       </a>
     </td>
     <td align="center" width="220">
-      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.4.1/Chatpane_3.4.1_win_x64_setup.exe">
+      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.5.0/Chatpane_3.5.0_win_x64_setup.exe">
         <img src="docs/icons/download.svg" width="56" height="56" alt=""><br>
         <strong>Download for Windows</strong><br>
         <sub>64-bit installer &middot; .exe</sub>
       </a>
     </td>
     <td align="center" width="220">
-      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.4.1/Chatpane_3.4.1_lin_x64.AppImage">
+      <a href="https://github.com/kristofferR/Chatpane/releases/download/v3.5.0/Chatpane_3.5.0_lin_x64.AppImage">
         <img src="docs/icons/download.svg" width="56" height="56" alt=""><br>
         <strong>Download for Linux</strong><br>
         <sub>AppImage &middot; x64</sub>
@@ -256,7 +256,7 @@ packages are about 5 MB; the self-contained AppImage is around 90 MB because it
 bundles WebKitGTK instead of using the system package.
 
 Chatpane loads `facebook.com/messages`, so you need an account that Meta permits
-to sign in there. The macOS build supports macOS 10.15 and later.
+to sign in there. The Mac app requires macOS 11 Big Sur or later.
 
 ### Windows (winget)
 

@@ -11,7 +11,7 @@ import { indicatorPlace } from "../lib/scrollbars";
 
 /** "overlay" or "classic" on <html>: which scroll bars the engine draws. */
 const KIND_ATTR = "data-chatpane-scrollbars";
-const INDICATOR_ID = "chatpane-scroll-indicator";
+export const SCROLL_INDICATOR_ID = "chatpane-scroll-indicator";
 const CHATS_ATTR = "data-chatpane-chats";
 // Finding what covers a point is costly: a few times a second while scrolling.
 const COVER_CHECK_MS = 250;
@@ -37,7 +37,7 @@ export function initScrollbars() {
   if (overlay) return;
 
   const indicator = document.createElement("div");
-  indicator.id = INDICATOR_ID;
+  indicator.id = SCROLL_INDICATOR_ID;
   indicator.setAttribute("aria-hidden", "true");
   html.append(indicator);
 

@@ -526,7 +526,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Windows 設定中的「透明效果」已關閉，或「節能模式」已開啟。",
   "settings.appearance.translucent.transparency_off_mac": "macOS 設定中的「降低透明度」已開啟。",
   "settings.appearance.translucent.too_old_windows": "需要 Windows 10 版本 1809 或更高版本。",
-  "settings.appearance.translucent.too_old_mac": "需要 macOS 11 或更高版本。",
   "settings.appearance.translucent.x11": "你的桌面環境無法在 X11 工作階段中模糊視窗背景。",
   "settings.appearance.translucent.no_blur": "你的桌面無法模糊視窗後面的內容。",
   "settings.appearance.translucent.unsupported": "此系統不支援。",

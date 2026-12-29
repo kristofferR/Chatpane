@@ -242,9 +242,9 @@ html[data-chatpane-title-bar="macos"][data-chatpane-strip-clicks][data-chatpane-
   --imessage-list-top: 102px;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"],
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"],
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])),
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div + div:where(:not([role="row"])) {
   position: relative !important;
   z-index: 1;
   box-sizing: border-box !important;
@@ -257,34 +257,34 @@ html[data-chatpane-chats] [data-chatpane-ui="list-header"] {
   height: 44px !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])) {
   height: 48px !important;
 }
 
 /* The search capsule: 35px tall, 8px in from both sides of the sidebar and
    9.5px under the window buttons' strip, as in Messages. */
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div,
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div div {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])),
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])) div {
   padding: 0 !important;
   margin: 0 !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])) {
   padding-top: 9.5px !important;
   box-sizing: border-box !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div label:has(input[type="search"]) {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div:where(:not([role="row"])) label:has(input[type="search"]) {
   margin: 0 8px !important;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] + div + div {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] + div + div:where(:not([role="row"])) {
   height: 48px !important;
 }
 
 /* No filter row while it shows all chats: Messages has none under its
    search field. With another filter on it stays, so it can be turned off. */
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ div:has([role="tablist"] > :first-child [role="tab"][aria-selected="true"]) {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] ~ div:where(:not([role="row"])):has([role="tablist"] > :first-child [role="tab"][aria-selected="true"]) {
   display: none !important;
 }
 
@@ -292,7 +292,7 @@ html[data-chatpane-chats] [data-chatpane-list]:has([role="tablist"] > :not(:firs
   --imessage-filters: 48px;
 }
 
-html[data-chatpane-chats] [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
+html[data-chatpane-chats] :where([data-chatpane-list]) [data-chatpane-ui="list-header"] ~ [role="tabpanel"] {
   margin-top: calc(-1 * (var(--imessage-list-top) + var(--imessage-filters, 0px))) !important;
 }
 
@@ -415,8 +415,17 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span:
   right: 10px;
 }
 
-html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(span[aria-hidden="true"]) {
+/* No " · " before the time. A group's name sits in an aria-hidden span too,
+   one level up, so only the separator's depth matches. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(> span > span > span[aria-hidden="true"]) {
   display: none !important;
+}
+
+/* Messenger's nudge after the preview ("Reply?", "Follow up?") keeps its
+   width, so the two-line preview gives way instead of cutting it to a letter. */
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"]:has(> span > span > span[aria-hidden="true"]) ~ span:not(:has(abbr, span[aria-hidden="true"])) {
+  flex-shrink: 0 !important;
+  padding-left: 6px;
 }
 
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[aria-current="page"],
@@ -508,7 +517,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--chatpane-chat) !important;
 }
 
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -584,7 +593,7 @@ html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] [role="tex
   font-size: 13px !important;
 }
 
-html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div:has([role="textbox"]) {
+html[data-chatpane-chats] [role="main"] [data-chatpane-ui="composer"] > div[data-chatpane-ui="composer-field"] {
   align-self: center !important;
   border: 0 !important;
   border-radius: 16px !important;

@@ -7,7 +7,8 @@ Public releases and their package-manager distribution are unchanged.
 
 ## Build and update path
 
-`.github/workflows/debug.yml` builds both personal platforms before every public release build:
+`.github/workflows/debug.yml` builds both personal platforms in parallel with
+every public release and gates publishing:
 
 - Linux x86_64: native executable with embedded debug symbols.
 - macOS arm64: Developer ID signed, notarized app and matching dSYM archive.
@@ -20,7 +21,7 @@ exact source commit without starting the GUI or contacting the running instance.
 After both builds succeed, CI attaches them and their symbols to a separate
 **draft prerelease** named `debug-v<VERSION>-<COMMIT>`. These drafts stay private
 to authenticated repository access and are never published. The public release
-workflow cannot start its platform builds until this draft is complete. A manual
+workflow cannot publish the release until this draft is complete. A manual
 `debug.yml` run builds an unreleased main commit without starting public builds.
 After a debug draft is complete, CI keeps the two newest completed debug drafts
 and deletes older ones. Public releases are unaffected.

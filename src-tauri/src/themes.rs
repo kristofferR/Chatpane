@@ -842,6 +842,8 @@ fn palette_mapping(tokens: &[&str], chat_background: bool) -> String {
 const HOOK_MARKS: &[&str] = &[
     "data-chatpane-ui",
     "data-chatpane-list",
+    "data-chatpane-frame",
+    "data-chatpane-wallpaper",
     "data-chatpane-media",
     "data-chatpane-theme-hooks",
     "data-chatpane-sender",
@@ -1031,8 +1033,7 @@ fn appearance_payload(
 /// Marks the page for a translucent window (#526): `t` is the appearance
 /// payload's `translucent`, `null` or `{ hint: "wallpaper" | "blur" }`.
 /// messenger.css keys every translucent rule on the attribute, so without it
-/// the theme renders solid. Engines without color-mix() (macOS 10.15's WebKit)
-/// never get it.
+/// the theme renders solid. Engines without color-mix() never get it.
 const MARK_TRANSLUCENT: &str = r#"function (t) {
     var root = document.documentElement;
     var hint = t && t.hint;
@@ -1851,6 +1852,8 @@ mod tests {
         assert!(uses_hooks(r#"[data-chatpane-ui="send"] { color: red }"#));
         assert!(uses_hooks("html[data-chatpane-media] .x { display: none }"));
         assert!(uses_hooks("[data-chatpane-list] { width: 300px }"));
+        assert!(uses_hooks("[data-chatpane-frame] { padding-left: 60px }"));
+        assert!(uses_hooks("[data-chatpane-wallpaper] { background: none }"));
         assert!(uses_hooks("[|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[*|data-chatpane-list] { width: 300px }"));
         assert!(uses_hooks("[data-chatpane-ui|=send] { color: red }"));

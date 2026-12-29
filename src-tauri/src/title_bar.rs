@@ -135,6 +135,21 @@ pub(crate) fn sync_menu(window: &WebviewWindow) {
     };
 }
 
+/// Hides the menu bar a new window is created with. Register it before the
+/// window-state plugin, which restores the window's size as soon as the window
+/// exists: Windows adds the height of an attached menu bar to that size, so
+/// the window would grow by it on every launch (#619).
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn hide_menu_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
+    tauri::plugin::Builder::new("hide-menu")
+        .on_window_ready(|window| {
+            if !shows_menu(window.label()) {
+                let _ = window.hide_menu();
+            }
+        })
+        .build()
+}
+
 /// What each window's page was last told, by label.
 fn told() -> &'static Mutex<HashMap<String, String>> {
     static TOLD: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();

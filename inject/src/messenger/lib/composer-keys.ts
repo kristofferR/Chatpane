@@ -25,6 +25,13 @@ export function shouldKeepEnterInComposer(state: ComposerEnterState): boolean {
   return state.requireAccelerator && !state.acceleratorPressed && !state.shiftKey;
 }
 
+/** A reply has a title row inside the quoted text block. Link previews don't. */
+export function replyParts(bar: Element | null) {
+  const title = bar?.querySelector("h3")?.parentElement;
+  const text = title?.parentElement;
+  return title && text && title !== bar && text !== bar ? { title, text } : null;
+}
+
 /**
  * Messenger's X that discards a voice clip being recorded or replayed, by the
  * start of its icon's path rather than its translated label. The start runs
@@ -35,24 +42,3 @@ const VOICE_CLIP_CANCEL_ICON = "M8 .5a7.5 7.5 0 1 0 0 15 7.5 7.5 0 0 0 0-15zm2.7
 
 export const isVoiceClipCancelIcon = (path: string | null | undefined) =>
   !!path?.startsWith(VOICE_CLIP_CANCEL_ICON);
-
-export interface VoiceClipEscapeState {
-  key: string;
-  isComposing: boolean;
-  defaultPrevented: boolean;
-  /** A dialog, a menu, a media viewer or Chatpane's zoom overlay is open and owns Escape. */
-  escapeOwnedElsewhere: boolean;
-  /** The key went to the chat (or to nothing focused), not to another surface. */
-  inChat: boolean;
-}
-
-/** Whether Escape should discard a voice clip, when one is being recorded or replayed. */
-export function shouldEscapeCancelVoiceClip(state: VoiceClipEscapeState): boolean {
-  return (
-    state.key === "Escape" &&
-    !state.isComposing &&
-    !state.defaultPrevented &&
-    !state.escapeOwnedElsewhere &&
-    state.inChat
-  );
-}

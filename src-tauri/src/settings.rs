@@ -332,13 +332,9 @@ pub(crate) fn clamp_zoom(zoom: i32) -> i32 {
 /// shrinks the layout viewport, so Messenger's viewport-sized layout still fits
 /// the window instead of overflowing it (#318).
 pub(crate) fn apply_page_zoom(window: &tauri::WebviewWindow, zoom: i32) {
-    let factor = f64::from(clamp_zoom(zoom)) / 100.0;
-    #[cfg(target_os = "macos")]
-    let result = crate::macos::zoom::set_page_zoom(window, factor);
-    crate::title_bar::zoom_changed(window, clamp_zoom(zoom));
-    #[cfg(not(target_os = "macos"))]
-    let result = window.set_zoom(factor);
-    if let Err(e) = result {
+    let zoom = clamp_zoom(zoom);
+    crate::title_bar::zoom_changed(window, zoom);
+    if let Err(e) = window.set_zoom(f64::from(zoom) / 100.0) {
         log::warn!("failed to set page zoom on {}: {e}", window.label());
     }
 }

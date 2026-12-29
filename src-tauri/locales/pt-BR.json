@@ -532,7 +532,6 @@
   "settings.appearance.translucent.transparency_off_windows": "Os efeitos de transparência estão desativados nas configurações do Windows, ou a economia de energia está ativada.",
   "settings.appearance.translucent.transparency_off_mac": "Reduzir transparência está ativado nos ajustes do macOS.",
   "settings.appearance.translucent.too_old_windows": "Requer Windows 10 versão 1809 ou posterior.",
-  "settings.appearance.translucent.too_old_mac": "Requer macOS 11 ou posterior.",
   "settings.appearance.translucent.x11": "Sua área de trabalho não consegue desfocar janelas em uma sessão X11.",
   "settings.appearance.translucent.no_blur": "Sua área de trabalho não consegue desfocar o que está atrás das janelas.",
   "settings.appearance.translucent.unsupported": "Indisponível neste sistema.",

@@ -125,7 +125,7 @@ pub(crate) struct PageBackdrop {
 pub(crate) enum Unavailable {
     /// Chatpane has no backdrop for this system yet.
     Unsupported,
-    /// The system is too old (macOS 10.15, Windows 10 before version 1809).
+    /// Windows 10 before version 1809.
     SystemTooOld,
     /// The system's transparency is off: Reduce transparency on macOS,
     /// Transparency effects or energy saver on Windows.

@@ -1,68 +1,17 @@
-import { expect, test } from "bun:test";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { test } from "bun:test";
+import { chromium, runBrowserHarness } from "../../../browser-harness";
 import type { initHideNames } from "./hide-names";
-
-const chromium =
-  (Bun.env.CHROME_BIN && Bun.which(Bun.env.CHROME_BIN)) ||
-  Bun.which("google-chrome") ||
-  Bun.which("chromium");
 
 test.skipIf(!chromium)(
   "hide-names prunes detached highlight ranges, cleans up on stop, and caches rects before sorting",
-  async () => {
-    const directory = await mkdtemp(join(tmpdir(), "chatpane-hide-names-"));
-    try {
-      const bundle = await build({
-        stdin: {
-          contents: `
-            import { initHideNames } from "./hide-names";
-            (${exerciseHideNames.toString()})(initHideNames);
-          `,
-          resolveDir: import.meta.dir,
-        },
-        bundle: true,
-        write: false,
-      });
-      const file = join(directory, "index.html");
-      await writeFile(
-        file,
-        `<!doctype html><html><body>
-          <div role="grid" id="list" style="width:320px;"></div>
-          <pre id="result">RUNNING</pre>
-          <script>
-          window.requestAnimationFrame = cb => setTimeout(() => cb(performance.now()), 16);
-          ${bundle.outputFiles[0]!.text}
-          </script></body></html>`,
-      );
-      const child = Bun.spawn(
-        [
-          chromium!,
-          "--headless",
-          "--disable-gpu",
-          "--no-sandbox",
-          "--no-first-run",
-          `--user-data-dir=${join(directory, "profile")}`,
-          "--virtual-time-budget=10000",
-          "--dump-dom",
-          pathToFileURL(file).href,
-        ],
-        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
-      );
-      const [output, errors, exit] = await Promise.all([
-        new Response(child.stdout).text(),
-        new Response(child.stderr).text(),
-        child.exited,
-      ]);
-      expect(exit, errors).toBe(0);
-      expect(output.match(/<pre id="result">([^<]+)/)?.[1], errors).toBe("PASS");
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
-  },
+  () =>
+    runBrowserHarness(
+      "hide-names",
+      `import { initHideNames } from "../features/hide-names";
+       (${exerciseHideNames.toString()})(initHideNames);`,
+      "/messages",
+      '<div role="grid" id="list" style="width:320px;"></div>',
+    ),
   60_000,
 );
 
@@ -118,6 +67,9 @@ async function exerciseHideNames(startHideNames: typeof initHideNames) {
       spans.push(span);
     }
     list.append(bigRow);
+    const indicator = document.createElement("div");
+    indicator.id = "chatpane-scroll-indicator";
+    document.documentElement.append(indicator);
 
     const rectCalls = new Map<Element, number>();
     const nativeRect = Element.prototype.getBoundingClientRect;
@@ -126,9 +78,13 @@ async function exerciseHideNames(startHideNames: typeof initHideNames) {
       return nativeRect.call(this);
     };
     await settle();
-    Element.prototype.getBoundingClientRect = nativeRect;
 
     const maxPerSpan = Math.max(...spans.map((span) => rectCalls.get(span) ?? 0));
+    rectCalls.clear();
+    indicator.style.transform = "translate(10px, 30px)";
+    await settle();
+    Element.prototype.getBoundingClientRect = nativeRect;
+    assert(!rectCalls.size, "moving the scroll indicator does not scan private text");
     // With cached rects each span is measured once in textSurfaces (not O(N log N) during sort).
     assert(
       maxPerSpan <= 2,
@@ -187,6 +143,94 @@ async function exerciseHideNames(startHideNames: typeof initHideNames) {
     release!();
     await settle();
     assert(highlights.has("chatpane-private-identity"), "refresh restores the missing highlight");
+
+    list.insertAdjacentHTML(
+      "afterend",
+      `
+      <nav role="navigation"><input id="search" type="search" aria-controls="results"></nav>
+      <div id="results" role="listbox"><div role="option">
+        <div dir="auto"><div role="img" id="face" style="width:40px;height:40px"></div></div>
+        <div dir="auto" id="person"><strong>Ki</strong>m</div>
+        <span dir="auto" id="preview">matched text<img width="20" height="20" id="emoji"></span>
+      </div></div>
+      <div role="listbox"><div role="option"><span dir="auto" id="unrelated">Other</span></div></div>
+      <div data-chatpane-chat-row><div></div><div>
+        <input type="search">
+        <div role="button">
+          <img width="32" height="32" id="sender-picture">
+          <h3><span dir="auto" id="sender">Kim</span></h3>
+          <div dir="auto" id="match">Agenda: budget review</div>
+        </div>
+        <div role="button" aria-expanded="false"><h3 dir="auto" id="control">Options</h3></div>
+      </div></div>`,
+    );
+    await settle();
+    const marked = (id: string, kind = "identity") =>
+      document.getElementById(id)!.hasAttribute(`data-chatpane-private-${kind}`);
+    assert(marked("person") && marked("sender"), "both search result names hidden");
+    assert(marked("face", "avatar") && marked("sender-picture", "avatar"), "result faces hidden");
+    assert(!marked("emoji", "avatar"), "matching text keeps its emoji");
+    assert(!marked("match", "prefix"), "a colon in the match is ordinary message text");
+    for (const id of ["preview", "match", "control", "search", "unrelated"]) {
+      assert(!marked(id), `left ${id} readable`);
+    }
+    document.getElementById("search")!.removeAttribute("aria-controls");
+    document.querySelector("[data-chatpane-chat-row] input")!.remove();
+    await settle();
+    assert(!marked("person") && !marked("sender"), "reused elements lose search marks");
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}
+
+test.skipIf(!chromium)(
+  "profile links hide a formatted name and its picture independently without stacking filters",
+  async () => {
+    const css = await Bun.file(
+      new URL("../../../../src-tauri/inject/messenger.css", import.meta.url),
+    ).text();
+    await runBrowserHarness(
+      "profile",
+      `import { initHideNames } from "../features/hide-names";
+       (${exerciseProfile.toString()})(initHideNames);`,
+      "/messages",
+      `<style>${css}</style><main role="main">
+        <a href="/profile.php?id=123"><img width="32" height="32" id="avatar">
+          <bdi id="name">Kim <em id="part">Example</em></bdi>
+        </a>
+        <a href="/person/" id="plain"><span id="label">Name</span></a>
+      </main>`,
+    );
+  },
+  60_000,
+);
+
+async function exerciseProfile(start: typeof initHideNames) {
+  const result = document.getElementById("result")!;
+  const filters = (id: string) => {
+    let count = 0;
+    for (let el = document.getElementById(id); el; el = el.parentElement) {
+      if (getComputedStyle(el).filter.includes("blur(")) count++;
+    }
+    return count;
+  };
+  try {
+    start();
+    for (const [names, avatars] of [
+      [true, false],
+      [false, true],
+      [true, true],
+      [false, false],
+    ] as const) {
+      window.__CHATPANE_SETTINGS__ = { hide_names: names, hide_avatars: avatars };
+      window.dispatchEvent(new Event("chatpane:settings"));
+      await new Promise((resolve) => setTimeout(resolve, 240));
+      for (const id of ["name", "part", "plain", "label", "avatar"]) {
+        if (filters(id) !== Number(id === "avatar" ? avatars : names))
+          throw new Error(`${id} has ${filters(id)} blurs with names=${names} avatars=${avatars}`);
+      }
+    }
     result.textContent = "PASS";
   } catch (error) {
     result.textContent = String(error);

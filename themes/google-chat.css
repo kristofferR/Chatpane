@@ -319,21 +319,21 @@ html[data-chatpane-title-bar="linux"] {
   --gc-controls: calc(var(--chatpane-title-bar-inset, 0px) * 108 / 32);
   --gc-strip: calc(var(--chatpane-title-bar-inset, 0px) * 1000);
 }
-html[data-chatpane-chats] :has(> [data-chatpane-list]) {
+html[data-chatpane-chats] [data-chatpane-frame] {
   position: relative !important;
   padding-top: var(--gc-band) !important;
   box-sizing: border-box !important;
   background: var(--gc-page) !important;
 }
-html[data-chatpane-chats] :has(> [data-chatpane-list])::before,
-html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+html[data-chatpane-chats] [data-chatpane-frame]::before,
+html[data-chatpane-chats] [data-chatpane-frame]::after {
   content: "";
   position: absolute;
   pointer-events: none;
 }
 /* The bar's pictures, in one masked layer: the menu, Chat's logo (in its
    own colours), help, settings, apps, and your picture cut round. */
-html[data-chatpane-chats] :has(> [data-chatpane-list])::before {
+html[data-chatpane-chats] [data-chatpane-frame]::before {
   top: 0;
   left: 0;
   right: var(--gc-controls);
@@ -350,7 +350,7 @@ html[data-chatpane-chats] :has(> [data-chatpane-list])::before {
     var(--gc-art-apps) right 72px top 20px / 24px 24px no-repeat,
     radial-gradient(circle 16px at calc(100% - 40px) 32px, #000 96%, transparent 100%);
 }
-html[data-chatpane-chats][data-chatpane-hide-avatars] :has(> [data-chatpane-list])::before {
+html[data-chatpane-chats][data-chatpane-hide-avatars] [data-chatpane-frame]::before {
   background:
     var(--gc-logo) calc(72px + var(--gc-shift)) 12px / 90px 40px no-repeat,
     linear-gradient(var(--gc-container), var(--gc-container)) right 24px top 16px / 32px 32px no-repeat,
@@ -359,7 +359,7 @@ html[data-chatpane-chats][data-chatpane-hide-avatars] :has(> [data-chatpane-list
 /* The side panel down the right (56px): Calendar, Keep, Tasks and
    Contacts (Google's own pictures, 20px in 56px cells), a line, ＋ (find
    apps), and › (hide) at the bottom. */
-html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+html[data-chatpane-chats] [data-chatpane-frame]::after {
   top: var(--gc-band);
   right: 0;
   bottom: 0;
@@ -415,7 +415,7 @@ html[data-chatpane-chats][lang^="en"] [data-chatpane-list]::before {
     --gc-rail: 16px;
     --gc-panel: 16px;
   }
-  html[data-chatpane-chats] :has(> [data-chatpane-list])::after {
+  html[data-chatpane-chats] [data-chatpane-frame]::after {
     display: none;
   }
 }
@@ -424,7 +424,7 @@ html[data-chatpane-chats][lang^="en"] [data-chatpane-list]::before {
     display: none;
   }
 }
-html[data-chatpane-chats] :has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"])::after,
+html[data-chatpane-chats] [data-chatpane-frame]:has(> [role="navigation"][aria-hidden="true"], > [role="main"][aria-hidden="true"])::after,
 html[data-chatpane-chats] [data-chatpane-list][aria-hidden="true"]::before {
   display: none;
 }
@@ -763,6 +763,7 @@ html[data-chatpane-chats] [data-chatpane-list] [role="tablist"][aria-hidden="tru
 /* Messenger measures a hidden copy of the bar (aria-hidden) to decide which
    tabs fit; only the shown bar is restyled, so All and Unread always fit. */
 html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] {
+  --gc-tabs: 1;
   display: grid !important;
   grid-template-areas: "t c" !important;
   grid-template-columns: auto auto !important;
@@ -779,94 +780,96 @@ html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist
   right: auto !important;
   pointer-events: auto !important;
 }
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] > * {
-  grid-area: t !important;
-  display: none !important;
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] > :nth-child(2 of :has([role="tab"])),
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] > :nth-child(1 of :has([role="tab"])):not(:has([aria-selected="true"])) {
-  display: block !important;
-  position: static !important;
-  visibility: visible !important;
-  pointer-events: auto !important;
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] > :nth-child(1 of :has([role="tab"])) {
-  position: relative !important;
-  z-index: 2 !important;
-  opacity: 0 !important;
-  --gc-tab-all: 1;
-}
-/* Unread's switch turns on: its tab carries the colours down (a selector
-   from the holder to the tab would put :has() left of a combinator). */
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] > :nth-child(2 of :has([role="tab"])) {
-  --gc-switch-on-track: var(--gc-primary);
-  --gc-switch-on-knob: var(--gc-switch-knob) center / 14px 14px no-repeat, var(--gc-on-primary);
-  --gc-switch-on-right: 3.5px;
-}
-@container style(--gc-tab-all: 1) {
-  [role="tab"] {
-    width: 100% !important;
-  }
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"] {
-  position: relative !important;
-  display: flex !important;
-  align-items: center !important;
-  height: 28px !important;
-  margin: 0 !important;
-  padding: 0 !important;
-  box-sizing: border-box !important;
-  border: 0 !important;
-  border-radius: 14px !important;
-  background: transparent !important;
-  --primary-deemphasized-button-text: var(--gc-fg) !important;
-  --primary-text: var(--gc-fg) !important;
-  --secondary-text: var(--gc-fg) !important;
-  --hover-overlay: transparent !important;
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"] span {
-  font-size: 14px !important;
-  font-weight: 500 !important;
-  line-height: 20px !important;
-  letter-spacing: 0.1px !important;
-}
-/* The switch: Home's 46×28. Off: a grey track, a 21px knob at the left;
-   on: the track in the primary colour, the knob at the right with a
-   check. */
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"]::after {
-  content: "";
-  flex: none;
-  width: 46px;
-  height: 28px;
-  margin-left: 8px;
-  border-radius: 9999px;
-  background: var(--gc-track);
-  box-shadow: var(--gc-switch-ring, none);
-  transition: background 0.15s;
-}
 /* Keyboard focus on either tab (All lies unseen over Unread) rings the
    switch. */
 html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"]:has(:focus-visible) {
   --gc-switch-ring: 0 0 0 2px var(--gc-card), 0 0 0 5px var(--gc-secondary);
 }
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"]::before {
-  content: "";
-  position: absolute;
-  top: 3.5px;
-  right: 21.5px;
-  width: 21px;
-  height: 21px;
-  border-radius: 9999px;
-  background: var(--gc-knob);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
-  transition: right 0.15s;
+@container style(--gc-tabs: 1) {
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) > * {
+    grid-area: t !important;
+    display: none !important;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) > :where([role="tablist"] > *):nth-child(2 of :has([role="tab"])),
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) > :where([role="tablist"] > *):nth-child(1 of :has([role="tab"])):not(:has([aria-selected="true"])) {
+    display: block !important;
+    position: static !important;
+    visibility: visible !important;
+    pointer-events: auto !important;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) > :where([role="tablist"] > *):nth-child(1 of :has([role="tab"])) {
+    position: relative !important;
+    z-index: 2 !important;
+    opacity: 0 !important;
+    --gc-tab-all: 1;
+  }
+  /* Unread's switch turns on: its tab carries the colours down (a selector
+     from the holder to the tab would put :has() left of a combinator). */
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) > :where([role="tablist"] > *):nth-child(2 of :has([role="tab"])) {
+    --gc-switch-on-track: var(--gc-primary);
+    --gc-switch-on-knob: var(--gc-switch-knob) center / 14px 14px no-repeat, var(--gc-on-primary);
+    --gc-switch-on-right: 3.5px;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"] {
+    position: relative !important;
+    display: flex !important;
+    align-items: center !important;
+    height: 28px !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    box-sizing: border-box !important;
+    border: 0 !important;
+    border-radius: 14px !important;
+    background: transparent !important;
+    --primary-deemphasized-button-text: var(--gc-fg) !important;
+    --primary-text: var(--gc-fg) !important;
+    --secondary-text: var(--gc-fg) !important;
+    --hover-overlay: transparent !important;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"] span {
+    font-size: 14px !important;
+    font-weight: 500 !important;
+    line-height: 20px !important;
+    letter-spacing: 0.1px !important;
+  }
+  /* The switch: Home's 46×28. Off: a grey track, a 21px knob at the left;
+     on: the track in the primary colour, the knob at the right with a
+     check. */
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"]::after {
+    content: "";
+    flex: none;
+    width: 46px;
+    height: 28px;
+    margin-left: 8px;
+    border-radius: 9999px;
+    background: var(--gc-track);
+    box-shadow: var(--gc-switch-ring, none);
+    transition: background 0.15s;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"]::before {
+    content: "";
+    position: absolute;
+    top: 3.5px;
+    right: 21.5px;
+    width: 21px;
+    height: 21px;
+    border-radius: 9999px;
+    background: var(--gc-knob);
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.15);
+    transition: right 0.15s;
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"][aria-selected="true"]::after {
+    background: var(--gc-switch-on-track, var(--gc-track));
+  }
+  html[data-chatpane-chats] [data-chatpane-list] [role="tablist"]:not([aria-hidden="true"]) [role="tab"][aria-selected="true"]::before {
+    right: var(--gc-switch-on-right, 21.5px);
+    background: var(--gc-switch-on-knob, var(--gc-knob));
+  }
 }
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"][aria-selected="true"]::after {
-  background: var(--gc-switch-on-track, var(--gc-track));
-}
-html[data-chatpane-chats] [data-chatpane-list] [role="tablist"] + [role="tablist"] [role="tab"][aria-selected="true"]::before {
-  right: var(--gc-switch-on-right, 21.5px);
-  background: var(--gc-switch-on-knob, var(--gc-knob));
+@container style(--gc-tab-all: 1) {
+  :where([data-chatpane-list] [role="tablist"]) [role="tab"] {
+    width: 100% !important;
+  }
 }
 /* The Thread chip: 28 tall, 12px medium label (over an English Facebook)
    after an 18px spool. */
@@ -910,7 +913,6 @@ html[data-chatpane-chats][lang^="en"] [data-chatpane-list] [role="tablist"] + [r
    name (700 while unread) with the time at the right, the last message
    under it, Chat's 8px dot after the time, a hairline under the text. */
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
-  --gc-row: 1;
   margin-bottom: 2px !important;
   border-radius: 8px !important;
   /* Messenger's own hover layer covers only part of the row. */
@@ -954,62 +956,55 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
   padding: 0 !important;
   margin: 0 !important;
 }
-@container style(--gc-row: 1) {
-  span[dir="auto"],
-  span[dir="auto"] span {
-    font-size: 14px !important;
-    line-height: 20px !important;
-    letter-spacing: 0.1px !important;
-  }
-  /* The name leaves room for the time. */
-  span[dir="auto"]:first-child:has(~ div[style*="height: 8px"]) {
-    padding-right: 64px !important;
-    box-sizing: border-box !important;
-  }
-  /* Facebook trims its lines to the letters: 4px brings the two lines
-     20px apart, as in Chat. */
-  div[style*="height: 8px"] {
-    height: 4px !important;
-  }
-  div[style*="height: 8px"] + div {
-    height: 20px !important;
-  }
-  div[style*="height: 8px"] + div > span:nth-child(2):not(:last-child) {
-    display: none !important;
-  }
-  /* The time: up at the right, on the name's line, 12px. */
-  div[style*="height: 8px"] + div > span:last-child:not(:first-child) {
-    position: absolute !important;
-    top: 0 !important;
-    right: 0 !important;
-    height: 20px !important;
-    display: flex !important;
-    align-items: center !important;
-  }
-  div[style*="height: 8px"] + div > span:last-child:not(:first-child) span {
-    font-size: 12px !important;
-    font-weight: 700 !important;
-    line-height: 20px !important;
-    letter-spacing: 0.1px !important;
-    color: var(--gc-fg) !important;
-  }
-  /* The last message: 14px regular (Messenger makes an unread one bold). */
-  div[style*="height: 8px"] + div > span:first-child,
-  div[style*="height: 8px"] + div > span:first-child span {
-    font-weight: 400 !important;
-    color: var(--gc-fg) !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) span[dir="auto"],
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) span[dir="auto"] span {
+  font-size: 14px !important;
+  line-height: 20px !important;
+  letter-spacing: 0.1px !important;
+}
+/* The name leaves room for the time. */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) span[dir="auto"]:where([data-chatpane-list] [role="row"] *):first-child:has(~ div[style*="height: 8px"]) {
+  padding-right: 64px !important;
+  box-sizing: border-box !important;
+}
+/* Facebook trims its lines to the letters: 4px brings the two lines
+   20px apart, as in Chat. */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] {
+  height: 4px !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div {
+  height: 20px !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:nth-child(2):not(:last-child) {
+  display: none !important;
+}
+/* The time: up at the right, on the name's line, 12px. */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:last-child:not(:first-child) {
+  position: absolute !important;
+  top: 0 !important;
+  right: 0 !important;
+  height: 20px !important;
+  display: flex !important;
+  align-items: center !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:last-child:not(:first-child) span {
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  line-height: 20px !important;
+  letter-spacing: 0.1px !important;
+  color: var(--gc-fg) !important;
+}
+/* The last message: 14px regular (Messenger makes an unread one bold). */
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:first-child,
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]) div[style*="height: 8px"] + div > span:first-child span {
+  font-weight: 400 !important;
+  color: var(--gc-fg) !important;
 }
 /* Under the pointer the row's ⋮ takes the time's place, as Chat's hover
    actions do. */
-html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover a[role="link"] {
-  --gc-row-hover: 1;
-}
-@container style(--gc-row-hover: 1) {
-  div[style*="height: 8px"] + div > span:last-child:not(:first-child),
-  [role="button"]:not([aria-haspopup]) {
-    visibility: hidden !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover a[role="link"]) div[style*="height: 8px"] + div > span:last-child:not(:first-child),
+:where(html[data-chatpane-chats] [data-chatpane-list] [role="row"]:hover a[role="link"]) [role="button"]:not([aria-haspopup]) {
+  visibility: hidden !important;
 }
 /* Messenger's unread dot (12px, a button) as Chat's 8px one, after the
    time; read rows have no slot for it. */
@@ -1024,7 +1019,7 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div
   justify-content: flex-end !important;
 }
 @container style(--gc-read: 1) {
-  a[role="link"] > div > div > div:nth-child(3) {
+  :where([data-chatpane-list] [role="row"]) a[role="link"] > div > div > div:nth-child(3) {
     width: 0 !important;
     margin-left: 0 !important;
   }
@@ -1044,11 +1039,11 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"]:not(:
   --gc-read: 1;
 }
 @container style(--gc-read: 1) {
-  span[dir="auto"],
-  span[dir="auto"] span,
-  div[style*="height: 8px"] + div > span:first-child,
-  div[style*="height: 8px"] + div > span:first-child span,
-  div[style*="height: 8px"] + div > span:last-child:not(:first-child) span {
+  :where([data-chatpane-list] [role="row"]) span[dir="auto"],
+  :where([data-chatpane-list] [role="row"]) span[dir="auto"] span,
+  :where([data-chatpane-list] [role="row"]) div[style*="height: 8px"] + div > span:first-child,
+  :where([data-chatpane-list] [role="row"]) div[style*="height: 8px"] + div > span:first-child span,
+  :where([data-chatpane-list] [role="row"]) div[style*="height: 8px"] + div > span:last-child:not(:first-child) span {
     font-weight: 400 !important;
     color: var(--gc-fg2) !important;
   }
@@ -1156,7 +1151,7 @@ html[data-chatpane-chats][data-chatpane-title-bar] body [role="main"] {
 html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -1365,18 +1360,18 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="but
   align-items: center !important;
 }
 @container style(--gc-react: 1) {
-  div,
-  span {
+  :where([data-scope="messages_table"] [role="button"]) div,
+  :where([data-scope="messages_table"] [role="button"]) span {
     width: auto !important;
     height: auto !important;
     background: transparent !important;
   }
-  img {
+  :where([data-scope="messages_table"] [role="button"]) img {
     width: 16px !important;
     height: 16px !important;
     margin-right: 2px !important;
   }
-  span {
+  :where([data-scope="messages_table"] [role="button"]) span {
     color: var(--gc-fg) !important;
     font-size: 15px !important;
     line-height: 16px !important;
@@ -1431,19 +1426,19 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:not(:hover
   display: none !important;
 }
 @container style(--gc-actions: 1) {
-  div:has(> span > div > [role="button"]),
-  span:has(> div > [role="button"]),
-  div:has(> [role="button"]) {
+  div:where([role="toolbar"] *):has(> span > div > [role="button"]),
+  span:where([role="toolbar"] *):has(> div > [role="button"]),
+  div:where([role="toolbar"] *):has(> [role="button"]) {
     flex: none !important;
     width: 28px !important;
     height: 28px !important;
   }
   /* Messenger's icons for react, reply and more; when Facebook redraws one,
      its button keeps Messenger's icon in Chat's colour. */
-  div:has(> span path[d^="M111 203a9.5"]) { order: 1; }
-  div:has(> span path[d^="M101 936.5c"]) { order: 2; }
-  div:has(> span path[d^="M456 410a2"]) { order: 3; }
-  [role="button"] {
+  div:where([role="toolbar"] > [role="presentation"] > [role="presentation"] > *):has(> span path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { order: 1; }
+  div:where([role="toolbar"] > [role="presentation"] > [role="presentation"] > *):has(> span path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { order: 2; }
+  div:where([role="toolbar"] > [role="presentation"] > [role="presentation"] > *):has(> span path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { order: 3; }
+  :where([role="toolbar"]) [role="button"] {
     width: 28px !important;
     height: 28px !important;
     border-radius: 14px !important;
@@ -1451,19 +1446,19 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"]:not(:hover
     --primary-icon: var(--gc-fg) !important;
     --secondary-icon: var(--gc-fg) !important;
   }
-  [role="button"] svg {
+  :where([role="toolbar"]) [role="button"] svg {
     width: 20px !important;
     height: 20px !important;
   }
-  svg:has(path:is([d^="M111 203a9.5"], [d^="M101 936.5c"], [d^="M456 410a2"])) {
+  svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) {
     background: var(--gc-fg);
   }
-  path:is([d^="M111 203a9.5"], [d^="M101 936.5c"], [d^="M456 410a2"]) {
+  :where([role="toolbar"]) path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"], [d^="M101 936.5c"], [d^="M6.497 1.035C7.593"], [d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"]) {
     visibility: hidden;
   }
-  svg:has(path[d^="M111 203a9.5"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M7 9.5C7 8.67 7.67 8 8.5 8s1.5.67 1.5 1.5S9.33 11 8.5 11 7 10.33 7 9.5m5 8c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5m3.5-6.5c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5M22 1h-2v2h-2v2h2v2h2V5h2V3h-2zm-2 11c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8c1.46 0 2.82.4 4 1.08V2.84A9.9 9.9 0 0 0 11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12c0-1.05-.17-2.05-.47-3H19.4c.38.93.6 1.94.6 3%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  svg:has(path[d^="M101 936.5c"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M19 19v-4q0-1.25-.875-2.125T16 12H6.8l3.6 3.6L9 17l-6-6 6-6 1.4 1.4L6.8 10H16q2.075 0 3.538 1.463Q21 12.925 21 15v4Z%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
-  svg:has(path[d^="M456 410a2"]) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2m0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  svg:where([role="toolbar"] *):has(path:is([d^="M111 203a9.5"], [d^="M13.5 10a1.5 1.5 0 1 0 0-3"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M7 9.5C7 8.67 7.67 8 8.5 8s1.5.67 1.5 1.5S9.33 11 8.5 11 7 10.33 7 9.5m5 8c2.33 0 4.31-1.46 5.11-3.5H6.89c.8 2.04 2.78 3.5 5.11 3.5m3.5-6.5c.83 0 1.5-.67 1.5-1.5S16.33 8 15.5 8 14 8.67 14 9.5s.67 1.5 1.5 1.5M22 1h-2v2h-2v2h2v2h2V5h2V3h-2zm-2 11c0 4.42-3.58 8-8 8s-8-3.58-8-8 3.58-8 8-8c1.46 0 2.82.4 4 1.08V2.84A9.9 9.9 0 0 0 11.99 2C6.47 2 2 6.48 2 12s4.47 10 9.99 10C17.52 22 22 17.52 22 12c0-1.05-.17-2.05-.47-3H19.4c.38.93.6 1.94.6 3%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  svg:where([role="toolbar"] *):has(path:is([d^="M101 936.5c"], [d^="M6.497 1.035C7.593"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M19 19v-4q0-1.25-.875-2.125T16 12H6.8l3.6 3.6L9 17l-6-6 6-6 1.4 1.4L6.8 10H16q2.075 0 3.538 1.463Q21 12.925 21 15v4Z%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
+  svg:where([role="toolbar"] *):has(path:is([d^="M456 410a2"], [d^="M8.25 4a1.75 1.75 0 1 0 3.5 0"])) { -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M12 8c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2m0 2c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2m0 6c-1.1 0-2 .9-2 2s.9 2 2 2 2-.9 2-2-.9-2-2-2%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 20px 20px no-repeat; }
 }
 
 /* Composer: Chat's row. The ＋ capsule first (attach; while typing,
@@ -1557,7 +1552,6 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-field"] div:has(> span [da
 }
 /* The words 16px into the pill (Messenger's field pads them by itself). */
 html[data-chatpane-chats] [data-chatpane-ui="composer-field"] {
-  --gc-field: 1;
   order: 1;
   flex: 1 1 0 !important;
   min-width: 0 !important;
@@ -1757,14 +1751,12 @@ html[data-chatpane-chats] [data-chatpane-ui="composer"] [role="textbox"] {
   line-height: 20px !important;
   color: var(--gc-fg) !important;
 }
-@container style(--gc-field: 1) {
-  div[style*="margin-left: 4px"] {
-    margin-left: 0 !important;
-  }
-  [role="textbox"] + div[aria-hidden="true"] > div {
-    color: var(--gc-fg2) !important;
-    font-size: 14px !important;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-field"]) div[style*="margin-left: 4px"] {
+  margin-left: 0 !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-field"]) [role="textbox"] + div[aria-hidden="true"] > div {
+  color: var(--gc-fg2) !important;
+  font-size: 14px !important;
 }
 /* Chat's words in an empty box (a DM's), over an English Facebook ("Aa"
    there): Messenger keeps every chat's history too. */
@@ -1817,25 +1809,22 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] + [data-chatpane-ui=
   border-top-right-radius: 0;
 }
 html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div {
-  --gc-quote: 1;
   padding: 0 0 0 12px !important;
   border-left: 3px solid var(--gc-primary) !important;
 }
-@container style(--gc-quote: 1) {
-  h3,
-  h3 span {
-    font-size: 12px !important;
-    line-height: 16px !important;
-    font-weight: 500 !important;
-    color: var(--gc-fg) !important;
-  }
-  [role="button"] svg {
-    background: var(--gc-fg2);
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 14px 14px no-repeat;
-  }
-  [role="button"] svg * {
-    visibility: hidden;
-  }
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div) h3,
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div) h3 span {
+  font-size: 12px !important;
+  line-height: 16px !important;
+  font-weight: 500 !important;
+  color: var(--gc-fg) !important;
+}
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div) [role="button"] svg {
+  background: var(--gc-fg2);
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 24 24%22 fill=%22black%22%3E%3Cpath d=%22M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12 19 6.41z%22/%3E%3Cpath d=%22%22/%3E%3C/svg%3E") center / 14px 14px no-repeat;
+}
+:where(html[data-chatpane-chats] [data-chatpane-ui="composer-bar"] > div) [role="button"] svg * {
+  visibility: hidden;
 }
 
 /* Details: on the card, a hairline before them. */
@@ -1890,12 +1879,12 @@ html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) > sv
 }
 /* Messenger fixes its menus at 344px on the boxes inside; Chat's fit
    their words (at least 200). */
-html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:has(> div > div > div[style*="max-height"]),
-html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:has(> div > div[style*="max-height"]),
-html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:has(> div[style*="max-height"]),
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:where([role="menu"] *):has(> div > div > div[style*="max-height"]),
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:where([role="menu"] *):has(> div > div[style*="max-height"]),
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:where([role="menu"] *):has(> div[style*="max-height"]),
 html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div[style*="max-height"],
 html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div[style*="max-height"] > div,
-html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:has(> [role="menuitem"]) {
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:where([role="menu"] *):has(> [role="menuitem"]) {
   width: 100% !important;
   min-width: 0 !important;
   max-width: none !important;
@@ -1904,7 +1893,7 @@ html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:
 }
 /* The segments fill the card, also when its 200px minimum is wider than
    the words. */
-html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:has(> [role="menuitem"]) {
+html[data-chatpane-chats] [role="menu"]:not([data-chatpane-ui="reactions"]) div:where([role="menu"] *):has(> [role="menuitem"]) {
   display: flex !important;
   flex-direction: column !important;
   align-items: stretch !important;
@@ -2017,36 +2006,36 @@ html[data-chatpane-chats] [role="dialog"][aria-modal="true"]:not(:has([role="row
     box-shadow: 0 12px 15px 0 rgba(0, 0, 0, 0.24) !important;
     overflow: hidden !important;
   }
-  hr {
+  :where([role="dialog"]) hr {
     display: none !important;
   }
-  h2 {
+  :where([role="dialog"]) h2 {
     width: 100% !important;
     text-align: left !important;
   }
-  div:has(> h2) {
+  div:where([role="dialog"] *):has(> h2) {
     flex: 1 1 auto !important;
     justify-content: flex-start !important;
     padding-left: 24px !important;
     text-align: left !important;
   }
-  h2 span {
+  :where([role="dialog"]) h2 span {
     font: 400 22px/28px "Chatpane Google Sans", "Google Sans", "Chatpane Roboto", Roboto, Arial, sans-serif !important;
     color: var(--gc-fg) !important;
   }
-  label span,
-  [role="radio"] span {
+  :where([role="dialog"]) label span,
+  :where([role="dialog"]) [role="radio"] span {
     font-weight: 400 !important;
     font-size: 14px !important;
     line-height: 20px !important;
   }
-  [role="button"]:has(> [role="none"] span) {
+  [role="button"]:where([role="dialog"] *):has(> [role="none"] span) {
     height: 40px !important;
     border-radius: 20px !important;
     padding: 0 24px !important;
     --gc-text-button: 1;
   }
-  [aria-label][role="button"]:not(:has(span)) {
+  [aria-label][role="button"]:where([role="dialog"] *):not(:has(span)) {
     width: 48px !important;
     height: 48px !important;
     border-radius: 24px !important;
@@ -2055,10 +2044,10 @@ html[data-chatpane-chats] [role="dialog"][aria-modal="true"]:not(:has([role="row
   }
 }
 @container style(--gc-text-button: 1) {
-  [role="none"] {
+  :where([role="dialog"] [role="button"]) [role="none"] {
     border-radius: 20px !important;
   }
-  span {
+  :where([role="dialog"] [role="button"]) span {
     font-size: 14px !important;
     font-weight: 500 !important;
     letter-spacing: 0.1px !important;
@@ -2082,7 +2071,7 @@ html[data-chatpane-chats] [role="dialog"]:has([role="rowgroup"] [role="gridcell"
   [role="dialog"] > svg {
     display: none !important;
   }
-  label:has(> input) {
+  label:where([role="dialog"] *):has(> input) {
     height: 32px !important;
     box-sizing: border-box !important;
     margin: 4px 0 !important;
@@ -2090,30 +2079,30 @@ html[data-chatpane-chats] [role="dialog"]:has([role="rowgroup"] [role="gridcell"
     border-radius: 20px !important;
     background: transparent !important;
   }
-  label svg {
+  :where([role="dialog"]) label svg {
     width: 16px !important;
     height: 16px !important;
     color: var(--gc-fg2) !important;
     --secondary-icon: var(--gc-fg2) !important;
     --placeholder-icon: var(--gc-fg2) !important;
   }
-  label > input {
+  :where([role="dialog"]) label > input {
     height: 30px !important;
     font-size: 14px !important;
     line-height: 20px !important;
     color: var(--gc-fg) !important;
   }
-  label > input::placeholder {
+  :where([role="dialog"]) label > input::placeholder {
     color: var(--gc-fg2) !important;
   }
-  [role="grid"] > div {
+  :where([role="dialog"]) [role="grid"] > div {
     display: flex !important;
     flex-direction: column !important;
   }
-  [role="grid"]:has(> ul[role="row"]) {
+  [role="grid"]:where([role="dialog"] *):has(> ul[role="row"]) {
     order: -1 !important;
   }
-  ul[role="row"] {
+  :where([role="dialog"]) ul[role="row"] {
     height: 36px !important;
     box-sizing: border-box !important;
     margin: 0 !important;
@@ -2124,7 +2113,7 @@ html[data-chatpane-chats] [role="dialog"]:has([role="rowgroup"] [role="gridcell"
     justify-content: space-between !important;
     align-items: center !important;
   }
-  ul[role="row"] [role="button"] {
+  :where([role="dialog"]) ul[role="row"] [role="button"] {
     width: 36px !important;
     height: 36px !important;
     display: flex !important;
@@ -2133,29 +2122,29 @@ html[data-chatpane-chats] [role="dialog"]:has([role="rowgroup"] [role="gridcell"
     border-radius: 18px !important;
     --hover-overlay: var(--gc-hover) !important;
   }
-  ul[role="row"] li,
-  ul[role="row"] li > span {
+  :where([role="dialog"]) ul[role="row"] li,
+  :where([role="dialog"]) ul[role="row"] li > span {
     width: 36px !important;
     height: 36px !important;
     margin: 0 !important;
     padding: 0 !important;
   }
-  ul[role="row"] [role="button"] {
+  :where([role="dialog"]) ul[role="row"] [role="button"] {
     --secondary-icon: var(--gc-fg2) !important;
     --primary-icon: var(--gc-fg2) !important;
   }
-  ul[role="row"] [aria-pressed="true"] {
+  :where([role="dialog"]) ul[role="row"] [aria-pressed="true"] {
     --secondary-icon: var(--gc-primary) !important;
     --primary-icon: var(--gc-primary) !important;
   }
-  [role="heading"][aria-level="3"] {
+  :where([role="dialog"]) [role="heading"][aria-level="3"] {
     padding: 8px 4px 4px !important;
     color: var(--gc-outline) !important;
     font: 500 11px/16px "Chatpane Google Sans", "Google Sans", "Chatpane Roboto", Roboto, Arial, sans-serif !important;
     letter-spacing: 0.1px !important;
     text-transform: uppercase !important;
   }
-  [role="gridcell"] [role="button"] {
+  :where([role="dialog"]) [role="gridcell"] [role="button"] {
     border-radius: 9999px !important;
     --hover-overlay: var(--gc-hover) !important;
   }

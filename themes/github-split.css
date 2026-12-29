@@ -206,6 +206,7 @@ html[data-chatpane-chats]::before {
   left: 0;
   right: 0;
   height: var(--chatpane-title-bar-inset, 0px);
+  contain: layout style paint;
   background: var(--gh-subtle);
   box-shadow: inset 0 -1px 0 var(--gh-border);
   pointer-events: none;
@@ -318,7 +319,6 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] {
 }
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] {
   border-radius: 6px !important;
-  --gh-row: 1;
   --hover-overlay: transparent !important;
 }
 html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] > div {
@@ -349,19 +349,17 @@ html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"][aria-
     linear-gradient(var(--gh-accent-emphasis), var(--gh-accent-emphasis)) 0 50% / 4px 24px no-repeat,
     var(--gh-selected) !important;
 }
-@container style(--gh-row: 1) {
-  span[dir="auto"] {
-    font-size: 12px !important;
-    line-height: 18px !important;
-  }
-  div > span[dir="auto"]:first-child,
-  div > span[dir="auto"]:first-child span {
-    font-size: 14px !important;
-    line-height: 20px !important;
-  }
-  div[style*="height: 8px"] {
-    height: 2px !important;
-  }
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] span[dir="auto"] {
+  font-size: 12px !important;
+  line-height: 18px !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child,
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div > span[dir="auto"]:first-child span {
+  font-size: 14px !important;
+  line-height: 20px !important;
+}
+html[data-chatpane-chats] [data-chatpane-list] [role="row"] a[role="link"] div[style*="height: 8px"] {
+  height: 2px !important;
 }
 
 /* The chat: one file's diff on white. */
@@ -369,7 +367,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   background: var(--gh-canvas) !important;
   --messenger-card-background: transparent !important;
 }
-html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] [style*="background-image"]:has([role="log"]) {
+html[data-chatpane-chats] [data-chatpane-wallpaper] {
   background: transparent !important;
 }
 
@@ -516,7 +514,7 @@ html[data-chatpane-chats] [role="main"] [data-message-id] [dir="auto"] {
    diff: Messenger lays yours out from the right (reversed), the theme from
    the left. The first column, their picture's (on yours, the read
    receipt's), is 28px on every line, so all text lines up after it. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="presentation"]:has(> [role="presentation"]:first-child[style*="--x-paddingInlineStart"]) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender="me"] > [role="presentation"]:has(> [role="presentation"]:first-child[style*="--x-paddingInlineStart"]) {
   flex-direction: row !important;
 }
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > [role="presentation"] > [role="presentation"]:first-child {
@@ -570,7 +568,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] h4 span {
   color: var(--gh-fg-muted) !important;
 }
 /* Reactions under a line: GitHub's reaction buttons, pills with a line. */
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-reactions] [role="button"] > span > div[role="none"]:has(> div > div > span > img) {
   border: 1px solid var(--gh-border) !important;
   border-radius: 100px !important;
   background: var(--gh-canvas) !important;
@@ -584,7 +582,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="but
 html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] [role="toolbar"] {
   position: static !important;
 }
-html[data-chatpane-chats] [role="main"] [data-scope="messages_table"] > [role="presentation"] > [role="presentation"]:has(> [role="presentation"] > [role="toolbar"]) {
+html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-sender] > [role="presentation"] > [role="presentation"]:has(> [role="presentation"] > [role="toolbar"]) {
   position: static !important;
   /* It floats, so its column takes no room from the text. */
   flex: none !important;
@@ -684,9 +682,7 @@ html[data-chatpane-chats] [role="main"] [data-scope="date_break"] > span > span:
 /* Composer: the review comment box. A white field with a 1px line and 6px
    corners (blue ring while typing), Octicons for attach, emoji and sticker;
    GIF keeps Messenger's icon. Send is GitHub's green button with
-   the paper plane. Messenger's like button stays as it is: on an empty box
-   its 👍 is marked "send" too, so the green button is only drawn when the
-   button isn't that 👍. */
+   the paper plane. Messenger's like button stays as it is. */
 html[data-chatpane-chats] [role="main"] div:has(> [data-chatpane-ui="composer"]) {
   background: var(--gh-canvas) !important;
 }
@@ -732,37 +728,31 @@ html[data-chatpane-chats] [data-chatpane-ui="composer"] [role="textbox"] {
   font-size: 14px !important;
   line-height: 20px !important;
 }
-/* The send button (there is text to send): the span holding it is flagged,
-   unless its button is Messenger's 👍 (its icon starts M16,9.1c). */
-html[data-chatpane-chats] [data-chatpane-ui="composer"] > span:has(> [data-chatpane-ui="send"]) {
-  --gh-send: 1;
+/* The send button (there is text to send; Messenger's 👍 is marked "like"). */
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] {
+  width: 40px !important;
+  height: 30px !important;
+  border-radius: 6px !important;
+  background-color: var(--gh-primary) !important;
+  /* An accent chosen in Settings (it alone sets --chatpane-out-text)
+     covers Primer's green; without one this is invalid, so no picture. */
+  background-image: linear-gradient(color-mix(in srgb, var(--chatpane-brand) 100%, var(--chatpane-out-text)), var(--chatpane-brand)) !important;
+  box-shadow: inset 0 0 0 1px #1f232826 !important;
+  --hover-overlay: transparent !important;
 }
-@container style(--gh-send: 1) {
-  [role="button"] {
-    width: 40px !important;
-    height: 30px !important;
-    border-radius: 6px !important;
-    background-color: var(--gh-primary) !important;
-    /* An accent chosen in Settings (it alone sets --chatpane-out-text)
-       covers Primer's green; without one this is invalid, so no picture. */
-    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-brand) 100%, var(--chatpane-out-text)), var(--chatpane-brand)) !important;
-    box-shadow: inset 0 0 0 1px #1f232826 !important;
-    --hover-overlay: transparent !important;
-  }
-  [role="button"]:hover {
-    background-color: var(--gh-primary-hover) !important;
-    /* Over an accent, a tint of its paired text shows the hover. */
-    background-image: linear-gradient(color-mix(in srgb, var(--chatpane-out-text) 15%, transparent), color-mix(in srgb, var(--chatpane-out-text) 15%, transparent)), linear-gradient(var(--chatpane-brand), var(--chatpane-brand)) !important;
-  }
-  [role="button"] svg {
-    width: 16px !important;
-    height: 16px !important;
-    background: var(--chatpane-out-text, var(--gh-on-emphasis));
-    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
-  }
-  [role="button"] svg * {
-    visibility: hidden;
-  }
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"]:hover {
+  background-color: var(--gh-primary-hover) !important;
+  /* Over an accent, a tint of its paired text shows the hover. */
+  background-image: linear-gradient(color-mix(in srgb, var(--chatpane-out-text) 15%, transparent), color-mix(in srgb, var(--chatpane-out-text) 15%, transparent)), linear-gradient(var(--chatpane-brand), var(--chatpane-brand)) !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg {
+  width: 16px !important;
+  height: 16px !important;
+  background: var(--chatpane-out-text, var(--gh-on-emphasis));
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Cpath d=%22M.989 8 .064 2.68a1.342 1.342 0 0 1 1.85-1.462l13.402 5.744a1.13 1.13 0 0 1 0 2.076L1.913 14.782a1.343 1.343 0 0 1-1.85-1.463L.99 8Zm.603-5.288L2.38 7.25h4.87a.75.75 0 0 1 0 1.5H2.38l-.788 4.538L13.929 8Z%22/%3E%3C/svg%3E") center / 16px 16px no-repeat;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg * {
+  visibility: hidden;
 }
 
 /* Replying (or a link's preview): the bar and the box read as one comment
@@ -873,11 +863,20 @@ html[data-chatpane-chats] [data-chatpane-ui="composer-bar"]:has([data-chatpane-u
 }
 
 /* Someone typing: a check running, GitHub's amber dot. */
+:root {
+  --gh-typing: "\2026";
+}
+html[lang^="en"] {
+  --gh-typing: "1 check in progress\2026";
+}
+html[lang^="vi"] {
+  --gh-typing: "1 check \0111" "ang ch\1EA1y\2026";
+}
 html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"]) {
   align-items: center !important;
 }
 html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
-  content: "\2026";
+  content: var(--gh-typing);
   margin-left: 8px;
   padding-left: 16px;
   background: radial-gradient(circle 4px at 4px 50%, var(--gh-attention-emphasis) 95%, transparent 100%) no-repeat;
@@ -885,12 +884,6 @@ html[data-chatpane-chats] [role="main"] [role="log"] [aria-hidden="true"]:not([d
   color: var(--gh-fg-muted);
   white-space: nowrap;
   pointer-events: none;
-}
-html[data-chatpane-chats][lang^="en"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
-  content: "1 check in progress\2026";
-}
-html[data-chatpane-chats][lang^="vi"] [role="main"] [role="log"] [aria-hidden="true"]:not([data-message-id] *):has(> div[role="presentation"] + div [role="presentation"])::after {
-  content: "1 check \0111" "ang ch\1EA1y\2026";
 }
 
 /* The file tree's diffstat: five squares at each chat's top right, a
@@ -971,6 +964,7 @@ html[data-chatpane-chats][data-chatpane-unread]:not([data-chatpane-media])::afte
   translate: -50% 0;
   height: min(18px, var(--chatpane-title-bar-inset, 0px));
   overflow: hidden;
+  contain: layout style paint;
   padding: 0 8px;
   border-radius: 9px;
   background: var(--gh-neutral-muted);
@@ -1021,20 +1015,18 @@ html[data-chatpane-chats] [data-chatpane-ui="details"]::before {
 
 /* Send, with text to send: GitHub's green split button, "Squash and merge"
    (GitHub's own words; its UI is English everywhere). */
-@container style(--gh-send: 1) {
-  [role="button"] {
-    width: auto !important;
-    padding: 0 12px !important;
-  }
-  [role="button"] svg {
-    display: none !important;
-  }
-  [role="button"]::after {
-    content: "Squash and merge";
-    color: var(--chatpane-out-text, var(--gh-on-emphasis));
-    font: 500 13px/30px var(--gh-font);
-    white-space: nowrap;
-  }
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] {
+  width: auto !important;
+  padding: 0 12px !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"] svg {
+  display: none !important;
+}
+html[data-chatpane-chats] [data-chatpane-ui="composer"] [data-chatpane-ui="send"]::after {
+  content: "Squash and merge";
+  color: var(--chatpane-out-text, var(--gh-on-emphasis));
+  font: 500 13px/30px var(--gh-font);
+  white-space: nowrap;
 }
 
 /* ---- Split view: GitHub's side-by-side diff ----
@@ -1089,11 +1081,7 @@ html[data-chatpane-chats] [role="main"] [data-mw-file-dropzone] {
   html[data-chatpane-chats] [role="main"] [data-scope="messages_table"][data-chatpane-date]::after {
     left: 12px;
   }
-  /* Hover actions: on the grey half, away from the text. */
-  html[data-chatpane-chats] [role="main"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
-    left: auto !important;
-    right: 8px !important;
-  }
+  /* Hover actions: on the grey half, away from the text (theirs already sit at right: 8px). */
   html[data-chatpane-chats] [role="main"] [data-chatpane-sender="me"] [role="toolbar"] > [role="presentation"] > [role="presentation"]:has([role="button"]) {
     left: 8px !important;
     right: auto !important;

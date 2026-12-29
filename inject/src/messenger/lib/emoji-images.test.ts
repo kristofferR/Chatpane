@@ -87,18 +87,24 @@ describe("initEmojiImageLoading runtime watchers", () => {
     let disconnectCalls = 0;
     const observerState: { callback: MutationCallback | null } = { callback: null };
     const scrollListeners: Array<{ options: unknown }> = [];
+    let scroll!: (event: { type: string; target: FakeElement }) => void;
     let scrollActive = 0;
     let resizeActive = 0;
     const timers = new Map<number, () => void>();
     let nextTimer = 0;
 
-    class FakeElement {}
+    class FakeElement {
+      contains(_element: FakeElement) {
+        return false;
+      }
+    }
     class FakeImage extends FakeElement {
       private _src = "";
       private readonly attrs = new Map<string, string>();
       isConnected = true;
       currentSrc = "";
       rect = { top: 2000, right: 20, bottom: 2020, left: 0 };
+      measurements = 0;
 
       get src() {
         return this._src;
@@ -133,6 +139,7 @@ describe("initEmojiImageLoading runtime watchers", () => {
         this.attrs.delete(name);
       }
       getBoundingClientRect() {
+        this.measurements++;
         return this.rect;
       }
       closest() {
@@ -156,8 +163,9 @@ describe("initEmojiImageLoading runtime watchers", () => {
 
     const doc = {
       documentElement: new FakeElement(),
-      addEventListener(type: string, _fn: unknown, options: unknown) {
+      addEventListener(type: string, fn: typeof scroll, options: unknown) {
         if (type === "scroll") {
+          scroll = fn;
           scrollActive += 1;
           scrollListeners.push({ options });
         }
@@ -231,6 +239,24 @@ describe("initEmojiImageLoading runtime watchers", () => {
     expect(resizeActive).toBe(1);
     expect(scrollListeners[0]?.options).toEqual({ capture: true, passive: true });
 
+    const flush = () => {
+      for (const [id, fn] of [...timers]) {
+        timers.delete(id);
+        fn();
+      }
+    };
+    flush();
+    expect(emoji.measurements).toBe(1);
+    scroll({ type: "scroll", target: new FakeElement() });
+    flush();
+    expect(emoji.measurements).toBe(1);
+    const picker = new FakeElement();
+    picker.contains = (element) => element === emoji;
+    scroll({ type: "scroll", target: picker });
+    scroll({ type: "scroll", target: picker });
+    flush();
+    expect(emoji.measurements).toBe(2);
+
     // Native conversion rejects Symbols before the image or pending state changes.
     expect(() => Reflect.set(emoji, "src", Symbol())).toThrow();
     expect(() => Reflect.apply(emoji.setAttribute, emoji, ["src", Symbol()])).toThrow();
@@ -259,10 +285,7 @@ describe("initEmojiImageLoading runtime watchers", () => {
     visibleEmoji.rect = { top: 20, right: 40, bottom: 40, left: 20 };
     visibleEmoji.setAttribute("src", "https://static.xx.fbcdn.net/images/emoji.php/v9/smile.png");
     expect(observerConnected).toBe(true);
-    for (const [id, fn] of [...timers]) {
-      timers.delete(id);
-      fn();
-    }
+    flush();
     expect(visibleEmoji.loading).toBe("eager");
     expect(observerConnected).toBe(false);
     expect(scrollActive).toBe(0);
