@@ -11206,11 +11206,14 @@ ${time}`;
   var NAME_CHAR = "[\\p{L}\\p{M}\\p{N}_.'-]";
   var PARTICLE = "(?:van|von|der|den|de|del|della|di|da|du|dos|das|la|le|ten|ter|bin|ibn|al)";
   var MENTION_RE = new RegExp(
-    `(?<![\\p{L}\\p{M}\\p{N}_])@${NAME_CHAR}+(?:[ \\u00a0](?:${PARTICLE}[ \\u00a0])*\\p{Lu}${NAME_CHAR}*){0,3}`,
+    `(^|[^\\p{L}\\p{M}\\p{N}_])(@${NAME_CHAR}+(?:[ \\u00a0](?:${PARTICLE}[ \\u00a0])*\\p{Lu}${NAME_CHAR}*){0,3})`,
     "gu"
   );
   function mentionRanges(text2) {
-    return [...text2.matchAll(MENTION_RE)].map((m) => [m.index, m.index + m[0].length]);
+    return [...text2.matchAll(MENTION_RE)].map((m) => {
+      const start2 = m.index + m[1].length;
+      return [start2, start2 + m[2].length];
+    });
   }
   function hidesNames(settings) {
     return (settings?.hide_names ?? settings?.hide_names_avatars) === true;
