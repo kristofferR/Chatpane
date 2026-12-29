@@ -2939,24 +2939,13 @@ ${button.innerHTML}`)
       signal: controller.signal
     });
     try {
-      return await new Promise((resolve) => {
-        let failures2 = 0;
-        const probes = [
-          request3("/favicon.ico", { method: "HEAD" }),
-          // Cross-origin, so no-cors: an opaque response still proves
-          // reachability. Fetch rejects no-cors requests that don't follow
-          // redirects, so this one does.
-          request3(SECOND_PROBE_URL, { mode: "no-cors", redirect: "follow" })
-        ];
-        for (const probe of probes) {
-          probe.then(
-            () => resolve(true),
-            () => {
-              if (++failures2 === probes.length) resolve(false);
-            }
-          );
-        }
-      });
+      await Promise.any([
+        request3("/favicon.ico", { method: "HEAD" }),
+        // An opaque response proves reachability. Cross-origin no-cors
+        // requests must follow redirects.
+        request3(SECOND_PROBE_URL, { mode: "no-cors", redirect: "follow" })
+      ]);
+      return true;
     } catch (_) {
       return false;
     } finally {
@@ -13299,7 +13288,7 @@ ${time}`;
     }
   }
   function canActivateMediaPrivacy(isTrusted, isActive) {
-    return isTrusted && (isActive ?? true);
+    return isTrusted && isActive === true;
   }
 
   // inject/src/messenger/lib/media-tracks.ts

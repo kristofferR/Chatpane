@@ -268,11 +268,6 @@
         animation: dialog-in .16s ease-out;
       }
       @keyframes dialog-in { from { opacity: 0; } }
-      /* WebKit without <dialog> (showDialog in settings.js). */
-      dialog.no-modal {
-        display: block; position: fixed; top: calc(50% + (var(--dialog-top) - 16px) / 2); bottom: auto; left: 50%; transform: translate(-50%, -50%); margin: 0; z-index: 10;
-      }
-      .dialog-backdrop { position: fixed; top: 0; right: 0; bottom: 0; left: 0; z-index: 10; background: rgba(0,0,0,.42); }
       @media (prefers-reduced-motion: reduce) {
         dialog[open].sheet, dialog[open].expanded, dialog[open].add-dialog,
         dialog[open].sheet::backdrop, dialog[open].expanded::backdrop, dialog[open].add-dialog::backdrop { animation: none; }

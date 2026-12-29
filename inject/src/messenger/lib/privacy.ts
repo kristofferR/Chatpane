@@ -101,8 +101,8 @@ export function prefixRange(text: string, prefix: string): [number, number] | nu
 // combining marks count as letters ("José" written decomposed).
 const NAME_CHAR = "[\\p{L}\\p{M}\\p{N}_.'-]";
 const PARTICLE = "(?:van|von|der|den|de|del|della|di|da|du|dos|das|la|le|ten|ter|bin|ibn|al)";
-// No lookbehind: WebKit before Safari 16.4 (older macOS) cannot parse it,
-// and a throw here would stop every injected feature from starting.
+// Capture the separator. JavaScriptCore can split a surrogate pair in
+// lookbehind and mistake the domain in 𝒳@example.com for a mention.
 const MENTION_RE = new RegExp(
   `(^|[^\\p{L}\\p{M}\\p{N}_])(@${NAME_CHAR}+(?:[ \\u00a0](?:${PARTICLE}[ \\u00a0])*\\p{Lu}${NAME_CHAR}*){0,3})`,
   "gu",

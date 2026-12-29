@@ -130,5 +130,6 @@ describe("mentionRanges", () => {
 
   test("skips e-mail addresses and lone @", () => {
     expect(mentions("send til kari@example.com @ 12")).toEqual([]);
+    expect(mentions("𝒳@example.com 💬@Kari")).toEqual(["@Kari"]);
   });
 });

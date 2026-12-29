@@ -75,17 +75,13 @@ static LAST_EFFECTIVE_DARK: std::sync::atomic::AtomicBool =
 /// the live state rather than our settings. Must run on the main thread.
 fn nsapp_effective_is_dark() -> bool {
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send, rc::Retained, sel};
+    use objc2::{class, msg_send, rc::Retained};
     use objc2_foundation::NSString;
 
     // SAFETY: -sharedApplication / -effectiveAppearance / -name are main-thread
     // AppKit reads; the only callers (startup setup + the KVO observer) are on it.
     unsafe {
         let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-        let responds: bool = msg_send![app, respondsToSelector: sel!(effectiveAppearance)];
-        if !responds {
-            return false;
-        }
         let appearance: *mut AnyObject = msg_send![app, effectiveAppearance];
         if appearance.is_null() {
             return false;

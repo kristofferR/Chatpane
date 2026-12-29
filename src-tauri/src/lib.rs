@@ -2282,7 +2282,6 @@ pub fn run() {
                 && let Some(main) = app.get_webview_window("main")
             {
                 macos::background_render::hand_over(&main);
-                commands::show_update_notice_once(&main);
             }
 
             // Rebuilt or reopened windows start with fresh JS state and need

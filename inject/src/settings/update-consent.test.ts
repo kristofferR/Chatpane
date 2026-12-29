@@ -212,23 +212,23 @@ describe("UpdateConsentController", () => {
   });
 });
 
-test("a fixed download stays available even with a stale offer or a failed open", async () => {
+test("debug installs keep their instructions even with a stale offer or a failed open", async () => {
   const calls: string[] = [];
   const controller = new UpdateConsentController(async (command) => {
     calls.push(command);
     if (command === "update_install_mode")
       return {
-        kind: "external",
-        buttonLabel: "Download this version",
-        instructions: "Updates paused",
+        kind: "debug",
+        buttonLabel: "Debug build instructions",
+        instructions: "Follows main",
       };
     if (command === "discovered_update") return "9.0.0";
     if (command === "open_manual_update") return;
     throw new Error(`Release updater reached: ${command}`);
   });
-  expect((await controller.initialize()).status).toBe("Updates paused");
+  expect((await controller.initialize()).status).toBe("Follows main");
   expect(await controller.refresh()).toBeNull();
-  expect(controller.fail("offline").buttonLabel).toBe("Download this version");
+  expect(controller.fail("offline").buttonLabel).toBe("Debug build instructions");
   await controller.activate();
   expect(calls).toEqual(["update_install_mode", "discovered_update", "open_manual_update"]);
 });

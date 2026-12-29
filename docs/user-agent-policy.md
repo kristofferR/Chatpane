@@ -47,7 +47,7 @@ to the frozen identity, naming the Safari release of the WebKit that provides
 capabilities:
 
 - When the system Safari (`/Applications/Safari.app`, a link into the system
-  cryptex on macOS 13+) has the same build number (`CFBundleVersion`) as that
+  cryptex) has the same build number (`CFBundleVersion`) as that
   WebKit, Chatpane uses Safari's `CFBundleShortVersionString`. This is the normal
   case on the current macOS.
 - On older macOS, a newer Safari installs its own staged WebKit under
@@ -63,8 +63,7 @@ capabilities:
   e.g. `621.3` in `20621.3.11.11.3`) maps to the Safari release that shipped it,
   using the table in `user_agent.rs`. A family missing from the table takes the
   newest listed release below it, so Chatpane never claims a newer Safari than the
-  engine. The table starts at Safari 16 (Messenger's calling minimum); an older
-  engine without a matching Safari keeps the native UA.
+  engine. The table starts at Safari 17, the version shipped with macOS Sonoma.
 
 Startup logs the chosen version with both build numbers, or a warning when the
 native UA is kept. Extend the table when a new Safari release family ships; an
@@ -109,7 +108,7 @@ there is no tested Windows/Linux minimum implied by this table.
 
 | OS / runtime coverage | Login | Compose | Media | Calls | Downloads | Logout |
 | --- | --- | --- | --- | --- | --- | --- |
-| macOS 11, configured minimum / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
+| macOS 14 Sonoma, configured minimum / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
 | Current supported macOS / system WKWebView | Pending | Pending | Pending | Pending | Pending | Pending |
 | Oldest supported Windows / compatible WebView2 | Pending | Pending | Pending | Pending | Pending | Pending |
 | Current supported Windows / current WebView2 | Pending | Pending | Pending | Pending | Pending | Pending |

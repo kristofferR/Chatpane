@@ -51,6 +51,8 @@
 
 <p align="center">
   <sub>
+    Versions after 3.6.0 require macOS 14 Sonoma or later.<br>
+    <a href="https://chatpane.app/messenger-for-mac/#older-macs">Download Chatpane 3.6.0 for macOS 10.15–13</a><br>
     Intel Mac, Windows ARM, Linux ARM, portable Windows, <code>.deb</code>, or <code>.rpm</code>?
     <a href="https://github.com/kristofferR/Chatpane/releases/latest">See every download →</a>
   </sub>
@@ -115,8 +117,8 @@ global shortcuts, and cryptographically verified updates.
 - Unread count on the Dock or taskbar icon, or just a dot
 - Recent conversations in the Dock, tray and jump-list menus
 - Tray support, start to tray, and hide on close
-- Start at login that shows the real state, even when you switch it off in the
-  operating system; on macOS 13 and later it's a normal Open at Login item
+- Start at login reflects changes you make in the operating system.
+  On macOS, Chatpane appears under Open at Login
 - Optional system-wide <kbd>Cmd/Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> hotkey
 - Menu-bar-only mode on macOS
 - On macOS the window buttons sit over the chat list; on Windows and Linux
@@ -259,14 +261,14 @@ Chatpane loads `facebook.com/messages`, so you need an account that Meta permits
 to sign in there.
 
 **Chatpane 3.6.0 is the last release for macOS 10.15 Catalina through macOS 13
-Ventura.** We're raising the minimum to macOS 14 Sonoma because older versions
+Ventura.** Newer releases require macOS 14 Sonoma or later because older versions
 no longer get [regular security updates from Apple](https://support.apple.com/en-us/100100).
 Chatpane displays your chats using the WebKit engine that comes with macOS.
 Updating Chatpane alone can't fix security flaws in that engine. We recommend
 against using these older systems for private messages.
 
-Updates pause on those Macs. You can [download the compatible Intel or Apple
-silicon installer](https://chatpane.app/messenger-for-mac/#older-macs) even if
+Chatpane 3.6.0 pauses updates on those Macs. You can [download the compatible
+Intel or Apple silicon installer](https://chatpane.app/messenger-for-mac/#older-macs) even if
 Chatpane won't open. If it's running, choose **Download this version** in
 Settings. After upgrading to macOS 14 Sonoma or later, reopen Chatpane to
 resume your usual update checks.

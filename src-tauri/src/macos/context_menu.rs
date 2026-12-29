@@ -4,8 +4,7 @@
 use block2::RcBlock;
 use muda::ContextMenu as _;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, Bool, NSObjectProtocol as _};
-use objc2::sel;
+use objc2::runtime::{AnyObject, Bool};
 use objc2_app_kit::{
     NSFont, NSFontAttributeName, NSImage, NSMenu, NSMenuPresentationStyle, NSStringDrawing as _,
 };
@@ -62,11 +61,8 @@ pub(crate) fn popup(
 
 /// Show a submenu's rows side by side inside the menu that holds it, each as
 /// its emoji; a checked row is highlighted. A palette draws images, never
-/// titles. It needs macOS 14: earlier systems keep the submenu.
+/// titles.
 fn show_as_palette(reactions: &NSMenu) {
-    if !reactions.respondsToSelector(sel!(setPresentationStyle:)) {
-        return;
-    }
     reactions.setPresentationStyle(NSMenuPresentationStyle::Palette);
     for index in 0..reactions.numberOfItems() {
         if let Some(item) = reactions.itemAtIndex(index) {

@@ -142,16 +142,4 @@ describe("probeFacebook", () => {
     }) as typeof fetch;
     expect(await probeFacebook(stalledSameHost)).toBe(true);
   });
-
-  test("works where Promise.any does not exist (Safari 13)", async () => {
-    const any = Promise.any;
-    // @ts-expect-error simulating an engine without Promise.any
-    delete Promise.any;
-    try {
-      const answering = (async () => new Response(null)) as unknown as typeof fetch;
-      expect(await probeFacebook(answering)).toBe(true);
-    } finally {
-      Promise.any = any;
-    }
-  });
 });
