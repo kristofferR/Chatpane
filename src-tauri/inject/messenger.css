@@ -42,7 +42,7 @@ html[data-chatpane-grid] {
    and nothing moves once the column is marked. */
 html[data-chatpane-title-bar="macos"]
   :is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(
-    :has([data-chatpane-list-column])
+    [data-chatpane-has-list-column]
   ),
 html[data-chatpane-title-bar="macos"] [data-chatpane-list-column] {
   padding-top: var(--chatpane-list-top-inset, var(--chatpane-title-bar-inset, 0px)) !important;
@@ -297,6 +297,14 @@ div[role="banner"] div[role="navigation"] {
    color: the next row paints over it, except in such a gap. */
 [role="main"] [role="log"] [role="article"] {
   box-shadow: 0 1px 0 var(--mwp-message-row-background);
+}
+
+/* Scope style containment to virtualized chat-list rows without introducing a
+   stacking context or containing block (which `layout` would). Message rows
+   stay uncontained because themes such as github.css / github-split.css
+   increment running line-number counters across `[data-scope="messages_table"]`. */
+[role="navigation"] [role="grid"] [role="row"] {
+  contain: style;
 }
 
 /* WebKit takes about 4 s per layout for a 100%-high image inside an

@@ -343,8 +343,9 @@ html[data-chatpane-chats] :is(body, body *):not([data-chatpane-system-emoji-glyp
   font-family: var(--sl-font) !important;
 }
 
-/* The window: Slack's aubergine behind everything, fixed to the window so
-   the rail, the top bar and the sidebar read as one. */
+/* The window: Slack's aubergine behind everything, aligned to the viewport so
+   the rail, the top bar and the sidebar read as one without
+   `background-attachment: fixed` (which disables composited scrolling). */
 :root {
   --sl-band: 40px;
   --sl-rail-w: 70px;
@@ -354,10 +355,15 @@ html[data-chatpane-chats] :is(body, body *):not([data-chatpane-system-emoji-glyp
     conic-gradient(from 45deg at 50% 50%, var(--sl-b) 0%, var(--sl-a) 25%, var(--sl-b) 50%, var(--sl-a) 75%, var(--sl-b) 100%);
 }
 html[data-chatpane-chats],
-html[data-chatpane-chats] body,
+html[data-chatpane-chats] body {
+  background: var(--sl-window) !important;
+  background-size: 100vw 100vh !important;
+  background-color: var(--sl-b) !important;
+}
 html[data-chatpane-chats] [data-chatpane-frame] {
   background: var(--sl-window) !important;
-  background-attachment: fixed !important;
+  background-size: 100vw 100vh !important;
+  background-position: 0 calc(-1 * var(--sl-top)) !important;
   background-color: var(--sl-b) !important;
 }
 

@@ -4129,10 +4129,33 @@
       if (document.hidden) {
         return Promise.resolve({ error: "the window is hidden; show it first" });
       }
-      var scroller = document.querySelector('[role="main"] [role="log"]');
-      while (scroller && !(scroller.scrollHeight > scroller.clientHeight + 1 &&
-          /auto|scroll/.test(getComputedStyle(scroller).overflowY))) {
-        scroller = scroller.parentElement;
+      var log = document.querySelector('[role="main"] [role="log"]');
+      function scrollRoom(el) {
+        if (!el) return 0;
+        var diff = el.scrollHeight - el.clientHeight;
+        if (diff <= 1) return 0;
+        return /auto|scroll/.test(getComputedStyle(el).overflowY) ? diff : 0;
+      }
+      var scroller = null;
+      if (log) {
+        var bestRoom = scrollRoom(log);
+        if (bestRoom > 0) scroller = log;
+        // Messenger currently nests the vertical scroller inside [role="log"];
+        // pick the scrollable descendant with the largest scroll range.
+        var inner = log.querySelectorAll("div");
+        for (var i = 0; i < inner.length; i++) {
+          var r = scrollRoom(inner[i]);
+          if (r > bestRoom) {
+            bestRoom = r;
+            scroller = inner[i];
+          }
+        }
+        // Fallback: check ancestors if Messenger flips the nesting back.
+        if (!scroller) {
+          var anc = log.parentElement;
+          while (anc && scrollRoom(anc) === 0) anc = anc.parentElement;
+          scroller = anc;
+        }
       }
       if (!scroller) return Promise.resolve({ error: "no scrolling chat is open" });
       // Scroll up if the chat has room above, else down; measure the room

@@ -12,6 +12,7 @@ import { toastDownloadAccessDenied, toastDownloadFailure, toastDownloadSaved } f
 import { connectedRoots } from "../lib/dom-roots";
 import { watchDeniedDownloads } from "../lib/download-completion";
 import { isMessengerSurfaceReady, whenMessengerReady } from "../lib/messenger-surface";
+import { afterScroll, isScrolling } from "../lib/scroll-activity";
 import { downloadSrc } from "./context-menu";
 
 const stripDlTarget = (a: Node | null) => {
@@ -40,6 +41,10 @@ let sweepTimer = 0;
 let sweepsStarted = false;
 const runSweeps = () => {
   sweepTimer = 0;
+  if (isScrolling()) {
+    afterScroll(runSweeps);
+    return;
+  }
   const roots = connectedRoots(queuedSweepRoots);
   queuedSweepRoots.clear();
   for (const root of roots) {
@@ -101,6 +106,16 @@ function startDownloadAnchors() {
   sweepDlAnchors(document.documentElement);
   watchDeniedDownloads(window, chatpaneVerifyResult, toastDownloadAccessDenied);
   registerAddedNodeSweep(sweepDlAnchors);
+
+  // If a sweep was deferred while scrolling, still strip target before click fires.
+  document.addEventListener(
+    "pointerdown",
+    (e) => {
+      const a = (e.target as Element | null)?.closest?.("a[download][target]");
+      if (a) stripDlTarget(a);
+    },
+    true,
+  );
 
   document.addEventListener(
     "click",

@@ -185,6 +185,16 @@ function startSystemEmoji() {
         const target = m.target as Element;
         if (m.type === "attributes") {
           if (isGlyph(target) || target.id === SCROLL_INDICATOR_ID) continue;
+          // Virtualized scroll wrappers mutate `style` every frame; only
+          // elements with `aria-label` (background-image sprites) or an
+          // existing sprite mark can be affected by a style change.
+          if (
+            m.attributeName === "style" &&
+            !target.hasAttribute("aria-label") &&
+            !target.hasAttribute(SOURCE_ATTR)
+          ) {
+            continue;
+          }
           if (m.attributeName === "role") menusChanged = true;
           queuedTargets.add(target);
           continue;

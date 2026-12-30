@@ -118,13 +118,19 @@ function readRow(element: Element): MessageRow {
 }
 
 function put(element: Element, name: string, value: string | null) {
-  if (value === null) element.removeAttribute(name);
-  else if (element.getAttribute(name) !== value) element.setAttribute(name, value);
+  if (value === null) {
+    if (element.hasAttribute(name)) element.removeAttribute(name);
+  } else if (element.getAttribute(name) !== value) {
+    element.setAttribute(name, value);
+  }
 }
 
 function putVar(element: HTMLElement, name: string, value: string | null) {
-  if (value === null) element.style.removeProperty(name);
-  else if (element.style.getPropertyValue(name) !== value) element.style.setProperty(name, value);
+  if (value === null) {
+    if (element.style.getPropertyValue(name)) element.style.removeProperty(name);
+  } else if (element.style.getPropertyValue(name) !== value) {
+    element.style.setProperty(name, value);
+  }
 }
 
 export function initMessageMarks() {

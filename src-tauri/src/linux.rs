@@ -165,6 +165,349 @@ pub(crate) fn enable_calls(window: &tauri::WebviewWindow) {
     }
 }
 
+const WEBKIT_CAP_60_FEATURE: &str = "PreferPageRenderingUpdatesNear60FPS";
+
+struct WebKitFeatureApi {
+    get_all_features: unsafe extern "C" fn() -> *mut std::ffi::c_void,
+    list_get_length: unsafe extern "C" fn(*mut std::ffi::c_void) -> usize,
+    list_get: unsafe extern "C" fn(*mut std::ffi::c_void, usize) -> *mut std::ffi::c_void,
+    list_unref: unsafe extern "C" fn(*mut std::ffi::c_void),
+    get_identifier: unsafe extern "C" fn(*mut std::ffi::c_void) -> *const std::ffi::c_char,
+    get_feature_enabled: Option<
+        unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void) -> std::ffi::c_int,
+    >,
+    set_feature_enabled:
+        unsafe extern "C" fn(*mut std::ffi::c_void, *mut std::ffi::c_void, std::ffi::c_int),
+}
+
+fn webkit_feature_api() -> Option<&'static WebKitFeatureApi> {
+    static API: OnceLock<Option<WebKitFeatureApi>> = OnceLock::new();
+    API.get_or_init(|| {
+        unsafe fn sym(name: &std::ffi::CStr) -> *mut std::ffi::c_void {
+            // SAFETY: RTLD_DEFAULT searches already-loaded shared objects (libwebkit2gtk).
+            unsafe { libc::dlsym(libc::RTLD_DEFAULT, name.as_ptr()) }
+        }
+        // SAFETY: symbol signatures match WebKitGTK 2.42+ public C API (`WebKitFeatureList`
+        // and `webkit_settings_set_feature_enabled`). Missing symbols on older WebKitGTK
+        // releases simply return `None` and fail soft.
+        unsafe {
+            let get_all = sym(c"webkit_settings_get_all_features");
+            let list_len = sym(c"webkit_feature_list_get_length");
+            let list_get = sym(c"webkit_feature_list_get");
+            let list_unref = sym(c"webkit_feature_list_unref");
+            let get_id = sym(c"webkit_feature_get_identifier");
+            let set_enabled = sym(c"webkit_settings_set_feature_enabled");
+            if get_all.is_null()
+                || list_len.is_null()
+                || list_get.is_null()
+                || list_unref.is_null()
+                || get_id.is_null()
+                || set_enabled.is_null()
+            {
+                log::info!("WebKitGTK feature API unavailable (< 2.42); keeping default frame cap");
+                return None;
+            }
+            let get_enabled = sym(c"webkit_settings_get_feature_enabled");
+            Some(WebKitFeatureApi {
+                get_all_features: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn() -> *mut std::ffi::c_void,
+                >(get_all),
+                list_get_length: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn(*mut std::ffi::c_void) -> usize,
+                >(list_len),
+                list_get: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn(*mut std::ffi::c_void, usize) -> *mut std::ffi::c_void,
+                >(list_get),
+                list_unref: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn(*mut std::ffi::c_void),
+                >(list_unref),
+                get_identifier: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn(*mut std::ffi::c_void) -> *const std::ffi::c_char,
+                >(get_id),
+                get_feature_enabled: (!get_enabled.is_null()).then(|| {
+                    std::mem::transmute::<
+                        *mut std::ffi::c_void,
+                        unsafe extern "C" fn(
+                            *mut std::ffi::c_void,
+                            *mut std::ffi::c_void,
+                        ) -> std::ffi::c_int,
+                    >(get_enabled)
+                }),
+                set_feature_enabled: std::mem::transmute::<
+                    *mut std::ffi::c_void,
+                    unsafe extern "C" fn(
+                        *mut std::ffi::c_void,
+                        *mut std::ffi::c_void,
+                        std::ffi::c_int,
+                    ),
+                >(set_enabled),
+            })
+        }
+    })
+    .as_ref()
+}
+
+#[derive(Debug, Default)]
+struct PowerSupplySnapshot {
+    kind: String,
+    scope: Option<String>,
+    online: Option<bool>,
+    status: Option<String>,
+}
+
+/// Determine whether the machine is on AC power from `/sys/class/power_supply`
+/// entries. Peripheral device batteries (`scope == "Device"`, such as wireless
+/// mice and keyboards) are ignored so desktops are not misclassified as running
+/// on battery.
+fn is_ac_power_from_supplies(supplies: &[PowerSupplySnapshot]) -> bool {
+    let mut has_system_battery = false;
+    let mut has_charging_battery = false;
+    let mut has_discharging_battery = false;
+    let mut has_idle_battery = false;
+
+    for supply in supplies {
+        if supply
+            .scope
+            .as_deref()
+            .is_some_and(|scope| scope.eq_ignore_ascii_case("Device"))
+        {
+            continue;
+        }
+        if (supply.kind.eq_ignore_ascii_case("Mains") || supply.kind.eq_ignore_ascii_case("USB"))
+            && supply.online == Some(true)
+        {
+            return true;
+        }
+        if supply.kind.eq_ignore_ascii_case("Battery") {
+            has_system_battery = true;
+            if let Some(status) = supply.status.as_deref() {
+                if status.eq_ignore_ascii_case("Charging") {
+                    has_charging_battery = true;
+                } else if status.eq_ignore_ascii_case("Discharging") {
+                    has_discharging_battery = true;
+                } else if status.eq_ignore_ascii_case("Full")
+                    || status.eq_ignore_ascii_case("Not charging")
+                {
+                    has_idle_battery = true;
+                }
+            }
+        }
+    }
+
+    !has_system_battery || has_charging_battery || (!has_discharging_battery && has_idle_battery)
+}
+
+fn read_sysfs_ac_power() -> bool {
+    let Ok(entries) = std::fs::read_dir("/sys/class/power_supply") else {
+        return true;
+    };
+    let mut supplies = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let read_trimmed = |file: &str| {
+            std::fs::read_to_string(path.join(file))
+                .ok()
+                .map(|raw| raw.trim().to_string())
+                .filter(|s| !s.is_empty())
+        };
+        let Some(kind) = read_trimmed("type") else {
+            continue;
+        };
+        let scope = read_trimmed("scope");
+        let online = read_trimmed("online").and_then(|value| match value.as_str() {
+            "1" => Some(true),
+            "0" => Some(false),
+            _ => None,
+        });
+        let status = read_trimmed("status");
+        supplies.push(PowerSupplySnapshot {
+            kind,
+            scope,
+            online,
+            status,
+        });
+    }
+    is_ac_power_from_supplies(&supplies)
+}
+
+/// Cached live UPower `OnBattery` state (true = on AC power).
+static UPOWER_ON_AC: CachedPreference = CachedPreference::new();
+/// 0 = unknown, 1 = capped at 60 Hz, 2 = high refresh enabled.
+static LAST_LOGGED_REFRESH_MODE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn prefer_high_refresh_rate() -> bool {
+    UPOWER_ON_AC.get_or_read(read_sysfs_ac_power)
+}
+
+fn log_refresh_mode_if_changed(high_refresh: bool) {
+    let encoded = if high_refresh { 2 } else { 1 };
+    if LAST_LOGGED_REFRESH_MODE.swap(encoded, Ordering::Relaxed) != encoded {
+        if high_refresh {
+            log::info!("WebKitGTK high-refresh rendering enabled (AC power)");
+        } else {
+            log::info!("WebKitGTK 60 Hz rendering cap enabled (battery)");
+        }
+    }
+}
+
+/// WebKitGTK caps page rendering updates near 60 FPS by default
+/// (`PreferPageRenderingUpdatesNear60FPS = true`). Disable that cap while on
+/// AC power so scrolling and animations run at the display's native refresh
+/// rate (120–240 Hz+); re-enable it on battery.
+pub(crate) fn apply_refresh_rate(window: &tauri::WebviewWindow) {
+    let Some(api) = webkit_feature_api() else {
+        return;
+    };
+    let label = window.label().to_owned();
+    if let Err(error) = window.with_webview(move |platform_webview| {
+        use gtk::glib::translate::ToGlibPtr;
+        let Some(settings) = WebViewExt::settings(&platform_webview.inner()) else {
+            return;
+        };
+        let settings_ptr =
+            ToGlibPtr::<*mut webkit2gtk::ffi::WebKitSettings>::to_glib_none(&settings)
+                .0
+                .cast::<std::ffi::c_void>();
+        if settings_ptr.is_null() {
+            return;
+        }
+        // Read the current power state on the webview thread so a queued
+        // window-creation update cannot overwrite a newer power transition.
+        let high_refresh = prefer_high_refresh_rate();
+        let cap_60 = !high_refresh;
+        // SAFETY: runs on the GTK main thread with a live WebKitSettings pointer
+        // and validated WebKitGTK 2.42+ feature-list C entry points.
+        unsafe {
+            let list = (api.get_all_features)();
+            if list.is_null() {
+                return;
+            }
+            let len = (api.list_get_length)(list);
+            for idx in 0..len {
+                let feature = (api.list_get)(list, idx);
+                if feature.is_null() {
+                    continue;
+                }
+                let id_ptr = (api.get_identifier)(feature);
+                if id_ptr.is_null() {
+                    continue;
+                }
+                let Ok(id) = std::ffi::CStr::from_ptr(id_ptr).to_str() else {
+                    continue;
+                };
+                if id != WEBKIT_CAP_60_FEATURE {
+                    continue;
+                }
+                let want = std::ffi::c_int::from(cap_60);
+                if let Some(get_enabled) = api.get_feature_enabled
+                    && get_enabled(settings_ptr, feature) == want
+                {
+                    log_refresh_mode_if_changed(high_refresh);
+                    break;
+                }
+                (api.set_feature_enabled)(settings_ptr, feature, want);
+                log_refresh_mode_if_changed(high_refresh);
+                break;
+            }
+            (api.list_unref)(list);
+        }
+    }) {
+        log::debug!("failed to update WebKitGTK refresh-rate policy for {label}: {error}");
+    }
+}
+
+fn apply_refresh_rate_to_all(app: &tauri::AppHandle) {
+    for (label, window) in app.webview_windows() {
+        if crate::window::is_messenger_window_label(&label) || label == "settings" {
+            apply_refresh_rate(&window);
+        }
+    }
+}
+
+fn apply_upower_ac_state(app: &tauri::AppHandle, on_ac: bool) {
+    UPOWER_ON_AC.store(on_ac);
+    apply_refresh_rate_to_all(app);
+}
+
+async fn watch_upower_battery_state(app: tauri::AppHandle) {
+    let mut last_error = None;
+    loop {
+        let result = async {
+            let connection = with_bus_timeout(async {
+                let connection = zbus::connection::Builder::system()?
+                    .internal_executor(false)
+                    .build()
+                    .await?;
+                let executor = connection.executor().clone();
+                tauri::async_runtime::spawn(async move {
+                    while !executor.is_empty() {
+                        executor.tick().await;
+                    }
+                });
+                Ok(connection)
+            })
+            .await?;
+
+            let proxy = with_bus_timeout(zbus::Proxy::new(
+                &connection,
+                "org.freedesktop.UPower",
+                "/org/freedesktop/UPower",
+                "org.freedesktop.UPower",
+            ))
+            .await?;
+
+            let mut owners = with_bus_timeout(proxy.receive_owner_changed()).await?;
+            let mut changes = proxy
+                .receive_property_changed::<bool>("OnBattery")
+                .await
+                .take_until(owners.next());
+
+            let on_battery: bool = with_bus_timeout(proxy.get_property("OnBattery")).await?;
+            apply_upower_ac_state(&app, !on_battery);
+
+            while let Some(change) = changes.next().await {
+                if let Ok(on_battery) = change.get().await {
+                    apply_upower_ac_state(&app, !on_battery);
+                }
+            }
+            let owner_changed = changes.take_result().flatten().is_some();
+            Ok::<_, zbus::Error>(owner_changed)
+        }
+        .await;
+
+        UPOWER_ON_AC.clear();
+        match result {
+            Ok(true) => continue,
+            Ok(false) => {
+                last_error = None;
+                log::warn!("UPower battery watcher stream ended; reconnecting");
+                apply_refresh_rate_to_all(&app);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if should_log_portal_error(last_error.as_deref(), &message) {
+                    log::debug!("UPower battery watcher unavailable: {message}");
+                    last_error = Some(message);
+                }
+                // Keep open windows in sync with sysfs AC state while UPower is unavailable.
+                apply_refresh_rate_to_all(&app);
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_secs(60)).await;
+    }
+}
+
+/// Follow UPower's `OnBattery` property so high-refresh rendering toggles live
+/// when plugging or unplugging AC power on laptops.
+pub(crate) fn observe_power_changes(app: &tauri::AppHandle) {
+    tauri::async_runtime::spawn(watch_upower_battery_state(app.clone()));
+}
+
 /// A page's `window.close()` makes wry destroy only the WebKitGTK view, which
 /// leaves an empty window behind. Close the window when its view goes, as
 /// when a call window's call ends. (wry's `close` handler disconnects any
@@ -642,5 +985,95 @@ mod tests {
         assert_eq!(light_theme_name("Adwaita"), None);
         assert_eq!(light_theme_name("-dark"), None);
         assert_eq!(light_theme_name("darkly"), None);
+    }
+
+    #[test]
+    fn sysfs_ac_detection_ignores_peripheral_device_batteries() {
+        // Desktop with discharging wireless mouse/keyboard batteries stays on AC.
+        let desktop_with_peripherals = vec![
+            PowerSupplySnapshot {
+                kind: "Battery".into(),
+                scope: Some("Device".into()),
+                online: Some(true),
+                status: Some("Discharging".into()),
+            },
+            PowerSupplySnapshot {
+                kind: "Battery".into(),
+                scope: Some("Device".into()),
+                online: Some(false),
+                status: Some("Unknown".into()),
+            },
+        ];
+        assert!(is_ac_power_from_supplies(&desktop_with_peripherals));
+        assert!(is_ac_power_from_supplies(&[]));
+
+        // Laptop discharging on battery (AC offline).
+        let laptop_battery = vec![
+            PowerSupplySnapshot {
+                kind: "Mains".into(),
+                scope: None,
+                online: Some(false),
+                status: None,
+            },
+            PowerSupplySnapshot {
+                kind: "Battery".into(),
+                scope: Some("System".into()),
+                online: None,
+                status: Some("Discharging".into()),
+            },
+        ];
+        assert!(!is_ac_power_from_supplies(&laptop_battery));
+
+        // Laptop plugged into AC mains.
+        let laptop_ac = vec![
+            PowerSupplySnapshot {
+                kind: "Mains".into(),
+                scope: None,
+                online: Some(true),
+                status: None,
+            },
+            PowerSupplySnapshot {
+                kind: "Battery".into(),
+                scope: None,
+                online: None,
+                status: Some("Discharging".into()),
+            },
+        ];
+        assert!(is_ac_power_from_supplies(&laptop_ac));
+
+        // Laptop battery full / charging with no separate Mains entry.
+        let laptop_full = vec![PowerSupplySnapshot {
+            kind: "Battery".into(),
+            scope: None,
+            online: None,
+            status: Some("Full".into()),
+        }];
+        assert!(is_ac_power_from_supplies(&laptop_full));
+
+        // Dual-battery laptop on battery: one battery Full / Not charging while
+        // the other is Discharging and Mains is offline must stay on battery.
+        for idle_status in ["Full", "Not charging"] {
+            let dual_battery = vec![
+                PowerSupplySnapshot {
+                    kind: "Mains".into(),
+                    scope: None,
+                    online: Some(false),
+                    status: None,
+                },
+                PowerSupplySnapshot {
+                    kind: "Battery".into(),
+                    scope: Some("System".into()),
+                    online: None,
+                    status: Some(idle_status.into()),
+                },
+                PowerSupplySnapshot {
+                    kind: "Battery".into(),
+                    scope: Some("System".into()),
+                    online: None,
+                    status: Some("Discharging".into()),
+                },
+            ];
+            assert!(!is_ac_power_from_supplies(&dual_battery));
+        }
     }
 }

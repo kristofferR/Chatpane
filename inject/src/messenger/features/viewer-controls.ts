@@ -299,12 +299,42 @@ function startViewerControls() {
     return false;
   };
 
-  // Chat updates inside the surface cannot change a viewer's controls. Inspect
-  // changed subtrees for new dialogs or a new surface, and retain tracked nodes
-  // to catch removal or role loss.
+  // Chat updates inside the surface cannot change a viewer's controls unless a
+  // nested dialog/banner is inserted or gains that role. Inspect changed
+  // subtrees for new dialogs or a new surface, and retain tracked nodes to
+  // catch removal or role loss.
+  const DIALOG_OR_BANNER = `${DIALOG}, ${BANNER}`;
+  const SCROLL_LIST_SEL = '[role="log"], [role="grid"]';
+  const hasDialogOrBanner = (nodes: NodeList) => {
+    for (const node of nodes) {
+      if (
+        node instanceof Element &&
+        (node.matches(DIALOG_OR_BANNER) || node.querySelector(DIALOG_OR_BANNER))
+      )
+        return true;
+    }
+    return false;
+  };
   new MutationObserver((records) => {
+    const idle = viewers.size === 0 && candidates.size === 0 && !!surface?.isConnected;
     for (const record of records) {
-      if (record.target instanceof Element && affectsControls(record.target)) {
+      const target = record.target;
+      if (idle && target instanceof Element && target.closest(SCROLL_LIST_SEL)) {
+        if (
+          record.type === "attributes" &&
+          (record.attributeName === "role" || target.closest(DIALOG_OR_BANNER)) &&
+          affectsControls(target)
+        ) {
+          schedule();
+          return;
+        }
+        if (record.type === "childList" && hasDialogOrBanner(record.addedNodes)) {
+          schedule();
+          return;
+        }
+        continue;
+      }
+      if (target instanceof Element && affectsControls(target)) {
         schedule();
         return;
       }
@@ -331,7 +361,12 @@ function startViewerControls() {
     ],
   });
   const mediaLoaded = (event: Event) => {
-    if (event.target instanceof Element && affectsControls(event.target)) schedule();
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (viewers.size === 0 && candidates.size === 0 && !target.closest(`${DIALOG}, ${BANNER}`)) {
+      return;
+    }
+    if (affectsControls(target)) schedule();
   };
   document.addEventListener("load", mediaLoaded, true);
   document.addEventListener("loadedmetadata", mediaLoaded, true);

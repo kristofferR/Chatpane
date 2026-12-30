@@ -37,6 +37,7 @@ const KIND_ATTR = "data-chatpane-title-bar";
 // theme may put buttons there (older versions don't mark it).
 const STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
 const COLUMN_ATTR = "data-chatpane-list-column";
+const HAS_COLUMN_ATTR = "data-chatpane-has-list-column";
 const STRIP_ID = "chatpane-title-strip";
 const CONTROLS_ID = "chatpane-window-controls";
 const FALLBACK_INTERVAL_MS = 10_000;
@@ -61,11 +62,22 @@ function reportStripControls() {
     return;
   }
   const width = window.innerWidth;
-  const rects = stripControlRects(
-    document.querySelectorAll(CONTROL_SELECTOR),
-    state.inset,
-    width,
-    (x, y) => document.elementFromPoint(x, y),
+  // Skip controls inside scrolling message/chat lists whose container begins
+  // below the title-bar strip, avoiding hundreds of getBoundingClientRect calls.
+  const excludedContainers: Element[] = [];
+  for (const container of document.querySelectorAll('[role="log"], [role="grid"]')) {
+    if (container.getBoundingClientRect().top >= state.inset) {
+      excludedContainers.push(container);
+    }
+  }
+  const candidates =
+    excludedContainers.length > 0
+      ? [...document.querySelectorAll(CONTROL_SELECTOR)].filter(
+          (control) => !excludedContainers.some((container) => container.contains(control)),
+        )
+      : document.querySelectorAll(CONTROL_SELECTOR);
+  const rects = stripControlRects(candidates, state.inset, width, (x, y) =>
+    document.elementFromPoint(x, y),
   );
   const key = `${width}:${JSON.stringify(rects)}`;
   if (key === reportedControls) return;
@@ -194,6 +206,7 @@ function placeStrip() {
 }
 
 let markedColumn: Element | null = null;
+let markedNavigation: Element | null = null;
 let headerObserver: MutationObserver | null = null;
 let observedHeader: Element | null = null;
 
@@ -219,6 +232,20 @@ function markListColumn() {
     listColumn<Element>(navigation, (node) =>
       [...node.children].filter((child) => !/(^|\s)chatpane-/.test(child.className)),
     );
+  const nextNavigation = column ? navigation : null;
+  if (markedNavigation && (markedNavigation !== nextNavigation || !markedNavigation.isConnected)) {
+    markedNavigation.removeAttribute(HAS_COLUMN_ATTR);
+    markedNavigation = null;
+  }
+  if (nextNavigation !== markedNavigation) {
+    for (const marked of document.querySelectorAll(`[${HAS_COLUMN_ATTR}]`)) {
+      if (marked !== nextNavigation) marked.removeAttribute(HAS_COLUMN_ATTR);
+    }
+    if (nextNavigation && !nextNavigation.hasAttribute(HAS_COLUMN_ATTR)) {
+      nextNavigation.setAttribute(HAS_COLUMN_ATTR, "");
+    }
+    markedNavigation = nextNavigation;
+  }
   if (markedColumn && (markedColumn !== column || !markedColumn.isConnected)) {
     markedColumn.removeAttribute(COLUMN_ATTR);
     markedColumn = null;

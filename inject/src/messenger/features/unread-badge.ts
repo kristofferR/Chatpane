@@ -18,6 +18,7 @@ import {
   observeDatabaseMute,
 } from "../lib/mute";
 import { pageReloadSafeStorage } from "../lib/reload-safe-storage";
+import { afterScroll, isScrolling } from "../lib/scroll-activity";
 import {
   createInboxReader,
   type InboxSnapshot,
@@ -501,24 +502,46 @@ export function initUnreadBadge() {
   // Observe <head> (not the <title> node directly) so it survives Facebook
   // replacing the element.
   let pending = false;
+  let scrollDeferred = false;
+  let scheduleToken = 0;
   let followUpRequested = false;
   let followUpTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushScheduledApply = (token: number) => {
+    if (!pending || token !== scheduleToken) return;
+    pending = false;
+    scrollDeferred = false;
+    apply(false); // snappy
+    if (followUpRequested) {
+      followUpRequested = false;
+      // Re-check shortly after a title change: in conversation mode the
+      // (un)bolding of a row can lag the title change by a frame or two.
+      if (followUpTimer !== undefined) clearTimeout(followUpTimer);
+      followUpTimer = setTimeout(() => {
+        followUpTimer = undefined;
+        apply(false);
+      }, 800);
+    }
+  };
   const schedule = (withFollowUp = false) => {
     followUpRequested ||= withFollowUp;
-    if (pending) return;
+    // A title change supersedes an already-deferred scroll refresh so arrivals
+    // and reads update the badge promptly without waiting for scroll to stop.
+    if (pending) {
+      if (withFollowUp && scrollDeferred) {
+        scrollDeferred = false;
+        const token = ++scheduleToken;
+        setTimeout(() => flushScheduledApply(token), 120);
+      }
+      return;
+    }
     pending = true;
+    const token = ++scheduleToken;
     setTimeout(() => {
-      pending = false;
-      apply(false); // snappy
-      if (followUpRequested) {
-        followUpRequested = false;
-        // Re-check shortly after a title change: in conversation mode the
-        // (un)bolding of a row can lag the title change by a frame or two.
-        if (followUpTimer !== undefined) clearTimeout(followUpTimer);
-        followUpTimer = setTimeout(() => {
-          followUpTimer = undefined;
-          apply(false);
-        }, 800);
+      if (!followUpRequested && isScrolling()) {
+        scrollDeferred = true;
+        afterScroll(() => flushScheduledApply(token));
+      } else {
+        flushScheduledApply(token);
       }
     }, 120);
   };

@@ -8,6 +8,7 @@ import { engineSupportsCalls } from "../lib/calls";
 import { pageRequire } from "../lib/facebook-loader";
 import { whenMessengerReady } from "../lib/messenger-surface";
 import { isRenderedBy, moduleExport } from "../lib/react-fiber";
+import { isScrolling } from "../lib/scroll-activity";
 
 // Messenger's voice and video call buttons, and the pair shown to join a call
 // already under way.
@@ -117,8 +118,10 @@ function startLinuxCallNotice() {
   document.addEventListener(
     "pointerover",
     (event) => {
+      if (isScrolling()) return;
       const target = event.target;
       if (!(target instanceof Element) || target === host) return;
+      if (target.closest('[role="navigation"]')) return;
       const { clientX: x, clientY: y } = event;
       const own = target.closest('[role="button"]');
       const candidates = own ? [own] : target.querySelectorAll('[role="button"]');

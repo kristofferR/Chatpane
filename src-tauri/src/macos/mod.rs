@@ -10,6 +10,7 @@ pub(crate) mod dock;
 pub(crate) mod notifications;
 pub(crate) mod popup;
 pub(crate) mod power;
+pub(crate) mod refresh_rate;
 pub(crate) mod scrollbars;
 pub(crate) mod share;
 pub(crate) mod share_intake;
