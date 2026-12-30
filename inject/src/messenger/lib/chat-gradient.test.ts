@@ -91,7 +91,7 @@ describe("chatGradientCss", () => {
     expect(css).toContain("background-position: 0 var(--chatpane-grad-h, 100vh);");
     expect(css).toContain("animation-timeline: view() !important;");
     expect(css).toContain(
-      "animation-range: entry 0px exit var(--chatpane-grad-h, 100vh) !important;",
+      "animation-range: cover 0px cover calc(2 * var(--chatpane-grad-h, 100vh)) !important;",
     );
     expect(css).toContain(
       ":is(.xox):is(.xoy):has(:is(.x1abc, .x2def)) {\n    overflow: clip !important;",

@@ -3878,7 +3878,7 @@ ${button.innerHTML}`)
 ${clip}  ${bubbles} {
     animation: chatpane-bubble-gradient linear both !important;
     animation-timeline: view() !important;
-    animation-range: entry 0px exit ${height} !important;
+    animation-range: cover 0px cover calc(2 * ${height}) !important;
   }
 }
 :where(${chat}:is([style*="background-image: linear-gradient"], [style*="background-image:linear-gradient"])) {

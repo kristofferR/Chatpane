@@ -342,6 +342,9 @@ function runGradientViewFixture(
           <div id="short-wrap" class="ox-hidden oy-hidden">
             <div id="short-bubble" class="bubble-bg" style="height:36px;">Short bubble</div>
           </div>
+          <div id="oversized-wrap" class="ox-hidden oy-hidden">
+            <div id="oversized-bubble" class="bubble-bg" style="height:800px;">Oversized bubble</div>
+          </div>
           <div id="non-bubble-hidden" class="ox-hidden oy-hidden" style="height:24px;">
             <div>Incoming or media</div>
           </div>
@@ -384,16 +387,22 @@ function runGradientViewFixture(
         );
         if (CSS.supports("animation-timeline", "view()")) {
           const short = document.getElementById("short-bubble")!;
+          const oversized = document.getElementById("oversized-bubble")!;
           const tallPosY = Number.parseFloat(getComputedStyle(tall).backgroundPositionY);
           const shortPosY = Number.parseFloat(getComputedStyle(short).backgroundPositionY);
+          const oversizedPosY = Number.parseFloat(getComputedStyle(oversized).backgroundPositionY);
           const tallBottomSample = tall.offsetHeight - tallPosY;
           const shortTopSample = -shortPosY;
+          const shortBottomSample = short.offsetHeight - shortPosY;
+          const oversizedTopSample = -oversizedPosY;
           assert(
-            `adjacent bubbles of different heights align continuously (${tallPosY}px vs ${shortPosY}px, edge ${tallBottomSample} vs ${shortTopSample})`,
+            `adjacent bubbles of different heights align continuously (${tallPosY}px vs ${shortPosY}px vs ${oversizedPosY}px)`,
             tallPosY !== shortPosY &&
               Math.abs(tallBottomSample - shortTopSample) < 1 &&
+              Math.abs(shortBottomSample - oversizedTopSample) < 1 &&
               Math.abs(tallPosY + 100) < 1 &&
-              Math.abs(shortPosY + 280) < 1,
+              Math.abs(shortPosY + 280) < 1 &&
+              Math.abs(oversizedPosY + 316) < 1,
           );
         }
         result.textContent = "PASS";

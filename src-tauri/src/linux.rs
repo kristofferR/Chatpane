@@ -360,14 +360,9 @@ fn log_refresh_mode_if_changed(high_refresh: bool) {
 /// AC power so scrolling and animations run at the display's native refresh
 /// rate (120–240 Hz+); re-enable it on battery.
 pub(crate) fn apply_refresh_rate(window: &tauri::WebviewWindow) {
-    apply_refresh_rate_mode(window, prefer_high_refresh_rate());
-}
-
-fn apply_refresh_rate_mode(window: &tauri::WebviewWindow, high_refresh: bool) {
     let Some(api) = webkit_feature_api() else {
         return;
     };
-    let cap_60 = !high_refresh;
     let label = window.label().to_owned();
     if let Err(error) = window.with_webview(move |platform_webview| {
         use gtk::glib::translate::ToGlibPtr;
@@ -381,6 +376,10 @@ fn apply_refresh_rate_mode(window: &tauri::WebviewWindow, high_refresh: bool) {
         if settings_ptr.is_null() {
             return;
         }
+        // Read the current power state on the webview thread so a queued
+        // window-creation update cannot overwrite a newer power transition.
+        let high_refresh = prefer_high_refresh_rate();
+        let cap_60 = !high_refresh;
         // SAFETY: runs on the GTK main thread with a live WebKitSettings pointer
         // and validated WebKitGTK 2.42+ feature-list C entry points.
         unsafe {
@@ -422,17 +421,17 @@ fn apply_refresh_rate_mode(window: &tauri::WebviewWindow, high_refresh: bool) {
     }
 }
 
-fn apply_refresh_rate_to_all(app: &tauri::AppHandle, high_refresh: bool) {
+fn apply_refresh_rate_to_all(app: &tauri::AppHandle) {
     for (label, window) in app.webview_windows() {
         if crate::window::is_messenger_window_label(&label) || label == "settings" {
-            apply_refresh_rate_mode(&window, high_refresh);
+            apply_refresh_rate(&window);
         }
     }
 }
 
 fn apply_upower_ac_state(app: &tauri::AppHandle, on_ac: bool) {
     UPOWER_ON_AC.store(on_ac);
-    apply_refresh_rate_to_all(app, on_ac);
+    apply_refresh_rate_to_all(app);
 }
 
 async fn watch_upower_battery_state(app: tauri::AppHandle) {
@@ -487,7 +486,7 @@ async fn watch_upower_battery_state(app: tauri::AppHandle) {
             Ok(false) => {
                 last_error = None;
                 log::warn!("UPower battery watcher stream ended; reconnecting");
-                apply_refresh_rate_to_all(&app, read_sysfs_ac_power());
+                apply_refresh_rate_to_all(&app);
             }
             Err(error) => {
                 let message = error.to_string();
@@ -496,7 +495,7 @@ async fn watch_upower_battery_state(app: tauri::AppHandle) {
                     last_error = Some(message);
                 }
                 // Keep open windows in sync with sysfs AC state while UPower is unavailable.
-                apply_refresh_rate_to_all(&app, read_sysfs_ac_power());
+                apply_refresh_rate_to_all(&app);
             }
         }
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;

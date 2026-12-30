@@ -111,18 +111,16 @@ fn log_mode_if_changed(high_refresh: bool) {
 
 /// Apply the current power-based refresh-rate policy to one webview window.
 pub(crate) fn apply(window: &WebviewWindow) {
-    let high_refresh = prefer_high_refresh_now();
-    apply_mode(window, high_refresh);
-}
-
-fn apply_mode(window: &WebviewWindow, high_refresh: bool) {
-    let cap_60 = !high_refresh;
     let label = window.label().to_owned();
     if let Err(error) = window.with_webview(move |webview| {
         let wk = webview.inner().cast::<AnyObject>();
         if wk.is_null() {
             return;
         }
+        // Read the current power state on the main thread so a queued
+        // window-creation update cannot overwrite a newer power transition.
+        let high_refresh = prefer_high_refresh_now();
+        let cap_60 = !high_refresh;
         // SAFETY: `with_webview` executes on the macOS main thread with a live
         // WKWebView. Private `_WKFeature` selectors are checked with
         // `respondsToSelector:` before invocation so an OS change fails soft.
@@ -185,10 +183,9 @@ fn apply_mode(window: &WebviewWindow, high_refresh: bool) {
 }
 
 fn reconcile_all_windows(app: &tauri::AppHandle) {
-    let high_refresh = prefer_high_refresh_now();
     for (label, window) in app.webview_windows() {
         if crate::window::is_messenger_window_label(&label) || label == "settings" {
-            apply_mode(&window, high_refresh);
+            apply(&window);
         }
     }
 }

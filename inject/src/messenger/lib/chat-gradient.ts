@@ -75,16 +75,18 @@ export function collectOverflowHiddenClasses(
  * Bubbles carrying those classes paint the chat's gradient themselves, sized
  * to the chat scrollport height (`--chatpane-grad-h`, falling back to `100vh`)
  * and positioned with pixel offsets via `animation-timeline: view()` over
- * `entry 0px exit <H>`. At vertical offset `y` from the scrollport top, each
- * bubble gets `background-position-y: -y` regardless of its own height, so
- * adjacent bubbles of different heights sample one continuous scrollport-locked
- * gradient without `background-attachment: fixed` (which disables composited
- * scrolling in WebKit and Blink). On engines without `view()`, bubbles render
- * a smooth centered slice (`0% 50%`). The fallback `background-position` must
- * stay non-`!important` so the `@keyframes` animation wins per CSS Cascade.
- * The box goes without its gradient so fast scrolls never flash behind
- * unpainted rows; the box rule carries no specificity, so a theme that paints
- * the box still wins.
+ * `cover 0px cover calc(2 * <H>)`. Measuring both endpoints from `cover 0px`
+ * keeps the 2H travel distance independent of bubble height (even for bubbles
+ * taller than the scrollport), so at vertical offset `y` from the scrollport
+ * top each bubble gets `background-position-y: -y` and adjacent bubbles of any
+ * height sample one continuous scrollport-locked gradient without
+ * `background-attachment: fixed` (which disables composited scrolling in
+ * WebKit and Blink). On engines without `view()`, bubbles render a smooth
+ * centered slice (`0% 50%`). The fallback `background-position` must stay
+ * non-`!important` so the `@keyframes` animation wins per CSS Cascade. The box
+ * goes without its gradient so fast scrolls never flash behind unpainted rows;
+ * the box rule carries no specificity, so a theme that paints the box still
+ * wins.
  */
 export function chatGradientCss(
   bubbleClasses: readonly string[],
@@ -120,7 +122,7 @@ export function chatGradientCss(
 ${clip}  ${bubbles} {
     animation: chatpane-bubble-gradient linear both !important;
     animation-timeline: view() !important;
-    animation-range: entry 0px exit ${height} !important;
+    animation-range: cover 0px cover calc(2 * ${height}) !important;
   }
 }
 :where(${chat}:is([style*="background-image: linear-gradient"], [style*="background-image:linear-gradient"])) {
