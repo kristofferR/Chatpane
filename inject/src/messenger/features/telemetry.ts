@@ -6,7 +6,11 @@
 // document-start, so fetch/XHR/sendBeacon are wrapped before any Facebook
 // script captures them (same trick as the Notification wrapper).
 // The setting is consulted per call, so toggling applies without a reload.
-import { installResourceTimingBufferCap, isBlockedTelemetryUrl } from "../lib/telemetry";
+import {
+  installResourceTimingBufferCap,
+  installUserTimingGuard,
+  isBlockedTelemetryUrl,
+} from "../lib/telemetry";
 
 export function initTelemetryBlocking() {
   const on = () => window.__CHATPANE_SETTINGS__?.block_telemetry === true;
@@ -91,6 +95,14 @@ export function initTelemetryBlocking() {
 
   try {
     installResourceTimingBufferCap(
+      typeof performance !== "undefined" ? performance : undefined,
+      on,
+      (listener) => window.addEventListener("chatpane:settings", listener),
+    );
+  } catch (_) {}
+
+  try {
+    installUserTimingGuard(
       typeof performance !== "undefined" ? performance : undefined,
       on,
       (listener) => window.addEventListener("chatpane:settings", listener),

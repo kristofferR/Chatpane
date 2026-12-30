@@ -152,6 +152,68 @@ export function installResourceTimingBufferCap(
   return sync;
 }
 
+export interface UserTimingPerformanceLike {
+  mark?: (...args: never[]) => unknown;
+  measure?: (...args: never[]) => unknown;
+  clearMarks?: (name?: string) => void;
+  clearMeasures?: (name?: string) => void;
+}
+
+/**
+ * While telemetry blocking is on, `performance.mark()` and `measure()` record
+ * nothing and return `undefined`. Facebook's tracers (QPL's UserTiming plugin,
+ * NestedTimeRange, Comet interaction tracing) otherwise leave entries that
+ * nothing reads. No Facebook caller uses the returned entry, and `measure`
+ * must stop with `mark` or it would throw for a missing start mark. Turning
+ * blocking on clears what was already recorded; turning it off restores the
+ * native methods' behavior immediately. Returns the settings sync function.
+ */
+export function installUserTimingGuard(
+  perf: UserTimingPerformanceLike | null | undefined,
+  shouldBlockTelemetry: () => boolean,
+  onSettingsChange?: (listener: () => void) => void,
+): () => void {
+  if (!perf) return () => {};
+  const blocked = () => {
+    try {
+      return shouldBlockTelemetry();
+    } catch (_) {
+      return false;
+    }
+  };
+
+  for (const key of ["mark", "measure"] as const) {
+    const native = perf[key];
+    if (typeof native !== "function") continue;
+    try {
+      // An own property shadows Performance.prototype for this page only.
+      perf[key] = function (this: unknown, ...args: never[]) {
+        if (blocked()) return undefined;
+        return Reflect.apply(native, this, args);
+      };
+    } catch (_) {}
+  }
+
+  let cleared = false;
+  const sync = () => {
+    if (!blocked()) {
+      cleared = false;
+      return;
+    }
+    if (cleared) return;
+    cleared = true;
+    try {
+      perf.clearMarks?.();
+      perf.clearMeasures?.();
+    } catch (_) {}
+  };
+  sync();
+  try {
+    onSettingsChange?.(sync);
+  } catch (_) {}
+  return sync;
+}
+
 /** Whether a request URL (resolved against `base`) is a pure telemetry sink. */
 export function isBlockedTelemetryUrl(raw: string | URL, base: string): boolean {
   let u: URL;

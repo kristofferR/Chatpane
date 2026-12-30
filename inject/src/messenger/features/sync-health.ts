@@ -365,13 +365,17 @@ export function initSyncHealth() {
         textOverflow: "ellipsis",
       });
       (document.body || document.documentElement).appendChild(banner);
+      bannerShown = true;
     } catch (_) {}
   };
   window.addEventListener(RATE_LIMIT_RETRY_STATE_EVENT, (event) => {
     manualRetryPending = (event as CustomEvent<unknown>).detail === true;
     showSyncBanner(true);
   });
+  let bannerShown = false;
   const hideSyncBanner = () => {
+    if (!bannerShown) return;
+    bannerShown = false;
     try {
       document.getElementById(SYNC_BANNER_ID)?.remove();
     } catch (_) {}

@@ -143,13 +143,15 @@ pub(crate) fn set_low_memory_target(
 ) {
     use crate::webview_memory::MemoryTarget;
     let result = window.with_webview(move |webview| {
+        let controller = webview.controller();
         // SAFETY: wry hands over the live controller on the main thread.
-        match unsafe { memory_target(&webview.controller(), low) } {
-            Ok(()) => applied(if low {
-                MemoryTarget::Low
-            } else {
-                MemoryTarget::Normal
-            }),
+        match unsafe { memory_target(&controller, low) } {
+            Ok(()) if low => {
+                // SAFETY: as above.
+                unsafe { collect_garbage(&controller) };
+                applied(MemoryTarget::Low);
+            }
+            Ok(()) => applied(MemoryTarget::Normal),
             Err(error) if error.code() == windows::Win32::Foundation::E_NOINTERFACE => {
                 applied(MemoryTarget::Unsupported);
             }
@@ -158,6 +160,109 @@ pub(crate) fn set_low_memory_target(
     });
     if let Err(error) = result {
         log::warn!("could not reach WebView2 to set its memory target: {error}");
+    }
+}
+
+/// One full V8 collection as the window goes idle (no call, no draft). A
+/// hidden page can sit on garbage for a long time, since V8 mostly collects
+/// while scripts allocate. In Chromium it freed 40–70 MB of a churned test
+/// page in about 20 ms, with timers, sync and notifications left running.
+/// Never `Memory.forciblyPurgeJavaScriptMemory`: it destroys the page's
+/// JavaScript context.
+///
+/// # Safety
+/// Call on the main thread that owns `controller`.
+#[cfg(target_os = "windows")]
+unsafe fn collect_garbage(
+    controller: &webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2Controller,
+) {
+    use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+    use windows::core::HSTRING;
+    let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(|status, _| {
+        if let Err(error) = status {
+            log::warn!("WebView2 did not collect garbage: {error}");
+        }
+        Ok(())
+    }));
+    // SAFETY: the caller is on the controller's main thread.
+    let sent = unsafe {
+        controller.CoreWebView2().and_then(|core| {
+            core.CallDevToolsProtocolMethod(
+                &HSTRING::from("HeapProfiler.collectGarbage"),
+                &HSTRING::from("{}"),
+                &handler,
+            )
+        })
+    };
+    if let Err(error) = sent {
+        log::warn!("could not ask WebView2 to collect garbage: {error}");
+    }
+}
+
+/// Answer Facebook's telemetry sinks with an empty 204 from inside WebView2
+/// while the setting is on (crate::telemetry_blocker), for every request
+/// source: the page, its frames, workers and service workers. Everything
+/// else, and every request while the setting is off, passes untouched.
+#[cfg(target_os = "windows")]
+pub(crate) fn block_telemetry_requests(window: &tauri::WebviewWindow) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL, COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+        ICoreWebView2_22,
+    };
+    use webview2_com::{WebResourceRequestedEventHandler, take_pwstr};
+    use windows::core::{HSTRING, Interface, PWSTR, w};
+    let result = window.with_webview(|webview| {
+        let environment = webview.environment();
+        // SAFETY: wry hands over the live controller on the main thread,
+        // where WebView2 also raises WebResourceRequested.
+        let installed = unsafe {
+            webview.controller().CoreWebView2().and_then(|core| {
+                // Source kinds (workers, service workers) need 1.0.2478+.
+                let all_sources = core.cast::<ICoreWebView2_22>().ok();
+                for filter in crate::telemetry_blocker::webview2_filters() {
+                    let filter = HSTRING::from(filter);
+                    match &all_sources {
+                        Some(core) => core.AddWebResourceRequestedFilterWithRequestSourceKinds(
+                            &filter,
+                            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                            COREWEBVIEW2_WEB_RESOURCE_REQUEST_SOURCE_KINDS_ALL,
+                        )?,
+                        None => core.AddWebResourceRequestedFilter(
+                            &filter,
+                            COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL,
+                        )?,
+                    }
+                }
+                let handler = WebResourceRequestedEventHandler::create(Box::new(move |_, args| {
+                    let Some(args) = args else {
+                        return Ok(());
+                    };
+                    if !crate::telemetry_blocker::enabled() {
+                        return Ok(());
+                    }
+                    let mut uri = PWSTR::null();
+                    args.Request()?.Uri(&mut uri)?;
+                    if !crate::telemetry_blocker::is_blocked(&take_pwstr(uri)) {
+                        return Ok(());
+                    }
+                    let response = environment.CreateWebResourceResponse(
+                        None,
+                        204,
+                        w!("No Content"),
+                        w!(""),
+                    )?;
+                    args.SetResponse(&response)
+                }));
+                let mut token = 0;
+                core.add_WebResourceRequested(&handler, &mut token)
+            })
+        };
+        if let Err(error) = installed {
+            log::warn!("could not block telemetry inside WebView2: {error}");
+        }
+    });
+    if let Err(error) = result {
+        log::warn!("could not reach WebView2 to block telemetry: {error}");
     }
 }
 

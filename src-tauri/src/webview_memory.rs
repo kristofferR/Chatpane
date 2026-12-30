@@ -2,21 +2,26 @@
 //!
 //! The page keeps running: sync, notifications and calls are untouched. Only
 //! what the engine can rebuild on demand goes: WebKit's in-memory cache of
-//! decoded images, styles and scripts on Linux and macOS, and on Windows
-//! WebView2's low memory target while the window stays hidden. The disk
-//! cache, cookies and site storage are never cleared.
+//! decoded images, styles and scripts on Linux and macOS (plus, on macOS, the
+//! webview's back/forward, text-extraction, and spare web-process caches), and
+//! on Windows WebView2's low memory target and one garbage collection while
+//! the window stays hidden. The disk cache, cookies and site storage are never
+//! cleared: not even `WKWebsiteDataTypeFetchCache`, which despite its name is
+//! the page's persistent Cache API storage.
 
 use std::time::Duration;
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 use tauri::WebviewWindow;
 
-/// Hidden this long before the memory cache is dropped.
+/// Hidden this long before the memory cache is dropped. A quick hide and
+/// show never pays for it; anything longer is the window put away.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-const TRIM_AFTER_HIDDEN: Duration = Duration::from_secs(5 * 60);
-/// At most one trim per window this often.
+const TRIM_AFTER_HIDDEN: Duration = Duration::from_secs(2 * 60);
+/// At most one trim per window this often. Messenger refills the cache with
+/// avatars and media as messages arrive, even hidden.
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
-const TRIM_INTERVAL: Duration = Duration::from_secs(15 * 60);
+const TRIM_INTERVAL: Duration = Duration::from_secs(10 * 60);
 #[cfg(any(target_os = "linux", target_os = "macos", test))]
 const TRIM_RETRY: Duration = Duration::from_secs(60);
 /// Hidden this long before WebView2 aims for a low footprint.
@@ -169,9 +174,22 @@ pub(crate) fn configure_network_process(app: &tauri::AppHandle) {
     let _ = app;
 }
 
+/// macOS: disable WebKit's back/forward page cache on Messenger windows so
+/// navigating off the initial splash page or reloading never freezes an old
+/// document snapshot in memory (matching Linux's `set_enable_page_cache(false)`).
+#[cfg(target_os = "macos")]
+pub(crate) fn disable_page_cache(window: &WebviewWindow) {
+    if let Err(error) = window.with_webview(|webview| {
+        macos::disable_page_cache(webview.inner().cast());
+    }) {
+        log::debug!("could not disable WKWebView page cache: {error}");
+    }
+}
+
 /// Drop the in-memory cache of a hidden window's engine. Everything in it
 /// reloads from the disk cache when needed. WebView2 has no such call; its
-/// windows get the low memory target instead.
+/// windows get the low memory target instead. The live page and its web
+/// process are never touched.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) fn trim(
     window: &WebviewWindow,
@@ -196,8 +214,11 @@ pub(crate) fn trim(
         );
     });
     #[cfg(target_os = "macos")]
-    let result = window
-        .with_webview(move |webview| macos::remove_memory_cache(webview.inner().cast(), finished));
+    let result = window.with_webview(move |webview| {
+        let webview = webview.inner().cast();
+        macos::clear_transient_caches(webview);
+        macos::remove_memory_cache(webview, finished);
+    });
     result
 }
 
@@ -205,12 +226,74 @@ pub(crate) fn trim(
 mod macos {
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
-    use objc2::{class, msg_send};
+    use objc2::{class, msg_send, sel};
     use objc2_foundation::NSString;
 
     #[link(name = "WebKit", kind = "framework")]
     unsafe extern "C" {
         static WKWebsiteDataTypeMemoryCache: &'static NSString;
+    }
+
+    /// `-[WKPreferences _setUsesPageCache:NO]` (private, checked first).
+    pub(super) fn disable_page_cache(webview: *mut AnyObject) {
+        if webview.is_null() {
+            return;
+        }
+        // SAFETY: with_webview supplies the live WKWebView on the main thread;
+        // selector presence is checked before messaging.
+        unsafe {
+            let configuration: Option<Retained<AnyObject>> = msg_send![webview, configuration];
+            let Some(configuration) = configuration else {
+                return;
+            };
+            let prefs: Option<Retained<AnyObject>> = msg_send![&*configuration, preferences];
+            let Some(prefs) = prefs else {
+                return;
+            };
+            let selector = sel!(_setUsesPageCache:);
+            let responds: bool = msg_send![&*prefs, respondsToSelector: selector];
+            if responds {
+                let _: () = msg_send![&*prefs, _setUsesPageCache: false];
+            }
+        }
+    }
+
+    /// `-[WKWebView _clearBackForwardCache]`,
+    /// `-[WKWebView _clearTextExtractionFilterCache]`, and
+    /// `-[WKProcessPool _clearWebProcessCache]` (all private, hence checked via
+    /// `respondsToSelector:`): drops frozen pages, cached text extraction
+    /// results, and spare cached web processes while the window is hidden and
+    /// healthy. The live page, sockets, and workers stay intact.
+    pub(super) fn clear_transient_caches(webview: *mut AnyObject) {
+        if webview.is_null() {
+            return;
+        }
+        // SAFETY: with_webview supplies the live WKWebView on the main thread;
+        // each selector takes no arguments and is called only if implemented.
+        unsafe {
+            let bf_selector = sel!(_clearBackForwardCache);
+            let has_bf: bool = msg_send![webview, respondsToSelector: bf_selector];
+            if has_bf {
+                let _: () = msg_send![webview, _clearBackForwardCache];
+            }
+            let text_selector = sel!(_clearTextExtractionFilterCache);
+            let has_text: bool = msg_send![webview, respondsToSelector: text_selector];
+            if has_text {
+                let _: () = msg_send![webview, _clearTextExtractionFilterCache];
+            }
+            let configuration: Option<Retained<AnyObject>> = msg_send![webview, configuration];
+            if let Some(configuration) = configuration {
+                let pool: Option<Retained<AnyObject>> = msg_send![&*configuration, processPool];
+                if let Some(pool) = pool {
+                    let proc_cache_sel = sel!(_clearWebProcessCache);
+                    let has_proc_cache: bool =
+                        msg_send![&*pool, respondsToSelector: proc_cache_sel];
+                    if has_proc_cache {
+                        let _: () = msg_send![&*pool, _clearWebProcessCache];
+                    }
+                }
+            }
+        }
     }
 
     /// `-[WKWebsiteDataStore removeDataOfTypes:modifiedSince:completionHandler:]`
@@ -254,21 +337,21 @@ mod tests {
     }
 
     #[test]
-    fn trims_a_healthy_window_hidden_for_five_minutes_then_every_fifteen() {
+    fn trims_a_healthy_window_hidden_for_two_minutes_then_every_ten() {
         let mut trim = IdleTrim::default();
         trim.heartbeat(true);
         trim.window(at(0), false);
-        assert!(!trim.wants_trim(at(299)));
-        assert!(!trim.trim_due(at(299)));
-        assert!(trim.wants_trim(at(300)));
+        assert!(!trim.wants_trim(at(119)));
+        assert!(!trim.trim_due(at(119)));
+        assert!(trim.wants_trim(at(120)));
         // Checking wants_trim does not consume the cooldown until trim_due runs.
-        assert!(trim.wants_trim(at(300)));
-        assert!(trim.trim_due(at(300)));
-        assert!(!trim.wants_trim(at(301)));
-        assert!(!trim.trim_due(at(301)));
-        trim.trim_finished(at(302), true);
-        assert!(!trim.trim_due(at(302 + 899)));
-        assert!(trim.trim_due(at(302 + 900)));
+        assert!(trim.wants_trim(at(120)));
+        assert!(trim.trim_due(at(120)));
+        assert!(!trim.wants_trim(at(121)));
+        assert!(!trim.trim_due(at(121)));
+        trim.trim_finished(at(122), true);
+        assert!(!trim.trim_due(at(122 + 599)));
+        assert!(trim.trim_due(at(122 + 600)));
     }
 
     #[test]
@@ -276,7 +359,7 @@ mod tests {
         let mut trim = IdleTrim::default();
         trim.heartbeat(true);
         trim.window(at(0), false);
-        assert!(trim.trim_due(at(300)));
+        assert!(trim.trim_due(at(120)));
         assert!(!trim.trim_due(at(1250)));
         trim.trim_finished(at(1250), false);
         assert!(!trim.trim_due(at(1309)));
@@ -305,7 +388,7 @@ mod tests {
         trim.focused();
         trim.window(at(200), false);
         assert!(!trim.trim_due(at(300)));
-        assert!(trim.trim_due(at(500)));
+        assert!(trim.trim_due(at(320)));
     }
 
     #[test]

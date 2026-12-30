@@ -31,8 +31,10 @@ export function loadFacebookModules(
   load: Load | null,
   names: string[],
   timeoutMs = 10_000,
+  signal?: AbortSignal,
 ): Promise<unknown[]> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason);
     let bootloader: Bootloader | undefined;
     try {
       bootloader = load?.("Bootloader") as Bootloader | undefined;
@@ -41,15 +43,28 @@ export function loadFacebookModules(
       reject(new Error("Messenger's module loader is unavailable"));
       return;
     }
-    const timer = setTimeout(
-      () => reject(new Error(`Messenger did not load ${names.join(", ")}`)),
-      timeoutMs,
-    );
+    // Bootloader can still call back after a timeout or account change.
+    let settled = false;
+    const finish = () => {
+      if (settled) return false;
+      settled = true;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      return true;
+    };
+    const abort = () => {
+      if (finish()) reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      if (finish()) reject(new Error(`Messenger did not load ${names.join(", ")}`));
+    }, timeoutMs);
+    if (signal?.aborted) return abort();
+    signal?.addEventListener("abort", abort);
     try {
       bootloader.loadModules(
         names,
         () => {
-          clearTimeout(timer);
+          if (!finish()) return;
           try {
             resolve(names.map((name) => load(name)));
           } catch (error) {
@@ -59,8 +74,7 @@ export function loadFacebookModules(
         "chatpane",
       );
     } catch (error) {
-      clearTimeout(timer);
-      reject(error);
+      if (finish()) reject(error);
     }
   });
 }

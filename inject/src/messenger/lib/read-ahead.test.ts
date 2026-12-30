@@ -66,11 +66,6 @@ describe("selectReadAheadThreads", () => {
     );
     expect(picked.map((thread) => thread.id)).toEqual(["2", "3"]);
   });
-
-  test("bounds default hydration counts to top 6 chats and 20 messages", () => {
-    expect(READ_AHEAD.chats).toBe(6);
-    expect(READ_AHEAD.messages).toBe(20);
-  });
 });
 
 describe("read-ahead deduplication and startup backoff", () => {
@@ -147,6 +142,9 @@ describe("initReadAhead runtime behavior", () => {
       hidden?: boolean;
       hasRows?: boolean;
       deferFirstAsync?: boolean;
+      deferPreload?: boolean;
+      deferModules?: boolean;
+      cookieStore?: boolean;
       loaderMissing?: boolean;
     } = {},
   ) {
@@ -161,6 +159,12 @@ describe("initReadAhead runtime behavior", () => {
     const preloads: Array<{ threadKey: unknown; count: number }> = [];
     const diagCalls: Array<{ topic: string; detail: string }> = [];
     let threadSubscriber: (() => void) | null = null;
+    let unsubscribed = 0;
+    let subscriptions = 0;
+    const pendingModules: Array<() => void> = [];
+    const required: string[] = [];
+    const cookieStore = options.cookieStore ? new EventTarget() : undefined;
+    let finishPreload: (() => void) | undefined;
     const pendingLookups: Array<(value: unknown) => void> = [];
     const threadRows: Array<Record<string, unknown>> = [
       row(1, { lastActivityTimestampMs: 1_000 }),
@@ -178,9 +182,20 @@ describe("initReadAhead runtime behavior", () => {
       timeouts.delete(id);
     };
 
+    const database = () => ({
+      LSDatabaseSingleton: Promise.resolve({
+        tables: {
+          threads: { index: (name: string) => ({ index: name }) },
+          mi_act_mapping_table: { table: "mi_act_mapping_table" },
+        },
+      }),
+    });
     const modules: Record<string, unknown> = {
       Bootloader: {
-        loadModules: (_names: string[], callback: () => void) => callback(),
+        loadModules: (_names: string[], callback: () => void) => {
+          if (options.deferModules) pendingModules.push(callback);
+          else callback();
+        },
       },
       ReQL: {
         fromTableDescending: (source: unknown) => ({
@@ -191,7 +206,12 @@ describe("initReadAhead runtime behavior", () => {
           source,
           getKeyRange: (key: unknown) => ({ source, key }),
           subscribe: (listener: () => void) => {
+            subscriptions++;
             threadSubscriber = listener;
+            return () => {
+              unsubscribed++;
+              threadSubscriber = null;
+            };
           },
         }),
         toArrayAsync: async () => threadRows.map((entry) => ({ ...entry })),
@@ -202,25 +222,23 @@ describe("initReadAhead runtime behavior", () => {
               })
             : Promise.resolve({ mapped: true }),
       },
-      LSDatabaseSingleton: {
-        LSDatabaseSingleton: Promise.resolve({
-          tables: {
-            threads: { index: (name: string) => ({ index: name }) },
-            mi_act_mapping_table: { table: "mi_act_mapping_table" },
-          },
-        }),
-      },
+      LSDatabaseSingleton: database(),
       LSMessagingThreadTypeUtil: types,
       I64: { to_string: toId },
       MAWPreloadSecureMessages: {
         preloadSecureMessages: async (_db: unknown, threadKey: unknown, count: number) => {
           preloads.push({ threadKey, count });
+          if (options.deferPreload)
+            await new Promise<void>((resolve) => {
+              finishPreload = resolve;
+            });
         },
       },
     };
 
     const win: Record<string, unknown> = {
       opener: null,
+      cookieStore,
       addEventListener: windowEvents.addEventListener.bind(windowEvents),
       dispatchEvent: windowEvents.dispatchEvent.bind(windowEvents),
       setTimeout: setTimer,
@@ -230,7 +248,10 @@ describe("initReadAhead runtime behavior", () => {
         return ++nextTimer;
       },
       clearInterval: () => {},
-      require: (name: string) => (loaderMissing ? undefined : modules[name]),
+      require: (name: string) => {
+        required.push(name);
+        return loaderMissing ? undefined : modules[name];
+      },
       __TAURI_INTERNALS__: {
         invoke: (_cmd: string, args?: { payload?: { topic?: string; detail?: string } }) => {
           if (args?.payload?.topic) {
@@ -295,6 +316,7 @@ describe("initReadAhead runtime behavior", () => {
       clearTimeout: clearTimer,
       Event,
       CustomEvent,
+      AbortController,
       Promise,
     };
     context.globalThis = context;
@@ -331,13 +353,44 @@ describe("initReadAhead runtime behavior", () => {
       preloads,
       diagCalls,
       threadRows,
+      required,
+      pendingModules,
       limit: context.limit as () => void,
       recover: context.recover as () => boolean,
       restoreLoader() {
         loaderMissing = false;
       },
-      switchAccount() {
-        doc.cookie = "c_user=456";
+      switchAccount(id = "456") {
+        doc.cookie = id ? `c_user=${id}` : "";
+      },
+      replaceDatabase() {
+        modules.LSDatabaseSingleton = database();
+      },
+      setPageUser(user: { ACCOUNT_ID?: string; USER_ID?: string }) {
+        modules.CurrentUserInitialData = user;
+      },
+      cookieChange(name: string, deleted = false) {
+        cookieStore?.dispatchEvent(
+          Object.assign(new Event("change"), {
+            changed: deleted ? [] : [{ name }],
+            deleted: deleted ? [{ name }] : [],
+          }),
+        );
+      },
+      get subscriptions() {
+        return subscriptions;
+      },
+      get unsubscribed() {
+        return unsubscribed;
+      },
+      finishPreload() {
+        finishPreload?.();
+      },
+      leave() {
+        windowEvents.dispatchEvent(new Event("pagehide"));
+      },
+      restore() {
+        windowEvents.dispatchEvent(Object.assign(new Event("pageshow"), { persisted: true }));
       },
       get intervalCount() {
         return intervalCount;
@@ -385,6 +438,152 @@ describe("initReadAhead runtime behavior", () => {
       advance,
     };
   }
+
+  test("hydrates only the four newest eligible chats, 15 messages each", async () => {
+    const rt = createRuntime();
+    rt.threadRows.push(row(3), row(4), row(5), row(6));
+    await rt.advance(10_000);
+    expect(rt.preloads).toEqual([1, 2, 3, 4].map((threadKey) => ({ threadKey, count: 15 })));
+  });
+
+  test("a new account waits for a fresh database, then gets fresh timestamps and cooldown", async () => {
+    const rt = createRuntime();
+    await rt.advance(9_000);
+    rt.switchAccount();
+    rt.focus();
+    expect(rt.unsubscribed).toBe(1);
+    await rt.advance(10_000);
+    expect(rt.subscriptions).toBe(1);
+    expect(rt.preloads).toHaveLength(2);
+    rt.replaceDatabase();
+    await rt.advance(8_000 + READ_AHEAD.chatGapMs);
+    expect(rt.subscriptions).toBe(2);
+    expect(rt.preloads.map((p) => p.threadKey)).toEqual([1, 2, 1, 2]);
+    rt.threadRows[0]!.lastActivityTimestampMs = 9_000;
+    rt.emitThreadChange();
+    await rt.advance(21_000);
+    expect(rt.preloads).toHaveLength(5);
+  });
+
+  test("an account switch before the first database read waits for a fresh document", async () => {
+    const rt = createRuntime({ hidden: true });
+    rt.switchAccount("456");
+    rt.setHidden(false);
+    await rt.advance(60_000);
+    expect(rt.subscriptions).toBe(0);
+    expect(rt.preloads).toHaveLength(0);
+    expect(rt.pendingTimeouts).toBe(0);
+
+    // Even if page identity changes in place, the old document's singleton owner
+    // remains unverified until a fresh document loads.
+    rt.setPageUser({ ACCOUNT_ID: "456", USER_ID: "456" });
+    rt.focus();
+    await rt.advance(10_000);
+    expect(rt.subscriptions).toBe(0);
+    expect(rt.preloads).toHaveLength(0);
+    expect(rt.pendingTimeouts).toBe(0);
+
+    // Same-document route entry into Messenger also refuses to activate.
+    rt.pushState("/login");
+    rt.pushState("/messages/t/999");
+    await rt.advance(10_000);
+    expect(rt.subscriptions).toBe(0);
+    expect(rt.preloads).toHaveLength(0);
+    expect(rt.pendingTimeouts).toBe(0);
+
+    // Returning to an already-known account after an unobserved intermediate
+    // account switch also refuses to subscribe until a fresh document loads.
+    const returning = createRuntime();
+    await returning.advance(9_000);
+    expect(returning.subscriptions).toBe(1);
+    returning.setHidden(true);
+    returning.switchAccount("456");
+    returning.setHidden(false);
+    returning.switchAccount("123");
+    returning.pushState("/login");
+    returning.pushState("/messages/t/999");
+    await returning.advance(10_000);
+    expect(returning.subscriptions).toBe(1);
+    expect(returning.pendingTimeouts).toBe(0);
+  });
+
+  test("rejects stale page identity when subscribing and after a pending lookup", async () => {
+    const rt = createRuntime();
+    rt.setPageUser({ ACCOUNT_ID: "456", USER_ID: "123" });
+    await rt.advance(9_000);
+    expect(rt.subscriptions).toBe(0);
+    expect(rt.preloads).toHaveLength(0);
+    rt.setPageUser({ ACCOUNT_ID: "0", USER_ID: "123" });
+    await rt.advance(10_000);
+    expect(rt.subscriptions).toBe(1);
+    expect(rt.preloads).toHaveLength(2);
+
+    const pending = createRuntime({ deferFirstAsync: true });
+    await pending.advance(8_000);
+    pending.setPageUser({ USER_ID: "456" });
+    await pending.resolveNextLookup();
+    expect(pending.preloads).toHaveLength(0);
+  });
+
+  test("a hidden thread callback releases the old account even without Cookie Store", async () => {
+    const rt = createRuntime();
+    await rt.advance(1);
+    rt.setHidden(true);
+    rt.switchAccount();
+    rt.emitThreadChange();
+    expect(rt.unsubscribed).toBe(1);
+    expect(rt.pendingTimeouts).toBe(0);
+  });
+
+  test("Cookie Store observes account changes and deletions while hidden and after page restore", async () => {
+    const rt = createRuntime({ cookieStore: true });
+    await rt.advance(1);
+    rt.setHidden(true);
+    rt.switchAccount();
+    rt.cookieChange("unrelated");
+    expect(rt.unsubscribed).toBe(0);
+    rt.cookieChange("c_user");
+    expect(rt.unsubscribed).toBe(1);
+    expect(rt.pendingTimeouts).toBe(0);
+    rt.leave();
+    rt.replaceDatabase();
+    rt.restore();
+    rt.setHidden(false);
+    await rt.advance(2_000);
+    expect(rt.subscriptions).toBe(2);
+    rt.switchAccount("");
+    rt.cookieChange("c_user", true);
+    expect(rt.unsubscribed).toBe(2);
+    expect(rt.pendingTimeouts).toBe(0);
+  });
+
+  test("pagehide cancels startup and round Bootloader waits and ignores late callbacks", async () => {
+    const rt = createRuntime({ deferModules: true });
+    await rt.advance(8_000);
+    expect(rt.pendingModules).toHaveLength(2);
+    rt.leave();
+    expect(rt.pendingTimeouts).toBe(0);
+    rt.required.length = 0;
+    for (const callback of rt.pendingModules) callback();
+    await rt.advance(20_000);
+    expect(rt.required).toEqual([]);
+    expect(rt.pendingTimeouts).toBe(0);
+    expect(rt.diagCalls).toEqual([]);
+  });
+
+  test("leaving cancels an in-flight preload timeout and discards late callbacks", async () => {
+    const rt = createRuntime({ deferPreload: true });
+    await rt.advance(8_000);
+    expect(rt.preloads).toHaveLength(1);
+    rt.leave();
+    expect(rt.unsubscribed).toBe(1);
+    expect(rt.pendingTimeouts).toBe(0);
+    rt.finishPreload();
+    rt.focus();
+    await rt.advance(60_000);
+    expect(rt.preloads).toHaveLength(1);
+    expect(rt.pendingTimeouts).toBe(0);
+  });
 
   test("deduplicates unchanged threads, skips hidden rounds, and removes interval/blur churn", async () => {
     const rt = createRuntime();

@@ -89,7 +89,7 @@ async function runFixture(initThemeMarks: () => void) {
 
     document.documentElement.setAttribute("data-chatpane-theme-hooks", "");
     await tick();
-    assert("marks on: one timer", intervals, 1);
+    assert("marks on: no permanent interval", intervals, 0);
     assert("marked list announced", listChanges, 1);
     assert("list", document.getElementById("list")!.hasAttribute("data-chatpane-list"), true);
     assert("frame", document.getElementById("app")!.hasAttribute("data-chatpane-frame"), true);

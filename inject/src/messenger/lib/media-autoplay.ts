@@ -1,4 +1,13 @@
 export const MEDIA_ACTIVATION_GRACE_MS = 1_500;
+/** How long a muted looping video stays paused offscreen/hidden before releasing its decoder buffers. */
+export const VIDEO_EVICT_AFTER_MS = 60_000;
+/** Pre-viewport margin at which an evicted video restores its `src` before scrolling back in. */
+export const VIDEO_RESTORE_MARGIN = "300px 0px";
+
+/** Only HTTPS network `src` URLs can be dropped and reassigned cleanly; blob:/data:/MediaSource stay untouched. */
+export function isRestorableVideoSource(src: string | null | undefined): src is string {
+  return typeof src === "string" && /^https?:\/\//i.test(src.trim());
+}
 
 export interface OffscreenVideoLike {
   muted: boolean;

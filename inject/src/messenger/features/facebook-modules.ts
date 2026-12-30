@@ -2,6 +2,7 @@ import { GATE_MODULE } from "../lib/calls";
 import { DARK_MODE_MODULE } from "../lib/dark-mode";
 import {
   createFacebookModuleDefineInterceptor,
+  drainBlockedTelemetryBuffers,
   FacebookFTSIdleCoordinator,
   type FacebookModuleDefine,
   interceptOnce,
@@ -63,6 +64,9 @@ export function initFacebookModuleInterception() {
     },
   };
   installMessengerSoundPlayback();
+  // Telemetry producers check the setting per call; queues filled before it was
+  // switched on are emptied when it is.
+  window.addEventListener("chatpane:settings", drainBlockedTelemetryBuffers);
 
   const createTimedWake = (coordinator: FacebookFTSIdleCoordinator) => {
     let pauseTimer: number | undefined;

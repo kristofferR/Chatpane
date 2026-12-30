@@ -173,6 +173,7 @@ objc2::define_class!(
 );
 
 fn dispatch_power_state(app: &tauri::AppHandle) {
+    crate::webview_watchdog::wake_all();
     for (label, window) in app.webview_windows() {
         if label == "settings" {
             continue;

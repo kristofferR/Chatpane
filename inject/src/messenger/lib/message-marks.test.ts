@@ -1,12 +1,20 @@
 import { expect, test } from "bun:test";
 import {
+  capMap,
+  capSet,
   chatKind,
   chatReceipts,
+  type FetchProgress,
   handleFor,
+  MESSAGE_FETCH_TIERS,
   type MessageRow,
+  mergeSentEntries,
   messageMarks,
+  needsDeeperFetch,
+  nextFetchTier,
   receiptsOff,
   type Sent,
+  selectFetchLimit,
   sendState,
 } from "./message-marks";
 
@@ -222,4 +230,132 @@ test("Messenger's send status says where a message is", () => {
     undefined,
     undefined,
   ]);
+});
+
+test("progressive fetch tiers step 120 -> 300 -> 1000 and stop at the cap", () => {
+  expect([...MESSAGE_FETCH_TIERS]).toEqual([120, 300, 1000]);
+  expect(nextFetchTier(0)).toBe(120);
+  expect(nextFetchTier(120)).toBe(300);
+  expect(nextFetchTier(300)).toBe(1000);
+  expect(nextFetchTier(1000)).toBeNull();
+});
+
+test("needsDeeperFetch escalates for older rendered rows, never for optimistic newest ones", () => {
+  const sent = new Map<string, Sent>([
+    ["m10", { sender: "2", at: at(9, 10) }],
+    ["m11", { sender: "1", at: at(9, 11) }],
+    ["m2", { sender: "2", at: at(9, 2) }],
+    ["m4", { sender: "1", at: at(9, 4) }],
+  ]);
+  const floor = at(9, 5);
+  // Optimistic message after cached rows newer than floor: cannot live in an older slice.
+  expect(
+    needsDeeperFetch([row("m10"), row("m11"), row("m_new")], sent, new Set(["m_new"]), floor),
+  ).toBe(false);
+  // Older scrolled-up message above the floor: can live in a deeper slice.
+  expect(
+    needsDeeperFetch([row("m_old"), row("m10"), row("m11")], sent, new Set(["m_old"]), floor),
+  ).toBe(true);
+  // Jumped entirely above the cached window: escalates.
+  expect(needsDeeperFetch([row("m_far1"), row("m_far2")], sent, new Set(["m_far1"]), floor)).toBe(
+    true,
+  );
+  // Unsent/deleted row between two older scrolled-back rows (at <= floor): needs deeper tier.
+  expect(needsDeeperFetch([row("m2"), row("m3"), row("m4")], sent, new Set(["m3"]), floor)).toBe(
+    true,
+  );
+  // Offscreen asked ID no longer in DOM: no escalation.
+  expect(needsDeeperFetch([row("m10"), row("m11")], sent, new Set(["m_gone"]), floor)).toBe(false);
+});
+
+test("selectFetchLimit starts small, escalates on older missing rows, and respects exhaustion", () => {
+  const sent = new Map<string, Sent>([
+    ["m400", { sender: "1", at: at(9, 40) }],
+    ["m401", { sender: "2", at: at(9, 41) }],
+    ["m250", { sender: "1", at: at(9, 25) }],
+    ["m252", { sender: "2", at: at(9, 27) }],
+  ]);
+  const fresh: FetchProgress = {
+    hydratedLimit: 0,
+    tier0OldestAt: null,
+    hydratedOldestAt: null,
+    exhaustedLimit: null,
+  };
+  expect(selectFetchLimit([row("m400")], sent, ["m400"], fresh)).toBe(120);
+
+  const atTier0: FetchProgress = {
+    hydratedLimit: 120,
+    tier0OldestAt: at(9, 30),
+    hydratedOldestAt: at(9, 30),
+    exhaustedLimit: null,
+  };
+  // Optimistic message at bottom stays at 120.
+  expect(selectFetchLimit([row("m400"), row("m401"), row("m_opt")], sent, ["m_opt"], atTier0)).toBe(
+    120,
+  );
+  // Older rendered row escalates 120 -> 300.
+  expect(selectFetchLimit([row("m250"), row("m400")], sent, ["m250"], atTier0)).toBe(300);
+  // Exhausted DB at 120 never escalates.
+  expect(
+    selectFetchLimit([row("m250"), row("m400")], sent, ["m250"], {
+      ...atTier0,
+      exhaustedLimit: 120,
+    }),
+  ).toBe(120);
+
+  const atTier1: FetchProgress = {
+    hydratedLimit: 300,
+    tier0OldestAt: at(9, 30),
+    hydratedOldestAt: at(9, 20),
+    exhaustedLimit: null,
+  };
+  // In-place unsend inside already-hydrated tier 1 keeps 300 without jumping to 1000.
+  expect(
+    selectFetchLimit([row("m250"), row("m251"), row("m252")], sent, ["m251"], atTier1, true),
+  ).toBe(300);
+  // Even older row above tier 1 escalates 300 -> 1000.
+  expect(selectFetchLimit([row("m50"), row("m250")], sent, ["m50"], atTier1)).toBe(1000);
+  // Back at the bottom after a deep scroll: in-place change returns to 120.
+  expect(selectFetchLimit([row("m400"), row("m401")], sent, [], atTier1, true)).toBe(120);
+});
+
+test("mergeSentEntries bounds deep fetches around visible rows plus newest headroom", () => {
+  const entries: [string, Sent][] = [];
+  for (let i = 0; i < 1000; i++) {
+    entries.push([`m${999 - i}`, { sender: "1", at: 1_000_000 - i * 1000 }]);
+  }
+  const sent = new Map<string, Sent>();
+  const visible = new Set(["m180", "m179", "m178"]); // descending indices 819..821
+  mergeSentEntries(sent, entries, visible, 100, 10);
+  expect(sent.size).toBe(100);
+  // Visible rows and immediate scroll headroom survive.
+  expect(sent.has("m180")).toBe(true);
+  expect(sent.has("m178")).toBe(true);
+  expect(sent.has("m189")).toBe(true);
+  expect(sent.has("m169")).toBe(true);
+  // Remaining budget stays warm on the newest messages.
+  expect(sent.has("m999")).toBe(true);
+  expect(sent.has("m950")).toBe(true);
+
+  // If more rows are mounted than the nominal cap, visible rows are never evicted.
+  const largeVisible = new Set(["m999", "m998", "m997", "m996", "m995"]);
+  const smallSent = new Map<string, Sent>();
+  mergeSentEntries(smallSent, entries.slice(0, 20), largeVisible, 3, 1);
+  expect(smallSent.size).toBe(5);
+  for (const id of largeVisible) expect(smallSent.has(id)).toBe(true);
+});
+
+test("capMap and capSet evict oldest non-protected keys first", () => {
+  const map = new Map([
+    ["a", 1],
+    ["b", 2],
+    ["c", 3],
+    ["d", 4],
+  ]);
+  capMap(map, 2, new Set(["a"]));
+  expect([...map.keys()]).toEqual(["a", "d"]);
+
+  const set = new Set(["a", "b", "c", "d"]);
+  capSet(set, 2, new Set(["b"]));
+  expect([...set]).toEqual(["b", "d"]);
 });

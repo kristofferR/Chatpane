@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import {
   createFacebookModuleDefineInterceptor,
+  drainBlockedTelemetryBuffers,
   FacebookFTSIdleCoordinator,
   type FacebookModuleDefine,
   interceptOnce,
@@ -535,6 +536,11 @@ describe("Facebook module interception", () => {
     "MWMessageSearchEBRestoreUpsell.react",
     "CometBrowserPushRoot.react",
     "CometCastingMiniplayerRoot.react",
+    "CometTopNav.react",
+    "CometTopNavTabBadge.react",
+    "CometNotificationsDropdownTrigger.react",
+    "CometNotificationsBadgeCount.react",
+    "SearchCometGlobalTypeahead.react",
   ])("removes the optional feature component %s without running its factory", (moduleName) => {
     const { define, definitions } = definitionHarness();
     const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
@@ -1312,6 +1318,167 @@ describe("Facebook module interception", () => {
     }
     defineDefaultExport(intercepted, "TypingPerfMetric", rawExport);
     expect(execute(definitions.get("TypingPerfMetric")!.factory).exports.default).toBe(rawExport);
+  });
+
+  test("keeps QPL markers unsampled while blocked and lets existing markers end", () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = true;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+    class FakeQPLCore {
+      activeMarkers = new Map<number, Map<number, { points: string[] }>>();
+      markerStart(id: number, instanceKey = 0) {
+        this.activeMarkers.set(id, new Map([[instanceKey, { points: [] }]]));
+      }
+      markerPoint(id: number, name: string, options: { instanceKey?: number } = {}) {
+        this.activeMarkers
+          .get(id)
+          ?.get(options.instanceKey ?? 0)
+          ?.points.push(name);
+      }
+      markerEnd(id: number, _action: number, instanceKey = 0) {
+        this.activeMarkers.get(id)?.delete(instanceKey);
+        return "ended";
+      }
+      isMarkerOn(id: number, instanceKey = 0) {
+        return this.activeMarkers.get(id)?.has(instanceKey) === true;
+      }
+    }
+    // Facebook's default export is the singleton instance, methods on the prototype.
+    class FakeQuickPerformanceLogger extends FakeQPLCore {
+      markerStartFromNavStart(id: number, instanceKey = 0) {
+        this.markerStart(id, instanceKey);
+      }
+    }
+    const qpl = new FakeQuickPerformanceLogger();
+    qpl.markerStart(1); // started before blocking took effect
+    defineDefaultExport(intercepted, "QuickPerformanceLogger", qpl);
+    const exported = execute(definitions.get("QuickPerformanceLogger")!.factory).exports
+      .default as FakeQuickPerformanceLogger;
+
+    expect(exported).toBe(qpl);
+    expect(exported.markerStart.length).toBe(FakeQPLCore.prototype.markerStart.length);
+    expect(exported.markerStart(2)).toBeUndefined();
+    exported.markerStartFromNavStart(3);
+    exported.markerPoint(1, "blocked-point");
+    expect(qpl.isMarkerOn(2)).toBeFalse();
+    expect(qpl.isMarkerOn(3)).toBeFalse();
+    expect(qpl.activeMarkers.get(1)?.get(0)?.points).toEqual([]);
+    expect(exported.markerEnd(1, 2)).toBe("ended");
+    expect(qpl.isMarkerOn(1)).toBeFalse();
+
+    blocked = false;
+    exported.markerStart(4);
+    exported.markerPoint(4, "live-point");
+    expect(qpl.activeMarkers.get(4)?.get(0)?.points).toEqual(["live-point"]);
+  });
+
+  test("stops ResourceTimingsStore from recording while blocked", () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = true;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+    const entries = new Map<string, string>();
+    let index = 1;
+    const getUID = mock((type: string, uri: string) => {
+      const uid = `${index++}_${uri}`;
+      entries.set(uid, type);
+      return uid;
+    });
+    const measureRequestSent = mock((_type: string, uid: string) => entries.has(uid));
+    intercepted(
+      "ResourceTimingsStore",
+      ["CircularBuffer"],
+      (...args: unknown[]) => {
+        Object.assign(args[6] as Record<string, unknown>, { getUID, measureRequestSent });
+      },
+      98,
+    );
+    const { exports } = execute(definitions.get("ResourceTimingsStore")!.factory);
+    const uidFor = exports.getUID as typeof getUID;
+
+    const blockedUid = uidFor("js", "rsrc.php/a.js");
+    expect(typeof blockedUid).toBe("string");
+    expect(getUID).not.toHaveBeenCalled();
+    expect(entries.size).toBe(0);
+    // Later calls with the untracked UID find nothing, as for any unknown UID.
+    expect((exports.measureRequestSent as typeof measureRequestSent)("js", blockedUid)).toBeFalse();
+
+    blocked = false;
+    expect(uidFor("xhr", "/api/graphql/")).toBe("1_/api/graphql/");
+    expect(entries.size).toBe(1);
+  });
+
+  test("drains Banzai's queued and restored posts only while telemetry is blocked", () => {
+    const { define, definitions } = definitionHarness();
+    let blocked = false;
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => blocked);
+    const buffers: Record<string, unknown[]> = { basic: ["b1"], vital: ["v1"] };
+    const batched: unknown[] = ["batched"];
+    const banzai = {
+      post: mock((route: string) => {
+        buffers.basic!.push(route);
+      }),
+      _getPostBuffer: (priority?: string) => buffers[priority ?? "basic"] ?? [],
+      _flushBatchMap: mock(() => {
+        buffers.basic!.push(...batched.splice(0));
+      }),
+      _restore: mock(() => {
+        buffers.vital!.push("restored");
+        return "restored";
+      }),
+    };
+    const basic = buffers.basic!;
+    defineDefaultExport(intercepted, "Banzai", banzai);
+    execute(definitions.get("Banzai")!.factory);
+
+    // Not blocked: Facebook's queues are left alone.
+    drainBlockedTelemetryBuffers();
+    expect(buffers.basic).toEqual(["b1"]);
+    expect(banzai._restore()).toBe("restored");
+    expect(buffers.vital).toEqual(["v1", "restored"]);
+
+    blocked = true;
+    drainBlockedTelemetryBuffers();
+    expect(banzai._flushBatchMap).toHaveBeenCalledTimes(1);
+    expect(buffers).toEqual({ basic: [], vital: [] });
+    // Truncated in place: Banzai keeps its own array references.
+    expect(buffers.basic).toBe(basic);
+    expect(banzai._restore()).toBe("restored");
+    expect(buffers.vital).toEqual([]);
+    banzai.post("blocked:route");
+    expect(buffers.basic).toEqual([]);
+
+    blocked = false;
+    banzai.post("live:route");
+    expect(buffers.basic).toEqual(["live:route"]);
+  });
+
+  test.each([
+    "QPLUserFlow",
+    "CometTimeSpentNavigation",
+    "CometVisualCompletion",
+    "InteractionTracingCore",
+    "CometSearchKeyCommandWrapper.react",
+    "setupNotificationsLiveQuery",
+    "CometNotificationsReceiveLiveQuery",
+    "CometNotificationsThinClientConnectionHandler",
+  ])("leaves %s registered as Facebook defined it", (moduleName) => {
+    const { define, definitions } = definitionHarness();
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
+    const factory = mock(() => "original");
+    intercepted(moduleName, ["Dependency"], factory, 98);
+    expect(definitions.get(moduleName)).toEqual({ dependencies: ["Dependency"], factory });
+  });
+
+  test("keeps MAWBridgeUIEventQueueQPLLogger working while QPL is blocked", () => {
+    const { define, definitions } = definitionHarness();
+    const intercepted = createFacebookModuleDefineInterceptor(define, () => true);
+    const start = mock((instance: number) => instance);
+    intercepted("MAWBridgeUIEventQueueQPLLogger", ["QPLUserFlow"], (...args: unknown[]) => {
+      Object.assign(args[6] as Record<string, unknown>, { start });
+    });
+    const { exports } = execute(definitions.get("MAWBridgeUIEventQueueQPLLogger")!.factory);
+    expect((exports.start as typeof start)(7)).toBe(7);
+    expect(start).toHaveBeenCalledTimes(1);
   });
 
   test("suppresses BanzaiLazyQueue queuePost and returns a fresh empty array from flushQueue", () => {

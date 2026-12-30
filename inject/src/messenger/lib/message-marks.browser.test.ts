@@ -75,7 +75,7 @@ async function runFixture(initMessageMarks: () => void) {
 
     root.setAttribute("data-chatpane-theme-hooks", "");
     await frames();
-    assert("one timer with the marks", intervals, 1);
+    assert("no interval timer with the marks", intervals, 0);
     assert("a: theirs", attr("a", "data-chatpane-sender"), "them");
     assert("a: starts a run", attr("a", "data-chatpane-run-start"), "");
     assert("a: named from the picture", attr("a", "data-chatpane-sender-name"), "Bo Berg");
@@ -419,6 +419,17 @@ async function runFixture(initMessageMarks: () => void) {
     document.getElementById("m1")!.setAttribute("data-message-id", "m9");
     await frames();
     assert("recycled row: no time", style("m1", "--chatpane-time"), null);
+    // A reaction added to a connected row while hidden refreshes on reveal.
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => hidden });
+    hidden = true;
+    document.dispatchEvent(new Event("visibilitychange"));
+    document.getElementById("m2")!.insertAdjacentHTML("beforeend", pill);
+    assert("m2 keeps marks while hidden", attr("m2", "data-chatpane-sender"), "me");
+    hidden = false;
+    document.dispatchEvent(new Event("visibilitychange"));
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert("m2 picks up reaction added while hidden", attr("m2", "data-chatpane-reactions"), "");
     root.removeAttribute("data-chatpane-theme-hooks");
     await frames();
     assert("receipts gone with the theme", attr("m3", "data-chatpane-receipt"), null);

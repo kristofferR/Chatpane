@@ -1,3 +1,4 @@
+import { patchBootloaderExports } from "./facebook-bootloader";
 import { patchNicknameReplies } from "./nickname-replies";
 import { nativeSnippetPrefixes, patchNicknameSnippets, readDraftLabel } from "./nickname-snippets";
 import { patchNicknameThreadTitles } from "./nickname-thread-titles";
@@ -91,6 +92,17 @@ const NULL_COMPONENT_MODULES = new Set([
   "CometBrowserPushRoot.react",
   // Casting is Facebook-wide video chrome, not Messenger media playback.
   "CometCastingMiniplayerRoot.react",
+  // Facebook-wide top-navigation pieces, only reached from the global header
+  // (tab bar, notifications bell, global search box) that messenger.css
+  // hides. The badges and search box load lazily, so Bootloader pruning
+  // (facebook-bootloader.ts) skips their bundles; the notifications badge
+  // alone runs a GraphQL query and a live subscription. Messenger's own
+  // search, notifications and left-rail Facebook button use other modules.
+  "CometTopNav.react",
+  "CometTopNavTabBadge.react",
+  "CometNotificationsDropdownTrigger.react",
+  "CometNotificationsBadgeCount.react",
+  "SearchCometGlobalTypeahead.react",
 ]);
 
 const NULL_COMPONENT_NAMED_EXPORTS = new Map<string, readonly string[]>([
@@ -104,7 +116,9 @@ const TELEMETRY_MODULES = new Set([
   "FalcoLoggerInternal",
   "ImageMutationTracker",
   "ODS",
+  "QuickPerformanceLogger",
   "RSTWebWorkerClientMainThreadImpl",
+  "ResourceTimingsStore",
   "ResponsiveTrackerMainThread",
   "ScrollPerfTracker",
   "TimeSpentImmediateActiveSecondsLogger",
@@ -118,6 +132,22 @@ const ODS_METHODS = ["bumpEntityKey", "bumpFraction", "flush", "setEntitySample"
 const FALCO_METHODS = ["log", "logAsync", "logCritical", "logImmediately"] as const;
 const HYPERION_METHODS = ["init", "initSurfaces"] as const;
 const TYPING_PERF_METHODS = ["init", "track", "start", "measure"] as const;
+// QPL keeps a marker (points, annotations, timeout) only when it passes
+// sampling, so Facebook code already copes with a marker that was never
+// stored. Blocking these producers makes every marker unsampled. markerEnd and
+// markerDrop still run, so markers started before blocking end normally.
+const QPL_RECORDING_METHODS = [
+  "addAlignmentPointForJoin",
+  "markEvent",
+  "markerAnnotate",
+  "markerPoint",
+  "markerStart",
+  "markerStartForJoin",
+] as const;
+// ResourceTimingsStore keeps up to 1,000 annotated entries per resource type.
+// Callers only pass the UID back to it, and unknown UIDs are already no-ops.
+const UNTRACKED_RESOURCE_UID = "chatpane_untracked";
+const BANZAI_PRIORITIES = ["vital", "basic"] as const;
 const NICKNAME_DEPS = ["react", "I64", "LSMessagingThreadTypeUtil"] as const;
 const NICKNAME_SNIPPET_DEPS = [
   "react",
@@ -157,6 +187,11 @@ const TYPING_PERF_SPECS: readonly MethodPatchSpec[] = TYPING_PERF_METHODS.map(
 // reload without replaying skipped setup or tearing down running trackers.
 const TELEMETRY_METHOD_SPECS = new Map<string, readonly MethodPatchSpec[]>([
   ["Banzai", [["post", returnUndefined]]],
+  [
+    "QuickPerformanceLogger",
+    QPL_RECORDING_METHODS.map((method) => [method, returnUndefined] as const),
+  ],
+  ["ResourceTimingsStore", [["getUID", () => UNTRACKED_RESOURCE_UID]]],
   ["ODS", ODS_METHODS.map((method) => [method, returnUndefined] as const)],
   ["TimeSpentImmediateActiveSecondsLogger", [["maybeReportActiveSecond", returnUndefined]]],
   ["TimeSpentImmediateActiveSecondsLoggerComet", [["maybeReportActiveSecond", returnUndefined]]],
@@ -195,6 +230,7 @@ const TELEMETRY_METHOD_SPECS = new Map<string, readonly MethodPatchSpec[]>([
 ]);
 
 const wrappedPatchedMethods = new WeakSet<object>();
+const banzaiQueues = new Map<Record<string, unknown>, () => boolean>();
 const wrappedFalcoFactories = new WeakSet<object>();
 const wrappedRestoreSyncGetters = new WeakSet<object>();
 
@@ -219,6 +255,19 @@ const HASTE_ES_MODULE_EXPORTS = 64;
 function isHasteESModule(flags: unknown): boolean {
   return typeof flags === "number" && (flags & HASTE_ES_MODULE_EXPORTS) !== 0;
 }
+
+// What Facebook registers its own 7-argument ES modules with (QuickPerformanceLogger,
+// Bootloader): the factory arity selects the ABI, flag 64 the ES exports.
+const HASTE_PREDEFINE_FLAGS = 98;
+const NULL_COMPONENT_PLACEHOLDER = (
+  _global: unknown,
+  _require: unknown,
+  _importDefault: unknown,
+  _importNamespace: unknown,
+  _requireLazy: unknown,
+  _module: unknown,
+  _exports: unknown,
+) => {};
 
 function createNullComponentFactory(
   factory: FacebookModuleFactory,
@@ -678,6 +727,60 @@ function patchMethodExports(
   return result;
 }
 
+/**
+ * Empty Banzai's queued posts. Posting is blocked while telemetry blocking is
+ * on, so anything still queued came from before (or from posts restored out
+ * of storage) and would only be "sent" into the blocked network path.
+ */
+function drainBanzai(banzai: Record<string, unknown>) {
+  try {
+    const flushBatchMap = readProperty(banzai, "_flushBatchMap");
+    // Moves batched posts into the buffers and clears their expiry timer.
+    if (typeof flushBatchMap === "function") Reflect.apply(flushBatchMap, banzai, []);
+    const getPostBuffer = readProperty(banzai, "_getPostBuffer");
+    if (typeof getPostBuffer !== "function") return;
+    for (const priority of BANZAI_PRIORITIES) {
+      const buffer: unknown = Reflect.apply(getPostBuffer, banzai, [priority]);
+      if (Array.isArray(buffer)) buffer.length = 0;
+    }
+  } catch (_) {}
+}
+
+function trackBanzaiQueue(value: unknown, shouldBlockTelemetry: () => boolean) {
+  for (const candidate of [
+    value,
+    value && readProperty(value as Record<string, unknown>, "default"),
+  ]) {
+    if (!candidate || typeof candidate !== "object") continue;
+    const banzai = candidate as Record<string, unknown>;
+    if (banzaiQueues.has(banzai) || typeof readProperty(banzai, "_getPostBuffer") !== "function") {
+      continue;
+    }
+    banzaiQueues.set(banzai, shouldBlockTelemetry);
+    // Banzai restores persisted posts after load and when the page shows again.
+    const restore = readProperty(banzai, "_restore");
+    if (typeof restore === "function") {
+      assignMethod(
+        banzai,
+        "_restore",
+        preserveArity(function (this: unknown, ...args: unknown[]) {
+          const result = Reflect.apply(restore, this, args);
+          if (shouldBlockTelemetry()) drainBanzai(banzai);
+          return result;
+        }, restore),
+      );
+    }
+    if (shouldBlockTelemetry()) drainBanzai(banzai);
+  }
+}
+
+/** Drop telemetry Facebook queued before blocking was switched on. */
+export function drainBlockedTelemetryBuffers() {
+  for (const [banzai, shouldBlockTelemetry] of banzaiQueues) {
+    if (shouldBlockTelemetry()) drainBanzai(banzai);
+  }
+}
+
 function patchTelemetryValue(
   moduleName: string,
   value: unknown,
@@ -687,6 +790,7 @@ function patchTelemetryValue(
   const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
   if (specs) {
     patchMethodTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+    if (moduleName === "Banzai") trackBanzaiQueue(value, shouldBlockTelemetry);
     return;
   }
   if (!value || typeof value !== "object" || seen.has(value)) return;
@@ -736,6 +840,7 @@ function wrapFactory(
   onWorkerSetup: (exports: unknown) => void,
   onProcessingLogger: (exports: unknown) => void,
   onWorkerLifecycle: (exports: unknown) => void,
+  predefineNullComponent: (moduleName: string) => boolean,
   nicknamePreference?: NicknamePreference,
 ): FacebookModuleFactory {
   const wrapped = function (this: unknown, ...factoryArgs: unknown[]) {
@@ -808,6 +913,20 @@ function wrapFactory(
         observeFacebookErrors(result, factoryArgs, onFacebookError);
         return result;
       }
+      if (moduleName === "Bootloader") {
+        for (const candidate of [result, ...factoryArgs.slice(-2)]) {
+          if (patchBootloaderExports(candidate, NULL_COMPONENT_MODULES, predefineNullComponent)) {
+            break;
+          }
+          if (candidate && typeof candidate === "object") {
+            const exports = readProperty(candidate as Record<string, unknown>, "exports");
+            if (patchBootloaderExports(exports, NULL_COMPONENT_MODULES, predefineNullComponent)) {
+              break;
+            }
+          }
+        }
+        return result;
+      }
       const prewarmSpecs = DEFERRED_PREWARM_METHOD_SPECS.get(moduleName);
       if (prewarmSpecs) {
         return patchMethodExports(moduleName, result, factoryArgs, prewarmSpecs, returnTrue);
@@ -877,6 +996,23 @@ export function createFacebookModuleDefineInterceptor(
   const targetFor = (moduleName: string): FacebookModuleDefine =>
     externalDefines?.get(moduleName) ?? define;
 
+  // Define a null-component root before Bootloader is told it has no
+  // resources, so `loadModules` resolves with the stub instead of waiting.
+  // Haste ignores the real definition if its bundle arrives anyway.
+  const predefined = new Set<string>();
+  const predefineNullComponent = (moduleName: string): boolean => {
+    if (predefined.has(moduleName)) return true;
+    const handle = dispatch.get(moduleName);
+    if (!NULL_COMPONENT_MODULES.has(moduleName) || handle === undefined) return false;
+    try {
+      handle(undefined, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+      predefined.add(moduleName);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  };
+
   const registerWrapped = (moduleName: string, extraDeps?: readonly string[]) => {
     const nextDefine = targetFor(moduleName);
     dispatch.set(moduleName, (thisArg, args) => {
@@ -894,6 +1030,7 @@ export function createFacebookModuleDefineInterceptor(
         onWorkerSetup,
         onProcessingLogger,
         onWorkerLifecycle,
+        predefineNullComponent,
         nicknamePreference,
       );
       return Reflect.apply(nextDefine, thisArg, args);
@@ -928,6 +1065,7 @@ export function createFacebookModuleDefineInterceptor(
   registerWrapped("MAWWebWorkerSingleton");
   registerWrapped("MAWBridgeUIEventQueueQPLLogger");
   registerWrapped("ErrorPubSub");
+  registerWrapped("Bootloader");
   for (const moduleName of NULL_COMPONENT_MODULES) registerNullComponent(moduleName);
   for (const moduleName of DEFERRED_PREWARM_METHOD_SPECS.keys()) registerWrapped(moduleName);
   for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);

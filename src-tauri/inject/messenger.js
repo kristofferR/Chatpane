@@ -305,8 +305,9 @@
     }
     return module;
   }
-  function loadFacebookModules(load, names, timeoutMs = 1e4) {
+  function loadFacebookModules(load, names, timeoutMs = 1e4, signal) {
     return new Promise((resolve, reject) => {
+      if (signal?.aborted) return reject(signal.reason);
       let bootloader;
       try {
         bootloader = load?.("Bootloader");
@@ -316,15 +317,27 @@
         reject(new Error("Messenger's module loader is unavailable"));
         return;
       }
-      const timer2 = setTimeout(
-        () => reject(new Error(`Messenger did not load ${names.join(", ")}`)),
-        timeoutMs
-      );
+      let settled = false;
+      const finish = () => {
+        if (settled) return false;
+        settled = true;
+        clearTimeout(timer2);
+        signal?.removeEventListener("abort", abort);
+        return true;
+      };
+      const abort = () => {
+        if (finish()) reject(signal?.reason);
+      };
+      const timer2 = setTimeout(() => {
+        if (finish()) reject(new Error(`Messenger did not load ${names.join(", ")}`));
+      }, timeoutMs);
+      if (signal?.aborted) return abort();
+      signal?.addEventListener("abort", abort);
       try {
         bootloader.loadModules(
           names,
           () => {
-            clearTimeout(timer2);
+            if (!finish()) return;
             try {
               resolve(names.map((name) => load(name)));
             } catch (error) {
@@ -334,8 +347,7 @@
           "chatpane"
         );
       } catch (error) {
-        clearTimeout(timer2);
-        reject(error);
+        if (finish()) reject(error);
       }
     });
   }
@@ -3727,8 +3739,11 @@ ${button.innerHTML}`)
     };
     let lastNativePingAt = Number.NEGATIVE_INFINITY;
     const NATIVE_PING_FRESH_MS = 4e3;
+    const HIDDEN_NATIVE_PING_FRESH_MS = 25e3;
     const emitTimerHeartbeat = () => {
-      if (Date.now() - lastNativePingAt < NATIVE_PING_FRESH_MS) return;
+      const hiddenHealthy = document.hidden && !systemSleeping && rateLimitRemainingMs() <= 0 && !pending && !silentRecoveryFailed && realtimeStatus() === "ok";
+      const freshWindow = hiddenHealthy ? HIDDEN_NATIVE_PING_FRESH_MS : NATIVE_PING_FRESH_MS;
+      if (Date.now() - lastNativePingAt < freshWindow) return;
       emitHeartbeat();
     };
     window.__chatpaneHeartbeat = (expectedId, pingId) => {
@@ -3739,7 +3754,10 @@ ${button.innerHTML}`)
     };
     window.addEventListener("focus", noteLifecycle);
     window.addEventListener("blur", noteLifecycle);
-    document.addEventListener("visibilitychange", noteLifecycle);
+    document.addEventListener("visibilitychange", () => {
+      noteLifecycle();
+      if (!document.hidden) emitHeartbeat();
+    });
     window.addEventListener("online", noteLifecycle);
     window.addEventListener("offline", noteLifecycle);
     const powerState = new PowerStateTracker(performance.timeOrigin);
@@ -3976,7 +3994,6 @@ ${clip}  ${bubbles} {
 
   // inject/src/messenger/features/chat-gradient.ts
   var GRADIENT_CHAT_MS = 1e3;
-  var IDLE_MS = 1e4;
   var SETTLED_TICKS = 5;
   var READY_ATTR = "data-chatpane-bubble-gradients";
   function findScrollport(gradientHost) {
@@ -4050,11 +4067,15 @@ ${clip}  ${bubbles} {
       return host !== null;
     };
     const check = () => {
-      if (document.hidden || !gradientChatOpen()) return;
+      if (document.hidden) return;
+      if (!gradientChatOpen()) {
+        quietTicks += 1;
+        return;
+      }
       syncScrollport();
       readSheets();
       if (!classes.size || classes.size === appliedBubbles && overflowHidden.x.size === appliedOverflowX && overflowHidden.y.size === appliedOverflowY) {
-        if (appliedBubbles > 0) quietTicks += 1;
+        quietTicks += 1;
         return;
       }
       appliedBubbles = classes.size;
@@ -4065,20 +4086,43 @@ ${clip}  ${bubbles} {
       if (!style.isConnected) document.documentElement.append(style);
       document.documentElement.setAttribute(READY_ATTR, "");
     };
-    const tick = () => {
-      check();
-      const fast = !document.hidden && host && (appliedBubbles === 0 || quietTicks < SETTLED_TICKS);
-      timer2 = setTimeout(tick, fast ? GRADIENT_CHAT_MS : IDLE_MS);
+    let timer2;
+    const stopTimer = () => {
+      if (timer2 === void 0) return;
+      clearTimeout(timer2);
+      timer2 = void 0;
     };
-    let timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
-    onLayoutChange(() => {
-      host = null;
-      quietTicks = 0;
+    const tick = () => {
+      timer2 = void 0;
       check();
-      if (host) {
-        clearTimeout(timer2);
+      if (!document.hidden && quietTicks < SETTLED_TICKS) {
         timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
       }
+    };
+    const restartBurst = () => {
+      stopTimer();
+      if (document.hidden) return;
+      quietTicks = 0;
+      check();
+      if (quietTicks < SETTLED_TICKS) {
+        timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
+      }
+    };
+    if (!document.hidden) {
+      timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
+    }
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) {
+        stopTimer();
+        return;
+      }
+      if (appliedBubbles === 0 || quietTicks < SETTLED_TICKS) {
+        restartBurst();
+      }
+    });
+    onLayoutChange(() => {
+      host = null;
+      restartBurst();
     });
   }
 
@@ -7930,6 +7974,95 @@ ${clip}  ${bubbles} {
     }
   }
 
+  // inject/src/messenger/lib/facebook-bootloader.ts
+  var EMPTY_COMPONENT_ENTRY = Object.freeze({ r: Object.freeze([]) });
+  var patchedBootloaders = /* @__PURE__ */ new WeakSet();
+  function pruneBootloaderComponentMap(componentMap, deadRoots, predefine) {
+    if (!componentMap || typeof componentMap !== "object" || Array.isArray(componentMap)) {
+      return componentMap;
+    }
+    const map = componentMap;
+    let pruned;
+    for (const moduleName of deadRoots) {
+      if (!Object.prototype.hasOwnProperty.call(map, moduleName)) continue;
+      if (!predefine(moduleName)) continue;
+      pruned ?? (pruned = { ...map });
+      pruned[moduleName] = EMPTY_COMPONENT_ENTRY;
+    }
+    return pruned ?? componentMap;
+  }
+  function isBootloader(value) {
+    if (!value || typeof value !== "object") return false;
+    try {
+      const record5 = value;
+      return typeof record5.enableBootload === "function" && typeof record5.loadModules === "function";
+    } catch (_) {
+      return false;
+    }
+  }
+  function patchBootloaderExports(value, deadRoots, predefine) {
+    let target = value;
+    if (!isBootloader(target)) {
+      try {
+        target = value && typeof value === "object" ? value.default : null;
+      } catch (_) {
+        return false;
+      }
+      if (!isBootloader(target)) return false;
+    }
+    if (patchedBootloaders.has(target)) return true;
+    const bootloader = target;
+    const original = bootloader.enableBootload;
+    const wrapped3 = function(...args) {
+      try {
+        args[0] = pruneBootloaderComponentMap(args[0], deadRoots, predefine);
+      } catch (_) {
+      }
+      return Reflect.apply(original, this, args);
+    };
+    try {
+      Object.defineProperty(wrapped3, "length", { value: original.length });
+    } catch (_) {
+    }
+    try {
+      bootloader.enableBootload = wrapped3;
+    } catch (_) {
+      return false;
+    }
+    if (bootloader.enableBootload !== wrapped3) return false;
+    patchedBootloaders.add(bootloader);
+    return true;
+  }
+  function isReleasablePreload({
+    as,
+    hasBootloaderHash,
+    hasId,
+    rel
+  }) {
+    if (hasBootloaderHash || hasId) return false;
+    if (!rel.toLowerCase().split(/\s+/).includes("preload")) return false;
+    const kind = as.toLowerCase();
+    return kind === "script" || kind === "style";
+  }
+
+  // inject/src/messenger/features/facebook-bootloader.ts
+  function initFacebookBootloader() {
+    const release = (event) => {
+      const link = event.target;
+      if (!event.isTrusted || !(link instanceof HTMLLinkElement)) return;
+      if (isReleasablePreload({
+        as: link.getAttribute("as") ?? "",
+        hasBootloaderHash: link.hasAttribute("data-bootloader-hash"),
+        hasId: link.id !== "",
+        rel: link.rel
+      })) {
+        link.remove();
+      }
+    };
+    document.addEventListener("load", release, true);
+    document.addEventListener("error", release, true);
+  }
+
   // inject/src/messenger/lib/dark-mode.ts
   var DARK_MODE_MODULE = "CometDarkMode";
   var SETTING_MODULE = "CometDarkModeSetting";
@@ -8801,7 +8934,18 @@ ${clip}  ${bubbles} {
     // is redundant inside the native WebView.
     "CometBrowserPushRoot.react",
     // Casting is Facebook-wide video chrome, not Messenger media playback.
-    "CometCastingMiniplayerRoot.react"
+    "CometCastingMiniplayerRoot.react",
+    // Facebook-wide top-navigation pieces, only reached from the global header
+    // (tab bar, notifications bell, global search box) that messenger.css
+    // hides. The badges and search box load lazily, so Bootloader pruning
+    // (facebook-bootloader.ts) skips their bundles; the notifications badge
+    // alone runs a GraphQL query and a live subscription. Messenger's own
+    // search, notifications and left-rail Facebook button use other modules.
+    "CometTopNav.react",
+    "CometTopNavTabBadge.react",
+    "CometNotificationsDropdownTrigger.react",
+    "CometNotificationsBadgeCount.react",
+    "SearchCometGlobalTypeahead.react"
   ]);
   var NULL_COMPONENT_NAMED_EXPORTS = /* @__PURE__ */ new Map([
     ["MWThreadListQP.react", ["MWThreadListQP"]]
@@ -8813,7 +8957,9 @@ ${clip}  ${bubbles} {
     "FalcoLoggerInternal",
     "ImageMutationTracker",
     "ODS",
+    "QuickPerformanceLogger",
     "RSTWebWorkerClientMainThreadImpl",
+    "ResourceTimingsStore",
     "ResponsiveTrackerMainThread",
     "ScrollPerfTracker",
     "TimeSpentImmediateActiveSecondsLogger",
@@ -8827,6 +8973,16 @@ ${clip}  ${bubbles} {
   var FALCO_METHODS = ["log", "logAsync", "logCritical", "logImmediately"];
   var HYPERION_METHODS = ["init", "initSurfaces"];
   var TYPING_PERF_METHODS = ["init", "track", "start", "measure"];
+  var QPL_RECORDING_METHODS = [
+    "addAlignmentPointForJoin",
+    "markEvent",
+    "markerAnnotate",
+    "markerPoint",
+    "markerStart",
+    "markerStartForJoin"
+  ];
+  var UNTRACKED_RESOURCE_UID = "chatpane_untracked";
+  var BANZAI_PRIORITIES = ["vital", "basic"];
   var NICKNAME_DEPS = ["react", "I64", "LSMessagingThreadTypeUtil"];
   var NICKNAME_SNIPPET_DEPS = [
     "react",
@@ -8851,6 +9007,11 @@ ${clip}  ${bubbles} {
   );
   var TELEMETRY_METHOD_SPECS = /* @__PURE__ */ new Map([
     ["Banzai", [["post", returnUndefined]]],
+    [
+      "QuickPerformanceLogger",
+      QPL_RECORDING_METHODS.map((method2) => [method2, returnUndefined])
+    ],
+    ["ResourceTimingsStore", [["getUID", () => UNTRACKED_RESOURCE_UID]]],
     ["ODS", ODS_METHODS.map((method2) => [method2, returnUndefined])],
     ["TimeSpentImmediateActiveSecondsLogger", [["maybeReportActiveSecond", returnUndefined]]],
     ["TimeSpentImmediateActiveSecondsLoggerComet", [["maybeReportActiveSecond", returnUndefined]]],
@@ -8886,6 +9047,7 @@ ${clip}  ${bubbles} {
     ]
   ]);
   var wrappedPatchedMethods = /* @__PURE__ */ new WeakSet();
+  var banzaiQueues = /* @__PURE__ */ new Map();
   var wrappedFalcoFactories = /* @__PURE__ */ new WeakSet();
   var wrappedRestoreSyncGetters = /* @__PURE__ */ new WeakSet();
   function nullComponent() {
@@ -8902,6 +9064,9 @@ ${clip}  ${bubbles} {
   function isHasteESModule(flags) {
     return typeof flags === "number" && (flags & HASTE_ES_MODULE_EXPORTS) !== 0;
   }
+  var HASTE_PREDEFINE_FLAGS = 98;
+  var NULL_COMPONENT_PLACEHOLDER = (_global, _require, _importDefault, _importNamespace, _requireLazy, _module, _exports) => {
+  };
   function createNullComponentFactory(factory, esModule, namedExports = []) {
     const stub = function(...factoryArgs) {
       let module;
@@ -9240,10 +9405,55 @@ ${clip}  ${bubbles} {
     }
     return result;
   }
+  function drainBanzai(banzai) {
+    try {
+      const flushBatchMap = readProperty(banzai, "_flushBatchMap");
+      if (typeof flushBatchMap === "function") Reflect.apply(flushBatchMap, banzai, []);
+      const getPostBuffer = readProperty(banzai, "_getPostBuffer");
+      if (typeof getPostBuffer !== "function") return;
+      for (const priority of BANZAI_PRIORITIES) {
+        const buffer = Reflect.apply(getPostBuffer, banzai, [priority]);
+        if (Array.isArray(buffer)) buffer.length = 0;
+      }
+    } catch (_) {
+    }
+  }
+  function trackBanzaiQueue(value, shouldBlockTelemetry) {
+    for (const candidate of [
+      value,
+      value && readProperty(value, "default")
+    ]) {
+      if (!candidate || typeof candidate !== "object") continue;
+      const banzai = candidate;
+      if (banzaiQueues.has(banzai) || typeof readProperty(banzai, "_getPostBuffer") !== "function") {
+        continue;
+      }
+      banzaiQueues.set(banzai, shouldBlockTelemetry);
+      const restore2 = readProperty(banzai, "_restore");
+      if (typeof restore2 === "function") {
+        assignMethod(
+          banzai,
+          "_restore",
+          preserveArity(function(...args) {
+            const result = Reflect.apply(restore2, this, args);
+            if (shouldBlockTelemetry()) drainBanzai(banzai);
+            return result;
+          }, restore2)
+        );
+      }
+      if (shouldBlockTelemetry()) drainBanzai(banzai);
+    }
+  }
+  function drainBlockedTelemetryBuffers() {
+    for (const [banzai, shouldBlockTelemetry] of banzaiQueues) {
+      if (shouldBlockTelemetry()) drainBanzai(banzai);
+    }
+  }
   function patchTelemetryValue(moduleName, value, shouldBlockTelemetry, seen) {
     const specs = TELEMETRY_METHOD_SPECS.get(moduleName);
     if (specs) {
       patchMethodTarget(value, specs, shouldBlockTelemetry, seen, moduleName);
+      if (moduleName === "Banzai") trackBanzaiQueue(value, shouldBlockTelemetry);
       return;
     }
     if (!value || typeof value !== "object" || seen.has(value)) return;
@@ -9274,7 +9484,7 @@ ${clip}  ${bubbles} {
     }
     return result;
   }
-  function wrapFactory(moduleName, factory, shouldBlockTelemetry, onFTSRestoreSync, onFacebookError, onWorkerSetup, onProcessingLogger, onWorkerLifecycle, nicknamePreference) {
+  function wrapFactory(moduleName, factory, shouldBlockTelemetry, onFTSRestoreSync, onFacebookError, onWorkerSetup, onProcessingLogger, onWorkerLifecycle, predefineNullComponent, nicknamePreference) {
     const wrapped3 = function(...factoryArgs) {
       const result = Reflect.apply(factory, this, factoryArgs);
       try {
@@ -9325,6 +9535,20 @@ ${clip}  ${bubbles} {
           observeFacebookErrors(result, factoryArgs, onFacebookError);
           return result;
         }
+        if (moduleName === "Bootloader") {
+          for (const candidate of [result, ...factoryArgs.slice(-2)]) {
+            if (patchBootloaderExports(candidate, NULL_COMPONENT_MODULES, predefineNullComponent)) {
+              break;
+            }
+            if (candidate && typeof candidate === "object") {
+              const exports = readProperty(candidate, "exports");
+              if (patchBootloaderExports(exports, NULL_COMPONENT_MODULES, predefineNullComponent)) {
+                break;
+              }
+            }
+          }
+          return result;
+        }
         const prewarmSpecs = DEFERRED_PREWARM_METHOD_SPECS.get(moduleName);
         if (prewarmSpecs) {
           return patchMethodExports(moduleName, result, factoryArgs, prewarmSpecs, returnTrue);
@@ -9363,6 +9587,19 @@ ${clip}  ${bubbles} {
   }, preferDedicatedWorker = false, nicknamePreference, externalDefines) {
     const dispatch = /* @__PURE__ */ new Map();
     const targetFor = (moduleName) => externalDefines?.get(moduleName) ?? define;
+    const predefined = /* @__PURE__ */ new Set();
+    const predefineNullComponent = (moduleName) => {
+      if (predefined.has(moduleName)) return true;
+      const handle = dispatch.get(moduleName);
+      if (!NULL_COMPONENT_MODULES.has(moduleName) || handle === void 0) return false;
+      try {
+        handle(void 0, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+        predefined.add(moduleName);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    };
     const registerWrapped = (moduleName, extraDeps) => {
       const nextDefine = targetFor(moduleName);
       dispatch.set(moduleName, (thisArg, args) => {
@@ -9378,6 +9615,7 @@ ${clip}  ${bubbles} {
           onWorkerSetup,
           onProcessingLogger,
           onWorkerLifecycle,
+          predefineNullComponent,
           nicknamePreference
         );
         return Reflect.apply(nextDefine, thisArg, args);
@@ -9410,6 +9648,7 @@ ${clip}  ${bubbles} {
     registerWrapped("MAWWebWorkerSingleton");
     registerWrapped("MAWBridgeUIEventQueueQPLLogger");
     registerWrapped("ErrorPubSub");
+    registerWrapped("Bootloader");
     for (const moduleName of NULL_COMPONENT_MODULES) registerNullComponent(moduleName);
     for (const moduleName of DEFERRED_PREWARM_METHOD_SPECS.keys()) registerWrapped(moduleName);
     for (const moduleName of BACKGROUND_SERVICE_MODULES) registerWrapped(moduleName);
@@ -11098,6 +11337,7 @@ ${time}`;
       }
     };
     installMessengerSoundPlayback();
+    window.addEventListener("chatpane:settings", drainBlockedTelemetryBuffers);
     const createTimedWake = (coordinator) => {
       let pauseTimer;
       let armedAt = 0;
@@ -11266,6 +11506,173 @@ ${time}`;
       });
     } catch (_) {
     }
+  }
+
+  // inject/src/messenger/lib/facebook-stores.ts
+  var RELEASE_BUFFER_LIMIT = 10;
+  var constructors = /* @__PURE__ */ new WeakMap();
+  var wrappedGetters = /* @__PURE__ */ new WeakSet();
+  function wrapStoreConstructor(Store) {
+    if (typeof Store !== "function") return Store;
+    const known = constructors.get(Store);
+    if (known) return known;
+    if (typeof Store.prototype?.retain !== "function") return Store;
+    const wrapped3 = new Proxy(Store, {
+      construct(target, args, newTarget) {
+        try {
+          const options = args[1];
+          if (options && typeof options === "object") {
+            const size = Object.getOwnPropertyDescriptor(options, "gcReleaseBufferSize");
+            if (size && Number.isSafeInteger(size.value) && size.value > RELEASE_BUFFER_LIMIT) {
+              const descriptors = Object.getOwnPropertyDescriptors(options);
+              descriptors.gcReleaseBufferSize = { ...size, value: RELEASE_BUFFER_LIMIT };
+              args[1] = Object.create(Object.getPrototypeOf(options), descriptors);
+            }
+          }
+        } catch {
+        }
+        return Reflect.construct(target, args, newTarget);
+      }
+    });
+    constructors.set(Store, wrapped3);
+    constructors.set(wrapped3, wrapped3);
+    return wrapped3;
+  }
+  function patchStore(container, key) {
+    if (!container || typeof container !== "object") return;
+    const wrap = (value) => {
+      try {
+        if (key === "exports") patchStore(value, "default");
+        return wrapStoreConstructor(value);
+      } catch {
+        return value;
+      }
+    };
+    try {
+      const descriptor = Object.getOwnPropertyDescriptor(container, key);
+      if (!descriptor) return;
+      const getter = descriptor.get;
+      if (getter && descriptor.configurable && !wrappedGetters.has(getter)) {
+        const get = function() {
+          return wrap(getter.call(this));
+        };
+        wrappedGetters.add(get);
+        Object.defineProperty(container, key, { ...descriptor, get });
+      } else if ("value" in descriptor) {
+        const value = wrap(descriptor.value);
+        if (value !== descriptor.value)
+          Object.defineProperty(container, key, { ...descriptor, value });
+      }
+    } catch {
+    }
+  }
+  function wrapStoreFactory(factory) {
+    return new Proxy(factory, {
+      apply(target, receiver, params) {
+        const result = Reflect.apply(target, receiver, params);
+        for (const candidate of params.slice(4)) {
+          patchStore(candidate, "exports");
+          patchStore(candidate, "default");
+        }
+        patchStore(result, "default");
+        try {
+          return wrapStoreConstructor(result);
+        } catch {
+          return result;
+        }
+      }
+    });
+  }
+  function interceptRelayStore(page2) {
+    const descriptor = Object.getOwnPropertyDescriptor(page2, "__d");
+    if (!descriptor?.configurable || !descriptor.get || !descriptor.set) return;
+    const originalGet = descriptor.get;
+    const wrapped3 = /* @__PURE__ */ new WeakSet();
+    const loaders = /* @__PURE__ */ new WeakMap();
+    Object.defineProperty(page2, "__d", {
+      ...descriptor,
+      get() {
+        const value = originalGet.call(this);
+        if (typeof value !== "function") return value;
+        const known = loaders.get(value);
+        if (known) return known;
+        const define = sameArity(function(...args) {
+          const name = args[0];
+          if (name === "relay-runtime/store/RelayModernStore" || name === "RelayModernStore") {
+            const factory = args[2];
+            if (typeof factory === "function" && !wrapped3.has(factory)) {
+              try {
+                const patched = wrapStoreFactory(factory);
+                wrapped3.add(patched);
+                args[2] = patched;
+              } catch {
+              }
+            }
+          }
+          return Reflect.apply(value, this, args);
+        }, value);
+        loaders.set(value, define);
+        loaders.set(define, define);
+        return define;
+      }
+    });
+  }
+  function collectRelayStore(load) {
+    try {
+      const environment = defaultExport(load?.("CometRelayEnvironment"));
+      const store = environment?.getStore?.();
+      const collect = store?.scheduleGC ?? store?.gc;
+      if (typeof collect === "function") {
+        const result = collect.call(store);
+        if (result instanceof Promise) result.catch(() => {
+        });
+      }
+    } catch {
+    }
+  }
+
+  // inject/src/messenger/features/facebook-stores.ts
+  var NAVIGATION_DELAY_MS = 1e4;
+  var HIDDEN_DELAY_MS = 15e3;
+  var COOLDOWN_MS = 6e4;
+  function initFacebookStores() {
+    if (window.opener) return;
+    try {
+      interceptRelayStore(window);
+    } catch {
+    }
+    let thread2 = threadIdFromHref(location.pathname);
+    let timer2 = 0;
+    let lastRun = -Infinity;
+    const cancel = () => {
+      clearTimeout(timer2);
+      timer2 = 0;
+    };
+    const schedule2 = () => {
+      cancel();
+      if (!isMessengerContentPath(location.pathname)) return;
+      const delay = document.hidden ? HIDDEN_DELAY_MS : NAVIGATION_DELAY_MS;
+      timer2 = setTimeout(
+        () => {
+          timer2 = 0;
+          if (!isMessengerContentPath(location.pathname) || !accountId(document.cookie)) return;
+          lastRun = performance.now();
+          collectRelayStore(pageRequire());
+        },
+        Math.max(delay, lastRun + COOLDOWN_MS - performance.now())
+      );
+    };
+    onRouteChange(() => {
+      const next = threadIdFromHref(location.pathname);
+      if (next === thread2) return;
+      thread2 = next;
+      schedule2();
+    });
+    document.addEventListener("visibilitychange", () => {
+      if (document.hidden) schedule2();
+      else cancel();
+    });
+    window.addEventListener("pagehide", cancel);
   }
 
   // inject/src/messenger/lib/facebook-workers.ts
@@ -11601,6 +12008,7 @@ ${time}`;
           if (!namesHidden()) return;
           chatNames.delete(id);
           chatNames.set(id, { names: null, at: Date.now(), row });
+          if (chatNames.size > NAMES_LIMIT) chatNames.delete(chatNames.keys().next().value);
         }).finally(() => loadingNames.delete(id));
       }
       return known?.names ?? null;
@@ -11964,6 +12372,8 @@ ${time}`;
         }
         applyMarkers();
       } finally {
+        wanted.clear();
+        wantedRanges = [];
         queueMicrotask(() => {
           suppressMutations = false;
         });
@@ -11973,15 +12383,49 @@ ${time}`;
     let lastScanAt = 0;
     let pendingTimer;
     let pendingRaf;
+    let dirtyWhileHidden = false;
+    function cancelPendingScan() {
+      if (pendingTimer !== void 0) {
+        clearTimeout(pendingTimer);
+        pendingTimer = void 0;
+      }
+      if (pendingRaf !== void 0) {
+        cancelAnimationFrame(pendingRaf);
+        pendingRaf = void 0;
+      }
+      pending = false;
+    }
+    function pruneExpiredNames() {
+      if (!chatNames.size) return;
+      const now = Date.now();
+      for (const [id, entry] of chatNames) {
+        const ttl = entry.names ? NAMES_TTL_MS : NAMES_RETRY_MS;
+        if (now - entry.at > ttl) chatNames.delete(id);
+      }
+    }
     function schedule2() {
-      if (suppressMutations || !on2() || pending) return;
+      if (suppressMutations || !on2()) return;
+      if (document.hidden) {
+        dirtyWhileHidden = true;
+        return;
+      }
+      if (pending) return;
       pending = true;
       const wait = Math.max(0, SCAN_MIN_GAP_MS - (performance.now() - lastScanAt));
       pendingTimer = setTimeout(() => {
         pendingTimer = void 0;
+        if (document.hidden || !on2()) {
+          pending = false;
+          if (on2()) dirtyWhileHidden = true;
+          return;
+        }
         pendingRaf = requestAnimationFrame(() => {
           pendingRaf = void 0;
           pending = false;
+          if (document.hidden || !on2()) {
+            if (on2()) dirtyWhileHidden = true;
+            return;
+          }
           lastScanAt = performance.now();
           scan();
         });
@@ -11989,6 +12433,16 @@ ${time}`;
     }
     const onVisibilityChange = () => {
       pruneDetachedRanges();
+      if (document.hidden) {
+        if (pending) dirtyWhileHidden = true;
+        cancelPendingScan();
+        pruneExpiredNames();
+        return;
+      }
+      if (dirtyWhileHidden && on2()) {
+        dirtyWhileHidden = false;
+        schedule2();
+      }
     };
     function start2() {
       if (observer) return;
@@ -12030,15 +12484,8 @@ ${time}`;
     function stop() {
       observer?.disconnect();
       observer = null;
-      if (pendingTimer !== void 0) {
-        clearTimeout(pendingTimer);
-        pendingTimer = void 0;
-      }
-      if (pendingRaf !== void 0) {
-        cancelAnimationFrame(pendingRaf);
-        pendingRaf = void 0;
-      }
-      pending = false;
+      cancelPendingScan();
+      dirtyWhileHidden = false;
       chatNames.clear();
       clearMarkers();
       window.removeEventListener("resize", schedule2);
@@ -12584,6 +13031,8 @@ ${time}`;
   var FRAME_ATTR = "data-chatpane-frame";
   var WALLPAPER_ATTR = "data-chatpane-wallpaper";
   var PASS_MS = 1e3;
+  var IDLE_PASS_MS = 5e3;
+  var SETTLED_PASSES = 3;
   var LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
   function initThemeMarks() {
     whenMessengerReady(startThemeMarks);
@@ -12617,7 +13066,25 @@ ${time}`;
       for (const el of next) el.toggleAttribute(WALLPAPER_ATTR, true);
       wallpapers = next;
     };
+    let clickShortTimer = 0;
+    let clickLongTimer = 0;
+    let typed = 0;
+    const cancelPending = () => {
+      if (clickShortTimer) {
+        clearTimeout(clickShortTimer);
+        clickShortTimer = 0;
+      }
+      if (clickLongTimer) {
+        clearTimeout(clickLongTimer);
+        clickLongTimer = 0;
+      }
+      if (typed) {
+        cancelAnimationFrame(typed);
+        typed = 0;
+      }
+    };
     const clear = () => {
+      cancelPending();
       for (const element2 of document.querySelectorAll(`[${UI_ATTR}]`))
         element2.removeAttribute(UI_ATTR);
       markList(null);
@@ -12648,46 +13115,85 @@ ${time}`;
       reactionMarks(document, marks);
       applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
     };
-    const periodicPass = () => {
-      if (isScrolling()) afterScroll(pass);
-      else pass();
-    };
+    let quietPasses = 0;
     let timer2 = 0;
-    const syncTimer = () => {
-      const run2 = hooked() && !document.hidden;
-      if (run2 && !timer2) timer2 = setInterval(periodicPass, PASS_MS);
-      else if (!run2 && timer2) {
-        clearInterval(timer2);
-        timer2 = 0;
-      }
+    const stopTimer = () => {
+      if (!timer2) return;
+      clearTimeout(timer2);
+      timer2 = 0;
     };
-    syncTimer();
+    const scheduleNext = () => {
+      stopTimer();
+      if (!hooked() || document.hidden) return;
+      const delay = quietPasses >= SETTLED_PASSES ? IDLE_PASS_MS : PASS_MS;
+      timer2 = setTimeout(periodicPass, delay);
+    };
+    const restartFast = () => {
+      quietPasses = 0;
+      scheduleNext();
+    };
+    const periodicPass = () => {
+      timer2 = 0;
+      if (!hooked() || document.hidden) return;
+      if (isScrolling()) {
+        afterScroll(() => {
+          if (!hooked() || document.hidden) return;
+          pass();
+          scheduleNext();
+        });
+        return;
+      }
+      pass();
+      quietPasses += 1;
+      scheduleNext();
+    };
+    scheduleNext();
     onLayoutChange(() => {
-      if (hooked() && !document.hidden) pass();
+      if (hooked() && !document.hidden) {
+        pass();
+        restartFast();
+      }
     });
     document.addEventListener("visibilitychange", () => {
-      syncTimer();
-      if (timer2) pass();
+      if (document.hidden) {
+        stopTimer();
+        cancelPending();
+        if (markedList && !markedList.isConnected) markList(null);
+        wallpapers = wallpapers.filter((el) => el.isConnected);
+        return;
+      }
+      if (hooked()) {
+        pass();
+        restartFast();
+      }
     });
     document.addEventListener(
       "click",
       () => {
-        if (!hooked()) return;
-        setTimeout(pass, 60);
-        setTimeout(pass, 400);
+        if (!hooked() || document.hidden) return;
+        if (clickShortTimer) clearTimeout(clickShortTimer);
+        if (clickLongTimer) clearTimeout(clickLongTimer);
+        restartFast();
+        clickShortTimer = setTimeout(() => {
+          clickShortTimer = 0;
+          pass();
+        }, 60);
+        clickLongTimer = setTimeout(() => {
+          clickLongTimer = 0;
+          pass();
+        }, 400);
       },
       { capture: true, passive: true }
     );
-    let typed = 0;
     document.addEventListener(
       "input",
       (event) => {
-        if (typed || !hooked() || !(event.target instanceof Element)) return;
+        if (typed || !hooked() || document.hidden || !(event.target instanceof Element)) return;
         const composer2 = event.target.closest(`[${UI_ATTR}="composer"]`);
         if (!composer2) return;
         typed = requestAnimationFrame(() => {
           typed = 0;
-          if (!hooked()) return;
+          if (!hooked() || document.hidden || !composer2.isConnected) return;
           const marks = /* @__PURE__ */ new Map();
           composerMarks(composer2, marks);
           applyMarks(marks, composer2.querySelectorAll(`[${UI_ATTR}]`));
@@ -12696,9 +13202,13 @@ ${time}`;
       { capture: true, passive: true }
     );
     new MutationObserver(() => {
-      syncTimer();
-      if (hooked()) pass();
-      else clear();
+      if (hooked()) {
+        pass();
+        restartFast();
+      } else {
+        stopTimer();
+        clear();
+      }
     }).observe(root, {
       attributes: true,
       attributeFilter: [HOOKS_ATTR]
@@ -13228,6 +13738,11 @@ ${time}`;
 
   // inject/src/messenger/lib/media-autoplay.ts
   var MEDIA_ACTIVATION_GRACE_MS = 1500;
+  var VIDEO_EVICT_AFTER_MS = 6e4;
+  var VIDEO_RESTORE_MARGIN = "300px 0px";
+  function isRestorableVideoSource(src) {
+    return typeof src === "string" && /^https?:\/\//i.test(src.trim());
+  }
   function isOffscreenPausableVideo(video) {
     return video.muted === true && video.loop === true && video.srcObject == null;
   }
@@ -13252,6 +13767,13 @@ ${time}`;
     const knownIntersection = /* @__PURE__ */ new WeakMap();
     const observedRefByVideo = /* @__PURE__ */ new WeakMap();
     const observedRefs = /* @__PURE__ */ new Set();
+    const evictAt = /* @__PURE__ */ new Map();
+    const evicted = /* @__PURE__ */ new Map();
+    const detachedSources = /* @__PURE__ */ new WeakMap();
+    const detachedRefs = /* @__PURE__ */ new Set();
+    const nearViewport = /* @__PURE__ */ new WeakMap();
+    let nearObserver = null;
+    let evictTimer;
     let originalPlay = null;
     let patchedPlay = null;
     const noteActivation = (event) => {
@@ -13260,6 +13782,120 @@ ${time}`;
     window.addEventListener("pointerdown", noteActivation, true);
     window.addEventListener("keydown", noteActivation, true);
     const shouldSuppress = () => shouldSuppressMediaPlay(on2(), lastActivationAt, performance.now());
+    const ensureNearObserver = () => {
+      if (nearObserver || typeof IntersectionObserver !== "function") return nearObserver;
+      nearObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            const video = entry.target;
+            nearViewport.set(video, entry.isIntersecting);
+            if (entry.isIntersecting && !document.hidden) restoreVideo(video);
+          }
+        },
+        { rootMargin: VIDEO_RESTORE_MARGIN, threshold: 0 }
+      );
+      return nearObserver;
+    };
+    const scheduleEviction = () => {
+      if (evictTimer !== void 0) {
+        clearTimeout(evictTimer);
+        evictTimer = void 0;
+      }
+      let next = Number.POSITIVE_INFINITY;
+      for (const due of evictAt.values()) {
+        if (due < next) next = due;
+      }
+      if (!Number.isFinite(next)) return;
+      const delay = Math.max(0, Math.ceil(next - performance.now()));
+      evictTimer = setTimeout(evictDue, delay);
+    };
+    const forgetVideo = (video) => {
+      evictAt.delete(video);
+      nearObserver?.unobserve(video);
+      nearViewport.delete(video);
+      if (evictAt.size === 0 && evictTimer !== void 0) {
+        clearTimeout(evictTimer);
+        evictTimer = void 0;
+      }
+    };
+    const queueEviction = (video) => {
+      if (evicted.has(video)) return;
+      const src = video.getAttribute("src");
+      if (!isRestorableVideoSource(src) || video.currentSrc !== video.src || video.querySelector("source") || video.closest('[role="dialog"]')) {
+        return;
+      }
+      ensureNearObserver()?.observe(video);
+      evictAt.set(video, performance.now() + VIDEO_EVICT_AFTER_MS);
+      scheduleEviction();
+    };
+    const evictVideo = (video) => {
+      const src = video.getAttribute("src");
+      if (!isRestorableVideoSource(src) || video.currentSrc !== video.src || video.querySelector("source") || video.closest('[role="dialog"]')) {
+        return false;
+      }
+      evicted.set(video, { src, time: video.currentTime, preload: video.getAttribute("preload") });
+      video.preload = "none";
+      video.removeAttribute("src");
+      video.load();
+      return true;
+    };
+    const pruneDetachedRefs = () => {
+      for (const ref of detachedRefs) {
+        const video = ref.deref();
+        if (!video || !detachedSources.has(video)) detachedRefs.delete(ref);
+      }
+      if (detachedRefs.size === 0 && !on2()) stop();
+    };
+    const stashDetached = (video) => {
+      const stash = evicted.get(video);
+      if (!stash) return;
+      evicted.delete(video);
+      detachedSources.set(video, stash);
+      detachedRefs.add(new WeakRef(video));
+      nearObserver?.unobserve(video);
+      start2();
+    };
+    function evictDue() {
+      evictTimer = void 0;
+      const now = performance.now();
+      for (const [video, due] of evictAt) {
+        if (!video.isConnected || !autoPaused.has(video) || !video.paused) {
+          forgetVideo(video);
+          continue;
+        }
+        if (due > now) continue;
+        evictAt.delete(video);
+        const away = document.hidden || nearViewport.get(video) === false;
+        if (!away || !isOffscreenPausableVideo(video) || !evictVideo(video)) forgetVideo(video);
+      }
+      for (const video of [...evicted.keys()]) {
+        if (!video.isConnected) stashDetached(video);
+      }
+      scheduleEviction();
+    }
+    function restoreVideo(video) {
+      const stash = evicted.get(video) ?? detachedSources.get(video);
+      if (!stash) return;
+      evicted.delete(video);
+      detachedSources.delete(video);
+      nearObserver?.unobserve(video);
+      if (video.hasAttribute("src") || video.srcObject != null || video.querySelector("source"))
+        return;
+      if (stash.preload === null) video.removeAttribute("preload");
+      else video.setAttribute("preload", stash.preload);
+      if (stash.time > 0) {
+        video.addEventListener(
+          "loadedmetadata",
+          () => {
+            if (video.currentTime === 0 && Number.isFinite(video.duration)) {
+              video.currentTime = Math.min(stash.time, video.duration);
+            }
+          },
+          { once: true }
+        );
+      }
+      video.setAttribute("src", stash.src);
+    }
     const unobserveVideo = (video) => {
       intersectionObserver?.unobserve(video);
       const ref = observedRefByVideo.get(video);
@@ -13269,6 +13905,9 @@ ${time}`;
       }
       knownIntersection.delete(video);
       autoPaused.delete(video);
+      if (video.isConnected) restoreVideo(video);
+      else stashDetached(video);
+      forgetVideo(video);
     };
     const pruneDisconnected = () => {
       for (const ref of observedRefs) {
@@ -13289,8 +13928,11 @@ ${time}`;
       }
       autoPaused.add(video);
       if (!video.paused) video.pause();
+      queueEviction(video);
     };
     const resumeAutoPaused = (video) => {
+      restoreVideo(video);
+      forgetVideo(video);
       if (!autoPaused.has(video)) return;
       autoPaused.delete(video);
       if (document.hidden || !video.isConnected || !isOffscreenPausableVideo(video)) return;
@@ -13335,15 +13977,27 @@ ${time}`;
       observedRefs.add(ref);
       intersectionObserver.observe(video);
     };
+    const restoreReconnected = (video) => {
+      if (!video.isConnected || !detachedSources.has(video)) return;
+      if (on2()) {
+        video.autoplay = false;
+        video.removeAttribute("autoplay");
+      }
+      restoreVideo(video);
+    };
     const suppress = (video, force = false) => {
+      restoreReconnected(video);
       if (!on2() || !force && !shouldSuppress()) return;
       autoPaused.delete(video);
       video.autoplay = false;
       video.removeAttribute("autoplay");
+      if (video.isConnected) restoreVideo(video);
+      else stashDetached(video);
+      forgetVideo(video);
       if (!video.paused) video.pause();
     };
     const scan = (root, force = false) => {
-      if (!on2()) return;
+      if (!on2() && detachedRefs.size === 0) return;
       if (root.nodeType === Node.ELEMENT_NODE) {
         const element2 = root;
         if (element2.matches(VIDEO_SELECTOR)) suppress(element2, force);
@@ -13357,6 +14011,7 @@ ${time}`;
       const nativePlay = originalPlay;
       patchedPlay = function() {
         if (this instanceof HTMLVideoElement) {
+          restoreVideo(this);
           if (shouldSuppress()) {
             autoPaused.delete(this);
             this.autoplay = false;
@@ -13408,7 +14063,15 @@ ${time}`;
         }
         return;
       }
+      for (const video of [...evicted.keys()]) {
+        if (!video.isConnected) {
+          stashDetached(video);
+          continue;
+        }
+        if (nearViewport.get(video) !== false) restoreVideo(video);
+      }
       for (const video of videos) {
+        restoreReconnected(video);
         if (!autoPaused.has(video)) continue;
         if (!isOffscreenPausableVideo(video)) {
           autoPaused.delete(video);
@@ -13425,6 +14088,7 @@ ${time}`;
         for (const mutation of mutations) {
           for (const node of mutation.addedNodes) scan(node);
         }
+        pruneDetachedRefs();
       });
       observer.observe(document, { childList: true, subtree: true });
     };
@@ -13438,10 +14102,20 @@ ${time}`;
         start2();
         if (!enabled3) {
           autoPaused = /* @__PURE__ */ new WeakSet();
+          for (const video of [...evicted.keys()]) {
+            if (video.isConnected) {
+              video.autoplay = false;
+              video.removeAttribute("autoplay");
+              restoreVideo(video);
+            } else {
+              stashDetached(video);
+            }
+          }
+          for (const video of [...evictAt.keys()]) forgetVideo(video);
           scan(document, true);
         }
       } else {
-        stop();
+        pruneDetachedRefs();
       }
       enabled3 = on2();
     };
@@ -13952,6 +14626,119 @@ ${time}`;
     const bubbleBox = box.parentElement;
     return bubbleBox && bubbleBox !== row ? { bubbleBox, reactionsBox: box } : null;
   }
+  var MESSAGE_FETCH_TIERS = [120, 300, 1e3];
+  var SENT_CACHE_LIMIT = 400;
+  var TRIES_CACHE_LIMIT = 400;
+  var MISSING_CACHE_LIMIT = 400;
+  var SENT_WINDOW_HEADROOM = 60;
+  function nextFetchTier(limit) {
+    for (const tier of MESSAGE_FETCH_TIERS) {
+      if (tier > limit) return tier;
+    }
+    return null;
+  }
+  function needsDeeperFetch(rows, sent, asked, oldestFetchedAt) {
+    if (asked.size === 0) return false;
+    let pastFloor = false;
+    for (const row of rows) {
+      if (!row.id) continue;
+      if (asked.has(row.id) && !pastFloor) return true;
+      if (oldestFetchedAt !== null) {
+        const entry = sent.get(row.id);
+        if (entry && entry.at > oldestFetchedAt) pastFloor = true;
+      }
+    }
+    return false;
+  }
+  function selectFetchLimit(rows, sent, unknownIds, progress, messagesChanged = false) {
+    const base = MESSAGE_FETCH_TIERS[0];
+    if (progress.hydratedLimit === 0) return base;
+    const asked = new Set(unknownIds);
+    const olderThanBase = asked.size > 0 && needsDeeperFetch(rows, sent, asked, progress.tier0OldestAt);
+    if (olderThanBase) {
+      const exhausted = progress.exhaustedLimit !== null && progress.hydratedLimit >= progress.exhaustedLimit;
+      if (!exhausted && needsDeeperFetch(rows, sent, asked, progress.hydratedOldestAt)) {
+        return nextFetchTier(progress.hydratedLimit) ?? progress.hydratedLimit;
+      }
+      return progress.hydratedLimit;
+    }
+    if (messagesChanged && progress.hydratedLimit > base && progress.tier0OldestAt !== null) {
+      let anyKnownAboveBase = false;
+      for (const row of rows) {
+        if (!row.id) continue;
+        const entry = sent.get(row.id);
+        if (!entry) continue;
+        if (entry.at <= progress.tier0OldestAt) return progress.hydratedLimit;
+        anyKnownAboveBase = true;
+      }
+      if (!anyKnownAboveBase && rows.some((row) => row.id !== null)) return progress.hydratedLimit;
+    }
+    return base;
+  }
+  function capMap(map, limit, keep2) {
+    if (map.size <= limit) return;
+    let toDrop = map.size - limit;
+    for (const key of map.keys()) {
+      if (toDrop <= 0) break;
+      if (keep2?.has(key)) continue;
+      map.delete(key);
+      toDrop--;
+    }
+  }
+  function capSet(set, limit, keep2) {
+    if (set.size <= limit) return;
+    let toDrop = set.size - limit;
+    for (const key of set) {
+      if (toDrop <= 0) break;
+      if (keep2?.has(key)) continue;
+      set.delete(key);
+      toDrop--;
+    }
+  }
+  function mergeSentEntries(sent, entries, visible, limit = SENT_CACHE_LIMIT, headroom = SENT_WINDOW_HEADROOM) {
+    const maxKeep = Math.max(limit, visible.size);
+    let selected = entries;
+    if (entries.length > maxKeep) {
+      let firstVisible = -1;
+      let lastVisible = -1;
+      for (let i = 0; i < entries.length; i++) {
+        if (visible.has(entries[i][0])) {
+          if (firstVisible === -1) firstVisible = i;
+          lastVisible = i;
+        }
+      }
+      const chosen = [];
+      const picked = /* @__PURE__ */ new Set();
+      const addIndex = (i) => {
+        if (picked.size >= maxKeep || picked.has(i)) return;
+        picked.add(i);
+        chosen.push(entries[i]);
+      };
+      if (firstVisible !== -1) {
+        for (let i = firstVisible; i <= lastVisible; i++) {
+          if (visible.has(entries[i][0])) addIndex(i);
+        }
+        const winStart = Math.max(0, firstVisible - headroom);
+        const winEnd = Math.min(entries.length - 1, lastVisible + headroom);
+        for (let i = winStart; i <= winEnd; i++) addIndex(i);
+      }
+      for (let i = 0; i < entries.length && picked.size < maxKeep; i++) addIndex(i);
+      selected = chosen;
+    }
+    for (let i = selected.length - 1; i >= 0; i--) {
+      const [id, value] = selected[i];
+      if (visible.has(id)) continue;
+      sent.delete(id);
+      sent.set(id, value);
+    }
+    for (let i = selected.length - 1; i >= 0; i--) {
+      const [id, value] = selected[i];
+      if (!visible.has(id)) continue;
+      sent.delete(id);
+      sent.set(id, value);
+    }
+    capMap(sent, maxKeep, visible);
+  }
   function handleFor(username, name) {
     const plain = username && /^[\w.]+$/.test(username) ? username : null;
     const fromName = name?.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, "");
@@ -13971,7 +14758,6 @@ ${time}`;
     "--chatpane-me-handle",
     "--chatpane-me-handle-length"
   ];
-  var NEWEST = 1e3;
   var READ_EVERY_MS = 3e3;
   var READ_TRIES = 3;
   var RECEIPTS_WAIT_MS = 250;
@@ -13980,9 +14766,27 @@ ${time}`;
   var receiptLabel = (receipt) => receipt === "read" ? t("page.receipt.read") : receipt === "delivered" ? t("page.receipt.delivered") : t("page.receipt.sent");
   var cssUrl = (url) => `url(${JSON.stringify(url)})`;
   var VAULTED2 = /\d{10}##\d{10}/;
-  var NAMES_KEEP = 500;
-  var WATCH_MS = 1e3;
+  var NAMES_KEEP = 250;
   var TOOLBAR = '[role="toolbar"]';
+  function sameAncestors(node, ancestors2) {
+    let current2 = node.parentElement;
+    for (let i = 0; i < ancestors2.length; i++) {
+      if (current2 !== ancestors2[i]) return false;
+      current2 = current2.parentElement;
+    }
+    return current2 === null;
+  }
+  var emptyProgress = () => ({
+    hydratedLimit: 0,
+    tier0OldestAt: null,
+    hydratedOldestAt: null,
+    exhaustedLimit: null
+  });
+  function readRowIds(scope) {
+    return [...scope.querySelectorAll(MESSAGE_ROW)].map((element2) => ({
+      id: element2.getAttribute("data-message-id")
+    }));
+  }
   function isToolbarNode(node) {
     while (node instanceof Element && !node.matches(MESSAGE_ROW)) {
       if (node.matches(TOOLBAR)) return true;
@@ -14031,36 +14835,113 @@ ${time}`;
     const hooked = () => root.hasAttribute(HOOKS_ATTR3);
     let log = null;
     let scheduled = false;
+    let frame = 0;
+    let activeGen = 0;
+    let chatGen = 0;
     let thread2 = null;
     const sent = /* @__PURE__ */ new Map();
     const tries = /* @__PURE__ */ new Map();
     const missing = /* @__PURE__ */ new Set();
+    let progress = emptyProgress();
+    let lastAttemptedLimit = 0;
     let readAt = 0;
-    let retryTimer = 0;
+    let readRetryTimer = 0;
     let reading = false;
     const names = /* @__PURE__ */ new Map();
     const namesAsked = /* @__PURE__ */ new Set();
+    const nameTries = /* @__PURE__ */ new Map();
+    const nameRetryPending = /* @__PURE__ */ new Set();
+    let nameRetryTimer = 0;
     let me = { id: null, name: null, username: null, picture: null };
     let profileRead = false;
     let readingMe = false;
+    let profileTries = 0;
+    let profileRetryTimer = 0;
     let kind = null;
     let receipts = null;
     let kindAsked = false;
+    let threadRetryTimer = 0;
+    let threadRetryPending = false;
     let unwatch = [];
     let receiptsTimer = 0;
+    let receiptsPending = false;
     let threadReads = 0;
     let messageNotices = 0;
     let messagesChanged = false;
+    let hadSentBeforeHide = false;
+    let rehydratingAfterHide = false;
+    const cancelTimer = (id) => {
+      if (id) clearTimeout(id);
+      return 0;
+    };
+    const cancelPendingWork = () => {
+      scheduled = false;
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      readRetryTimer = cancelTimer(readRetryTimer);
+      nameRetryTimer = cancelTimer(nameRetryTimer);
+      nameRetryPending.clear();
+      profileRetryTimer = cancelTimer(profileRetryTimer);
+      threadRetryTimer = cancelTimer(threadRetryTimer);
+    };
+    const clearTransientCaches = () => {
+      sent.clear();
+      tries.clear();
+      missing.clear();
+      names.clear();
+      namesAsked.clear();
+      nameTries.clear();
+      nameRetryPending.clear();
+      progress = emptyProgress();
+      lastAttemptedLimit = 0;
+      readAt = 0;
+      reading = false;
+      readingMe = false;
+    };
     const contactOf = (load, id) => readMessengerDatabase(
       load,
       ({ db, i64 }) => db.tables.contacts.get(i64.of_string(id))
     );
-    const readChat = async (id, load, asked) => {
-      clearTimeout(retryTimer);
-      retryTimer = 0;
+    const scheduleReadRetry = (wait) => {
+      if (readRetryTimer || !hooked() || document.hidden) return;
+      readRetryTimer = setTimeout(() => {
+        readRetryTimer = 0;
+        schedule2();
+      }, wait);
+    };
+    const scheduleNameRetry = (id) => {
+      const attempt = (nameTries.get(id) ?? 0) + 1;
+      nameTries.set(id, attempt);
+      capMap(nameTries, NAMES_KEEP);
+      if (attempt >= READ_TRIES) return;
+      nameRetryPending.add(id);
+      if (nameRetryTimer || !hooked() || document.hidden) return;
+      nameRetryTimer = setTimeout(() => {
+        nameRetryTimer = 0;
+        if (!hooked() || document.hidden) return;
+        for (const pendingId of nameRetryPending) namesAsked.delete(pendingId);
+        nameRetryPending.clear();
+        schedule2();
+      }, READ_EVERY_MS);
+    };
+    const scheduleProfileRetry = () => {
+      if (profileRetryTimer || !hooked() || document.hidden || profileRead || profileTries >= READ_TRIES)
+        return;
+      profileRetryTimer = setTimeout(() => {
+        profileRetryTimer = 0;
+        if (!hooked() || document.hidden || profileRead) return;
+        watch2();
+      }, READ_EVERY_MS);
+    };
+    const readChat = async (id, load, asked, visibleIds, limit) => {
+      readRetryTimer = cancelTimer(readRetryTimer);
       reading = true;
+      lastAttemptedLimit = Math.max(lastAttemptedLimit, limit);
       readAt = Date.now();
       const notices = messageNotices;
+      const readGen = chatGen;
       try {
         const rows = await readMessengerDatabase(
           load,
@@ -14068,55 +14949,100 @@ ${time}`;
             const q = load2("ReQL");
             const messages = db.tables.messages;
             return q.toArrayAsync(
-              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST)
+              q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(limit)
             );
           },
           3e3
         );
-        if (thread2 !== id || notices !== messageNotices) return;
+        if (readGen !== chatGen || thread2 !== id || notices !== messageNotices || !hooked() || document.hidden)
+          return;
         if (!Array.isArray(rows)) return;
         const returned = /* @__PURE__ */ new Set();
-        for (const row of rows) {
+        const validEntries = [];
+        const baseTier = MESSAGE_FETCH_TIERS[0];
+        let fetchedOldestAt = null;
+        let baseOldestAt = null;
+        const typedRows = rows;
+        for (let i = 0; i < typedRows.length; i++) {
+          const row = typedRows[i];
           const sender = pageId(row.senderId, load);
           const at = messengerMillis(row.timestampMs, load);
           const state3 = row.isAdminMessage === true || row.isUnsent === true ? "none" : sendState(messengerMillis(row.sendStatusV2, load));
           if (typeof row.messageId === "string") returned.add(row.messageId);
-          if (typeof row.messageId === "string" && sender && at)
-            sent.set(row.messageId, { sender, at, state: state3 });
+          if (typeof row.messageId === "string" && sender && at) {
+            validEntries.push([row.messageId, { sender, at, state: state3 }]);
+            if (fetchedOldestAt === null || at < fetchedOldestAt) fetchedOldestAt = at;
+            if (i < baseTier && (baseOldestAt === null || at < baseOldestAt)) baseOldestAt = at;
+          }
         }
-        for (const message of asked) {
-          if (!returned.has(message)) missing.add(message);
-          if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
+        const liveRows = log?.isConnected ? readRowIds(log) : asked.map((mid) => ({ id: mid }));
+        const liveVisible = new Set(visibleIds);
+        for (const row of liveRows) if (row.id) liveVisible.add(row.id);
+        mergeSentEntries(sent, validEntries, liveVisible);
+        if (typedRows.length >= baseTier && baseOldestAt !== null) {
+          progress.tier0OldestAt = baseOldestAt;
+        } else if (typedRows.length < baseTier) {
+          progress.tier0OldestAt = null;
+        }
+        if (limit >= progress.hydratedLimit) {
+          progress.hydratedLimit = limit;
+          progress.hydratedOldestAt = fetchedOldestAt;
+        }
+        if (typedRows.length < limit) {
+          progress.exhaustedLimit = progress.exhaustedLimit === null ? limit : Math.min(progress.exhaustedLimit, limit);
+        } else if (progress.exhaustedLimit !== null && limit >= progress.exhaustedLimit) {
+          progress.exhaustedLimit = null;
+        }
+        const unreturned = asked.filter((message) => !returned.has(message));
+        const canEscalate = unreturned.length > 0 && typedRows.length >= limit && nextFetchTier(limit) !== null && needsDeeperFetch(liveRows, sent, new Set(unreturned), fetchedOldestAt);
+        if (!canEscalate) {
+          for (const message of asked) {
+            if (!returned.has(message)) missing.add(message);
+            if (!sent.has(message) && (!returned.has(message) || liveVisible.has(message)))
+              tries.set(message, (tries.get(message) ?? 0) + 1);
+          }
+          capSet(missing, MISSING_CACHE_LIMIT, liveVisible);
+          capMap(tries, TRIES_CACHE_LIMIT, liveVisible);
         }
         if (!unwatch.length) refreshReceipts(id);
       } finally {
-        reading = false;
-        schedule2();
+        if (readGen === chatGen) {
+          reading = false;
+          rehydratingAfterHide = false;
+          schedule2();
+        }
       }
     };
     const readNames = async (senders, load) => {
+      const readGen = activeGen;
       let found = false;
       for (const id of senders) {
+        if (readGen !== activeGen || !hooked() || document.hidden) return;
         const contact = await contactOf(load, id);
-        if (contact === null)
-          setTimeout(() => {
-            namesAsked.delete(id);
-            schedule2();
-          }, READ_EVERY_MS);
+        if (readGen !== activeGen || !hooked() || document.hidden) return;
+        if (contact === null) {
+          scheduleNameRetry(id);
+          continue;
+        }
+        nameTries.delete(id);
         const name = contact?.name;
         if (typeof name === "string" && name.trim() && !VAULTED2.test(name)) {
+          names.delete(id);
           names.set(id, name.trim());
+          capMap(names, NAMES_KEEP);
           found = true;
         }
       }
-      if (found) schedule2();
+      if (found && readGen === activeGen && hooked() && !document.hidden) schedule2();
     };
     const readMe = async (load) => {
       const id = accountId(document.cookie);
-      if (!id || readingMe) return;
+      if (!id || readingMe || !hooked() || document.hidden) return;
+      const readGen = activeGen;
       readingMe = true;
       try {
         const contact = await contactOf(load, id);
+        if (readGen !== activeGen || !hooked() || document.hidden) return;
         let name = null;
         try {
           const current2 = load("CurrentUser").getName?.();
@@ -14138,17 +15064,24 @@ ${time}`;
           username: typeof contact?.username === "string" ? contact.username : null,
           picture
         };
-        profileRead = contact !== null;
+        if (contact !== null) {
+          profileRead = true;
+          profileTries = 0;
+        } else {
+          profileTries++;
+          scheduleProfileRetry();
+        }
         if (JSON.stringify(next) === JSON.stringify(me)) return;
         me = next;
         showMe();
         schedule2();
       } finally {
-        readingMe = false;
+        if (readGen === activeGen) readingMe = false;
       }
     };
     const readThread = async (id, load, attempt = 1) => {
       const reads = ++threadReads;
+      const readGen = chatGen;
       const read = await readMessengerDatabase(
         load,
         async ({ db, i64, load: load2 }) => {
@@ -14186,7 +15119,7 @@ ${time}`;
           } catch {
           }
           if (!unwatch.length && thread2 === id && hooked()) {
-            const watch3 = (table, bound, fields, onChange) => {
+            const watchTable = (table, bound, fields, onChange) => {
               try {
                 const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
                 if (typeof off === "function") unwatch.push(off);
@@ -14201,21 +15134,21 @@ ${time}`;
               withholdRead();
               receiptsMoved();
             };
-            watch3(
+            watchTable(
               tables.participants,
               key,
               ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
               receiptsMoved
             );
-            watch3(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
             if (meKey)
-              watch3(
+              watchTable(
                 tables.messaging_privacy_settings,
                 meKey,
                 ["readReceiptsDisabled"],
                 settingChanged
               );
-            watch3(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+            watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
               const row = change?.value ?? change?.prevValue;
               if (typeof row?.messageId === "string") {
                 sent.delete(row.messageId);
@@ -14249,17 +15182,22 @@ ${time}`;
         },
         3e3
       );
-      if (thread2 !== id || reads !== threadReads) return;
+      if (readGen !== chatGen || thread2 !== id || reads !== threadReads || !hooked() || document.hidden)
+        return;
       if (read == null) {
-        if (attempt < READ_TRIES)
-          setTimeout(() => {
-            if (thread2 === id && reads === threadReads)
+        if (attempt < READ_TRIES) {
+          threadRetryTimer = cancelTimer(threadRetryTimer);
+          threadRetryTimer = setTimeout(() => {
+            threadRetryTimer = 0;
+            if (thread2 === id && reads === threadReads && hooked() && !document.hidden)
               readThread(id, load, attempt + 1).catch(() => {
               });
           }, READ_EVERY_MS);
+        }
         withholdRead();
         return;
       }
+      threadRetryPending = false;
       kind = read.kind;
       showKind();
       if (JSON.stringify(read.receipts) !== JSON.stringify(receipts)) {
@@ -14273,14 +15211,27 @@ ${time}`;
       schedule2();
     };
     const refreshReceipts = (id, wait = RECEIPTS_WAIT_MS) => {
+      if (!hooked() || thread2 !== id) return;
+      if (document.hidden) {
+        receiptsPending = true;
+        return;
+      }
       if (receiptsTimer) return;
       receiptsTimer = setTimeout(() => {
         receiptsTimer = 0;
+        if (document.hidden) {
+          receiptsPending = true;
+          return;
+        }
         const load = pageRequire();
         if (!load || thread2 !== id || !hooked()) return;
         readThread(id, load).catch(() => {
         }).finally(() => {
           if (unwatch.length || thread2 !== id || !hooked()) return;
+          if (document.hidden) {
+            receiptsPending = true;
+            return;
+          }
           messagesChanged = true;
           schedule2();
           refreshReceipts(id, RECEIPTS_POLL_MS);
@@ -14295,12 +15246,29 @@ ${time}`;
         }
       }
       unwatch = [];
-      clearTimeout(retryTimer);
-      retryTimer = 0;
-      clearTimeout(receiptsTimer);
-      receiptsTimer = 0;
+      receiptsTimer = cancelTimer(receiptsTimer);
+      threadRetryTimer = cancelTimer(threadRetryTimer);
+      receiptsPending = false;
+      threadRetryPending = false;
       receipts = null;
       messagesChanged = false;
+    };
+    const resetThread = (nextId) => {
+      chatGen++;
+      thread2 = nextId;
+      sent.clear();
+      tries.clear();
+      missing.clear();
+      progress = emptyProgress();
+      lastAttemptedLimit = 0;
+      readAt = 0;
+      reading = false;
+      rehydratingAfterHide = false;
+      hadSentBeforeHide = false;
+      readRetryTimer = cancelTimer(readRetryTimer);
+      kind = null;
+      kindAsked = false;
+      unwatchThread();
     };
     const showKind = () => put(root, KIND_ATTR2, hooked() && log?.isConnected && kind ? kind : null);
     const showMe = () => {
@@ -14371,21 +15339,21 @@ ${time}`;
       elements = null;
       for (const element2 of marked.keys()) apply2(element2, null);
     };
+    const pruneDisconnectedMarked = () => {
+      for (const element2 of marked.keys()) if (!element2.isConnected) apply2(element2, null);
+    };
     const mark = () => {
       scheduled = false;
-      if (!hooked()) return;
+      frame = 0;
+      if (!hooked() || document.hidden) return;
+      pruneDisconnectedMarked();
       if (!log?.isConnected) return clearRows();
       const load = pageRequire();
       const id = threadIdFromHref(location.pathname);
       if (id !== thread2) {
-        thread2 = id;
-        sent.clear();
-        tries.clear();
-        missing.clear();
-        readAt = 0;
-        kind = null;
-        kindAsked = false;
-        unwatchThread();
+        resetThread(id);
+      } else if (rehydratingAfterHide) {
+        return;
       }
       showKind();
       me.id ?? (me.id = accountId(document.cookie));
@@ -14420,20 +15388,20 @@ ${time}`;
         (row) => row.id && (sent.get(row.id)?.state === "sending" || !sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)
       );
       if ((unknown.length || messagesChanged) && !reading) {
-        const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+        const askedIds = unknown.map((row) => row.id);
+        const changed = messagesChanged;
+        const limit = selectFetchLimit(rows, sent, askedIds, progress, changed);
+        const escalating = limit > progress.hydratedLimit && limit > lastAttemptedLimit;
+        const wait = changed || escalating ? 0 : READ_EVERY_MS - (Date.now() - readAt);
         messagesChanged = false;
         if (wait > 0) {
-          retryTimer || (retryTimer = setTimeout(() => {
-            retryTimer = 0;
-            schedule2();
-          }, wait));
-        } else
-          readChat(
-            id,
-            load,
-            unknown.map((row) => row.id)
-          ).catch(() => {
+          scheduleReadRetry(wait);
+        } else {
+          const visibleIds = /* @__PURE__ */ new Set();
+          for (const row of rows) if (row.id) visibleIds.add(row.id);
+          readChat(id, load, askedIds, visibleIds, limit).catch(() => {
           });
+        }
       }
       const senders = /* @__PURE__ */ new Set();
       for (const row of rows) {
@@ -14445,20 +15413,22 @@ ${time}`;
         const oldest = namesAsked.values().next().value;
         namesAsked.delete(oldest);
         names.delete(oldest);
+        nameTries.delete(oldest);
       }
       if (senders.size) readNames([...senders], load).catch(() => {
       });
     };
     const schedule2 = () => {
-      if (scheduled || !hooked()) return;
+      if (scheduled || !hooked() || document.hidden) return;
       scheduled = true;
-      if (!elements && !document.hidden) queueMicrotask(mark);
-      else requestAnimationFrame(mark);
+      if (!elements) queueMicrotask(mark);
+      else frame = requestAnimationFrame(mark);
     };
     const invalidate = (element2) => {
       const previous = marked.get(element2);
       if (previous) previous.row = null;
     };
+    let observingLog = false;
     const observer = new MutationObserver((records) => {
       for (const record5 of records) {
         const target = record5.target;
@@ -14482,66 +15452,286 @@ ${time}`;
         schedule2();
       }
     });
-    const clear = () => {
+    const disconnectLogObserver = () => {
+      if (!observingLog) return;
       observer.disconnect();
+      observingLog = false;
+    };
+    const observeCurrentLog = (target) => {
+      if (observingLog) return;
+      observer.observe(target, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"]
+      });
+      observingLog = true;
+    };
+    let watchedMain = null;
+    let watchedLog = null;
+    let watchedAncestors = [];
+    let watchMode = "none";
+    const syncStructureObserver = (main3, currentLog, force = false) => {
+      const active = hooked() && !document.hidden;
+      const nextMode = !active ? "none" : main3 && currentLog ? "attached" : main3 ? "await-log" : "await-main";
+      if (!force && nextMode === watchMode && main3 === watchedMain && currentLog === watchedLog && (!main3 || main3.isConnected) && (!currentLog || currentLog.isConnected)) {
+        return;
+      }
+      structureObserver.disconnect();
+      watchedMain = main3;
+      watchedLog = currentLog;
+      watchedAncestors = [];
+      watchMode = nextMode;
+      if (nextMode === "none") return;
+      if (nextMode === "await-main") {
+        structureObserver.observe(document.documentElement, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["role"]
+        });
+        return;
+      }
+      if (nextMode === "await-log" && main3) {
+        structureObserver.observe(main3, {
+          childList: true,
+          subtree: true,
+          attributes: true,
+          attributeFilter: ["role"]
+        });
+        for (let el = main3.parentElement; el; el = el.parentElement) {
+          structureObserver.observe(el, { childList: true });
+        }
+        return;
+      }
+      if (nextMode === "attached" && main3 && currentLog) {
+        structureObserver.observe(currentLog, { attributes: true, attributeFilter: ["role"] });
+        if (main3 !== currentLog) {
+          structureObserver.observe(main3, { attributes: true, attributeFilter: ["role"] });
+        }
+        for (let el = currentLog.parentElement; el; el = el.parentElement) {
+          watchedAncestors.push(el);
+          structureObserver.observe(el, { childList: true });
+        }
+      }
+    };
+    const structureObserver = new MutationObserver((records) => {
+      if (!hooked() || document.hidden) return;
+      if (watchMode === "await-main") {
+        let relevant = false;
+        for (let i = 0; i < records.length; i++) {
+          const record5 = records[i];
+          if (record5.type === "attributes") {
+            if (record5.target instanceof Element && record5.target.matches('[role="main"], [role="log"]')) {
+              relevant = true;
+              break;
+            }
+            continue;
+          }
+          for (let j = 0; j < record5.addedNodes.length; j++) {
+            if (record5.addedNodes[j] instanceof Element) {
+              relevant = true;
+              break;
+            }
+          }
+          if (relevant) break;
+        }
+        if (!relevant) return;
+        watch2();
+        return;
+      }
+      if (watchMode === "await-log") {
+        if (!watchedMain?.isConnected) {
+          watch2();
+          return;
+        }
+        for (let i = 0; i < records.length; i++) {
+          const record5 = records[i];
+          if (record5.type === "attributes") {
+            if (record5.target instanceof Element && (record5.target === watchedMain || record5.target.matches('[role="log"]'))) {
+              watch2();
+              return;
+            }
+            continue;
+          }
+          if (record5.target !== watchedMain && !watchedMain.contains(record5.target)) {
+            watch2();
+            return;
+          }
+          for (let j = 0; j < record5.addedNodes.length; j++) {
+            const node = record5.addedNodes[j];
+            if (node instanceof Element && (node.matches('[role="log"]') || node.querySelector('[role="log"]') !== null)) {
+              watch2();
+              return;
+            }
+          }
+        }
+        return;
+      }
+      if (watchedLog?.isConnected && watchedMain?.isConnected && watchedMain.contains(watchedLog) && watchedLog.getAttribute("role") === "log" && watchedMain.getAttribute("role") === "main" && sameAncestors(watchedLog, watchedAncestors)) {
+        return;
+      }
+      watch2(true);
+    });
+    const watch2 = (forceRebind = false) => {
+      if (!hooked()) return;
+      if (document.hidden) {
+        syncStructureObserver(null, null);
+        return;
+      }
+      const load = pageRequire();
+      const currentAccount = accountId(document.cookie);
+      if (currentAccount && !profileRead && !readingMe && profileTries < READ_TRIES) {
+        if (load) readMe(load).catch(() => {
+        });
+        else {
+          profileTries++;
+          scheduleProfileRetry();
+        }
+      }
+      const main3 = document.querySelector('[role="main"]');
+      const next = main3?.querySelector('[role="log"]') ?? null;
+      syncStructureObserver(main3, next, forceRebind);
+      if (next === log) {
+        if (log) {
+          observeCurrentLog(log);
+          if (!elements) schedule2();
+        }
+        return;
+      }
+      disconnectLogObserver();
+      clearRows();
+      log = next;
+      if (!log) {
+        if (threadIdFromHref(location.pathname) !== thread2) resetThread(null);
+        showKind();
+      }
+      if (log) {
+        observeCurrentLog(log);
+        schedule2();
+      }
+    };
+    let unsubRoute = null;
+    const onRoute2 = () => {
+      if (!hooked() || document.hidden) return;
+      if (!profileRead) profileTries = 0;
+      watch2();
+      if (log?.isConnected && threadIdFromHref(location.pathname) !== thread2) schedule2();
+    };
+    const onListChanged = () => {
+      if (hooked() && !document.hidden) watch2();
+    };
+    const activateListeners = () => {
+      if (unsubRoute) return;
+      unsubRoute = onRouteChange(onRoute2);
+      document.addEventListener(LIST_CHANGED_EVENT, onListChanged);
+    };
+    const deactivateListeners = () => {
+      unsubRoute?.();
+      unsubRoute = null;
+      document.removeEventListener(LIST_CHANGED_EVENT, onListChanged);
+    };
+    const clear = () => {
+      activeGen++;
+      chatGen++;
+      cancelPendingWork();
+      deactivateListeners();
+      disconnectLogObserver();
+      syncStructureObserver(null, null);
       log = null;
       clearRows();
       for (const name of ME_VARS) root.style.removeProperty(name);
       root.removeAttribute(KIND_ATTR2);
       unwatchThread();
+      clearTransientCaches();
       thread2 = null;
+      kind = null;
+      kindAsked = false;
+      hadSentBeforeHide = false;
+      rehydratingAfterHide = false;
+      profileTries = 0;
     };
-    const watch2 = () => {
-      if (!hooked()) return;
-      const load = pageRequire();
-      if (load && !profileRead) readMe(load).catch(() => {
-      });
-      const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
-      if (next === log) {
-        if (log && !elements) schedule2();
-        return;
-      }
-      observer.disconnect();
-      clearRows();
-      log = next;
-      if (!log) showKind();
-      if (log) {
-        observer.observe(log, {
-          childList: true,
-          subtree: true,
-          attributes: true,
-          attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"]
-        });
-        schedule2();
-      }
-    };
-    let timer2 = 0;
-    const syncTimer = () => {
-      const run2 = hooked() && !document.hidden;
-      if (run2 && !timer2) timer2 = setInterval(watch2, WATCH_MS);
-      else if (!run2 && timer2) {
-        clearInterval(timer2);
-        timer2 = 0;
-      }
-    };
-    syncTimer();
-    watch2();
+    if (hooked()) {
+      activateListeners();
+      watch2();
+    }
     document.addEventListener("visibilitychange", () => {
-      syncTimer();
+      if (!hooked()) return;
       if (!document.hidden) {
+        for (const previous of marked.values()) previous.row = null;
+        profileTries = 0;
         watch2();
+        if (log?.isConnected) {
+          const id = threadIdFromHref(location.pathname);
+          if (id && id === thread2) {
+            const load = pageRequire();
+            if (hadSentBeforeHide && load) {
+              hadSentBeforeHide = false;
+              const visibleIds = readRowIds(log).map((row) => row.id).filter((rowId) => rowId !== null);
+              if (visibleIds.length) {
+                rehydratingAfterHide = true;
+                messagesChanged = false;
+                readChat(id, load, visibleIds, new Set(visibleIds), MESSAGE_FETCH_TIERS[0]).catch(
+                  () => {
+                  }
+                );
+              } else {
+                schedule2();
+              }
+            } else {
+              hadSentBeforeHide = false;
+              schedule2();
+            }
+            if (receiptsPending || !unwatch.length && kindAsked) {
+              receiptsPending = false;
+              refreshReceipts(id, RECEIPTS_WAIT_MS);
+            }
+            if (threadRetryPending && kind === null && load) {
+              threadRetryPending = false;
+              readThread(id, load).catch(() => {
+              });
+            }
+          } else {
+            hadSentBeforeHide = false;
+            rehydratingAfterHide = false;
+            receiptsPending = false;
+            threadRetryPending = false;
+            schedule2();
+          }
+        } else {
+          hadSentBeforeHide = false;
+          rehydratingAfterHide = false;
+          receiptsPending = false;
+          threadRetryPending = false;
+        }
         return;
       }
+      activeGen++;
+      chatGen++;
+      const hadThreadRetry = Boolean(threadRetryTimer);
+      cancelPendingWork();
+      if (hadThreadRetry || kindAsked && kind === null) threadRetryPending = true;
+      syncStructureObserver(null, null);
+      if (receiptsTimer || !unwatch.length && thread2 && kindAsked) {
+        receiptsTimer = cancelTimer(receiptsTimer);
+        receiptsPending = true;
+      }
+      disconnectLogObserver();
       if (log && !log.isConnected) {
-        observer.disconnect();
         clearRows();
         log = null;
+        showKind();
       }
-      for (const element2 of marked.keys()) if (!element2.isConnected) apply2(element2, null);
+      pruneDisconnectedMarked();
+      elements = null;
+      hadSentBeforeHide = hadSentBeforeHide || rehydratingAfterHide || sent.size > 0;
+      rehydratingAfterHide = false;
+      clearTransientCaches();
     });
     new MutationObserver(() => {
-      syncTimer();
       if (!hooked()) return clear();
+      profileTries = 0;
+      activateListeners();
       showMe();
       for (const [element2, previous] of marked) {
         previous.row = null;
@@ -14552,8 +15742,10 @@ ${time}`;
         if (root.hasAttribute(HIDE_AVATARS))
           element2.style.removeProperty("--chatpane-sender-picture");
       }
-      watch2();
-      schedule2();
+      if (!document.hidden) {
+        watch2();
+        schedule2();
+      }
     }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR3, HIDE_NAMES, HIDE_AVATARS] });
   }
 
@@ -19308,11 +20500,11 @@ ${text2}`)) {
    */
   var READ_AHEAD = {
     /** Chats read ahead per round. */
-    chats: 6,
+    chats: 4,
     /** Rows read from the thread index to find them (some are plain or archived). */
     rowsRead: 36,
-    /** Messages per chat: a viewport's worth, plus a little headroom for scrolling up. */
-    messages: 20,
+    /** Messages per chat. Messenger also preloads the row under the pointer. */
+    messages: 15,
     /** Rounds start at most this often, however often they are asked for. */
     minGapMs: 2e4,
     /** Between chats; the worker reads its own store. */
@@ -19394,7 +20586,17 @@ ${text2}`)) {
     "I64",
     "MAWPreloadSecureMessages"
   ];
-  var pause2 = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+  function pageAccountMatches(account4) {
+    try {
+      const user = defaultExport(pageRequire()?.("CurrentUserInitialData"));
+      return [user?.ACCOUNT_ID, user?.USER_ID].every((value) => {
+        const id = String(value ?? "").trim();
+        return !id || id === "0" || id === account4;
+      });
+    } catch {
+      return true;
+    }
+  }
   function initReadAhead() {
     if (window.opener) return;
     let unloading = false;
@@ -19405,6 +20607,23 @@ ${text2}`)) {
     let subscriptionStarted = false;
     let startupAttempt = 0;
     let lastRunAt = null;
+    let account4 = accountId(document.cookie);
+    let generation2 = new AbortController();
+    const dbOwner = /* @__PURE__ */ new WeakMap();
+    const dbSeenForAccount = /* @__PURE__ */ new Set();
+    const unobservedAccounts = /* @__PURE__ */ new Set();
+    let subscription;
+    let running = false;
+    let rerun = false;
+    const preloadedAt = /* @__PURE__ */ new Map();
+    let cancelWait;
+    const wait = (ms) => new Promise((resolve) => {
+      const id = setTimeout(() => resolve(false), ms);
+      cancelWait = () => {
+        clearTimeout(id);
+        resolve(false);
+      };
+    });
     const cancelPending = () => {
       if (!timer2) return;
       clearTimeout(timer2);
@@ -19415,17 +20634,74 @@ ${text2}`)) {
       clearTimeout(startTimer);
       startTimer = 0;
     };
-    window.addEventListener("beforeunload", () => {
-      unloading = true;
+    const reset = () => {
+      generation2.abort();
+      generation2 = new AbortController();
       cancelPending();
       cancelStartup();
-    });
-    window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, () => {
+      cancelWait?.();
+      cancelWait = void 0;
+      preloadedAt.clear();
+      lastRunAt = null;
+      running = false;
+      rerun = false;
+      subscriptionStarted = false;
+      chatListReady = false;
+      startupAttempt = 0;
+      try {
+        if (typeof subscription === "function") subscription();
+        else if (typeof subscription?.unsubscribe === "function") subscription.unsubscribe();
+        else subscription?.dispose?.();
+      } catch {
+      }
+      subscription = void 0;
+    };
+    const stop = () => {
       unloading = true;
-      cancelPending();
-      cancelStartup();
+      window.cookieStore?.removeEventListener?.("change", onCookieChange);
+      reset();
+    };
+    window.addEventListener("pagehide", stop);
+    window.addEventListener("pageshow", (event) => {
+      if (!event.persisted) return;
+      unloading = false;
+      window.cookieStore?.addEventListener?.("change", onCookieChange);
+      onVisibleOrActive();
     });
-    const allowed = () => !unloading && !recoveryFailed && !document.hidden && navigator.onLine && !hasRateLimitEpisode() && isMessengerContentPath(location.pathname);
+    window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, stop);
+    const syncAccount = () => {
+      const current2 = accountId(document.cookie);
+      if (account4 === current2) return;
+      if (account4 && !dbSeenForAccount.has(account4)) unobservedAccounts.add(account4);
+      reset();
+      account4 = current2;
+      if (account4) scheduleStartup();
+    };
+    const onCookieChange = (event) => {
+      if (event.changed?.some((c) => c.name === "c_user") || event.deleted?.some((c) => c.name === "c_user")) {
+        syncAccount();
+      }
+    };
+    window.cookieStore?.addEventListener?.("change", onCookieChange);
+    const hasUnobservedOtherAccount = (owner) => {
+      for (const previous of unobservedAccounts) {
+        if (previous !== owner) return true;
+      }
+      return false;
+    };
+    const ownsDatabase = (db, owner) => {
+      if (!db || typeof db !== "object") return false;
+      const existing = dbOwner.get(db);
+      if (existing !== void 0) return existing === owner;
+      if (hasUnobservedOtherAccount(owner) || !pageAccountMatches(owner)) return false;
+      dbOwner.set(db, owner);
+      dbSeenForAccount.add(owner);
+      if (unobservedAccounts.delete(owner) && account4 && account4 !== owner && canStart()) {
+        scheduleStartup();
+      }
+      return true;
+    };
+    const allowed = () => account4 !== null && !hasUnobservedOtherAccount(account4) && !unloading && !recoveryFailed && !document.hidden && navigator.onLine && !hasRateLimitEpisode() && isMessengerContentPath(location.pathname);
     let reported = false;
     const report2 = (detail) => {
       if (reported) return;
@@ -19433,26 +20709,28 @@ ${text2}`)) {
       diag("read-ahead", detail);
     };
     const openThreadId = () => threadIdFromHref(location.pathname);
-    const preloadedAt = /* @__PURE__ */ new Map();
-    let lastAccount = null;
-    let running = false;
-    let rerun = false;
     const round = async () => {
+      if (!account4) return;
       running = true;
+      const started2 = generation2;
+      const owner = account4;
+      const startedAt = Date.now();
+      const stillAllowed = () => {
+        syncAccount();
+        return started2 === generation2 && allowed();
+      };
       try {
-        const currentAccount = accountId(document.cookie);
-        if (!currentAccount) return;
-        const stillAllowed = () => allowed() && accountId(document.cookie) === currentAccount;
-        if (currentAccount !== lastAccount) {
-          lastAccount = currentAccount;
-          preloadedAt.clear();
-        }
         const [q, singleton, types, i64, secure] = await loadFacebookModules(
           pageRequire(),
-          MODULES
+          MODULES,
+          void 0,
+          started2.signal
         );
         const preload = secure?.preloadSecureMessages ?? defaultExport(secure)?.preloadSecureMessages;
         const db = await singleton?.LSDatabaseSingleton;
+        const owned = ownsDatabase(db, owner);
+        if (!stillAllowed() || !owned || !pageAccountMatches(owner)) return;
+        lastRunAt = startedAt;
         if (typeof preload !== "function" || typeof q?.toArrayAsync !== "function" || typeof q.firstAsync !== "function" || typeof i64?.to_string !== "function" || typeof types?.isOpenOrArmadilloFnFThread !== "function" || typeof db?.tables?.threads?.index !== "function" || !db.tables.mi_act_mapping_table) {
           report2("Messenger's preload APIs changed");
           return;
@@ -19468,6 +20746,7 @@ ${text2}`)) {
         const rows = await q.toArrayAsync(
           q.fromTableDescending(db.tables.threads.index("lastActivityTimestampMs")).take(READ_AHEAD.rowsRead)
         );
+        if (!stillAllowed()) return;
         if (!Array.isArray(rows)) return report2("Messenger's thread APIs changed");
         const currentOpen = openThreadId();
         const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
@@ -19483,9 +20762,8 @@ ${text2}`)) {
             q.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(thread2.threadKey)
           );
           if (!mapped) continue;
-          if (!stillAllowed()) break;
+          if (!stillAllowed() || !pageAccountMatches(owner)) break;
           if (thread2.id === openThreadId()) continue;
-          let chatTimeout = 0;
           const done = await Promise.race([
             Promise.resolve(
               preload(db, thread2.threadKey, READ_AHEAD.messages, thread2.authorityLevel)
@@ -19493,24 +20771,28 @@ ${text2}`)) {
               () => true,
               () => false
             ),
-            new Promise((resolve) => {
-              chatTimeout = setTimeout(() => resolve(false), READ_AHEAD.chatTimeoutMs);
-            })
-          ]).finally(() => {
-            if (chatTimeout) clearTimeout(chatTimeout);
-          });
+            wait(READ_AHEAD.chatTimeoutMs)
+          ]);
+          if (!stillAllowed()) break;
+          cancelWait?.();
+          cancelWait = void 0;
           if (done && thread2.lastActivityTimestampMs !== null) {
             preloadedAt.set(thread2.id, thread2.lastActivityTimestampMs);
           }
-          if (i + 1 < pending.length) await pause2(READ_AHEAD.chatGapMs);
+          if (i + 1 < pending.length) await wait(READ_AHEAD.chatGapMs);
         }
       } catch (error) {
-        report2(error instanceof Error ? error.message.slice(0, 200) : "round failed");
+        if (!started2.signal.aborted)
+          report2(error instanceof Error ? error.message.slice(0, 200) : "round failed");
       } finally {
-        running = false;
-        if (rerun) {
-          rerun = false;
-          schedule2(0);
+        if (started2 === generation2) {
+          cancelWait?.();
+          cancelWait = void 0;
+          running = false;
+          if (rerun) {
+            rerun = false;
+            schedule2(0);
+          }
         }
       }
     };
@@ -19518,19 +20800,22 @@ ${text2}`)) {
       if (timer2 || rerun || !allowed()) return;
       timer2 = setTimeout(() => {
         timer2 = 0;
-        if (!allowed()) return;
+        syncAccount();
+        if (!chatListReady || !allowed()) return;
         if (running) {
           rerun = true;
           return;
         }
-        const wait = readAheadWait(lastRunAt, Date.now());
-        if (wait > 0) return schedule2(wait);
-        lastRunAt = Date.now();
+        const wait2 = readAheadWait(lastRunAt, Date.now());
+        if (wait2 > 0) return schedule2(wait2);
         void round();
       }, delay);
     };
     const activate = () => {
-      if (subscriptionStarted) return;
+      syncAccount();
+      if (!canStart()) return;
+      const started2 = generation2;
+      const owner = account4;
       subscriptionStarted = true;
       cancelStartup();
       const retry = chatListReady;
@@ -19539,20 +20824,31 @@ ${text2}`)) {
         startupAttempt = 0;
         schedule2(8e3);
       }
-      loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"]).then(async ([q, singleton]) => {
+      loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"], void 0, started2.signal).then(async ([q, singleton]) => {
         const db = await singleton?.LSDatabaseSingleton;
-        const threads = db && q.fromTableAscending(db.tables.threads);
+        const owned = ownsDatabase(db, owner);
+        syncAccount();
+        if (started2 !== generation2) return;
+        if (!owned || !pageAccountMatches(owner)) {
+          throw new Error("Waiting for the current account's database");
+        }
+        const threads = q.fromTableAscending(db.tables.threads);
         if (typeof threads?.subscribe !== "function") {
           throw new Error("Messenger's thread subscription is unavailable");
         }
-        threads.subscribe(() => schedule2(5e3));
+        subscription = threads.subscribe(() => {
+          if (started2 !== generation2) return;
+          syncAccount();
+          if (started2 === generation2) schedule2(5e3);
+        });
         if (retry) schedule2(2e3);
       }).catch(() => {
+        if (started2 !== generation2) return;
         subscriptionStarted = false;
         scheduleStartup();
       });
     };
-    const canStart = () => !subscriptionStarted && !unloading && !document.hidden && isMessengerContentPath(location.pathname);
+    const canStart = () => account4 !== null && !hasUnobservedOtherAccount(account4) && !subscriptionStarted && !unloading && !document.hidden && isMessengerContentPath(location.pathname);
     const scheduleStartup = () => {
       if (startTimer || !canStart()) return;
       const delay = readAheadStartupDelay(startupAttempt);
@@ -19570,6 +20866,7 @@ ${text2}`)) {
     };
     const onVisibleOrActive = () => {
       if (document.hidden || unloading) return;
+      syncAccount();
       if (chatListReady) schedule2(2e3);
       if (!startTimer && canStart()) {
         startupAttempt = 0;
@@ -19577,7 +20874,8 @@ ${text2}`)) {
       }
     };
     let lastMessengerRoute = isMessengerContentPath(location.pathname);
-    const onRouteChange2 = () => {
+    onRouteChange(() => {
+      syncAccount();
       const isMessengerRoute = isMessengerContentPath(location.pathname);
       const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
       lastMessengerRoute = isMessengerRoute;
@@ -19591,7 +20889,7 @@ ${text2}`)) {
         if (!chatListReady && chatRows().length > 0) activate();
         else onVisibleOrActive();
       }
-    };
+    });
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
         cancelPending();
@@ -19609,21 +20907,6 @@ ${text2}`)) {
       recoveryFailed = event.detail === true;
       if (chatListReady && !recoveryFailed) schedule2(2e3);
     });
-    window.addEventListener("popstate", onRouteChange2);
-    try {
-      if (typeof history !== "undefined") {
-        for (const method2 of ["pushState", "replaceState"]) {
-          const original = history[method2];
-          if (typeof original !== "function") continue;
-          history[method2] = function(...args) {
-            const result = original.apply(this, args);
-            onRouteChange2();
-            return result;
-          };
-        }
-      }
-    } catch (_) {
-    }
     if (!document.hidden && isMessengerContentPath(location.pathname)) {
       if (chatRows().length > 0) activate();
       else scheduleStartup();
@@ -19922,7 +21205,7 @@ ${text2}`)) {
       }
     }
   });
-  var pause3 = () => new Promise((resolve) => setTimeout(resolve, 100));
+  var pause2 = () => new Promise((resolve) => setTimeout(resolve, 100));
   var ready = () => scheduledSendConnectionReady() && rateLimitRemainingMs() <= 0 && !window.__chatpaneInCall;
   var activeTextInput = () => document.hasFocus() && document.activeElement?.matches('input, textarea, [contenteditable="true"][role="textbox"]');
   var paneThread = () => {
@@ -19964,12 +21247,12 @@ ${text2}`)) {
         const current2 = findComposer();
         if (thread() !== message.thread) {
           if (inserted) break;
-          await pause3();
+          await pause2();
           continue;
         }
         if (!current2 || hasComposerMedia(current2)) {
           if (inserted) break;
-          await pause3();
+          await pause2();
           continue;
         }
         if (paneThread() !== message.thread) return "defer";
@@ -19979,13 +21262,13 @@ ${text2}`)) {
           controls = composerControls(box);
           if (!replaceComposerText(box, message.text)) break;
           inserted = true;
-          await pause3();
+          await pause2();
           continue;
         }
         if (current2 !== box || composerText(current2) !== message.text) break;
         const send = findSendButton(current2, controls);
         if (!send) {
-          await pause3();
+          await pause2();
           continue;
         }
         if (Date.now() > message.due + SEND_GRACE_MS || account3() !== message.account || !connectionReady())
@@ -19997,7 +21280,7 @@ ${text2}`)) {
           if (thread() !== message.thread || account3() !== message.account || !box.isConnected)
             return "uncertain";
           if (!composerText(box).trim()) return "sent";
-          await pause3();
+          await pause2();
         }
         return "uncertain";
       }
@@ -20304,7 +21587,7 @@ ${text2}`)) {
           const sameComposer = () => expectedBox.isConnected && findComposer() === expectedBox && thread() === expectedThread && account3() === current2 && !hasComposerMedia(expectedBox);
           replaceComposerText(expectedBox, "");
           for (let attempt = 0; attempt < 10; attempt++) {
-            await pause3();
+            await pause2();
             if (!sameComposer() || composerText(expectedBox) !== textToClear) break;
           }
           if (!sameComposer() || composerText(expectedBox).trim()) {
@@ -22260,6 +23543,7 @@ ${text2}`)) {
           textOverflow: "ellipsis"
         });
         (document.body || document.documentElement).appendChild(banner);
+        bannerShown = true;
       } catch (_) {
       }
     };
@@ -22267,7 +23551,10 @@ ${text2}`)) {
       manualRetryPending = event.detail === true;
       showSyncBanner(true);
     });
+    let bannerShown = false;
     const hideSyncBanner = () => {
+      if (!bannerShown) return;
+      bannerShown = false;
       try {
         document.getElementById(SYNC_BANNER_ID)?.remove();
       } catch (_) {
@@ -22636,6 +23923,48 @@ ${text2}`)) {
     }
     return sync2;
   }
+  function installUserTimingGuard(perf, shouldBlockTelemetry, onSettingsChange) {
+    if (!perf) return () => {
+    };
+    const blocked = () => {
+      try {
+        return shouldBlockTelemetry();
+      } catch (_) {
+        return false;
+      }
+    };
+    for (const key of ["mark", "measure"]) {
+      const native = perf[key];
+      if (typeof native !== "function") continue;
+      try {
+        perf[key] = function(...args) {
+          if (blocked()) return void 0;
+          return Reflect.apply(native, this, args);
+        };
+      } catch (_) {
+      }
+    }
+    let cleared = false;
+    const sync2 = () => {
+      if (!blocked()) {
+        cleared = false;
+        return;
+      }
+      if (cleared) return;
+      cleared = true;
+      try {
+        perf.clearMarks?.();
+        perf.clearMeasures?.();
+      } catch (_) {
+      }
+    };
+    sync2();
+    try {
+      onSettingsChange?.(sync2);
+    } catch (_) {
+    }
+    return sync2;
+  }
   function isBlockedTelemetryUrl(raw, base) {
     let u;
     try {
@@ -22716,6 +24045,14 @@ ${text2}`)) {
     }
     try {
       installResourceTimingBufferCap(
+        typeof performance !== "undefined" ? performance : void 0,
+        on2,
+        (listener) => window.addEventListener("chatpane:settings", listener)
+      );
+    } catch (_) {
+    }
+    try {
+      installUserTimingGuard(
         typeof performance !== "undefined" ? performance : void 0,
         on2,
         (listener) => window.addEventListener("chatpane:settings", listener)
@@ -23650,6 +24987,8 @@ ${text2}`)) {
     initFeature("title-bar", initTitleBar);
     initFeature("facebook-workers", initFacebookWorkerOptimization);
     initFeature("facebook-modules", initFacebookModuleInterception);
+    initFeature("facebook-bootloader", initFacebookBootloader);
+    initFeature("facebook-stores", initFacebookStores);
     initFeature("typing-block", initTypingBlock);
     initFeature("emoji-images", initEmojiImageLoading);
     initFeature("composer-keys", initComposerKeys);

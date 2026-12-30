@@ -5,6 +5,7 @@
 pub(crate) mod background_render;
 pub(crate) mod call_card;
 pub(crate) mod clipboard;
+pub(crate) mod content_blocker;
 pub(crate) mod context_menu;
 pub(crate) mod dock;
 pub(crate) mod notifications;

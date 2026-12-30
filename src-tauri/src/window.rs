@@ -914,6 +914,8 @@ fn build_app_window_with_render_budget(
         #[cfg(not(target_os = "linux"))]
         fit_to_work_area(window);
         crate::app_icon::apply_window_icon(window, settings);
+        // Workers, frames and pixels bypass the page's own telemetry filter.
+        crate::telemetry_blocker::attach(window, settings.block_telemetry);
         #[cfg(target_os = "linux")]
         {
             crate::linux::configure_messenger_webview_memory(window);
@@ -935,6 +937,7 @@ fn build_app_window_with_render_budget(
         #[cfg(target_os = "macos")]
         {
             make_webview_transparent(window);
+            crate::webview_memory::disable_page_cache(window);
             crate::macos::title_bar::install(window);
             crate::macos::refresh_rate::apply(window);
         }

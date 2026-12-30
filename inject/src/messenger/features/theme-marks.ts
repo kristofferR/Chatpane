@@ -28,6 +28,8 @@ const LIST_ATTR = "data-chatpane-list";
 const FRAME_ATTR = "data-chatpane-frame";
 const WALLPAPER_ATTR = "data-chatpane-wallpaper";
 const PASS_MS = 1_000;
+const IDLE_PASS_MS = 5_000;
+const SETTLED_PASSES = 3;
 /** On document when the marked chat list changes, for list-row-marks. */
 export const LIST_CHANGED_EVENT = "chatpane:theme-list-changed";
 
@@ -72,7 +74,26 @@ function startThemeMarks() {
     wallpapers = next;
   };
 
+  let clickShortTimer = 0;
+  let clickLongTimer = 0;
+  let typed = 0;
+  const cancelPending = () => {
+    if (clickShortTimer) {
+      clearTimeout(clickShortTimer);
+      clickShortTimer = 0;
+    }
+    if (clickLongTimer) {
+      clearTimeout(clickLongTimer);
+      clickLongTimer = 0;
+    }
+    if (typed) {
+      cancelAnimationFrame(typed);
+      typed = 0;
+    }
+  };
+
   const clear = () => {
+    cancelPending();
     for (const element of document.querySelectorAll(`[${UI_ATTR}]`))
       element.removeAttribute(UI_ATTR);
     markList(null);
@@ -115,48 +136,89 @@ function startThemeMarks() {
 
   // No timer at all unless a theme uses the marks and the window is shown.
   // Skip periodic passes while actively scrolling so layout themes don't run
-  // querySelectorAll sweeps mid-scroll; flush once scrolling settles.
-  const periodicPass = () => {
-    if (isScrolling()) afterScroll(pass);
-    else pass();
-  };
+  // querySelectorAll sweeps mid-scroll; flush once scrolling settles. Back off
+  // from 1 s to 5 s once steady; layout changes, clicks, input and visibility
+  // switches restart the fast cadence immediately.
+  let quietPasses = 0;
   let timer = 0;
-  const syncTimer = () => {
-    const run = hooked() && !document.hidden;
-    if (run && !timer) timer = window.setInterval(periodicPass, PASS_MS);
-    else if (!run && timer) {
-      clearInterval(timer);
-      timer = 0;
-    }
+  const stopTimer = () => {
+    if (!timer) return;
+    clearTimeout(timer);
+    timer = 0;
   };
-  syncTimer();
+  const scheduleNext = () => {
+    stopTimer();
+    if (!hooked() || document.hidden) return;
+    const delay = quietPasses >= SETTLED_PASSES ? IDLE_PASS_MS : PASS_MS;
+    timer = window.setTimeout(periodicPass, delay);
+  };
+  const restartFast = () => {
+    quietPasses = 0;
+    scheduleNext();
+  };
+  const periodicPass = () => {
+    timer = 0;
+    if (!hooked() || document.hidden) return;
+    if (isScrolling()) {
+      afterScroll(() => {
+        if (!hooked() || document.hidden) return;
+        pass();
+        scheduleNext();
+      });
+      return;
+    }
+    pass();
+    quietPasses += 1;
+    scheduleNext();
+  };
+  scheduleNext();
   onLayoutChange(() => {
-    if (hooked() && !document.hidden) pass();
+    if (hooked() && !document.hidden) {
+      pass();
+      restartFast();
+    }
   });
   document.addEventListener("visibilitychange", () => {
-    syncTimer();
-    if (timer) pass();
+    if (document.hidden) {
+      stopTimer();
+      cancelPending();
+      if (markedList && !markedList.isConnected) markList(null);
+      wallpapers = wallpapers.filter((el) => el.isConnected);
+      return;
+    }
+    if (hooked()) {
+      pass();
+      restartFast();
+    }
   });
   document.addEventListener(
     "click",
     () => {
-      if (!hooked()) return;
-      setTimeout(pass, 60);
-      setTimeout(pass, 400);
+      if (!hooked() || document.hidden) return;
+      if (clickShortTimer) clearTimeout(clickShortTimer);
+      if (clickLongTimer) clearTimeout(clickLongTimer);
+      restartFast();
+      clickShortTimer = window.setTimeout(() => {
+        clickShortTimer = 0;
+        pass();
+      }, 60);
+      clickLongTimer = window.setTimeout(() => {
+        clickLongTimer = 0;
+        pass();
+      }, 400);
     },
     { capture: true, passive: true },
   );
 
-  let typed = 0;
   document.addEventListener(
     "input",
     (event) => {
-      if (typed || !hooked() || !(event.target instanceof Element)) return;
+      if (typed || !hooked() || document.hidden || !(event.target instanceof Element)) return;
       const composer = event.target.closest(`[${UI_ATTR}="composer"]`);
       if (!composer) return;
       typed = requestAnimationFrame(() => {
         typed = 0;
-        if (!hooked()) return;
+        if (!hooked() || document.hidden || !composer.isConnected) return;
         const marks: Marks = new Map();
         composerMarks(composer, marks);
         applyMarks(marks, composer.querySelectorAll(`[${UI_ATTR}]`));
@@ -167,9 +229,13 @@ function startThemeMarks() {
 
   // The theme changes without a reload: mark at once, or take every mark off.
   new MutationObserver(() => {
-    syncTimer();
-    if (hooked()) pass();
-    else clear();
+    if (hooked()) {
+      pass();
+      restartFast();
+    } else {
+      stopTimer();
+      clear();
+    }
   }).observe(root, {
     attributes: true,
     attributeFilter: [HOOKS_ATTR],
