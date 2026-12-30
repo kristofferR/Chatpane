@@ -146,11 +146,15 @@ export function initChatGradient() {
     window.clearTimeout(timer);
     timer = undefined;
   };
+  const needsScrollport = () =>
+    supportsViewTimeline &&
+    host !== null &&
+    (!observedScroller?.isConnected || !scrollerResolved || !host.contains(observedScroller));
   const scheduleNext = () => {
     if (document.hidden) return;
     if (quietTicks < SETTLED_TICKS) {
       timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
-    } else if (appliedBubbles === 0) {
+    } else if (appliedBubbles === 0 || needsScrollport()) {
       timer = window.setTimeout(tick, DISCOVERY_FALLBACK_MS);
     }
   };
@@ -174,7 +178,7 @@ export function initChatGradient() {
       stopTimer();
       return;
     }
-    if (appliedBubbles === 0 || quietTicks < SETTLED_TICKS) {
+    if (appliedBubbles === 0 || needsScrollport() || quietTicks < SETTLED_TICKS) {
       restartBurst();
     }
   });

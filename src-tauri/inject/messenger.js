@@ -4093,11 +4093,12 @@ ${clip}  ${bubbles} {
       clearTimeout(timer2);
       timer2 = void 0;
     };
+    const needsScrollport = () => supportsViewTimeline && host !== null && (!observedScroller?.isConnected || !scrollerResolved || !host.contains(observedScroller));
     const scheduleNext = () => {
       if (document.hidden) return;
       if (quietTicks < SETTLED_TICKS) {
         timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
-      } else if (appliedBubbles === 0) {
+      } else if (appliedBubbles === 0 || needsScrollport()) {
         timer2 = setTimeout(tick, DISCOVERY_FALLBACK_MS);
       }
     };
@@ -4121,7 +4122,7 @@ ${clip}  ${bubbles} {
         stopTimer();
         return;
       }
-      if (appliedBubbles === 0 || quietTicks < SETTLED_TICKS) {
+      if (appliedBubbles === 0 || needsScrollport() || quietTicks < SETTLED_TICKS) {
         restartBurst();
       }
     });
@@ -15725,14 +15726,15 @@ ${time}`;
               hadSentBeforeHide = false;
               schedule2();
             }
-            if (receiptsPending || !unwatch.length && kindAsked) {
-              receiptsPending = false;
-              refreshReceipts(id, RECEIPTS_WAIT_MS);
-            }
-            if (threadRetryPending && kind === null && load) {
+            if (threadRetryPending && load) {
               threadRetryPending = false;
+              receiptsPending = false;
               readThread(id, load).catch(() => {
               });
+            } else if (receiptsPending || threadRetryPending || !unwatch.length && kindAsked) {
+              receiptsPending = false;
+              threadRetryPending = false;
+              refreshReceipts(id, RECEIPTS_WAIT_MS);
             }
           } else {
             hadSentBeforeHide = false;

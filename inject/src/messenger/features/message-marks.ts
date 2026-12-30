@@ -1259,13 +1259,14 @@ function startMessageMarks() {
             hadSentBeforeHide = false;
             schedule();
           }
-          if (receiptsPending || (!unwatch.length && kindAsked)) {
-            receiptsPending = false;
-            refreshReceipts(id, RECEIPTS_WAIT_MS);
-          }
-          if (threadRetryPending && kind === null && load) {
+          if (threadRetryPending && load) {
             threadRetryPending = false;
+            receiptsPending = false;
             readThread(id, load).catch(() => {});
+          } else if (receiptsPending || threadRetryPending || (!unwatch.length && kindAsked)) {
+            receiptsPending = false;
+            threadRetryPending = false;
+            refreshReceipts(id, RECEIPTS_WAIT_MS);
           }
         } else {
           hadSentBeforeHide = false;
