@@ -48,6 +48,26 @@ export function initScrollbars() {
   let coverCheckedAt = Number.NEGATIVE_INFINITY;
   let covered = false;
   let hideTimer = 0;
+  let rectPane: Element | null = null;
+  let cachedRect: DOMRect | null = null;
+
+  const invalidateRect = () => {
+    cachedRect = null;
+  };
+  const paneResizeObserver =
+    typeof ResizeObserver === "function" ? new ResizeObserver(invalidateRect) : null;
+  window.addEventListener("resize", invalidateRect, { passive: true });
+
+  const rectForPane = (pane: Element): DOMRect => {
+    if (pane === rectPane && cachedRect) return cachedRect;
+    if (pane !== rectPane) {
+      if (rectPane) paneResizeObserver?.unobserve(rectPane);
+      rectPane = pane;
+      paneResizeObserver?.observe(pane);
+    }
+    cachedRect = pane.getBoundingClientRect();
+    return cachedRect;
+  };
 
   const hide = () => {
     indicator.style.opacity = "0";
@@ -60,7 +80,7 @@ export function initScrollbars() {
     const pane = scrolled;
     scrolled = null;
     if (!pane?.isConnected) return;
-    const rect = pane.getBoundingClientRect();
+    const rect = rectForPane(pane);
     const place = indicatorPlace(rect, pane);
     if (!place) return;
     // The indicator floats over the whole page, so it hides where a menu or
@@ -68,13 +88,17 @@ export function initScrollbars() {
     if (pane !== coverPane || now - coverCheckedAt > COVER_CHECK_MS) {
       coverPane = pane;
       coverCheckedAt = now;
-      const x = place.left + 3;
-      covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
-        (y) => {
-          const hit = document.elementFromPoint(x, y);
-          return hit !== null && hit !== indicator && !pane.contains(hit);
-        },
-      );
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) {
+        const x = place.left + 3;
+        covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
+          (y) => {
+            const hit = document.elementFromPoint(x, y);
+            return hit !== null && hit !== indicator && !pane.contains(hit);
+          },
+        );
+      } else {
+        covered = false;
+      }
     }
     window.clearTimeout(hideTimer);
     if (covered) return hide();
@@ -87,6 +111,7 @@ export function initScrollbars() {
     hideTimer = window.setTimeout(() => {
       hide();
       coverPane = null;
+      cachedRect = null;
     }, HIDE_AFTER_MS);
   };
 

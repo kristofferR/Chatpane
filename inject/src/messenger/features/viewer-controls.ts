@@ -302,9 +302,15 @@ function startViewerControls() {
   // Chat updates inside the surface cannot change a viewer's controls. Inspect
   // changed subtrees for new dialogs or a new surface, and retain tracked nodes
   // to catch removal or role loss.
+  const SCROLL_LIST_SEL = '[role="log"], [role="grid"]';
   new MutationObserver((records) => {
+    const idle = viewers.size === 0 && candidates.size === 0 && !!surface?.isConnected;
     for (const record of records) {
-      if (record.target instanceof Element && affectsControls(record.target)) {
+      const target = record.target;
+      if (idle && target instanceof Element && target.closest(SCROLL_LIST_SEL)) {
+        continue;
+      }
+      if (target instanceof Element && affectsControls(target)) {
         schedule();
         return;
       }
@@ -331,7 +337,12 @@ function startViewerControls() {
     ],
   });
   const mediaLoaded = (event: Event) => {
-    if (event.target instanceof Element && affectsControls(event.target)) schedule();
+    const target = event.target;
+    if (!(target instanceof Element)) return;
+    if (viewers.size === 0 && candidates.size === 0 && !target.closest(`${DIALOG}, ${BANNER}`)) {
+      return;
+    }
+    if (affectsControls(target)) schedule();
   };
   document.addEventListener("load", mediaLoaded, true);
   document.addEventListener("loadedmetadata", mediaLoaded, true);

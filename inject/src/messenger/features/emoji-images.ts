@@ -18,18 +18,46 @@ function rectOf(element: Element): ImageRect {
   return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
 }
 
-function visibleClipFor(image: HTMLImageElement, viewport: ImageRect): ImageRect {
+function visibleClipFor(
+  image: HTMLImageElement,
+  viewport: ImageRect,
+  rectCache: Map<Element, ImageRect>,
+  scrollAncestorCache: Map<Element, Element | null>,
+): ImageRect {
   const dialog = image.closest('[role="dialog"]');
   if (!dialog) return viewport;
 
-  let clip = intersectImageClips(viewport, expandedImageClip(rectOf(dialog), PREFETCH_MARGIN));
-  let ancestor = image.parentElement;
-  while (ancestor && ancestor !== dialog) {
-    if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
-      clip = intersectImageClips(clip, expandedImageClip(rectOf(ancestor), PREFETCH_MARGIN));
-      break;
+  const cachedRect = (el: Element) => {
+    let rect = rectCache.get(el);
+    if (!rect) {
+      rect = rectOf(el);
+      rectCache.set(el, rect);
     }
-    ancestor = ancestor.parentElement;
+    return rect;
+  };
+
+  let clip = intersectImageClips(viewport, expandedImageClip(cachedRect(dialog), PREFETCH_MARGIN));
+  const parent = image.parentElement;
+  if (parent && parent !== dialog) {
+    let scrollAncestor = scrollAncestorCache.get(parent);
+    if (scrollAncestor === undefined) {
+      scrollAncestor = null;
+      let ancestor: Element | null = parent;
+      while (ancestor && ancestor !== dialog) {
+        if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
+          scrollAncestor = ancestor;
+          break;
+        }
+        ancestor = ancestor.parentElement;
+      }
+      scrollAncestorCache.set(parent, scrollAncestor);
+    }
+    if (scrollAncestor) {
+      clip = intersectImageClips(
+        clip,
+        expandedImageClip(cachedRect(scrollAncestor), PREFETCH_MARGIN),
+      );
+    }
   }
   return clip;
 }
@@ -91,6 +119,8 @@ export function initEmojiImageLoading() {
       { top: 0, right: innerWidth, bottom: innerHeight, left: 0 },
       PREFETCH_MARGIN,
     );
+    const rectCache = new Map<Element, ImageRect>();
+    const scrollAncestorCache = new Map<Element, Element | null>();
     const visible: HTMLImageElement[] = [];
     for (const image of pending) {
       if (!image.isConnected) {
@@ -100,7 +130,11 @@ export function initEmojiImageLoading() {
       if (pane && !pane.contains(image)) continue;
       const rect = rectOf(image);
       if (!hasImageArea(rect) || !intersectsImageClip(rect, viewport)) continue;
-      if (intersectsImageClip(rect, visibleClipFor(image, viewport))) visible.push(image);
+      if (
+        intersectsImageClip(rect, visibleClipFor(image, viewport, rectCache, scrollAncestorCache))
+      ) {
+        visible.push(image);
+      }
     }
     // Assigning sources can dirty layout. Finish measuring the batch first.
     for (const image of visible) promote(image);
@@ -112,6 +146,16 @@ export function initEmojiImageLoading() {
     // Scrolling a chat doesn't move images in a separate picker. New images,
     // resizes and multiple scrolling panes still require the whole batch.
     const pane = event?.type === "scroll" && event.target instanceof Element ? event.target : null;
+    if (pane) {
+      let hasPendingInPane = false;
+      for (const image of pending) {
+        if (pane.contains(image)) {
+          hasPendingInPane = true;
+          break;
+        }
+      }
+      if (!hasPendingInPane) return;
+    }
     if (scanTimer !== undefined) {
       if (pane !== scrolled) scrolled = null;
       return;

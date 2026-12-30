@@ -8,25 +8,49 @@
 // found, or if Facebook stops coloring bubbles that way, the box keeps its
 // gradient, so the flash comes back rather than bare bubbles. Adapted from
 // fMess (github.com/toanbku/fmess, MIT; notice in lib/typing-block.ts).
-import { chatGradientCss, collectBubbleClasses, GRADIENT_VAR } from "../lib/chat-gradient";
+import {
+  chatGradientCss,
+  collectBubbleClasses,
+  collectOverflowHiddenClasses,
+  GRADIENT_HEIGHT_VAR,
+  GRADIENT_VAR,
+} from "../lib/chat-gradient";
 import { onLayoutChange } from "../lib/layout-watch";
 
-// Layout changes (a chat opening) start a check. Facebook adds the bubble rule
-// to its sheets as bubbles render, which nothing announces, so the sheets are
-// read again every second while a gradient chat is open, and rarely otherwise.
+// Layout changes (a chat opening) start a short burst of fast checks while
+// Facebook adds the bubble rule to its sheets as bubbles render. Once found
+// and quiet for a few ticks, back off to IDLE_MS until layout changes again.
 const GRADIENT_CHAT_MS = 1_000;
 const IDLE_MS = 10_000;
+const SETTLED_TICKS = 5;
 /** On <html> once bubbles paint the gradient: translucent themes clear the
  * message rows only then (messenger.css). */
 const READY_ATTR = "data-chatpane-bubble-gradients";
+
+function findScrollport(gradientHost: Element): { el: Element; resolved: boolean } | null {
+  const log = gradientHost.querySelector('[role="log"]');
+  if (!log) return null;
+  const row = log.querySelector('[data-scope="messages_table"]');
+  for (let el = row?.parentElement ?? null; el && el !== gradientHost; el = el.parentElement) {
+    const oy = getComputedStyle(el).overflowY;
+    if (oy === "auto" || oy === "scroll") return { el, resolved: true };
+  }
+  const logOy = getComputedStyle(log).overflowY;
+  return { el: log, resolved: logOy === "auto" || logOy === "scroll" };
+}
 
 export function initChatGradient() {
   const style = document.createElement("style");
   style.id = "chatpane-chat-gradient";
   const classes = new Set<string>();
+  const overflowHidden = { x: new Set<string>(), y: new Set<string>() };
   // Facebook adds rules to its sheets as it goes: a sheet is read again only
   // once it has more.
   const rulesRead = new WeakMap<CSSStyleSheet, number>();
+  const supportsViewTimeline =
+    typeof CSS !== "undefined" &&
+    typeof CSS.supports === "function" &&
+    CSS.supports("animation-timeline", "view()");
 
   const readSheets = () => {
     for (const sheet of document.styleSheets) {
@@ -39,11 +63,49 @@ export function initChatGradient() {
       if (rulesRead.get(sheet) === rules.length) continue;
       rulesRead.set(sheet, rules.length);
       collectBubbleClasses(rules, classes);
+      collectOverflowHiddenClasses(rules, overflowHidden);
     }
   };
 
-  let applied = 0;
+  let appliedBubbles = 0;
+  let appliedOverflowX = 0;
+  let appliedOverflowY = 0;
+  let quietTicks = 0;
   let host: Element | null = null;
+  let observedScroller: Element | null = null;
+  let scrollerResolved = false;
+  let appliedHeight = 0;
+
+  const updateScrollportHeight = () => {
+    if (!observedScroller?.isConnected) return;
+    const height = observedScroller.clientHeight;
+    if (height > 0 && height !== appliedHeight) {
+      appliedHeight = height;
+      document.documentElement.style.setProperty(GRADIENT_HEIGHT_VAR, `${height}px`);
+    }
+  };
+
+  const scrollportObserver =
+    supportsViewTimeline && typeof ResizeObserver === "function"
+      ? new ResizeObserver(updateScrollportHeight)
+      : null;
+
+  const syncScrollport = () => {
+    if (!supportsViewTimeline || !host) return;
+    if (observedScroller?.isConnected && scrollerResolved && host.contains(observedScroller)) {
+      return;
+    }
+    const found = findScrollport(host);
+    if (!found) return;
+    if (observedScroller !== found.el) {
+      scrollportObserver?.disconnect();
+      observedScroller = found.el;
+      scrollportObserver?.observe(found.el);
+    }
+    scrollerResolved = found.resolved;
+    updateScrollportHeight();
+  };
+
   const gradientChatOpen = () => {
     if (!host?.isConnected || !host.getAttribute("style")?.includes(GRADIENT_VAR)) {
       host = document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`);
@@ -52,22 +114,36 @@ export function initChatGradient() {
   };
   const check = () => {
     if (document.hidden || !gradientChatOpen()) return;
+    syncScrollport();
     readSheets();
-    if (!classes.size || classes.size === applied) return;
-    applied = classes.size;
-    style.textContent = chatGradientCss([...classes]);
+    if (
+      !classes.size ||
+      (classes.size === appliedBubbles &&
+        overflowHidden.x.size === appliedOverflowX &&
+        overflowHidden.y.size === appliedOverflowY)
+    ) {
+      if (appliedBubbles > 0) quietTicks += 1;
+      return;
+    }
+    appliedBubbles = classes.size;
+    appliedOverflowX = overflowHidden.x.size;
+    appliedOverflowY = overflowHidden.y.size;
+    quietTicks = 0;
+    style.textContent = chatGradientCss([...classes], [...overflowHidden.x], [...overflowHidden.y]);
     if (!style.isConnected) document.documentElement.append(style);
     document.documentElement.setAttribute(READY_ATTR, "");
   };
   const tick = () => {
     check();
-    timer = window.setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
+    const fast = !document.hidden && host && (appliedBubbles === 0 || quietTicks < SETTLED_TICKS);
+    timer = window.setTimeout(tick, fast ? GRADIENT_CHAT_MS : IDLE_MS);
   };
   let timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
   onLayoutChange(() => {
     // Resume the fast cadence immediately when a gradient chat opens during
     // an idle timeout. Facebook may add the bubble rule after this check.
     host = null;
+    quietTicks = 0;
     check();
     if (host) {
       window.clearTimeout(timer);

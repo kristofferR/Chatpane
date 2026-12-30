@@ -3820,6 +3820,7 @@ ${button.innerHTML}`)
 
   // inject/src/messenger/lib/chat-gradient.ts
   var GRADIENT_VAR = "--chat-outgoing-message-background-gradient";
+  var GRADIENT_HEIGHT_VAR = "--chatpane-grad-h";
   var BUBBLE_COLOUR = /^var\(--chat-outgoing-message-bubble-background-color[,)]/;
   var SINGLE_CLASS = /^\.[\w-]+$/;
   function collectBubbleClasses(rules, into) {
@@ -3836,12 +3837,49 @@ ${button.innerHTML}`)
       if (BUBBLE_COLOUR.test(colour)) into.add(selector);
     }
   }
-  function chatGradientCss(bubbleClasses) {
+  function collectOverflowHiddenClasses(rules, into) {
+    for (let index = 0; index < rules.length; index++) {
+      const rule = rules[index];
+      if (!rule) continue;
+      if (rule.cssRules && !rule.selectorText) {
+        collectOverflowHiddenClasses(rule.cssRules, into);
+        continue;
+      }
+      const selector = rule.selectorText ?? "";
+      if (!SINGLE_CLASS.test(selector)) continue;
+      if (rule.style?.getPropertyValue("overflow-x").trim() === "hidden") into.x.add(selector);
+      if (rule.style?.getPropertyValue("overflow-y").trim() === "hidden") into.y.add(selector);
+    }
+  }
+  function chatGradientCss(bubbleClasses, overflowHiddenX = [], overflowHiddenY = []) {
     if (!bubbleClasses.length) return "";
     const chat = `html[data-chatpane-chats] [role="main"] [style*="${GRADIENT_VAR}"]`;
-    return `${chat} :is(${bubbleClasses.join(", ")}) {
+    const bubbleSelector = `:is(${bubbleClasses.join(", ")})`;
+    const bubbles = `${chat} ${bubbleSelector}`;
+    const height = `var(${GRADIENT_HEIGHT_VAR}, 100vh)`;
+    const clip = overflowHiddenX.length && overflowHiddenY.length ? `  ${chat} [role="log"] [data-scope="messages_table"] :is(${overflowHiddenX.join(", ")}):is(${overflowHiddenY.join(", ")}):has(${bubbleSelector}) {
+    overflow: clip !important;
+  }
+` : "";
+    return `${bubbles} {
   background-image: var(${GRADIENT_VAR}) !important;
-  background-attachment: fixed !important;
+  background-size: 100% ${height} !important;
+  background-position: 0% 50%;
+}
+@supports (animation-timeline: view()) {
+  @keyframes chatpane-bubble-gradient {
+    from {
+      background-position: 0 calc(-1 * ${height});
+    }
+    to {
+      background-position: 0 ${height};
+    }
+  }
+${clip}  ${bubbles} {
+    animation: chatpane-bubble-gradient linear both !important;
+    animation-timeline: view() !important;
+    animation-range: entry 0px exit ${height} !important;
+  }
 }
 :where(${chat}:is([style*="background-image: linear-gradient"], [style*="background-image:linear-gradient"])) {
   background-image: none !important;
@@ -3939,12 +3977,26 @@ ${button.innerHTML}`)
   // inject/src/messenger/features/chat-gradient.ts
   var GRADIENT_CHAT_MS = 1e3;
   var IDLE_MS = 1e4;
+  var SETTLED_TICKS = 5;
   var READY_ATTR = "data-chatpane-bubble-gradients";
+  function findScrollport(gradientHost) {
+    const log = gradientHost.querySelector('[role="log"]');
+    if (!log) return null;
+    const row = log.querySelector('[data-scope="messages_table"]');
+    for (let el = row?.parentElement ?? null; el && el !== gradientHost; el = el.parentElement) {
+      const oy = getComputedStyle(el).overflowY;
+      if (oy === "auto" || oy === "scroll") return { el, resolved: true };
+    }
+    const logOy = getComputedStyle(log).overflowY;
+    return { el: log, resolved: logOy === "auto" || logOy === "scroll" };
+  }
   function initChatGradient() {
     const style = document.createElement("style");
     style.id = "chatpane-chat-gradient";
     const classes = /* @__PURE__ */ new Set();
+    const overflowHidden = { x: /* @__PURE__ */ new Set(), y: /* @__PURE__ */ new Set() };
     const rulesRead = /* @__PURE__ */ new WeakMap();
+    const supportsViewTimeline = typeof CSS !== "undefined" && typeof CSS.supports === "function" && CSS.supports("animation-timeline", "view()");
     const readSheets = () => {
       for (const sheet of document.styleSheets) {
         let rules;
@@ -3956,10 +4008,41 @@ ${button.innerHTML}`)
         if (rulesRead.get(sheet) === rules.length) continue;
         rulesRead.set(sheet, rules.length);
         collectBubbleClasses(rules, classes);
+        collectOverflowHiddenClasses(rules, overflowHidden);
       }
     };
-    let applied2 = 0;
+    let appliedBubbles = 0;
+    let appliedOverflowX = 0;
+    let appliedOverflowY = 0;
+    let quietTicks = 0;
     let host = null;
+    let observedScroller = null;
+    let scrollerResolved = false;
+    let appliedHeight = 0;
+    const updateScrollportHeight = () => {
+      if (!observedScroller?.isConnected) return;
+      const height = observedScroller.clientHeight;
+      if (height > 0 && height !== appliedHeight) {
+        appliedHeight = height;
+        document.documentElement.style.setProperty(GRADIENT_HEIGHT_VAR, `${height}px`);
+      }
+    };
+    const scrollportObserver = supportsViewTimeline && typeof ResizeObserver === "function" ? new ResizeObserver(updateScrollportHeight) : null;
+    const syncScrollport = () => {
+      if (!supportsViewTimeline || !host) return;
+      if (observedScroller?.isConnected && scrollerResolved && host.contains(observedScroller)) {
+        return;
+      }
+      const found = findScrollport(host);
+      if (!found) return;
+      if (observedScroller !== found.el) {
+        scrollportObserver?.disconnect();
+        observedScroller = found.el;
+        scrollportObserver?.observe(found.el);
+      }
+      scrollerResolved = found.resolved;
+      updateScrollportHeight();
+    };
     const gradientChatOpen = () => {
       if (!host?.isConnected || !host.getAttribute("style")?.includes(GRADIENT_VAR)) {
         host = document.querySelector(`[role="main"] [style*="${GRADIENT_VAR}"]`);
@@ -3968,20 +4051,29 @@ ${button.innerHTML}`)
     };
     const check = () => {
       if (document.hidden || !gradientChatOpen()) return;
+      syncScrollport();
       readSheets();
-      if (!classes.size || classes.size === applied2) return;
-      applied2 = classes.size;
-      style.textContent = chatGradientCss([...classes]);
+      if (!classes.size || classes.size === appliedBubbles && overflowHidden.x.size === appliedOverflowX && overflowHidden.y.size === appliedOverflowY) {
+        if (appliedBubbles > 0) quietTicks += 1;
+        return;
+      }
+      appliedBubbles = classes.size;
+      appliedOverflowX = overflowHidden.x.size;
+      appliedOverflowY = overflowHidden.y.size;
+      quietTicks = 0;
+      style.textContent = chatGradientCss([...classes], [...overflowHidden.x], [...overflowHidden.y]);
       if (!style.isConnected) document.documentElement.append(style);
       document.documentElement.setAttribute(READY_ATTR, "");
     };
     const tick = () => {
       check();
-      timer2 = setTimeout(tick, !document.hidden && host ? GRADIENT_CHAT_MS : IDLE_MS);
+      const fast = !document.hidden && host && (appliedBubbles === 0 || quietTicks < SETTLED_TICKS);
+      timer2 = setTimeout(tick, fast ? GRADIENT_CHAT_MS : IDLE_MS);
     };
     let timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
     onLayoutChange(() => {
       host = null;
+      quietTicks = 0;
       check();
       if (host) {
         clearTimeout(timer2);
@@ -7473,6 +7565,77 @@ ${button.innerHTML}`)
     });
   }
 
+  // inject/src/messenger/lib/scroll-activity.ts
+  var DEFAULT_SETTLE_MS = 180;
+  function createScrollActivity(target, settleMs = DEFAULT_SETTLE_MS) {
+    let active = false;
+    let timer2;
+    const queued = /* @__PURE__ */ new Set();
+    const flush = () => {
+      timer2 = void 0;
+      active = false;
+      if (!queued.size) return;
+      const callbacks = [...queued];
+      queued.clear();
+      for (const fn of callbacks) {
+        try {
+          fn();
+        } catch (_) {
+        }
+      }
+    };
+    const onScroll = () => {
+      active = true;
+      if (timer2 !== void 0) clearTimeout(timer2);
+      timer2 = setTimeout(flush, settleMs);
+    };
+    let attached = false;
+    const ensureAttached = () => {
+      if (attached || !target) return;
+      attached = true;
+      target.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    };
+    return {
+      isScrolling() {
+        ensureAttached();
+        return active;
+      },
+      afterScroll(fn) {
+        ensureAttached();
+        if (!active) {
+          fn();
+          return;
+        }
+        queued.add(fn);
+      },
+      dispose() {
+        if (attached && target) {
+          target.removeEventListener("scroll", onScroll, { capture: true });
+          attached = false;
+        }
+        if (timer2 !== void 0) {
+          clearTimeout(timer2);
+          timer2 = void 0;
+        }
+        active = false;
+        queued.clear();
+      }
+    };
+  }
+  var shared = null;
+  function sharedScrollActivity() {
+    if (!shared) {
+      shared = createScrollActivity(typeof document !== "undefined" ? document : null);
+    }
+    return shared;
+  }
+  function isScrolling() {
+    return sharedScrollActivity().isScrolling();
+  }
+  function afterScroll(fn) {
+    sharedScrollActivity().afterScroll(fn);
+  }
+
   // inject/src/messenger/features/download-anchors.ts
   var stripDlTarget = (a) => {
     const el = a;
@@ -7491,6 +7654,10 @@ ${button.innerHTML}`)
   var sweepsStarted = false;
   var runSweeps = () => {
     sweepTimer = 0;
+    if (isScrolling()) {
+      afterScroll(runSweeps);
+      return;
+    }
     const roots = connectedRoots(queuedSweepRoots);
     queuedSweepRoots.clear();
     for (const root of roots) {
@@ -7547,6 +7714,14 @@ ${button.innerHTML}`)
     watchDeniedDownloads(window, chatpaneVerifyResult, toastDownloadAccessDenied);
     registerAddedNodeSweep(sweepDlAnchors);
     document.addEventListener(
+      "pointerdown",
+      (e) => {
+        const a = e.target?.closest?.("a[download][target]");
+        if (a) stripDlTarget(a);
+      },
+      true
+    );
+    document.addEventListener(
       "click",
       (e) => {
         const a = e.target?.closest?.("a[download]");
@@ -7572,17 +7747,39 @@ ${button.innerHTML}`)
     const rect = element2.getBoundingClientRect();
     return { top: rect.top, right: rect.right, bottom: rect.bottom, left: rect.left };
   }
-  function visibleClipFor(image, viewport) {
+  function visibleClipFor(image, viewport, rectCache, scrollAncestorCache) {
     const dialog = image.closest('[role="dialog"]');
     if (!dialog) return viewport;
-    let clip = intersectImageClips(viewport, expandedImageClip(rectOf2(dialog), PREFETCH_MARGIN));
-    let ancestor = image.parentElement;
-    while (ancestor && ancestor !== dialog) {
-      if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
-        clip = intersectImageClips(clip, expandedImageClip(rectOf2(ancestor), PREFETCH_MARGIN));
-        break;
+    const cachedRect = (el) => {
+      let rect = rectCache.get(el);
+      if (!rect) {
+        rect = rectOf2(el);
+        rectCache.set(el, rect);
       }
-      ancestor = ancestor.parentElement;
+      return rect;
+    };
+    let clip = intersectImageClips(viewport, expandedImageClip(cachedRect(dialog), PREFETCH_MARGIN));
+    const parent = image.parentElement;
+    if (parent && parent !== dialog) {
+      let scrollAncestor = scrollAncestorCache.get(parent);
+      if (scrollAncestor === void 0) {
+        scrollAncestor = null;
+        let ancestor = parent;
+        while (ancestor && ancestor !== dialog) {
+          if (ancestor.scrollHeight > ancestor.clientHeight + 2) {
+            scrollAncestor = ancestor;
+            break;
+          }
+          ancestor = ancestor.parentElement;
+        }
+        scrollAncestorCache.set(parent, scrollAncestor);
+      }
+      if (scrollAncestor) {
+        clip = intersectImageClips(
+          clip,
+          expandedImageClip(cachedRect(scrollAncestor), PREFETCH_MARGIN)
+        );
+      }
     }
     return clip;
   }
@@ -7627,6 +7824,8 @@ ${button.innerHTML}`)
         { top: 0, right: innerWidth, bottom: innerHeight, left: 0 },
         PREFETCH_MARGIN
       );
+      const rectCache = /* @__PURE__ */ new Map();
+      const scrollAncestorCache = /* @__PURE__ */ new Map();
       const visible = [];
       for (const image of pending) {
         if (!image.isConnected) {
@@ -7636,7 +7835,9 @@ ${button.innerHTML}`)
         if (pane && !pane.contains(image)) continue;
         const rect = rectOf2(image);
         if (!hasImageArea(rect) || !intersectsImageClip(rect, viewport)) continue;
-        if (intersectsImageClip(rect, visibleClipFor(image, viewport))) visible.push(image);
+        if (intersectsImageClip(rect, visibleClipFor(image, viewport, rectCache, scrollAncestorCache))) {
+          visible.push(image);
+        }
       }
       for (const image of visible) promote(image);
       syncWatchers();
@@ -7644,6 +7845,16 @@ ${button.innerHTML}`)
     const scheduleScan = (event) => {
       if (pending.size === 0) return;
       const pane = event?.type === "scroll" && event.target instanceof Element ? event.target : null;
+      if (pane) {
+        let hasPendingInPane = false;
+        for (const image of pending) {
+          if (pane.contains(image)) {
+            hasPendingInPane = true;
+            break;
+          }
+        }
+        if (!hasPendingInPane) return;
+      }
       if (scanTimer2 !== void 0) {
         if (pane !== scrolled) scrolled = null;
         return;
@@ -11273,6 +11484,23 @@ ${time}`;
     let coverCheckedAt = Number.NEGATIVE_INFINITY;
     let covered = false;
     let hideTimer = 0;
+    let rectPane = null;
+    let cachedRect = null;
+    const invalidateRect = () => {
+      cachedRect = null;
+    };
+    const paneResizeObserver = typeof ResizeObserver === "function" ? new ResizeObserver(invalidateRect) : null;
+    window.addEventListener("resize", invalidateRect, { passive: true });
+    const rectForPane = (pane) => {
+      if (pane === rectPane && cachedRect) return cachedRect;
+      if (pane !== rectPane) {
+        if (rectPane) paneResizeObserver?.unobserve(rectPane);
+        rectPane = pane;
+        paneResizeObserver?.observe(pane);
+      }
+      cachedRect = pane.getBoundingClientRect();
+      return cachedRect;
+    };
     const hide = () => {
       indicator.style.opacity = "0";
     };
@@ -11281,19 +11509,23 @@ ${time}`;
       const pane = scrolled;
       scrolled = null;
       if (!pane?.isConnected) return;
-      const rect = pane.getBoundingClientRect();
+      const rect = rectForPane(pane);
       const place = indicatorPlace(rect, pane);
       if (!place) return;
       if (pane !== coverPane || now - coverCheckedAt > COVER_CHECK_MS) {
         coverPane = pane;
         coverCheckedAt = now;
-        const x = place.left + 3;
-        covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
-          (y) => {
-            const hit = document.elementFromPoint(x, y);
-            return hit !== null && hit !== indicator && !pane.contains(hit);
-          }
-        );
+        if (document.querySelector('[role="menu"], [role="dialog"], [role="listbox"]')) {
+          const x = place.left + 3;
+          covered = [place.top + 2, place.top + place.height / 2, place.top + place.height - 2].some(
+            (y) => {
+              const hit = document.elementFromPoint(x, y);
+              return hit !== null && hit !== indicator && !pane.contains(hit);
+            }
+          );
+        } else {
+          covered = false;
+        }
       }
       clearTimeout(hideTimer);
       if (covered) return hide();
@@ -11306,6 +11538,7 @@ ${time}`;
       hideTimer = setTimeout(() => {
         hide();
         coverPane = null;
+        cachedRect = null;
       }, HIDE_AFTER_MS);
     };
     document.addEventListener(
@@ -12063,8 +12296,10 @@ ${time}`;
     document.addEventListener(
       "pointerover",
       (event) => {
+        if (isScrolling()) return;
         const target = event.target;
         if (!(target instanceof Element) || target === host) return;
+        if (target.closest('[role="navigation"]')) return;
         const { clientX: x, clientY: y } = event;
         const own = target.closest('[role="button"]');
         const candidates = own ? [own] : target.querySelectorAll('[role="button"]');
@@ -12413,16 +12648,23 @@ ${time}`;
       reactionMarks(document, marks);
       applyMarks(marks, document.querySelectorAll(`[${UI_ATTR}]`));
     };
+    const periodicPass = () => {
+      if (isScrolling()) afterScroll(pass);
+      else pass();
+    };
     let timer2 = 0;
     const syncTimer = () => {
       const run2 = hooked() && !document.hidden;
-      if (run2 && !timer2) timer2 = setInterval(pass, PASS_MS);
+      if (run2 && !timer2) timer2 = setInterval(periodicPass, PASS_MS);
       else if (!run2 && timer2) {
         clearInterval(timer2);
         timer2 = 0;
       }
     };
     syncTimer();
+    onLayoutChange(() => {
+      if (hooked() && !document.hidden) pass();
+    });
     document.addEventListener("visibilitychange", () => {
       syncTimer();
       if (timer2) pass();
@@ -13768,12 +14010,18 @@ ${time}`;
     };
   }
   function put(element2, name, value) {
-    if (value === null) element2.removeAttribute(name);
-    else if (element2.getAttribute(name) !== value) element2.setAttribute(name, value);
+    if (value === null) {
+      if (element2.hasAttribute(name)) element2.removeAttribute(name);
+    } else if (element2.getAttribute(name) !== value) {
+      element2.setAttribute(name, value);
+    }
   }
   function putVar(element2, name, value) {
-    if (value === null) element2.style.removeProperty(name);
-    else if (element2.style.getPropertyValue(name) !== value) element2.style.setProperty(name, value);
+    if (value === null) {
+      if (element2.style.getPropertyValue(name)) element2.style.removeProperty(name);
+    } else if (element2.style.getPropertyValue(name) !== value) {
+      element2.style.setProperty(name, value);
+    }
   }
   function initMessageMarks() {
     whenMessengerReady(startMessageMarks);
@@ -15183,13 +15431,13 @@ ${time}`;
       return entries;
     }
   };
-  var shared = null;
+  var shared2 = null;
   var sharedRouteHooked = false;
   function hookSharedLifecycle() {
     if (sharedRouteHooked || typeof window === "undefined") return;
     sharedRouteHooked = true;
     const reconcile = () => {
-      shared?.reconcile(true);
+      shared2?.reconcile(true);
     };
     if (typeof history !== "undefined") {
       for (const method2 of ["pushState", "replaceState"]) {
@@ -15207,11 +15455,11 @@ ${time}`;
     }
   }
   function sharedChatListCache() {
-    if (!shared) {
-      shared = new ChatListCache();
+    if (!shared2) {
+      shared2 = new ChatListCache();
       hookSharedLifecycle();
     }
-    return shared;
+    return shared2;
   }
 
   // inject/src/messenger/lib/notification-fallback.ts
@@ -17470,6 +17718,10 @@ ${time}`;
           scheduleHarvest(wait);
           return;
         }
+        if (isScrolling()) {
+          afterScroll(() => scheduleHarvest(0));
+          return;
+        }
         harvestSenderAvatars(Date.now());
       }, delay);
     };
@@ -17493,6 +17745,7 @@ ${time}`;
       if (!harvestAttached || harvestRoots.some((root) => !root.isConnected)) {
         attachHarvestObserver();
       }
+      if (harvestScheduled) return;
       if (hasHarvestRelevantAddition(records)) scheduleHarvest();
     });
     const attachHarvestObserver = () => {
@@ -19617,11 +19870,15 @@ ${text2}`)) {
       );
     };
     let pushTimer;
+    const flushPush = () => {
+      void push();
+    };
     const schedulePush = () => {
       if (pushTimer !== void 0) return;
       pushTimer = setTimeout(() => {
         pushTimer = void 0;
-        void push();
+        if (isScrolling()) afterScroll(flushPush);
+        else flushPush();
       }, 500);
     };
     chatList.subscribe(schedulePush);
@@ -21268,6 +21525,7 @@ ${text2}`)) {
   var KIND_ATTR3 = "data-chatpane-title-bar";
   var STRIP_CLICKS_ATTR = "data-chatpane-strip-clicks";
   var COLUMN_ATTR = "data-chatpane-list-column";
+  var HAS_COLUMN_ATTR = "data-chatpane-has-list-column";
   var STRIP_ID = "chatpane-title-strip";
   var CONTROLS_ID = "chatpane-window-controls";
   var FALLBACK_INTERVAL_MS = 1e4;
@@ -21284,8 +21542,17 @@ ${text2}`)) {
       return;
     }
     const width2 = window.innerWidth;
+    const excludedContainers = [];
+    for (const container of document.querySelectorAll('[role="log"], [role="grid"]')) {
+      if (container.getBoundingClientRect().top >= state2.inset) {
+        excludedContainers.push(container);
+      }
+    }
+    const candidates = excludedContainers.length > 0 ? [...document.querySelectorAll(CONTROL_SELECTOR)].filter(
+      (control) => !excludedContainers.some((container) => container.contains(control))
+    ) : document.querySelectorAll(CONTROL_SELECTOR);
     const rects = stripControlRects(
-      document.querySelectorAll(CONTROL_SELECTOR),
+      candidates,
       state2.inset,
       width2,
       (x, y) => document.elementFromPoint(x, y)
@@ -21392,6 +21659,7 @@ ${text2}`)) {
     }
   }
   var markedColumn = null;
+  var markedNavigation = null;
   var headerObserver = null;
   var observedHeader = null;
   function observeListHeader(column) {
@@ -21411,6 +21679,20 @@ ${text2}`)) {
       navigation,
       (node) => [...node.children].filter((child) => !/(^|\s)chatpane-/.test(child.className))
     );
+    const nextNavigation = column ? navigation : null;
+    if (markedNavigation && (markedNavigation !== nextNavigation || !markedNavigation.isConnected)) {
+      markedNavigation.removeAttribute(HAS_COLUMN_ATTR);
+      markedNavigation = null;
+    }
+    if (nextNavigation !== markedNavigation) {
+      for (const marked of document.querySelectorAll(`[${HAS_COLUMN_ATTR}]`)) {
+        if (marked !== nextNavigation) marked.removeAttribute(HAS_COLUMN_ATTR);
+      }
+      if (nextNavigation && !nextNavigation.hasAttribute(HAS_COLUMN_ATTR)) {
+        nextNavigation.setAttribute(HAS_COLUMN_ATTR, "");
+      }
+      markedNavigation = nextNavigation;
+    }
     if (markedColumn && (markedColumn !== column || !markedColumn.isConnected)) {
       markedColumn.removeAttribute(COLUMN_ATTR);
       markedColumn = null;
@@ -21712,6 +21994,16 @@ ${text2}`)) {
   }
   function applySpellcheck() {
     applySpellcheckNow();
+    document.addEventListener(
+      "focusin",
+      (event) => {
+        const target = event.target;
+        if (!(target instanceof Element) || !target.matches?.(SPELL_SEL)) return;
+        const want = window.__CHATPANE_SETTINGS__?.spellcheck === true ? "true" : "false";
+        if (target.getAttribute("spellcheck") !== want) target.setAttribute("spellcheck", want);
+      },
+      true
+    );
     registerAddedNodeSweep((root) => {
       const on2 = window.__CHATPANE_SETTINGS__?.spellcheck === true;
       const want = on2 ? "true" : "false";
@@ -22181,6 +22473,9 @@ ${text2}`)) {
           const target = m.target;
           if (m.type === "attributes") {
             if (isGlyph(target) || target.id === SCROLL_INDICATOR_ID) continue;
+            if (m.attributeName === "style" && !target.hasAttribute("aria-label") && !target.hasAttribute(SOURCE_ATTR)) {
+              continue;
+            }
             if (m.attributeName === "role") menusChanged = true;
             queuedTargets.add(target);
             continue;
@@ -22917,22 +23212,42 @@ ${text2}`)) {
       setTimeout(() => apply2(true), MUTE_ACTION_HOLD_MS);
     });
     let pending = false;
+    let scrollDeferred = false;
+    let scheduleToken = 0;
     let followUpRequested = false;
     let followUpTimer;
+    const flushScheduledApply = (token) => {
+      if (!pending || token !== scheduleToken) return;
+      pending = false;
+      scrollDeferred = false;
+      apply2(false);
+      if (followUpRequested) {
+        followUpRequested = false;
+        if (followUpTimer !== void 0) clearTimeout(followUpTimer);
+        followUpTimer = setTimeout(() => {
+          followUpTimer = void 0;
+          apply2(false);
+        }, 800);
+      }
+    };
     const schedule2 = (withFollowUp = false) => {
       followUpRequested || (followUpRequested = withFollowUp);
-      if (pending) return;
+      if (pending) {
+        if (withFollowUp && scrollDeferred) {
+          scrollDeferred = false;
+          const token2 = ++scheduleToken;
+          setTimeout(() => flushScheduledApply(token2), 120);
+        }
+        return;
+      }
       pending = true;
+      const token = ++scheduleToken;
       setTimeout(() => {
-        pending = false;
-        apply2(false);
-        if (followUpRequested) {
-          followUpRequested = false;
-          if (followUpTimer !== void 0) clearTimeout(followUpTimer);
-          followUpTimer = setTimeout(() => {
-            followUpTimer = void 0;
-            apply2(false);
-          }, 800);
+        if (!followUpRequested && isScrolling()) {
+          scrollDeferred = true;
+          afterScroll(() => flushScheduledApply(token));
+        } else {
+          flushScheduledApply(token);
         }
       }, 120);
     };
@@ -23214,9 +23529,15 @@ ${text2}`)) {
       }
       return false;
     };
+    const SCROLL_LIST_SEL = '[role="log"], [role="grid"]';
     new MutationObserver((records) => {
+      const idle = viewers.size === 0 && candidates.size === 0 && !!surface?.isConnected;
       for (const record5 of records) {
-        if (record5.target instanceof Element && affectsControls(record5.target)) {
+        const target = record5.target;
+        if (idle && target instanceof Element && target.closest(SCROLL_LIST_SEL)) {
+          continue;
+        }
+        if (target instanceof Element && affectsControls(target)) {
           schedule2();
           return;
         }
@@ -23240,7 +23561,12 @@ ${text2}`)) {
       ]
     });
     const mediaLoaded = (event) => {
-      if (event.target instanceof Element && affectsControls(event.target)) schedule2();
+      const target = event.target;
+      if (!(target instanceof Element)) return;
+      if (viewers.size === 0 && candidates.size === 0 && !target.closest(`${DIALOG2}, ${BANNER}`)) {
+        return;
+      }
+      if (affectsControls(target)) schedule2();
     };
     document.addEventListener("load", mediaLoaded, true);
     document.addEventListener("loadedmetadata", mediaLoaded, true);

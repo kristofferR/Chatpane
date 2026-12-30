@@ -925,3 +925,101 @@ async function runComposerFocusFixture(init: typeof initComposerFocus) {
     result.textContent = String(error);
   }
 }
+
+test.skipIf(!chromium)(
+  "scrolling churn skips system-emoji style rescans and defers download sweeps",
+  async () => {
+    await runBrowserHarness(
+      "scroll-churn",
+      `
+        import { initDownloadAnchors } from "../features/download-anchors";
+        import { initSystemEmoji } from "../features/system-emoji";
+        (${runScrollChurnFixture.toString()})(initSystemEmoji, initDownloadAnchors);
+      `,
+      "/messages/t/1/",
+      `<main role="main"><div role="log" id="log"></div></main>`,
+    );
+  },
+  60_000,
+);
+
+async function runScrollChurnFixture(
+  systemEmoji: typeof initSystemEmoji,
+  downloadAnchors: typeof initDownloadAnchors,
+) {
+  const result = document.getElementById("result")!;
+  const log = document.getElementById("log")!;
+  const settle = (ms = 120) => new Promise((resolve) => setTimeout(resolve, ms));
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  try {
+    (window as unknown as { __CHATPANE_SETTINGS__: object }).__CHATPANE_SETTINGS__ = {
+      system_emoji: true,
+    };
+    (window as unknown as { chatpaneVerifyResult: () => Promise<boolean> }).chatpaneVerifyResult =
+      async () => false;
+
+    systemEmoji();
+    downloadAnchors();
+    await settle();
+
+    // 1. Virtualized style churn on >60 non-sprite elements must not hit
+    //    system-emoji's QUEUE_CAP full-document rescan.
+    const rows: HTMLElement[] = [];
+    for (let i = 0; i < 65; i += 1) {
+      const row = document.createElement("div");
+      row.setAttribute("data-scope", "messages_table");
+      log.append(row);
+      rows.push(row);
+    }
+    await settle();
+
+    let documentSweeps = 0;
+    const query = document.querySelectorAll.bind(document);
+    Object.defineProperty(document, "querySelectorAll", {
+      value: (selector: string) => {
+        documentSweeps += 1;
+        return query(selector);
+      },
+    });
+
+    for (let i = 0; i < rows.length; i += 1) {
+      rows[i]!.style.transform = `translateY(${i * 40}px)`;
+    }
+    await settle();
+    assert(`style churn caused ${documentSweeps} sweeps`, documentSweeps === 0);
+
+    // 2. Active scrolling defers download-anchor sweeps until scroll settles,
+    //    while pointerdown still strips target immediately mid-scroll.
+    log.dispatchEvent(new Event("scroll"));
+    const midScrollAnchor = document.createElement("a");
+    midScrollAnchor.setAttribute("download", "file.png");
+    midScrollAnchor.setAttribute("target", "_blank");
+    midScrollAnchor.href = "https://example.com/file.png";
+    log.append(midScrollAnchor);
+    await settle(80);
+    assert("sweep deferred during active scroll", midScrollAnchor.hasAttribute("target"));
+    midScrollAnchor.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true }));
+    assert(
+      "pointerdown strips target even while scrolling",
+      !midScrollAnchor.hasAttribute("target"),
+    );
+
+    // Deferred sweep still catches untouched anchors once scrolling settles.
+    const settledAnchor = document.createElement("a");
+    settledAnchor.setAttribute("download", "file2.png");
+    settledAnchor.setAttribute("target", "_blank");
+    settledAnchor.href = "https://example.com/file2.png";
+    log.append(settledAnchor);
+    await settle(260);
+    assert(
+      "deferred sweep strips target after scroll settles",
+      !settledAnchor.hasAttribute("target"),
+    );
+
+    result.textContent = "PASS";
+  } catch (error) {
+    result.textContent = String(error);
+  }
+}

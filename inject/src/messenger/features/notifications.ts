@@ -69,6 +69,7 @@ import {
 import { groupTitleTemplates, pageMessages } from "../lib/page-notifications";
 import { reactionKey } from "../lib/reaction-notifications";
 import { pageReloadSafeStorage } from "../lib/reload-safe-storage";
+import { afterScroll, isScrolling } from "../lib/scroll-activity";
 import { avatarPhotoId, isAvatarSize, SenderAvatarStore } from "../lib/sender-avatars";
 import { readThreadIsGroup, suppressGroupChat, ThreadKindCache } from "../lib/thread-kind";
 import { readMessageCall, readNewestMessage, readThreadStates } from "../lib/thread-state";
@@ -975,6 +976,10 @@ export function initNotificationBridge() {
         scheduleHarvest(wait);
         return;
       }
+      if (isScrolling()) {
+        afterScroll(() => scheduleHarvest(0));
+        return;
+      }
       harvestSenderAvatars(Date.now());
     }, delay);
   };
@@ -1002,6 +1007,7 @@ export function initNotificationBridge() {
     if (!harvestAttached || harvestRoots.some((root) => !root.isConnected)) {
       attachHarvestObserver();
     }
+    if (harvestScheduled) return;
     if (hasHarvestRelevantAddition(records)) scheduleHarvest();
   });
   const attachHarvestObserver = () => {

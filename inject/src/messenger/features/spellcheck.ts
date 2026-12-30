@@ -12,6 +12,17 @@ function applySpellcheckNow() {
 
 function applySpellcheck() {
   applySpellcheckNow();
+  // Catch focus immediately even if the shared added-node sweep is deferred during scroll.
+  document.addEventListener(
+    "focusin",
+    (event) => {
+      const target = event.target;
+      if (!(target instanceof Element) || !target.matches?.(SPELL_SEL)) return;
+      const want = window.__CHATPANE_SETTINGS__?.spellcheck === true ? "true" : "false";
+      if (target.getAttribute("spellcheck") !== want) target.setAttribute("spellcheck", want);
+    },
+    true,
+  );
   // New editable surfaces are caught by the shared added-node sweep.
   registerAddedNodeSweep((root) => {
     const on = window.__CHATPANE_SETTINGS__?.spellcheck === true;

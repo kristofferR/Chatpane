@@ -918,6 +918,7 @@ fn build_app_window_with_render_budget(
         {
             crate::linux::configure_messenger_webview_memory(window);
             crate::linux::enable_calls(window);
+            crate::linux::apply_refresh_rate(window);
             crate::linux::install_webview_diagnostics(window);
             // `main` hides on close or quits the app; other windows close.
             if label != "main" {
@@ -935,6 +936,7 @@ fn build_app_window_with_render_budget(
         {
             make_webview_transparent(window);
             crate::macos::title_bar::install(window);
+            crate::macos::refresh_rate::apply(window);
         }
         crate::title_bar::watch(window);
         crate::backdrop::window_created(window);
@@ -1563,6 +1565,7 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
             #[cfg(target_os = "macos")]
             {
                 crate::macos::title_bar::install(&window);
+                crate::macos::refresh_rate::apply(&window);
                 drop(window);
             }
 
@@ -1571,6 +1574,7 @@ pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
             #[cfg(target_os = "linux")]
             {
                 crate::linux_tiling::watch(&window);
+                crate::linux::apply_refresh_rate(&window);
                 harden_settings_webview(&window);
             }
         }

@@ -9,7 +9,9 @@
 // A pass runs once a second while the theme mentions them and the window is
 // shown, and after clicks (a picker opening, a chat switching). Typing turns like into send, so the message box is marked again
 // on input. A mark that no longer fits is taken off in the same pass.
+import { onLayoutChange } from "../lib/layout-watch";
 import { whenMessengerReady } from "../lib/messenger-surface";
+import { afterScroll, isScrolling } from "../lib/scroll-activity";
 import {
   applyMarks,
   composerMarks,
@@ -112,16 +114,25 @@ function startThemeMarks() {
   };
 
   // No timer at all unless a theme uses the marks and the window is shown.
+  // Skip periodic passes while actively scrolling so layout themes don't run
+  // querySelectorAll sweeps mid-scroll; flush once scrolling settles.
+  const periodicPass = () => {
+    if (isScrolling()) afterScroll(pass);
+    else pass();
+  };
   let timer = 0;
   const syncTimer = () => {
     const run = hooked() && !document.hidden;
-    if (run && !timer) timer = window.setInterval(pass, PASS_MS);
+    if (run && !timer) timer = window.setInterval(periodicPass, PASS_MS);
     else if (!run && timer) {
       clearInterval(timer);
       timer = 0;
     }
   };
   syncTimer();
+  onLayoutChange(() => {
+    if (hooked() && !document.hidden) pass();
+  });
   document.addEventListener("visibilitychange", () => {
     syncTimer();
     if (timer) pass();

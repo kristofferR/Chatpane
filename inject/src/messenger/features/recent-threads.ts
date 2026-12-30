@@ -9,6 +9,7 @@ import { sharedChatListCache } from "../lib/chat-list-cache";
 import { nicknameMode } from "../lib/nicknames";
 import { hidesNames } from "../lib/privacy";
 import { readRecentThreads } from "../lib/recent-threads";
+import { afterScroll, isScrolling } from "../lib/scroll-activity";
 import { accountId } from "../lib/threads";
 
 export function initRecentThreads() {
@@ -111,11 +112,15 @@ export function initRecentThreads() {
   // from the shared chat-list observer plus settings/visibility hooks, with a
   // slow background fallback for updates that happen while scrolled or hidden.
   let pushTimer: ReturnType<typeof setTimeout> | undefined;
+  const flushPush = () => {
+    void push();
+  };
   const schedulePush = () => {
     if (pushTimer !== undefined) return;
     pushTimer = setTimeout(() => {
       pushTimer = undefined;
-      void push();
+      if (isScrolling()) afterScroll(flushPush);
+      else flushPush();
     }, 500);
   };
   chatList.subscribe(schedulePush);

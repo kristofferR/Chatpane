@@ -1380,6 +1380,9 @@ pub fn run() {
             observe_system_theme_changes(app.handle());
 
             #[cfg(target_os = "linux")]
+            linux::observe_power_changes(app.handle());
+
+            #[cfg(target_os = "linux")]
             reconcile_startup_global_hotkey(app.handle(), &settings);
             #[cfg(target_os = "linux")]
             linux_tiling::start(app.handle());
@@ -2205,6 +2208,7 @@ pub fn run() {
                     install_dock_menu_provider();
                     menu::validate_full_screen_item();
                     macos::power::observe_system_sleep(app);
+                    macos::refresh_rate::observe_power_changes(app);
                 }
                 // Expired schedules can notify immediately. Start after native
                 // notification setup, including on a cold macOS launch.
