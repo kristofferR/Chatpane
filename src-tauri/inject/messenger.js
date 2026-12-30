@@ -13787,6 +13787,7 @@ ${time}`;
     const evictAt = /* @__PURE__ */ new Map();
     const evicted = /* @__PURE__ */ new WeakMap();
     const evictedRefs = /* @__PURE__ */ new Set();
+    const awaitingReconnect = /* @__PURE__ */ new WeakSet();
     const reconnectRefs = /* @__PURE__ */ new Set();
     const nearViewport = /* @__PURE__ */ new WeakMap();
     let nearObserver = null;
@@ -13866,12 +13867,15 @@ ${time}`;
     const pruneReconnectRefs = () => {
       for (const ref of reconnectRefs) {
         const video = ref.deref();
-        if (!video || !evicted.has(video)) reconnectRefs.delete(ref);
+        if (!video || !awaitingReconnect.has(video) || !evicted.has(video)) {
+          reconnectRefs.delete(ref);
+        }
       }
       if (reconnectRefs.size === 0 && !on2()) stop();
     };
     const watchReconnect = (video) => {
       if (!evicted.has(video)) return;
+      awaitingReconnect.add(video);
       reconnectRefs.add(new WeakRef(video));
       nearObserver?.unobserve(video);
       start2();
@@ -13896,6 +13900,7 @@ ${time}`;
       const stash = evicted.get(video);
       if (!stash) return;
       evicted.delete(video);
+      awaitingReconnect.delete(video);
       nearObserver?.unobserve(video);
       if (video.getAttribute("preload") === "none") {
         if (stash.preload === null) video.removeAttribute("preload");
@@ -14000,7 +14005,7 @@ ${time}`;
       intersectionObserver.observe(video);
     };
     const restoreReconnected = (video) => {
-      if (!video.isConnected || !evicted.has(video)) return;
+      if (!video.isConnected || !awaitingReconnect.has(video)) return;
       if (on2()) {
         video.autoplay = false;
         video.removeAttribute("autoplay");

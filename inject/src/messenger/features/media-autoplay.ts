@@ -35,7 +35,8 @@ export function initMediaAutoplay() {
   const evicted = new WeakMap<HTMLVideoElement, EvictedSource>();
   const evictedRefs = new Set<WeakRef<HTMLVideoElement>>();
   // Only videos removed from nearObserver while detached (e.g. during a
-  // settings toggle) need the MutationObserver kept alive until reconnect/GC.
+  // settings toggle) need reconnect restoration and an active MutationObserver.
+  const awaitingReconnect = new WeakSet<HTMLVideoElement>();
   const reconnectRefs = new Set<WeakRef<HTMLVideoElement>>();
   const nearViewport = new WeakMap<HTMLVideoElement, boolean>();
   let nearObserver: IntersectionObserver | null = null;
@@ -134,13 +135,16 @@ export function initMediaAutoplay() {
   const pruneReconnectRefs = () => {
     for (const ref of reconnectRefs) {
       const video = ref.deref();
-      if (!video || !evicted.has(video)) reconnectRefs.delete(ref);
+      if (!video || !awaitingReconnect.has(video) || !evicted.has(video)) {
+        reconnectRefs.delete(ref);
+      }
     }
     if (reconnectRefs.size === 0 && !on()) stop();
   };
 
   const watchReconnect = (video: HTMLVideoElement) => {
     if (!evicted.has(video)) return;
+    awaitingReconnect.add(video);
     reconnectRefs.add(new WeakRef(video));
     nearObserver?.unobserve(video);
     start();
@@ -167,6 +171,7 @@ export function initMediaAutoplay() {
     const stash = evicted.get(video);
     if (!stash) return;
     evicted.delete(video);
+    awaitingReconnect.delete(video);
     nearObserver?.unobserve(video);
     // Undo eviction's preload="none" if the page has not changed it since,
     // even when Messenger replaced src, srcObject, or added a <source> child.
@@ -283,7 +288,7 @@ export function initMediaAutoplay() {
   };
 
   const restoreReconnected = (video: HTMLVideoElement) => {
-    if (!video.isConnected || !evicted.has(video)) return;
+    if (!video.isConnected || !awaitingReconnect.has(video)) return;
     if (on()) {
       video.autoplay = false;
       video.removeAttribute("autoplay");

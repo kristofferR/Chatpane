@@ -301,6 +301,14 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     advance(VIDEO_EVICT_AFTER_MS + 1);
     expect(manual.hasAttribute("src")).toBe(false);
 
+    // Hiding and showing the window must keep far-offscreen videos evicted.
+    hidden = true;
+    docEvents.dispatchEvent(new Event("visibilitychange"));
+    hidden = false;
+    docEvents.dispatchEvent(new Event("visibilitychange"));
+    expect(manual.hasAttribute("src")).toBe(false);
+    expect(manual.getAttribute("preload")).toBe("none");
+
     win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: true };
     dispatchWin("chatpane:settings", new Event("chatpane:settings"));
     expect(manual.getAttribute("src")).toBe("https://video.xx.fbcdn.net/v/sticker.mp4");
