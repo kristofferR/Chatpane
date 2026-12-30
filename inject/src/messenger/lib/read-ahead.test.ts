@@ -441,9 +441,10 @@ describe("initReadAhead runtime behavior", () => {
 
   test("hydrates only the four newest eligible chats, 15 messages each", async () => {
     const rt = createRuntime();
-    rt.threadRows.push(row(3), row(4), row(5), row(6));
+    // ReQL's fromTableDescending(lastActivityTimestampMs) returns newest first.
+    rt.threadRows.splice(0, rt.threadRows.length, row(6), row(5), row(4), row(3), row(2), row(1));
     await rt.advance(10_000);
-    expect(rt.preloads).toEqual([1, 2, 3, 4].map((threadKey) => ({ threadKey, count: 15 })));
+    expect(rt.preloads).toEqual([6, 5, 4, 3].map((threadKey) => ({ threadKey, count: 15 })));
   });
 
   test("a new account waits for a fresh database, then gets fresh timestamps and cooldown", async () => {

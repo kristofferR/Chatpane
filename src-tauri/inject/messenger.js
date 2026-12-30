@@ -3994,6 +3994,7 @@ ${clip}  ${bubbles} {
 
   // inject/src/messenger/features/chat-gradient.ts
   var GRADIENT_CHAT_MS = 1e3;
+  var DISCOVERY_FALLBACK_MS = 1e4;
   var SETTLED_TICKS = 5;
   var READY_ATTR = "data-chatpane-bubble-gradients";
   function findScrollport(gradientHost) {
@@ -4092,21 +4093,25 @@ ${clip}  ${bubbles} {
       clearTimeout(timer2);
       timer2 = void 0;
     };
+    const scheduleNext = () => {
+      if (document.hidden) return;
+      if (quietTicks < SETTLED_TICKS) {
+        timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
+      } else if (appliedBubbles === 0) {
+        timer2 = setTimeout(tick, DISCOVERY_FALLBACK_MS);
+      }
+    };
     const tick = () => {
       timer2 = void 0;
       check();
-      if (!document.hidden && quietTicks < SETTLED_TICKS) {
-        timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
-      }
+      scheduleNext();
     };
     const restartBurst = () => {
       stopTimer();
       if (document.hidden) return;
       quietTicks = 0;
       check();
-      if (quietTicks < SETTLED_TICKS) {
-        timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
-      }
+      scheduleNext();
     };
     if (!document.hidden) {
       timer2 = setTimeout(tick, GRADIENT_CHAT_MS);
@@ -9584,7 +9589,7 @@ ${clip}  ${bubbles} {
   }, onWorkerSetup = () => {
   }, onProcessingLogger = () => {
   }, onWorkerLifecycle = () => {
-  }, preferDedicatedWorker = false, nicknamePreference, externalDefines) {
+  }, preferDedicatedWorker = false, nicknamePreference, externalDefines, resolveActiveDefine) {
     const dispatch = /* @__PURE__ */ new Map();
     const targetFor = (moduleName) => externalDefines?.get(moduleName) ?? define;
     const predefined = /* @__PURE__ */ new Set();
@@ -9593,7 +9598,12 @@ ${clip}  ${bubbles} {
       const handle = dispatch.get(moduleName);
       if (!NULL_COMPONENT_MODULES.has(moduleName) || handle === void 0) return false;
       try {
-        handle(void 0, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+        const activeDefine = resolveActiveDefine?.();
+        if (activeDefine) {
+          activeDefine(moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS);
+        } else {
+          handle(void 0, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+        }
         predefined.add(moduleName);
         return true;
       } catch (_) {
@@ -11327,6 +11337,7 @@ ${time}`;
     const shouldBlockTelemetry = () => window.__CHATPANE_SETTINGS__?.block_telemetry === true;
     const wrappedDefines = /* @__PURE__ */ new WeakSet();
     const interceptedFactories = /* @__PURE__ */ new WeakSet();
+    let latestDefine;
     const searchIndex = new FacebookFTSIdleCoordinator();
     const mediaIndex = new FacebookFTSIdleCoordinator();
     const nicknamePreference = {
@@ -11476,12 +11487,14 @@ ${time}`;
             // second window moved the session onto Facebook's shared engine.
             /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
             nicknamePreference,
-            externalDefines
+            externalDefines,
+            () => latestDefine
           );
         },
         interceptedFactories
       );
       wrappedDefines.add(wrapped3);
+      latestDefine = wrapped3;
       return wrapped3;
     };
     try {
@@ -13159,7 +13172,11 @@ ${time}`;
         stopTimer();
         cancelPending();
         if (markedList && !markedList.isConnected) markList(null);
-        wallpapers = wallpapers.filter((el) => el.isConnected);
+        wallpapers = wallpapers.filter((el) => {
+          if (el.isConnected) return true;
+          el.removeAttribute(WALLPAPER_ATTR);
+          return false;
+        });
         return;
       }
       if (hooked()) {
@@ -13768,9 +13785,9 @@ ${time}`;
     const observedRefByVideo = /* @__PURE__ */ new WeakMap();
     const observedRefs = /* @__PURE__ */ new Set();
     const evictAt = /* @__PURE__ */ new Map();
-    const evicted = /* @__PURE__ */ new Map();
-    const detachedSources = /* @__PURE__ */ new WeakMap();
-    const detachedRefs = /* @__PURE__ */ new Set();
+    const evicted = /* @__PURE__ */ new WeakMap();
+    const evictedRefs = /* @__PURE__ */ new Set();
+    const reconnectRefs = /* @__PURE__ */ new Set();
     const nearViewport = /* @__PURE__ */ new WeakMap();
     let nearObserver = null;
     let evictTimer;
@@ -13834,24 +13851,28 @@ ${time}`;
         return false;
       }
       evicted.set(video, { src, time: video.currentTime, preload: video.getAttribute("preload") });
-      video.preload = "none";
+      evictedRefs.add(new WeakRef(video));
+      video.setAttribute("preload", "none");
       video.removeAttribute("src");
       video.load();
       return true;
     };
-    const pruneDetachedRefs = () => {
-      for (const ref of detachedRefs) {
+    const pruneEvictedRefs = () => {
+      for (const ref of evictedRefs) {
         const video = ref.deref();
-        if (!video || !detachedSources.has(video)) detachedRefs.delete(ref);
+        if (!video || !evicted.has(video)) evictedRefs.delete(ref);
       }
-      if (detachedRefs.size === 0 && !on2()) stop();
     };
-    const stashDetached = (video) => {
-      const stash = evicted.get(video);
-      if (!stash) return;
-      evicted.delete(video);
-      detachedSources.set(video, stash);
-      detachedRefs.add(new WeakRef(video));
+    const pruneReconnectRefs = () => {
+      for (const ref of reconnectRefs) {
+        const video = ref.deref();
+        if (!video || !evicted.has(video)) reconnectRefs.delete(ref);
+      }
+      if (reconnectRefs.size === 0 && !on2()) stop();
+    };
+    const watchReconnect = (video) => {
+      if (!evicted.has(video)) return;
+      reconnectRefs.add(new WeakRef(video));
       nearObserver?.unobserve(video);
       start2();
     };
@@ -13868,21 +13889,20 @@ ${time}`;
         const away = document.hidden || nearViewport.get(video) === false;
         if (!away || !isOffscreenPausableVideo(video) || !evictVideo(video)) forgetVideo(video);
       }
-      for (const video of [...evicted.keys()]) {
-        if (!video.isConnected) stashDetached(video);
-      }
+      pruneEvictedRefs();
       scheduleEviction();
     }
     function restoreVideo(video) {
-      const stash = evicted.get(video) ?? detachedSources.get(video);
+      const stash = evicted.get(video);
       if (!stash) return;
       evicted.delete(video);
-      detachedSources.delete(video);
       nearObserver?.unobserve(video);
+      if (video.getAttribute("preload") === "none") {
+        if (stash.preload === null) video.removeAttribute("preload");
+        else video.setAttribute("preload", stash.preload);
+      }
       if (video.hasAttribute("src") || video.srcObject != null || video.querySelector("source"))
         return;
-      if (stash.preload === null) video.removeAttribute("preload");
-      else video.setAttribute("preload", stash.preload);
       if (stash.time > 0) {
         video.addEventListener(
           "loadedmetadata",
@@ -13906,7 +13926,7 @@ ${time}`;
       knownIntersection.delete(video);
       autoPaused.delete(video);
       if (video.isConnected) restoreVideo(video);
-      else stashDetached(video);
+      else watchReconnect(video);
       forgetVideo(video);
     };
     const pruneDisconnected = () => {
@@ -13920,6 +13940,8 @@ ${time}`;
           unobserveVideo(video);
         }
       }
+      pruneEvictedRefs();
+      pruneReconnectRefs();
     };
     const pauseForOffscreen = (video) => {
       if (!isOffscreenPausableVideo(video)) {
@@ -13978,7 +14000,7 @@ ${time}`;
       intersectionObserver.observe(video);
     };
     const restoreReconnected = (video) => {
-      if (!video.isConnected || !detachedSources.has(video)) return;
+      if (!video.isConnected || !evicted.has(video)) return;
       if (on2()) {
         video.autoplay = false;
         video.removeAttribute("autoplay");
@@ -13992,12 +14014,12 @@ ${time}`;
       video.autoplay = false;
       video.removeAttribute("autoplay");
       if (video.isConnected) restoreVideo(video);
-      else stashDetached(video);
+      else watchReconnect(video);
       forgetVideo(video);
       if (!video.paused) video.pause();
     };
     const scan = (root, force = false) => {
-      if (!on2() && detachedRefs.size === 0) return;
+      if (!on2() && reconnectRefs.size === 0) return;
       if (root.nodeType === Node.ELEMENT_NODE) {
         const element2 = root;
         if (element2.matches(VIDEO_SELECTOR)) suppress(element2, force);
@@ -14063,9 +14085,14 @@ ${time}`;
         }
         return;
       }
-      for (const video of [...evicted.keys()]) {
+      for (const ref of evictedRefs) {
+        const video = ref.deref();
+        if (!video || !evicted.has(video)) {
+          evictedRefs.delete(ref);
+          continue;
+        }
         if (!video.isConnected) {
-          stashDetached(video);
+          watchReconnect(video);
           continue;
         }
         if (nearViewport.get(video) !== false) restoreVideo(video);
@@ -14088,7 +14115,7 @@ ${time}`;
         for (const mutation of mutations) {
           for (const node of mutation.addedNodes) scan(node);
         }
-        pruneDetachedRefs();
+        pruneReconnectRefs();
       });
       observer.observe(document, { childList: true, subtree: true });
     };
@@ -14102,20 +14129,25 @@ ${time}`;
         start2();
         if (!enabled3) {
           autoPaused = /* @__PURE__ */ new WeakSet();
-          for (const video of [...evicted.keys()]) {
+          for (const ref of evictedRefs) {
+            const video = ref.deref();
+            if (!video || !evicted.has(video)) {
+              evictedRefs.delete(ref);
+              continue;
+            }
             if (video.isConnected) {
               video.autoplay = false;
               video.removeAttribute("autoplay");
               restoreVideo(video);
             } else {
-              stashDetached(video);
+              watchReconnect(video);
             }
           }
           for (const video of [...evictAt.keys()]) forgetVideo(video);
           scan(document, true);
         }
       } else {
-        pruneDetachedRefs();
+        pruneReconnectRefs();
       }
       enabled3 = on2();
     };
@@ -14866,6 +14898,7 @@ ${time}`;
     let receiptsTimer = 0;
     let receiptsPending = false;
     let threadReads = 0;
+    let threadReadsInFlight = 0;
     let messageNotices = 0;
     let messagesChanged = false;
     let hadSentBeforeHide = false;
@@ -15082,106 +15115,110 @@ ${time}`;
     const readThread = async (id, load, attempt = 1) => {
       const reads = ++threadReads;
       const readGen = chatGen;
-      const read = await readMessengerDatabase(
-        load,
-        async ({ db, i64, load: load2 }) => {
-          const key = i64.of_string(id);
-          const found = await db.tables.threads.get(key);
-          if (!found) return null;
-          const q = load2("ReQL");
-          const tables = db.tables;
-          const members = await q.toArrayAsync(
-            q.fromTableAscending(tables.participants).getKeyRange(key)
-          );
-          const int = (value) => messengerMillis(value, load2);
-          const setting = (value) => {
-            if (value == null) return 0;
-            try {
-              const number = load2("LSIntEnum").toNumber?.(
-                value
-              );
-              if (typeof number === "number" && Number.isInteger(number)) return number;
-            } catch {
-            }
-            return int(value);
-          };
-          const meKey = me.id ? i64.of_string(me.id) : null;
-          let account4 = null;
-          try {
-            const settings = meKey ? await q.toArrayAsync(
-              q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey)
-            ) : [];
-            if (settings[0]) account4 = setting(settings[0].readReceiptsDisabled);
-            else {
-              const page2 = load2("MessengerWebPrivacySettings").read_receipts_disabled;
-              account4 = typeof page2 === "number" ? page2 : null;
-            }
-          } catch {
-          }
-          if (!unwatch.length && thread2 === id && hooked()) {
-            const watchTable = (table, bound, fields, onChange) => {
+      threadReadsInFlight++;
+      let read;
+      try {
+        read = await readMessengerDatabase(
+          load,
+          async ({ db, i64, load: load2 }) => {
+            const key = i64.of_string(id);
+            const found = await db.tables.threads.get(key);
+            if (!found) return null;
+            const q = load2("ReQL");
+            const tables = db.tables;
+            const members = await q.toArrayAsync(
+              q.fromTableAscending(tables.participants).getKeyRange(key)
+            );
+            const int = (value) => messengerMillis(value, load2);
+            const setting = (value) => {
+              if (value == null) return 0;
               try {
-                const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
-                if (typeof off === "function") unwatch.push(off);
+                const number = load2("LSIntEnum").toNumber?.(value);
+                if (typeof number === "number" && Number.isInteger(number)) return number;
               } catch {
               }
+              return int(value);
             };
-            const receiptsMoved = () => {
-              threadReads++;
-              refreshReceipts(id);
-            };
-            const settingChanged = () => {
-              withholdRead();
-              receiptsMoved();
-            };
-            watchTable(
-              tables.participants,
-              key,
-              ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
-              receiptsMoved
-            );
-            watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
-            if (meKey)
-              watchTable(
-                tables.messaging_privacy_settings,
-                meKey,
-                ["readReceiptsDisabled"],
-                settingChanged
-              );
-            watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
-              const row = change?.value ?? change?.prevValue;
-              if (typeof row?.messageId === "string") {
-                sent.delete(row.messageId);
-                tries.delete(row.messageId);
-                missing.delete(row.messageId);
+            const meKey = me.id ? i64.of_string(me.id) : null;
+            let account4 = null;
+            try {
+              const settings = meKey ? await q.toArrayAsync(
+                q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey)
+              ) : [];
+              if (settings[0]) account4 = setting(settings[0].readReceiptsDisabled);
+              else {
+                const page2 = load2("MessengerWebPrivacySettings").read_receipts_disabled;
+                account4 = typeof page2 === "number" ? page2 : null;
               }
-              messageNotices++;
-              messagesChanged = true;
-              schedule2();
-            });
-          }
-          const participants = [];
-          for (const member of Array.isArray(members) ? members : []) {
-            const contact = pageId(member.contactId, load2);
-            if (contact)
-              participants.push({
-                id: contact,
-                read: int(member.readWatermarkTimestampMs) ?? 0,
-                delivered: int(member.deliveredWatermarkTimestampMs) ?? 0
+            } catch {
+            }
+            if (!unwatch.length && thread2 === id && hooked()) {
+              const watchTable = (table, bound, fields, onChange) => {
+                try {
+                  const off = table.subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
+                  if (typeof off === "function") unwatch.push(off);
+                } catch {
+                }
+              };
+              const receiptsMoved = () => {
+                threadReads++;
+                refreshReceipts(id);
+              };
+              const settingChanged = () => {
+                withholdRead();
+                receiptsMoved();
+              };
+              watchTable(
+                tables.participants,
+                key,
+                ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
+                receiptsMoved
+              );
+              watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+              if (meKey)
+                watchTable(
+                  tables.messaging_privacy_settings,
+                  meKey,
+                  ["readReceiptsDisabled"],
+                  settingChanged
+                );
+              watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+                const row = change?.value ?? change?.prevValue;
+                if (typeof row?.messageId === "string") {
+                  sent.delete(row.messageId);
+                  tries.delete(row.messageId);
+                  missing.delete(row.messageId);
+                }
+                messageNotices++;
+                messagesChanged = true;
+                schedule2();
               });
-          }
-          return {
-            kind: chatKind(found.threadType, load2("LSMessagingThreadTypeUtil")),
-            receipts: chatReceipts(
-              participants,
-              me.id,
-              int(found.memberCount),
-              receiptsOff(setting(found.readReceiptsDisabledV2), account4)
-            )
-          };
-        },
-        3e3
-      );
+            }
+            const participants = [];
+            for (const member of Array.isArray(members) ? members : []) {
+              const contact = pageId(member.contactId, load2);
+              if (contact)
+                participants.push({
+                  id: contact,
+                  read: int(member.readWatermarkTimestampMs) ?? 0,
+                  delivered: int(member.deliveredWatermarkTimestampMs) ?? 0
+                });
+            }
+            return {
+              kind: chatKind(found.threadType, load2("LSMessagingThreadTypeUtil")),
+              receipts: chatReceipts(
+                participants,
+                me.id,
+                int(found.memberCount),
+                receiptsOff(setting(found.readReceiptsDisabledV2), account4)
+              )
+            };
+          },
+          3e3
+        );
+      } finally {
+        if (readGen === chatGen) threadReadsInFlight = Math.max(0, threadReadsInFlight - 1);
+      }
       if (readGen !== chatGen || thread2 !== id || reads !== threadReads || !hooked() || document.hidden)
         return;
       if (read == null) {
@@ -15248,6 +15285,7 @@ ${time}`;
       unwatch = [];
       receiptsTimer = cancelTimer(receiptsTimer);
       threadRetryTimer = cancelTimer(threadRetryTimer);
+      threadReadsInFlight = 0;
       receiptsPending = false;
       threadRetryPending = false;
       receipts = null;
@@ -15706,13 +15744,15 @@ ${time}`;
         }
         return;
       }
+      const hadThreadReadInFlight = threadReadsInFlight > 0;
+      threadReadsInFlight = 0;
       activeGen++;
       chatGen++;
       const hadThreadRetry = Boolean(threadRetryTimer);
       cancelPendingWork();
       if (hadThreadRetry || kindAsked && kind === null) threadRetryPending = true;
       syncStructureObserver(null, null);
-      if (receiptsTimer || !unwatch.length && thread2 && kindAsked) {
+      if (receiptsTimer || hadThreadReadInFlight || !unwatch.length && thread2 && kindAsked) {
         receiptsTimer = cancelTimer(receiptsTimer);
         receiptsPending = true;
       }
@@ -23933,13 +23973,23 @@ ${text2}`)) {
         return false;
       }
     };
+    let everBlocked = false;
     for (const key of ["mark", "measure"]) {
       const native = perf[key];
       if (typeof native !== "function") continue;
       try {
         perf[key] = function(...args) {
-          if (blocked()) return void 0;
-          return Reflect.apply(native, this, args);
+          if (blocked()) {
+            everBlocked = true;
+            return void 0;
+          }
+          try {
+            return Reflect.apply(native, this, args);
+          } catch (error) {
+            const name = error?.name;
+            if (everBlocked && key === "measure" && name === "SyntaxError") return void 0;
+            throw error;
+          }
         };
       } catch (_) {
       }
@@ -23950,6 +24000,7 @@ ${text2}`)) {
         cleared = false;
         return;
       }
+      everBlocked = true;
       if (cleared) return;
       cleared = true;
       try {

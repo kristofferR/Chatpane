@@ -991,6 +991,7 @@ export function createFacebookModuleDefineInterceptor(
   preferDedicatedWorker = false,
   nicknamePreference?: NicknamePreference,
   externalDefines?: ReadonlyMap<string, FacebookModuleDefine>,
+  resolveActiveDefine?: () => FacebookModuleDefine | undefined,
 ): FacebookModuleDefine {
   const dispatch = new Map<string, (thisArg: unknown, args: unknown[]) => unknown>();
   const targetFor = (moduleName: string): FacebookModuleDefine =>
@@ -1005,7 +1006,12 @@ export function createFacebookModuleDefineInterceptor(
     const handle = dispatch.get(moduleName);
     if (!NULL_COMPONENT_MODULES.has(moduleName) || handle === undefined) return false;
     try {
-      handle(undefined, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+      const activeDefine = resolveActiveDefine?.();
+      if (activeDefine) {
+        activeDefine(moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS);
+      } else {
+        handle(undefined, [moduleName, [], NULL_COMPONENT_PLACEHOLDER, HASTE_PREDEFINE_FLAGS]);
+      }
       predefined.add(moduleName);
       return true;
     } catch (_) {

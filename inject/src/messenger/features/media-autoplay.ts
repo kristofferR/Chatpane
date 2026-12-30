@@ -28,13 +28,15 @@ export function initMediaAutoplay() {
   const observedRefByVideo = new WeakMap<HTMLVideoElement, WeakRef<HTMLVideoElement>>();
   const observedRefs = new Set<WeakRef<HTMLVideoElement>>();
   // Buffer release for long-paused offscreen/hidden GIFs & sticker videos.
+  // WeakMap + WeakRef tracking guarantees removed chat DOM can GC immediately
+  // even when Stop Media Autoplay is off and no MutationObserver is active.
   type EvictedSource = { src: string; time: number; preload: string | null };
   const evictAt = new Map<HTMLVideoElement, number>();
-  const evicted = new Map<HTMLVideoElement, EvictedSource>();
-  // Keep detached evicted snapshots in a WeakMap so reinserted elements can
-  // recover their source while truly discarded DOM nodes still GC cleanly.
-  const detachedSources = new WeakMap<HTMLVideoElement, EvictedSource>();
-  const detachedRefs = new Set<WeakRef<HTMLVideoElement>>();
+  const evicted = new WeakMap<HTMLVideoElement, EvictedSource>();
+  const evictedRefs = new Set<WeakRef<HTMLVideoElement>>();
+  // Only videos removed from nearObserver while detached (e.g. during a
+  // settings toggle) need the MutationObserver kept alive until reconnect/GC.
+  const reconnectRefs = new Set<WeakRef<HTMLVideoElement>>();
   const nearViewport = new WeakMap<HTMLVideoElement, boolean>();
   let nearObserver: IntersectionObserver | null = null;
   let evictTimer: number | undefined;
@@ -115,26 +117,31 @@ export function initMediaAutoplay() {
       return false;
     }
     evicted.set(video, { src, time: video.currentTime, preload: video.getAttribute("preload") });
-    video.preload = "none";
+    evictedRefs.add(new WeakRef(video));
+    video.setAttribute("preload", "none");
     video.removeAttribute("src");
     video.load();
     return true;
   };
 
-  const pruneDetachedRefs = () => {
-    for (const ref of detachedRefs) {
+  const pruneEvictedRefs = () => {
+    for (const ref of evictedRefs) {
       const video = ref.deref();
-      if (!video || !detachedSources.has(video)) detachedRefs.delete(ref);
+      if (!video || !evicted.has(video)) evictedRefs.delete(ref);
     }
-    if (detachedRefs.size === 0 && !on()) stop();
   };
 
-  const stashDetached = (video: HTMLVideoElement) => {
-    const stash = evicted.get(video);
-    if (!stash) return;
-    evicted.delete(video);
-    detachedSources.set(video, stash);
-    detachedRefs.add(new WeakRef(video));
+  const pruneReconnectRefs = () => {
+    for (const ref of reconnectRefs) {
+      const video = ref.deref();
+      if (!video || !evicted.has(video)) reconnectRefs.delete(ref);
+    }
+    if (reconnectRefs.size === 0 && !on()) stop();
+  };
+
+  const watchReconnect = (video: HTMLVideoElement) => {
+    if (!evicted.has(video)) return;
+    reconnectRefs.add(new WeakRef(video));
     nearObserver?.unobserve(video);
     start();
   };
@@ -152,22 +159,23 @@ export function initMediaAutoplay() {
       const away = document.hidden || nearViewport.get(video) === false;
       if (!away || !isOffscreenPausableVideo(video) || !evictVideo(video)) forgetVideo(video);
     }
-    for (const video of [...evicted.keys()]) {
-      if (!video.isConnected) stashDetached(video);
-    }
+    pruneEvictedRefs();
     scheduleEviction();
   }
 
   function restoreVideo(video: HTMLVideoElement) {
-    const stash = evicted.get(video) ?? detachedSources.get(video);
+    const stash = evicted.get(video);
     if (!stash) return;
     evicted.delete(video);
-    detachedSources.delete(video);
     nearObserver?.unobserve(video);
+    // Undo eviction's preload="none" if the page has not changed it since,
+    // even when Messenger replaced src, srcObject, or added a <source> child.
+    if (video.getAttribute("preload") === "none") {
+      if (stash.preload === null) video.removeAttribute("preload");
+      else video.setAttribute("preload", stash.preload);
+    }
     if (video.hasAttribute("src") || video.srcObject != null || video.querySelector("source"))
       return;
-    if (stash.preload === null) video.removeAttribute("preload");
-    else video.setAttribute("preload", stash.preload);
     if (stash.time > 0) {
       video.addEventListener(
         "loadedmetadata",
@@ -192,7 +200,7 @@ export function initMediaAutoplay() {
     knownIntersection.delete(video);
     autoPaused.delete(video);
     if (video.isConnected) restoreVideo(video);
-    else stashDetached(video);
+    else watchReconnect(video);
     forgetVideo(video);
   };
 
@@ -207,6 +215,8 @@ export function initMediaAutoplay() {
         unobserveVideo(video);
       }
     }
+    pruneEvictedRefs();
+    pruneReconnectRefs();
   };
 
   const pauseForOffscreen = (video: HTMLVideoElement) => {
@@ -273,7 +283,7 @@ export function initMediaAutoplay() {
   };
 
   const restoreReconnected = (video: HTMLVideoElement) => {
-    if (!video.isConnected || !detachedSources.has(video)) return;
+    if (!video.isConnected || !evicted.has(video)) return;
     if (on()) {
       video.autoplay = false;
       video.removeAttribute("autoplay");
@@ -288,13 +298,13 @@ export function initMediaAutoplay() {
     video.autoplay = false;
     video.removeAttribute("autoplay");
     if (video.isConnected) restoreVideo(video);
-    else stashDetached(video);
+    else watchReconnect(video);
     forgetVideo(video);
     if (!video.paused) video.pause();
   };
 
   const scan = (root: Node, force = false) => {
-    if (!on() && detachedRefs.size === 0) return;
+    if (!on() && reconnectRefs.size === 0) return;
     if (root.nodeType === Node.ELEMENT_NODE) {
       const element = root as Element;
       if (element.matches(VIDEO_SELECTOR)) suppress(element as HTMLVideoElement, force);
@@ -371,9 +381,14 @@ export function initMediaAutoplay() {
       }
       return;
     }
-    for (const video of [...evicted.keys()]) {
+    for (const ref of evictedRefs) {
+      const video = ref.deref();
+      if (!video || !evicted.has(video)) {
+        evictedRefs.delete(ref);
+        continue;
+      }
       if (!video.isConnected) {
-        stashDetached(video);
+        watchReconnect(video);
         continue;
       }
       if (nearViewport.get(video) !== false) restoreVideo(video);
@@ -399,7 +414,7 @@ export function initMediaAutoplay() {
       for (const mutation of mutations) {
         for (const node of mutation.addedNodes) scan(node);
       }
-      pruneDetachedRefs();
+      pruneReconnectRefs();
     });
     observer.observe(document, { childList: true, subtree: true });
   };
@@ -419,20 +434,25 @@ export function initMediaAutoplay() {
       // playing media alone.
       if (!enabled) {
         autoPaused = new WeakSet<HTMLVideoElement>();
-        for (const video of [...evicted.keys()]) {
+        for (const ref of evictedRefs) {
+          const video = ref.deref();
+          if (!video || !evicted.has(video)) {
+            evictedRefs.delete(ref);
+            continue;
+          }
           if (video.isConnected) {
             video.autoplay = false;
             video.removeAttribute("autoplay");
             restoreVideo(video);
           } else {
-            stashDetached(video);
+            watchReconnect(video);
           }
         }
         for (const video of [...evictAt.keys()]) forgetVideo(video);
         scan(document, true);
       }
     } else {
-      pruneDetachedRefs();
+      pruneReconnectRefs();
     }
     enabled = on();
   };

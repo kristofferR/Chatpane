@@ -915,7 +915,7 @@ fn build_app_window_with_render_budget(
         fit_to_work_area(window);
         crate::app_icon::apply_window_icon(window, settings);
         // Workers, frames and pixels bypass the page's own telemetry filter.
-        crate::telemetry_blocker::attach(window, settings.block_telemetry);
+        crate::telemetry_blocker::attach(window);
         #[cfg(target_os = "linux")]
         {
             crate::linux::configure_messenger_webview_memory(window);

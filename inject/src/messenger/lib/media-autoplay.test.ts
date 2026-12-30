@@ -357,11 +357,16 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     const detachedOff = new FakeVideo();
     detachedOff.setAttribute("src", "https://video.xx.fbcdn.net/v/detached-off.mp4");
     const repurposed = new FakeVideo();
+    repurposed.setAttribute("preload", "auto");
     repurposed.setAttribute("src", "https://video.xx.fbcdn.net/v/repurposed.mp4");
-    videos.push(detachedOff, repurposed);
+    const customPreload = new FakeVideo();
+    customPreload.setAttribute("preload", "auto");
+    customPreload.setAttribute("src", "https://video.xx.fbcdn.net/v/custom-preload.mp4");
+    videos.push(detachedOff, repurposed, customPreload);
     void detachedOff.play();
     void repurposed.play();
-    for (const v of [detachedOff, repurposed]) {
+    void customPreload.play();
+    for (const v of [detachedOff, repurposed, customPreload]) {
       ioCallbacks[0]?.(
         [{ target: v, isIntersecting: false } as unknown as IntersectionObserverEntry],
         {} as IntersectionObserver,
@@ -374,9 +379,11 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     advance(VIDEO_EVICT_AFTER_MS + 1);
     expect(detachedOff.hasAttribute("src")).toBe(false);
     expect(repurposed.hasAttribute("src")).toBe(false);
+    expect(repurposed.getAttribute("preload")).toBe("none");
 
     detachedOff.isConnected = false;
     repurposed.isConnected = false;
+    customPreload.isConnected = false;
     win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: true };
     dispatchWin("chatpane:settings", new Event("chatpane:settings"));
     win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: false };
@@ -385,11 +392,16 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     detachedOff.isConnected = true;
     repurposed.isConnected = true;
     repurposed.hasSourceChild = true;
+    customPreload.isConnected = true;
+    customPreload.hasSourceChild = true;
+    customPreload.setAttribute("preload", "metadata");
     moCallbacks[moCallbacks.length - 1]?.(
-      [{ addedNodes: [detachedOff, repurposed] } as unknown as MutationRecord],
+      [{ addedNodes: [detachedOff, repurposed, customPreload] } as unknown as MutationRecord],
       {} as MutationObserver,
     );
     expect(detachedOff.getAttribute("src")).toBe("https://video.xx.fbcdn.net/v/detached-off.mp4");
     expect(repurposed.hasAttribute("src")).toBe(false);
+    expect(repurposed.getAttribute("preload")).toBe("auto");
+    expect(customPreload.getAttribute("preload")).toBe("metadata");
   });
 });

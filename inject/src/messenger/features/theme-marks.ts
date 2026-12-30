@@ -183,7 +183,11 @@ function startThemeMarks() {
       stopTimer();
       cancelPending();
       if (markedList && !markedList.isConnected) markList(null);
-      wallpapers = wallpapers.filter((el) => el.isConnected);
+      wallpapers = wallpapers.filter((el) => {
+        if (el.isConnected) return true;
+        el.removeAttribute(WALLPAPER_ATTR);
+        return false;
+      });
       return;
     }
     if (hooked()) {

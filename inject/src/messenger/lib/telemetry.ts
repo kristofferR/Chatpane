@@ -182,14 +182,26 @@ export function installUserTimingGuard(
     }
   };
 
+  let everBlocked = false;
   for (const key of ["mark", "measure"] as const) {
     const native = perf[key];
     if (typeof native !== "function") continue;
     try {
       // An own property shadows Performance.prototype for this page only.
       perf[key] = function (this: unknown, ...args: never[]) {
-        if (blocked()) return undefined;
-        return Reflect.apply(native, this, args);
+        if (blocked()) {
+          everBlocked = true;
+          return undefined;
+        }
+        try {
+          return Reflect.apply(native, this, args);
+        } catch (error) {
+          // A mark suppressed or cleared while blocking was on makes a later
+          // unblocked measure throw DOMException("SyntaxError").
+          const name = (error as { name?: unknown } | null)?.name;
+          if (everBlocked && key === "measure" && name === "SyntaxError") return undefined;
+          throw error;
+        }
       };
     } catch (_) {}
   }
@@ -200,6 +212,7 @@ export function installUserTimingGuard(
       cleared = false;
       return;
     }
+    everBlocked = true;
     if (cleared) return;
     cleared = true;
     try {

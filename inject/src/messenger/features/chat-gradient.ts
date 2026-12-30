@@ -18,10 +18,13 @@ import {
 import { onLayoutChange } from "../lib/layout-watch";
 
 // Layout changes (a chat opening) start a short burst of fast checks while
-// Facebook adds the bubble rule to its sheets as bubbles render. Once settled
-// (or while the window is hidden), stop polling completely until layout or
-// visibility changes again.
+// Facebook adds the bubble rule to its sheets as bubbles render. Once bubble
+// rules are applied and settled (or while the window is hidden), stop polling
+// completely until layout or visibility changes again. While visible and no
+// bubble rule has been discovered yet, keep a slow fallback so late stylesheet
+// loads are still picked up.
 const GRADIENT_CHAT_MS = 1_000;
+const DISCOVERY_FALLBACK_MS = 10_000;
 const SETTLED_TICKS = 5;
 /** On <html> once bubbles paint the gradient: translucent themes clear the
  * message rows only then (messenger.css). */
@@ -143,21 +146,25 @@ export function initChatGradient() {
     window.clearTimeout(timer);
     timer = undefined;
   };
+  const scheduleNext = () => {
+    if (document.hidden) return;
+    if (quietTicks < SETTLED_TICKS) {
+      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+    } else if (appliedBubbles === 0) {
+      timer = window.setTimeout(tick, DISCOVERY_FALLBACK_MS);
+    }
+  };
   const tick = () => {
     timer = undefined;
     check();
-    if (!document.hidden && quietTicks < SETTLED_TICKS) {
-      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
-    }
+    scheduleNext();
   };
   const restartBurst = () => {
     stopTimer();
     if (document.hidden) return;
     quietTicks = 0;
     check();
-    if (quietTicks < SETTLED_TICKS) {
-      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
-    }
+    scheduleNext();
   };
   if (!document.hidden) {
     timer = window.setTimeout(tick, GRADIENT_CHAT_MS);

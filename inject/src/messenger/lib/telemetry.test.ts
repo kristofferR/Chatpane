@@ -341,4 +341,57 @@ describe("installUserTimingGuard", () => {
     });
     expect(perf.mark("x")).toEqual({ name: "x" });
   });
+
+  test("suppresses missing-mark SyntaxError on measure only after blocking has been active", () => {
+    // Never blocked: missing-mark SyntaxError propagates.
+    const neverBlocked = new FakePerformance();
+    installUserTimingGuard(neverBlocked, () => false);
+    expect(() => neverBlocked.measure("r", "missing")).toThrow(SyntaxError);
+
+    // Mark while blocked, unblock, then measure -> returns undefined.
+    let isBlocked = true;
+    let onSettings: (() => void) | undefined;
+    const afterBlockedMark = new FakePerformance();
+    installUserTimingGuard(
+      afterBlockedMark,
+      () => isBlocked,
+      (listener) => {
+        onSettings = listener;
+      },
+    );
+    expect(afterBlockedMark.mark("start")).toBeUndefined();
+    isBlocked = false;
+    onSettings?.();
+    expect(afterBlockedMark.measure("r", "start")).toBeUndefined();
+
+    // Mark before blocking, block (clearMarks), unblock, then measure -> returns undefined.
+    isBlocked = false;
+    const afterClearedMark = new FakePerformance();
+    installUserTimingGuard(
+      afterClearedMark,
+      () => isBlocked,
+      (listener) => {
+        onSettings = listener;
+      },
+    );
+    afterClearedMark.mark("before_block");
+    isBlocked = true;
+    onSettings?.();
+    isBlocked = false;
+    onSettings?.();
+    expect(afterClearedMark.measure("r", "before_block")).toBeUndefined();
+
+    // Non-SyntaxError still propagates after blocking was active.
+    const otherError = {
+      mark: () => undefined,
+      measure: () => {
+        throw new TypeError("bad measure options");
+      },
+    };
+    isBlocked = true;
+    installUserTimingGuard(otherError, () => isBlocked);
+    otherError.mark();
+    isBlocked = false;
+    expect(() => otherError.measure()).toThrow(TypeError);
+  });
 });

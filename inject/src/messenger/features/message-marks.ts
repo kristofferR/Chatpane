@@ -222,6 +222,7 @@ function startMessageMarks() {
   let receiptsPending = false;
   // Each thread read counts up; only the newest one's answer is used.
   let threadReads = 0;
+  let threadReadsInFlight = 0;
   // Bumped by Messenger's notice that a message changed: a messages read
   // started before it is stale.
   let messageNotices = 0;
@@ -513,137 +514,145 @@ function startMessageMarks() {
   const readThread = async (id: string, load: Load, attempt = 1): Promise<void> => {
     const reads = ++threadReads;
     const readGen = chatGen;
-    const read = await readMessengerDatabase(
-      load,
-      async ({ db, i64, load }) => {
-        const key = i64.of_string(id);
-        const found = (await db.tables.threads.get(key)) as {
-          threadType?: unknown;
-          memberCount?: unknown;
-          readReceiptsDisabledV2?: unknown;
-        } | null;
-        if (!found) return null;
-        const q = load("ReQL") as {
-          fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
-          toArrayAsync(query: unknown): Promise<unknown>;
-        };
-        const tables = db.tables as Record<string, unknown>;
-        const members = (await q.toArrayAsync(
-          q.fromTableAscending(tables.participants).getKeyRange(key),
-        )) as {
-          contactId?: unknown;
-          readWatermarkTimestampMs?: unknown;
-          deliveredWatermarkTimestampMs?: unknown;
-        }[];
-        const int = (value: unknown) => messengerMillis(value, load);
-        // A read-receipt setting, as Messenger decodes it: missing is the
-        // default (0), and one that can't be read is unknown.
-        const setting = (value: unknown) => {
-          if (value == null) return 0;
-          try {
-            const number = (load("LSIntEnum") as { toNumber?(value: unknown): unknown }).toNumber?.(
-              value,
-            );
-            if (typeof number === "number" && Number.isInteger(number)) return number;
-          } catch {}
-          return int(value);
-        };
-        const meKey = me.id ? i64.of_string(me.id) : null;
-        // The account's setting: its row in Messenger's privacy settings,
-        // else the page's copy (useMWIsReadReceiptsDisabledForUser).
-        let account: number | null = null;
-        try {
-          const settings = meKey
-            ? ((await q.toArrayAsync(
-                q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey),
-              )) as { readReceiptsDisabled?: unknown }[])
-            : [];
-          if (settings[0]) account = setting(settings[0].readReceiptsDisabled);
-          else {
-            const page = (
-              load("MessengerWebPrivacySettings") as { read_receipts_disabled?: unknown }
-            ).read_receipts_disabled;
-            account = typeof page === "number" ? page : null;
-          }
-        } catch {}
-        // Messenger's notices for this chat: a receipt moving its watermarks,
-        // a read-receipt setting changing, a message's status changing.
-        if (!unwatch.length && thread === id && hooked()) {
-          const watchTable = (
-            table: unknown,
-            bound: unknown,
-            fields: string[],
-            onChange: Notice,
-          ) => {
+    threadReadsInFlight++;
+    let read: { kind: ChatKind | null; receipts: Receipts | null } | null;
+    try {
+      read = await readMessengerDatabase(
+        load,
+        async ({ db, i64, load }) => {
+          const key = i64.of_string(id);
+          const found = (await db.tables.threads.get(key)) as {
+            threadType?: unknown;
+            memberCount?: unknown;
+            readReceiptsDisabledV2?: unknown;
+          } | null;
+          if (!found) return null;
+          const q = load("ReQL") as {
+            fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
+            toArrayAsync(query: unknown): Promise<unknown>;
+          };
+          const tables = db.tables as Record<string, unknown>;
+          const members = (await q.toArrayAsync(
+            q.fromTableAscending(tables.participants).getKeyRange(key),
+          )) as {
+            contactId?: unknown;
+            readWatermarkTimestampMs?: unknown;
+            deliveredWatermarkTimestampMs?: unknown;
+          }[];
+          const int = (value: unknown) => messengerMillis(value, load);
+          // A read-receipt setting, as Messenger decodes it: missing is the
+          // default (0), and one that can't be read is unknown.
+          const setting = (value: unknown) => {
+            if (value == null) return 0;
             try {
-              const off = (
-                table as {
-                  subscribe?(onChange: Notice, bounds: unknown, fields: string[]): unknown;
-                }
-              ).subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
-              if (typeof off === "function") unwatch.push(off as () => void);
+              const number = (
+                load("LSIntEnum") as { toNumber?(value: unknown): unknown }
+              ).toNumber?.(value);
+              if (typeof number === "number" && Number.isInteger(number)) return number;
             } catch {}
+            return int(value);
           };
-          // A notice makes any read already under way stale.
-          const receiptsMoved = () => {
-            threadReads++;
-            refreshReceipts(id);
-          };
-          // A setting changed: no "read" on the old one while it's read again.
-          const settingChanged = () => {
-            withholdRead();
-            receiptsMoved();
-          };
-          watchTable(
-            tables.participants,
-            key,
-            ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
-            receiptsMoved,
-          );
-          watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
-          if (meKey)
-            watchTable(
-              tables.messaging_privacy_settings,
-              meKey,
-              ["readReceiptsDisabled"],
-              settingChanged,
-            );
-          // A message sent, failed or unsent in place: it is unknown until
-          // read again, so its old receipt goes at once.
-          watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
-            const row = (change?.value ?? change?.prevValue) as { messageId?: unknown } | undefined;
-            if (typeof row?.messageId === "string") {
-              sent.delete(row.messageId);
-              tries.delete(row.messageId);
-              missing.delete(row.messageId);
+          const meKey = me.id ? i64.of_string(me.id) : null;
+          // The account's setting: its row in Messenger's privacy settings,
+          // else the page's copy (useMWIsReadReceiptsDisabledForUser).
+          let account: number | null = null;
+          try {
+            const settings = meKey
+              ? ((await q.toArrayAsync(
+                  q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey),
+                )) as { readReceiptsDisabled?: unknown }[])
+              : [];
+            if (settings[0]) account = setting(settings[0].readReceiptsDisabled);
+            else {
+              const page = (
+                load("MessengerWebPrivacySettings") as { read_receipts_disabled?: unknown }
+              ).read_receipts_disabled;
+              account = typeof page === "number" ? page : null;
             }
-            messageNotices++;
-            messagesChanged = true;
-            schedule();
-          });
-        }
-        const participants: Participant[] = [];
-        for (const member of Array.isArray(members) ? members : []) {
-          const contact = pageId(member.contactId, load);
-          if (contact)
-            participants.push({
-              id: contact,
-              read: int(member.readWatermarkTimestampMs) ?? 0,
-              delivered: int(member.deliveredWatermarkTimestampMs) ?? 0,
+          } catch {}
+          // Messenger's notices for this chat: a receipt moving its watermarks,
+          // a read-receipt setting changing, a message's status changing.
+          if (!unwatch.length && thread === id && hooked()) {
+            const watchTable = (
+              table: unknown,
+              bound: unknown,
+              fields: string[],
+              onChange: Notice,
+            ) => {
+              try {
+                const off = (
+                  table as {
+                    subscribe?(onChange: Notice, bounds: unknown, fields: string[]): unknown;
+                  }
+                ).subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
+                if (typeof off === "function") unwatch.push(off as () => void);
+              } catch {}
+            };
+            // A notice makes any read already under way stale.
+            const receiptsMoved = () => {
+              threadReads++;
+              refreshReceipts(id);
+            };
+            // A setting changed: no "read" on the old one while it's read again.
+            const settingChanged = () => {
+              withholdRead();
+              receiptsMoved();
+            };
+            watchTable(
+              tables.participants,
+              key,
+              ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
+              receiptsMoved,
+            );
+            watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            if (meKey)
+              watchTable(
+                tables.messaging_privacy_settings,
+                meKey,
+                ["readReceiptsDisabled"],
+                settingChanged,
+              );
+            // A message sent, failed or unsent in place: it is unknown until
+            // read again, so its old receipt goes at once.
+            watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+              const row = (change?.value ?? change?.prevValue) as
+                | { messageId?: unknown }
+                | undefined;
+              if (typeof row?.messageId === "string") {
+                sent.delete(row.messageId);
+                tries.delete(row.messageId);
+                missing.delete(row.messageId);
+              }
+              messageNotices++;
+              messagesChanged = true;
+              schedule();
             });
-        }
-        return {
-          kind: chatKind(found.threadType, load("LSMessagingThreadTypeUtil") as ThreadTypes),
-          receipts: chatReceipts(
-            participants,
-            me.id,
-            int(found.memberCount),
-            receiptsOff(setting(found.readReceiptsDisabledV2), account),
-          ),
-        };
-      },
-      3000,
-    );
+          }
+          const participants: Participant[] = [];
+          for (const member of Array.isArray(members) ? members : []) {
+            const contact = pageId(member.contactId, load);
+            if (contact)
+              participants.push({
+                id: contact,
+                read: int(member.readWatermarkTimestampMs) ?? 0,
+                delivered: int(member.deliveredWatermarkTimestampMs) ?? 0,
+              });
+          }
+          return {
+            kind: chatKind(found.threadType, load("LSMessagingThreadTypeUtil") as ThreadTypes),
+            receipts: chatReceipts(
+              participants,
+              me.id,
+              int(found.memberCount),
+              receiptsOff(setting(found.readReceiptsDisabledV2), account),
+            ),
+          };
+        },
+        3000,
+      );
+    } finally {
+      if (readGen === chatGen) threadReadsInFlight = Math.max(0, threadReadsInFlight - 1);
+    }
     // Another chat, hidden/cleared, or a newer read answers instead.
     if (
       readGen !== chatGen ||
@@ -727,6 +736,7 @@ function startMessageMarks() {
     unwatch = [];
     receiptsTimer = cancelTimer(receiptsTimer);
     threadRetryTimer = cancelTimer(threadRetryTimer);
+    threadReadsInFlight = 0;
     receiptsPending = false;
     threadRetryPending = false;
     receipts = null;
@@ -1274,13 +1284,15 @@ function startMessageMarks() {
     }
     // Hidden: pause timers, stop observing structure, release detached DOM
     // nodes, and drop transient DB caches until the window returns.
+    const hadThreadReadInFlight = threadReadsInFlight > 0;
+    threadReadsInFlight = 0;
     activeGen++;
     chatGen++;
     const hadThreadRetry = Boolean(threadRetryTimer);
     cancelPendingWork();
     if (hadThreadRetry || (kindAsked && kind === null)) threadRetryPending = true;
     syncStructureObserver(null, null);
-    if (receiptsTimer || (!unwatch.length && thread && kindAsked)) {
+    if (receiptsTimer || hadThreadReadInFlight || (!unwatch.length && thread && kindAsked)) {
       receiptsTimer = cancelTimer(receiptsTimer);
       receiptsPending = true;
     }

@@ -177,9 +177,16 @@ pub(crate) fn webview2_filters() -> Vec<String> {
     filters
 }
 
-/// Hook a new Messenger window's engine up to the blocker.
-pub(crate) fn attach(window: &WebviewWindow, enabled: bool) {
+/// Initialize the process-wide flag from authoritative settings at startup,
+/// before any Messenger window attaches.
+pub(crate) fn init(enabled: bool) {
     ENABLED.store(enabled, Ordering::Release);
+}
+
+/// Hook a new Messenger window's engine up to the blocker, consuming the
+/// current process-wide setting without overwriting it from a potentially
+/// stale window-build snapshot.
+pub(crate) fn attach(window: &WebviewWindow) {
     #[cfg(target_os = "linux")]
     if CACHE_DIR.get().is_none()
         && let Ok(dir) = window.app_handle().path().app_cache_dir()

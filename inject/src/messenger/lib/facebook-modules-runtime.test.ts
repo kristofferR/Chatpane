@@ -150,3 +150,76 @@ test("Bootloader resolves pruned top-nav roots through the installed __d chain",
   expect((requireDefault("SearchCometGlobalTypeahead.react") as () => unknown)()).toBeNull();
   expect(definitions.has("MWChatSearch.react")).toBe(false);
 });
+
+test("Bootloader queued via startup stub predefines null components on the live loader", async () => {
+  type Factory = (...args: unknown[]) => unknown;
+  const queued: Array<[string, unknown, Factory, unknown]> = [];
+  const retiredCalls: string[] = [];
+  let retired = false;
+  const stubDefine = (name: string, deps: unknown, factory: Factory, flags?: unknown) => {
+    if (retired) {
+      retiredCalls.push(name);
+      return;
+    }
+    queued.push([name, deps, factory, flags]);
+  };
+
+  const definitions = new Map<string, { deps: unknown; factory: Factory; flags: unknown }>();
+  const realDefine = (name: string, deps: unknown, factory: Factory, flags?: unknown) => {
+    if (!definitions.has(name)) definitions.set(name, { deps, factory, flags });
+  };
+  const requireDefault = (name: string) => {
+    const exports: Record<string, unknown> = {};
+    const module = { exports };
+    definitions
+      .get(name)!
+      .factory(undefined, undefined, undefined, undefined, undefined, module, exports);
+    return exports.default;
+  };
+
+  const window: Record<string, unknown> = {
+    __d: stubDefine,
+    addEventListener() {},
+    setTimeout,
+    clearTimeout,
+  };
+  runInNewContext(await bundleModuleInterception(), {
+    window,
+    document: { addEventListener() {} },
+    HTMLMediaElement: class {},
+    Element: class {},
+    navigator: { platform: "Linux" },
+    performance: { now: () => 0 },
+    setTimeout,
+    clearTimeout,
+  });
+
+  const bootloader = {
+    enableBootload(_map: Record<string, unknown>) {},
+    loadModules() {},
+  };
+  // Bootloader is queued through the startup stub before the real loader arrives.
+  (window.__d as typeof stubDefine)(
+    "Bootloader",
+    ["BootloaderConfig"],
+    (...args: unknown[]) => {
+      (args[6] as Record<string, unknown>).default = bootloader;
+    },
+    98,
+  );
+
+  // Real loader installs and replays queued definitions.
+  retired = true;
+  window.__d = realDefine;
+  for (const [name, deps, factory, flags] of queued) {
+    (window.__d as typeof realDefine)(name, deps, factory, flags);
+  }
+  expect(requireDefault("Bootloader")).toBe(bootloader);
+
+  bootloader.enableBootload({
+    "SearchCometGlobalTypeahead.react": { r: ["search-bundle"] },
+  });
+  expect(retiredCalls).toEqual([]);
+  expect(definitions.get("SearchCometGlobalTypeahead.react")?.deps).toEqual([]);
+  expect((requireDefault("SearchCometGlobalTypeahead.react") as () => unknown)()).toBeNull();
+});

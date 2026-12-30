@@ -1362,6 +1362,7 @@ pub fn run() {
             #[cfg(not(target_os = "linux"))]
             let mut settings = load_settings(app.handle());
             *app.state::<AppState>().settings.lock().unwrap() = settings.clone();
+            telemetry_blocker::init(settings.block_telemetry);
 
             // Before the first window, so it can be translucent from the start.
             backdrop::init(app.handle());
