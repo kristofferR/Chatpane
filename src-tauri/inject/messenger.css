@@ -299,9 +299,10 @@ div[role="banner"] div[role="navigation"] {
   box-shadow: 0 1px 0 var(--mwp-message-row-background);
 }
 
-/* Scope style containment to virtualized message and chat-list rows without
-   introducing a stacking context or containing block (which `layout` would). */
-[role="main"] [role="log"] [data-scope="messages_table"],
+/* Scope style containment to virtualized chat-list rows without introducing a
+   stacking context or containing block (which `layout` would). Message rows
+   stay uncontained because themes such as github.css / github-split.css
+   increment running line-number counters across `[data-scope="messages_table"]`. */
 [role="navigation"] [role="grid"] [role="row"] {
   contain: style;
 }

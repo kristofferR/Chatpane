@@ -23529,12 +23529,28 @@ ${text2}`)) {
       }
       return false;
     };
+    const DIALOG_OR_BANNER = `${DIALOG2}, ${BANNER}`;
     const SCROLL_LIST_SEL = '[role="log"], [role="grid"]';
+    const hasDialogOrBanner = (nodes) => {
+      for (const node of nodes) {
+        if (node instanceof Element && (node.matches(DIALOG_OR_BANNER) || node.querySelector(DIALOG_OR_BANNER)))
+          return true;
+      }
+      return false;
+    };
     new MutationObserver((records) => {
       const idle = viewers.size === 0 && candidates.size === 0 && !!surface?.isConnected;
       for (const record5 of records) {
         const target = record5.target;
         if (idle && target instanceof Element && target.closest(SCROLL_LIST_SEL)) {
+          if (record5.type === "attributes" && (record5.attributeName === "role" || target.closest(DIALOG_OR_BANNER)) && affectsControls(target)) {
+            schedule2();
+            return;
+          }
+          if (record5.type === "childList" && hasDialogOrBanner(record5.addedNodes)) {
+            schedule2();
+            return;
+          }
           continue;
         }
         if (target instanceof Element && affectsControls(target)) {

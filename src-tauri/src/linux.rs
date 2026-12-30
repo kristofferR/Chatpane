@@ -266,7 +266,9 @@ struct PowerSupplySnapshot {
 /// on battery.
 fn is_ac_power_from_supplies(supplies: &[PowerSupplySnapshot]) -> bool {
     let mut has_system_battery = false;
-    let mut battery_not_discharging = false;
+    let mut has_charging_battery = false;
+    let mut has_discharging_battery = false;
+    let mut has_idle_battery = false;
 
     for supply in supplies {
         if supply
@@ -283,17 +285,21 @@ fn is_ac_power_from_supplies(supplies: &[PowerSupplySnapshot]) -> bool {
         }
         if supply.kind.eq_ignore_ascii_case("Battery") {
             has_system_battery = true;
-            if let Some(status) = supply.status.as_deref()
-                && (status.eq_ignore_ascii_case("Charging")
-                    || status.eq_ignore_ascii_case("Full")
-                    || status.eq_ignore_ascii_case("Not charging"))
-            {
-                battery_not_discharging = true;
+            if let Some(status) = supply.status.as_deref() {
+                if status.eq_ignore_ascii_case("Charging") {
+                    has_charging_battery = true;
+                } else if status.eq_ignore_ascii_case("Discharging") {
+                    has_discharging_battery = true;
+                } else if status.eq_ignore_ascii_case("Full")
+                    || status.eq_ignore_ascii_case("Not charging")
+                {
+                    has_idle_battery = true;
+                }
             }
         }
     }
 
-    !has_system_battery || battery_not_discharging
+    !has_system_battery || has_charging_battery || (!has_discharging_battery && has_idle_battery)
 }
 
 fn read_sysfs_ac_power() -> bool {
@@ -1044,5 +1050,31 @@ mod tests {
             status: Some("Full".into()),
         }];
         assert!(is_ac_power_from_supplies(&laptop_full));
+
+        // Dual-battery laptop on battery: one battery Full / Not charging while
+        // the other is Discharging and Mains is offline must stay on battery.
+        for idle_status in ["Full", "Not charging"] {
+            let dual_battery = vec![
+                PowerSupplySnapshot {
+                    kind: "Mains".into(),
+                    scope: None,
+                    online: Some(false),
+                    status: None,
+                },
+                PowerSupplySnapshot {
+                    kind: "Battery".into(),
+                    scope: Some("System".into()),
+                    online: None,
+                    status: Some(idle_status.into()),
+                },
+                PowerSupplySnapshot {
+                    kind: "Battery".into(),
+                    scope: Some("System".into()),
+                    online: None,
+                    status: Some("Discharging".into()),
+                },
+            ];
+            assert!(!is_ac_power_from_supplies(&dual_battery));
+        }
     }
 }
