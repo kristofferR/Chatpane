@@ -20,6 +20,8 @@ export const MIN_CHAT_WIDTH = 360;
 export const MIN_DETAILS_WIDTH = 300;
 /** The chat list never drags narrower than this. */
 export const MIN_LIST_WIDTH = 200;
+/** Space reserved for a side-by-side details pane; set on <html> only while one is open. */
+export const DETAILS_RESERVE_VAR = "--chatpane-details-reserve";
 
 const width = (value: unknown): number | null => {
   if (typeof value !== "number" || !Number.isFinite(value)) return null;
@@ -76,11 +78,12 @@ export function dragBounds(
 
 /**
  * The cap on a stored width, relative to the pane's flex row, so a narrower
- * window shrinks the pane instead of squeezing the chat.
+ * window shrinks the pane instead of squeezing the chat. The chat list reserves
+ * room for the details pane only while details are open beside the chat.
  */
 export function paneCap(pane: Pane): string {
   return pane === "list"
-    ? `calc(100% - ${MIN_CHAT_WIDTH + MIN_DETAILS_WIDTH}px)`
+    ? `calc(100% - ${MIN_CHAT_WIDTH}px - var(${DETAILS_RESERVE_VAR}, 0px))`
     : `calc(100% - ${MIN_CHAT_WIDTH}px)`;
 }
 

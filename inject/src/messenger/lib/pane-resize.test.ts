@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import {
+  DETAILS_RESERVE_VAR,
   dragBounds,
   dragWidth,
   edgeSide,
   MIN_CHAT_WIDTH,
   PANE_WIDTH_MAX,
   PANE_WIDTH_MIN,
+  paneCap,
   paneWidthCss,
   sanitizePaneWidths,
 } from "./pane-resize";
@@ -50,8 +52,14 @@ describe("dragging", () => {
   });
 });
 
-test("only stored widths get a rule", () => {
+test("only stored widths get a rule and list cap reserves details dynamically", () => {
+  expect(paneCap("list")).toBe(
+    `calc(100% - ${MIN_CHAT_WIDTH}px - var(${DETAILS_RESERVE_VAR}, 0px))`,
+  );
+  expect(paneCap("details")).toBe(`calc(100% - ${MIN_CHAT_WIDTH}px)`);
   const css = paneWidthCss({ list: 280, details: null }, { list: ".l", details: ".d" });
-  expect(css).toContain(".l { flex: 0 0 280px !important; width: 280px !important;");
+  expect(css).toContain(
+    `.l { flex: 0 0 280px !important; width: 280px !important; max-width: ${paneCap("list")} !important; }`,
+  );
   expect(css).not.toContain(".d");
 });
