@@ -1,6 +1,7 @@
 import { describe, expect, mock, test } from "bun:test";
 import {
   installResourceTimingBufferCap,
+  installUserTimingGuard,
   isBlockedTelemetryUrl,
   RESOURCE_TIMING_BUFFER_CAP,
 } from "./telemetry";
@@ -252,5 +253,145 @@ describe("installResourceTimingBufferCap", () => {
       ),
     ).not.toThrow();
     expect(() => installResourceTimingBufferCap(undefined, () => true)).not.toThrow();
+  });
+});
+
+describe("installUserTimingGuard", () => {
+  class FakePerformance {
+    entries: string[] = [];
+    receivers: unknown[] = [];
+    clears = 0;
+    mark(name: string) {
+      this.receivers.push(this);
+      this.entries.push(`mark:${name}`);
+      return { name };
+    }
+    measure(name: string, start?: string) {
+      this.receivers.push(this);
+      if (start && !this.entries.includes(`mark:${start}`)) throw new SyntaxError("no mark");
+      this.entries.push(`measure:${name}`);
+      return { name };
+    }
+    clearMarks() {
+      this.clears++;
+      this.entries = this.entries.filter((entry) => !entry.startsWith("mark:"));
+    }
+    clearMeasures() {
+      this.entries = this.entries.filter((entry) => !entry.startsWith("measure:"));
+    }
+  }
+
+  test("records nothing while blocked and clears earlier entries once", () => {
+    let blockedTelemetry = false;
+    let onSettings: (() => void) | undefined;
+    const perf = new FakePerformance();
+    perf.mark("before");
+    installUserTimingGuard(
+      perf,
+      () => blockedTelemetry,
+      (listener) => {
+        onSettings = listener;
+      },
+    );
+    // Not blocked at install: nothing is cleared, calls pass through.
+    expect(perf.clears).toBe(0);
+    expect(perf.mark("live")).toEqual({ name: "live" });
+    expect(perf.receivers.at(-1)).toBe(perf);
+
+    blockedTelemetry = true;
+    onSettings?.();
+    expect(perf.entries).toEqual([]);
+    expect(perf.clears).toBe(1);
+    // A missing start mark must not throw for measure either.
+    expect(perf.mark("range_start")).toBeUndefined();
+    expect(perf.measure("range", "range_start")).toBeUndefined();
+    expect(perf.entries).toEqual([]);
+    onSettings?.();
+    expect(perf.clears).toBe(1);
+
+    blockedTelemetry = false;
+    onSettings?.();
+    expect(perf.mark("after")).toEqual({ name: "after" });
+    expect(perf.measure("after-range", "after")).toEqual({ name: "after-range" });
+    expect(perf.entries).toEqual(["mark:after", "measure:after-range"]);
+
+    blockedTelemetry = true;
+    onSettings?.();
+    expect(perf.clears).toBe(2);
+    expect(perf.entries).toEqual([]);
+  });
+
+  test("clears at install when blocking is already on and tolerates missing APIs", () => {
+    const perf = new FakePerformance();
+    perf.mark("boot");
+    installUserTimingGuard(perf, () => true);
+    expect(perf.entries).toEqual([]);
+    expect(perf.mark("x")).toBeUndefined();
+
+    expect(() => installUserTimingGuard(undefined, () => true)()).not.toThrow();
+    const partial = {};
+    expect(() => installUserTimingGuard(partial, () => true)()).not.toThrow();
+    expect(partial).toEqual({});
+  });
+
+  test("passes calls through when the setting cannot be read", () => {
+    const perf = new FakePerformance();
+    installUserTimingGuard(perf, () => {
+      throw new Error("settings unavailable");
+    });
+    expect(perf.mark("x")).toEqual({ name: "x" });
+  });
+
+  test("suppresses missing-mark SyntaxError on measure only after blocking has been active", () => {
+    // Never blocked: missing-mark SyntaxError propagates.
+    const neverBlocked = new FakePerformance();
+    installUserTimingGuard(neverBlocked, () => false);
+    expect(() => neverBlocked.measure("r", "missing")).toThrow(SyntaxError);
+
+    // Mark while blocked, unblock, then measure -> returns undefined.
+    let isBlocked = true;
+    let onSettings: (() => void) | undefined;
+    const afterBlockedMark = new FakePerformance();
+    installUserTimingGuard(
+      afterBlockedMark,
+      () => isBlocked,
+      (listener) => {
+        onSettings = listener;
+      },
+    );
+    expect(afterBlockedMark.mark("start")).toBeUndefined();
+    isBlocked = false;
+    onSettings?.();
+    expect(afterBlockedMark.measure("r", "start")).toBeUndefined();
+
+    // Mark before blocking, block (clearMarks), unblock, then measure -> returns undefined.
+    isBlocked = false;
+    const afterClearedMark = new FakePerformance();
+    installUserTimingGuard(
+      afterClearedMark,
+      () => isBlocked,
+      (listener) => {
+        onSettings = listener;
+      },
+    );
+    afterClearedMark.mark("before_block");
+    isBlocked = true;
+    onSettings?.();
+    isBlocked = false;
+    onSettings?.();
+    expect(afterClearedMark.measure("r", "before_block")).toBeUndefined();
+
+    // Non-SyntaxError still propagates after blocking was active.
+    const otherError = {
+      mark: () => undefined,
+      measure: () => {
+        throw new TypeError("bad measure options");
+      },
+    };
+    isBlocked = true;
+    installUserTimingGuard(otherError, () => isBlocked);
+    otherError.mark();
+    isBlocked = false;
+    expect(() => otherError.measure()).toThrow(TypeError);
   });
 });

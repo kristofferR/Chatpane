@@ -29,11 +29,11 @@
 
 export const READ_AHEAD = {
   /** Chats read ahead per round. */
-  chats: 6,
+  chats: 4,
   /** Rows read from the thread index to find them (some are plain or archived). */
   rowsRead: 36,
-  /** Messages per chat: a viewport's worth, plus a little headroom for scrolling up. */
-  messages: 20,
+  /** Messages per chat. Messenger also preloads the row under the pointer. */
+  messages: 15,
   /** Rounds start at most this often, however often they are asked for. */
   minGapMs: 20_000,
   /** Between chats; the worker reads its own store. */

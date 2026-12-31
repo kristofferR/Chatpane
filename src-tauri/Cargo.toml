@@ -221,4 +221,6 @@ opt-level = "s"
 strip = true
 
 [dev-dependencies]
+# Reads the WebKit telemetry rules as regexes (telemetry_blocker.rs tests).
+regex = "1"
 ts-rs = { version = "12", features = ["no-serde-warnings"] }

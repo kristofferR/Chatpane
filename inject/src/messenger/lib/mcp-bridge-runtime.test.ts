@@ -65,6 +65,7 @@ interface BridgeHarness {
     querySelectorAll(selector: string): FakeElement[];
   };
   execute(code: string): unknown;
+  executeAsync(code: string): Promise<unknown>;
   sessionStorage: {
     getItem(key: string): string | null;
     setItem(key: string, value: string): void;
@@ -185,6 +186,23 @@ function createHarness(
       } catch {
         return result;
       }
+    },
+    async executeAsync(code) {
+      emissions.length = 0;
+      const handler = listeners.get("execute-js");
+      if (!handler) throw new Error("execute-js listener was not registered");
+      handler({ payload: { _payload: code, _correlationId: "test" } });
+      for (let turn = 0; turn < 50; turn++) {
+        const response = emissions.find(
+          (emission) => emission.event === "execute-js-response-test",
+        );
+        if (response?.payload && typeof response.payload === "object") {
+          const result = (response.payload as { result?: unknown }).result;
+          return typeof result === "string" ? JSON.parse(result) : result;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      throw new Error("execute-js did not emit a response");
     },
     sessionStorage,
     window,
@@ -643,5 +661,151 @@ describe("runtime MCP page-map bounds", () => {
     second.readyState = FakeWebSocket.CLOSED;
     const third = new WS("wss://edge-chat.facebook.com/streamcontroller");
     expect(perf.socketRefs.map((entry) => entry.socket)).toEqual([third]);
+  });
+});
+
+describe("runtime MCP memory forensics", () => {
+  test("audits memory holders without leaking text, URLs or module names", () => {
+    const secret = "SECRET-1234567890";
+    const element = (tag: string, attributes: Record<string, string>, text = "") => {
+      const node = new FakeElement(tag, text);
+      for (const [name, value] of Object.entries(attributes)) node.setAttribute(name, value);
+      return node;
+    };
+    const image = (src: string, width: number, height: number) =>
+      Object.assign(element("img", { src }), {
+        currentSrc: src,
+        complete: true,
+        naturalWidth: width,
+        naturalHeight: height,
+      });
+    const scripts = [
+      element("script", { src: `https://static.xx.fbcdn.net/${secret}.js` }),
+      element("script", {}, `var x = "${secret}";`),
+      element("script", { "data-sjs": "", type: "application/json" }, `{"t":"${secret}"}`),
+    ];
+    const links = [
+      element("link", { rel: "preload", href: `https://example.com/${secret}` }),
+      element("link", { rel: "stylesheet preload" }),
+      element("link", { rel: secret }),
+      element("link", { rel: "secretcontactname" }),
+    ];
+    const images = [
+      image(`https://scontent.xx.fbcdn.net/${secret}.jpg`, 1000, 1000),
+      image(`blob:https://www.facebook.com/${secret}`, 500, 400),
+      image("data:image/png;base64,AAAA", 0, 0),
+    ];
+    const frames = [
+      Object.assign(element("iframe", { src: `https://www.fbsbx.com/${secret}` }), {
+        contentDocument: null,
+      }),
+      Object.assign(element("iframe", {}), { contentDocument: {} }),
+    ];
+    const byTag: Record<string, FakeElement[]> = {
+      script: scripts,
+      link: links,
+      img: images,
+      iframe: frames,
+      style: [element("style", {}, `.${secret}{}`)],
+    };
+    const harness = createHarness(new FakeElement("div"), (window) => {
+      window.performance = {
+        now: () => 1234.4,
+        getEntriesByType: (type: string) =>
+          ({ resource: [1, 2, 3], mark: [1], measure: [1, 2], paint: [1, 2] })[type] ?? [],
+        memory: { usedJSHeapSize: 50 * 1048576, totalJSHeapSize: 80 * 1048576 },
+      };
+      window.require = (name: string) => {
+        if (name !== "__debug") throw new Error(`Requiring unknown module "${name}"`);
+        return {
+          modulesMap: {
+            [`${secret}Module`]: { exports: {} },
+            RelayModernStore: { exports: undefined },
+            RelayRuntime: { exports: {} },
+          },
+        };
+      };
+    });
+    harness.document.querySelectorAll = (selector) =>
+      selector === "*" ? Object.values(byTag).flat() : (byTag[selector] ?? []);
+    Object.assign(harness.document, {
+      styleSheets: [
+        { cssRules: [1, 2, 3] },
+        {
+          get cssRules(): never {
+            throw new Error("SecurityError");
+          },
+        },
+      ],
+      adoptedStyleSheets: [{}],
+    });
+
+    const audit = harness.execute("__chatpane_mcp_memory_audit_probe__");
+    expect(audit).toEqual({
+      uptimeMs: 1234,
+      domNodes: 13,
+      scripts: {
+        external: 1,
+        inline: { count: 1, utf16Bytes: `var x = "${secret}";`.length * 2 },
+        dataSjs: { count: 1, utf16Bytes: `{"t":"${secret}"}`.length * 2 },
+      },
+      links: { preload: 2, stylesheet: 1, other: 2 },
+      styles: { sheets: 2, adopted: 1, readable: 1, unreadable: 1, rules: 3, styleElements: 1 },
+      performanceEntries: {
+        resource: 3,
+        mark: 1,
+        measure: 2,
+        paint: 2,
+        longtask: 0,
+        navigation: 0,
+        event: 0,
+      },
+      jsHeap: { usedMB: 50, totalMB: 80 },
+      images: {
+        total: 3,
+        decoded: 2,
+        decodedMegapixels: 1.2,
+        blob: 1,
+        blobMegapixels: 0.2,
+        data: 1,
+      },
+      frames: { total: 2, sameOrigin: 1, crossOrigin: 1 },
+      modules: { defined: 3, initialized: 2, relay: 2 },
+      instrumentedModules: null,
+    });
+    expect(JSON.stringify(audit)).not.toContain("SECRET");
+    expect(JSON.stringify(audit)).not.toContain("secretcontactname");
+  });
+
+  test("source probe sends cookies to Facebook but not to its CORS-wildcard CDN", async () => {
+    const calls: Array<{ host: string; credentials: unknown }> = [];
+    const originalFetch = globalThis.fetch;
+    const originalEntries = performance.getEntriesByType;
+    globalThis.fetch = (async (url: string, init?: RequestInit) => {
+      calls.push({ host: new URL(url).hostname, credentials: init?.credentials });
+      return new Response('__d("ExampleBanzaiLogger",[],function(){});');
+    }) as typeof fetch;
+    performance.getEntriesByType = ((type: string) =>
+      type === "resource"
+        ? [
+            { name: "https://static.xx.fbcdn.net/rsrc.php/v4/a.js" },
+            { name: "https://www.facebook.com/static_resources/webworker/init_script/" },
+          ]
+        : []) as typeof performance.getEntriesByType;
+    try {
+      const harness = createHarness(new FakeElement("div"));
+      const result = (await harness.executeAsync("__chatpane_mcp_source_probe__")) as {
+        scanned: number;
+        failures: number;
+      };
+      expect(result).toMatchObject({ scanned: 2, failures: 0 });
+      expect(calls).toEqual([
+        { host: "static.xx.fbcdn.net", credentials: "omit" },
+        { host: "www.facebook.com", credentials: "include" },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+      performance.getEntriesByType = originalEntries;
+    }
   });
 });

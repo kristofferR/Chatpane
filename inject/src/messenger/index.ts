@@ -21,7 +21,9 @@ import { initConversationExport } from "./features/conversation-export";
 import { initCookieAutoDecline } from "./features/cookie-consent";
 import { initDownloadAnchors } from "./features/download-anchors";
 import { initEmojiImageLoading } from "./features/emoji-images";
+import { initFacebookBootloader } from "./features/facebook-bootloader";
 import { initFacebookModuleInterception } from "./features/facebook-modules";
+import { initFacebookStores } from "./features/facebook-stores";
 import { initFacebookWorkerOptimization } from "./features/facebook-workers";
 import { initForceTheme, initThemeMarkers } from "./features/force-theme";
 import { initFullscreenPolyfill } from "./features/fullscreen";
@@ -94,6 +96,8 @@ function main() {
   initFeature("facebook-workers", initFacebookWorkerOptimization);
   // Must run before any Facebook module definitions execute.
   initFeature("facebook-modules", initFacebookModuleInterception);
+  initFeature("facebook-bootloader", initFacebookBootloader);
+  initFeature("facebook-stores", initFacebookStores);
   // Must patch WebSocket/MessagePort before Messenger opens its socket.
   initFeature("typing-block", initTypingBlock);
   // Must run before Facebook assigns eager sources to its emoji images.

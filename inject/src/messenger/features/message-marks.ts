@@ -22,12 +22,20 @@ import { t, timeOfDay } from "../../i18n";
 import { defaultExport, type Load, pageRequire } from "../lib/facebook-loader";
 import {
   type ChatKind,
+  capMap,
+  capSet,
   chatKind,
   chatReceipts,
+  type FetchProgress,
   handleFor,
+  MESSAGE_FETCH_TIERS,
   MESSAGE_ROW,
   type MessageRow,
+  MISSING_CACHE_LIMIT,
+  mergeSentEntries,
   messageMarks,
+  needsDeeperFetch,
+  nextFetchTier,
   OWN_COLUMN,
   type Participant,
   REACTION_PILL,
@@ -38,13 +46,16 @@ import {
   receiptsOff,
   SENDER_PICTURE,
   type Sent,
+  selectFetchLimit,
   sendState,
   type ThreadTypes,
+  TRIES_CACHE_LIMIT,
 } from "../lib/message-marks";
 import { readMessengerDatabase } from "../lib/messenger-db";
-import { whenMessengerReady } from "../lib/messenger-surface";
+import { onRouteChange, whenMessengerReady } from "../lib/messenger-surface";
 import { messengerMillis, pageId } from "../lib/page-notifications";
 import { accountId, threadIdFromHref } from "../lib/threads";
+import { LIST_CHANGED_EVENT } from "./theme-marks";
 
 const HOOKS_ATTR = "data-chatpane-theme-hooks";
 const HIDE_NAMES = "data-chatpane-hide-names";
@@ -58,8 +69,8 @@ const ME_VARS = [
   "--chatpane-me-handle",
   "--chatpane-me-handle-length",
 ] as const;
-// Messenger's database holds about this many of a chat's newest messages.
-const NEWEST = 1000;
+// Progressive DB hydration (MESSAGE_FETCH_TIERS: 120 -> 300 -> 1000) reads
+// only recent messages first and widens when older rendered rows are missing.
 const READ_EVERY_MS = 3_000;
 /** How often a message the database doesn't hold is asked for. */
 const READ_TRIES = 3;
@@ -81,10 +92,31 @@ const cssUrl = (url: string) => `url(${JSON.stringify(url)})`;
 /** MAWVault's at-rest marker: such text is sealed, not a name. */
 const VAULTED = /\d{10}##\d{10}/;
 /** Senders whose names are remembered; one chat shows far fewer. */
-const NAMES_KEEP = 500;
-/** How often the open chat's log is looked for while the marks are on. */
-const WATCH_MS = 1_000;
+const NAMES_KEEP = 250;
 const TOOLBAR = '[role="toolbar"]';
+
+/** Whether `node`'s ancestor chain still matches `ancestors` (O(depth), no DOM queries). */
+function sameAncestors(node: Element, ancestors: readonly Element[]): boolean {
+  let current = node.parentElement;
+  for (let i = 0; i < ancestors.length; i++) {
+    if (current !== ancestors[i]) return false;
+    current = current.parentElement;
+  }
+  return current === null;
+}
+
+const emptyProgress = (): FetchProgress => ({
+  hydratedLimit: 0,
+  tier0OldestAt: null,
+  hydratedOldestAt: null,
+  exhaustedLimit: null,
+});
+
+function readRowIds(scope: Element): { id: string | null }[] {
+  return [...scope.querySelectorAll<HTMLElement>(MESSAGE_ROW)].map((element) => ({
+    id: element.getAttribute("data-message-id"),
+  }));
+}
 
 /** The toolbar or its wrappers, but never a row that also contains a toolbar. */
 function isToolbarNode(node: Node): boolean {
@@ -142,6 +174,12 @@ function startMessageMarks() {
   const hooked = () => root.hasAttribute(HOOKS_ATTR);
   let log: Element | null = null;
   let scheduled = false;
+  let frame = 0;
+
+  // Bumped whenever the feature turns off or hides so in-flight DB reads cannot
+  // repopulate cleared caches; `chatGen` also bumps on thread changes.
+  let activeGen = 0;
+  let chatGen = 0;
 
   // What Messenger's database says about the open chat. A message it doesn't
   // hold yet is asked for again, a few times (an old one never comes).
@@ -150,11 +188,16 @@ function startMessageMarks() {
   const tries = new Map<string, number>();
   // Messages a read that worked didn't hold: older than the database keeps.
   const missing = new Set<string>();
+  let progress = emptyProgress();
+  let lastAttemptedLimit = 0;
   let readAt = 0;
-  let retryTimer = 0;
+  let readRetryTimer = 0;
   let reading = false;
   const names = new Map<string, string>();
   const namesAsked = new Set<string>();
+  const nameTries = new Map<string, number>();
+  const nameRetryPending = new Set<string>();
+  let nameRetryTimer = 0;
   let me: {
     id: string | null;
     name: string | null;
@@ -164,34 +207,123 @@ function startMessageMarks() {
   // Your name, username and picture, once Messenger's database answers.
   let profileRead = false;
   let readingMe = false;
+  let profileTries = 0;
+  let profileRetryTimer = 0;
   // The open chat's kind and receipts, once its thread is read; asked once
   // per chat, then again whenever Messenger writes a receipt for it.
   let kind: ChatKind | null = null;
   let receipts: Receipts | null = null;
   let kindAsked = false;
+  let threadRetryTimer = 0;
+  let threadRetryPending = false;
   // Messenger's change notices for the open chat, while subscribed.
   let unwatch: (() => void)[] = [];
   let receiptsTimer = 0;
+  let receiptsPending = false;
   // Each thread read counts up; only the newest one's answer is used.
   let threadReads = 0;
+  let threadReadsInFlight = 0;
   // Bumped by Messenger's notice that a message changed: a messages read
   // started before it is stale.
   let messageNotices = 0;
   // A message's send status or unsent flag changed: read the messages again.
   let messagesChanged = false;
+  // Silent rehydration after caches were dropped while hidden.
+  let hadSentBeforeHide = false;
+  let rehydratingAfterHide = false;
+
+  const cancelTimer = (id: number) => {
+    if (id) clearTimeout(id);
+    return 0;
+  };
+
+  const cancelPendingWork = () => {
+    scheduled = false;
+    if (frame) {
+      cancelAnimationFrame(frame);
+      frame = 0;
+    }
+    readRetryTimer = cancelTimer(readRetryTimer);
+    nameRetryTimer = cancelTimer(nameRetryTimer);
+    nameRetryPending.clear();
+    profileRetryTimer = cancelTimer(profileRetryTimer);
+    threadRetryTimer = cancelTimer(threadRetryTimer);
+  };
+
+  const clearTransientCaches = () => {
+    sent.clear();
+    tries.clear();
+    missing.clear();
+    names.clear();
+    namesAsked.clear();
+    nameTries.clear();
+    nameRetryPending.clear();
+    progress = emptyProgress();
+    lastAttemptedLimit = 0;
+    readAt = 0;
+    reading = false;
+    readingMe = false;
+  };
 
   const contactOf = (load: Load, id: string) =>
     readMessengerDatabase(load, ({ db, i64 }) =>
       (db.tables.contacts as { get(key: unknown): Promise<unknown> }).get(i64.of_string(id)),
     ) as Promise<{ name?: unknown; username?: unknown } | null>;
 
-  /** Read the chat's newest messages; each of `asked` it doesn't answer counts a try. */
-  const readChat = async (id: string, load: Load, asked: string[]) => {
-    clearTimeout(retryTimer);
-    retryTimer = 0;
+  const scheduleReadRetry = (wait: number) => {
+    if (readRetryTimer || !hooked() || document.hidden) return;
+    readRetryTimer = window.setTimeout(() => {
+      readRetryTimer = 0;
+      schedule();
+    }, wait);
+  };
+
+  const scheduleNameRetry = (id: string) => {
+    const attempt = (nameTries.get(id) ?? 0) + 1;
+    nameTries.set(id, attempt);
+    capMap(nameTries, NAMES_KEEP);
+    if (attempt >= READ_TRIES) return;
+    nameRetryPending.add(id);
+    if (nameRetryTimer || !hooked() || document.hidden) return;
+    nameRetryTimer = window.setTimeout(() => {
+      nameRetryTimer = 0;
+      if (!hooked() || document.hidden) return;
+      for (const pendingId of nameRetryPending) namesAsked.delete(pendingId);
+      nameRetryPending.clear();
+      schedule();
+    }, READ_EVERY_MS);
+  };
+
+  const scheduleProfileRetry = () => {
+    if (
+      profileRetryTimer ||
+      !hooked() ||
+      document.hidden ||
+      profileRead ||
+      profileTries >= READ_TRIES
+    )
+      return;
+    profileRetryTimer = window.setTimeout(() => {
+      profileRetryTimer = 0;
+      if (!hooked() || document.hidden || profileRead) return;
+      watch();
+    }, READ_EVERY_MS);
+  };
+
+  /** Read the chat's newest `limit` messages; escalate progressively if older rendered rows remain missing. */
+  const readChat = async (
+    id: string,
+    load: Load,
+    asked: string[],
+    visibleIds: ReadonlySet<string>,
+    limit: number,
+  ) => {
+    readRetryTimer = cancelTimer(readRetryTimer);
     reading = true;
+    lastAttemptedLimit = Math.max(lastAttemptedLimit, limit);
     readAt = Date.now();
     const notices = messageNotices;
+    const readGen = chatGen;
     try {
       const rows = await readMessengerDatabase(
         load,
@@ -204,27 +336,40 @@ function startMessageMarks() {
           };
           const messages = (db.tables as Record<string, unknown>).messages;
           return q.toArrayAsync(
-            q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(NEWEST),
+            q.fromTableDescending(messages).getKeyRange(i64.of_string(id)).take(limit),
           );
         },
         3000,
       );
-      // Another chat, or a read that started before a message changed: it
-      // answers nothing (the notice has the chat read again).
-      if (thread !== id || notices !== messageNotices) return;
+      // Another chat, hidden/cleared, or a read that started before a message
+      // changed: it answers nothing (the notice has the chat read again).
+      if (
+        readGen !== chatGen ||
+        thread !== id ||
+        notices !== messageNotices ||
+        !hooked() ||
+        document.hidden
+      )
+        return;
       // A failed read (not ready, or too slow) answers nothing: the messages
       // are asked about again, at most every 3 s, without using up their tries.
       if (!Array.isArray(rows)) return;
       // Every message the read held, also one it couldn't make sense of.
       const returned = new Set<string>();
-      for (const row of rows as {
+      const validEntries: [string, Sent][] = [];
+      const baseTier = MESSAGE_FETCH_TIERS[0];
+      let fetchedOldestAt: number | null = null;
+      let baseOldestAt: number | null = null;
+      const typedRows = rows as {
         messageId?: unknown;
         senderId?: unknown;
         timestampMs?: unknown;
         sendStatusV2?: unknown;
         isAdminMessage?: unknown;
         isUnsent?: unknown;
-      }[]) {
+      }[];
+      for (let i = 0; i < typedRows.length; i++) {
+        const row = typedRows[i]!;
         const sender = pageId(row.senderId, load);
         const at = messengerMillis(row.timestampMs, load);
         // Admin lines and unsent messages show no receipt, as in Messenger.
@@ -233,51 +378,99 @@ function startMessageMarks() {
             ? "none"
             : sendState(messengerMillis(row.sendStatusV2, load));
         if (typeof row.messageId === "string") returned.add(row.messageId);
-        if (typeof row.messageId === "string" && sender && at)
-          sent.set(row.messageId, { sender, at, state });
+        if (typeof row.messageId === "string" && sender && at) {
+          validEntries.push([row.messageId, { sender, at, state }]);
+          if (fetchedOldestAt === null || at < fetchedOldestAt) fetchedOldestAt = at;
+          if (i < baseTier && (baseOldestAt === null || at < baseOldestAt)) baseOldestAt = at;
+        }
       }
-      // One the database doesn't hold is asked about a few times; one still
-      // sending, until it has sent (mark keeps asking, at most every 3 s).
-      for (const message of asked) {
-        if (!returned.has(message)) missing.add(message);
-        if (!sent.has(message)) tries.set(message, (tries.get(message) ?? 0) + 1);
+
+      const liveRows = log?.isConnected ? readRowIds(log) : asked.map((mid) => ({ id: mid }));
+      const liveVisible = new Set<string>(visibleIds);
+      for (const row of liveRows) if (row.id) liveVisible.add(row.id);
+
+      mergeSentEntries(sent, validEntries, liveVisible);
+
+      if (typedRows.length >= baseTier && baseOldestAt !== null) {
+        progress.tier0OldestAt = baseOldestAt;
+      } else if (typedRows.length < baseTier) {
+        progress.tier0OldestAt = null;
+      }
+      if (limit >= progress.hydratedLimit) {
+        progress.hydratedLimit = limit;
+        progress.hydratedOldestAt = fetchedOldestAt;
+      }
+      if (typedRows.length < limit) {
+        progress.exhaustedLimit =
+          progress.exhaustedLimit === null ? limit : Math.min(progress.exhaustedLimit, limit);
+      } else if (progress.exhaustedLimit !== null && limit >= progress.exhaustedLimit) {
+        progress.exhaustedLimit = null;
+      }
+
+      const unreturned = asked.filter((message) => !returned.has(message));
+      const canEscalate =
+        unreturned.length > 0 &&
+        typedRows.length >= limit &&
+        nextFetchTier(limit) !== null &&
+        needsDeeperFetch(liveRows, sent, new Set(unreturned), fetchedOldestAt);
+
+      if (!canEscalate) {
+        // One the database doesn't hold is asked about a few times; one still
+        // sending, until it has sent (mark keeps asking, at most every 3 s).
+        for (const message of asked) {
+          if (!returned.has(message)) missing.add(message);
+          if (!sent.has(message) && (!returned.has(message) || liveVisible.has(message)))
+            tries.set(message, (tries.get(message) ?? 0) + 1);
+        }
+        capSet(missing, MISSING_CACHE_LIMIT, liveVisible);
+        capMap(tries, TRIES_CACHE_LIMIT, liveVisible);
       }
       // Without Messenger's change notices, receipts follow the messages.
       if (!unwatch.length) refreshReceipts(id);
     } finally {
-      reading = false;
-      schedule();
+      if (readGen === chatGen) {
+        reading = false;
+        rehydratingAfterHide = false;
+        schedule();
+      }
     }
   };
 
   /** The names of senders shown in the chat, one lookup each; claimed in `mark`. */
   const readNames = async (senders: string[], load: Load) => {
+    const readGen = activeGen;
     let found = false;
     for (const id of senders) {
+      if (readGen !== activeGen || !hooked() || document.hidden) return;
       const contact = await contactOf(load, id);
-      // The database wasn't ready: ask again a while later.
-      if (contact === null)
-        setTimeout(() => {
-          namesAsked.delete(id);
-          schedule();
-        }, READ_EVERY_MS);
+      if (readGen !== activeGen || !hooked() || document.hidden) return;
+      // The database wasn't ready (or has no contact row): retry a bounded number of times.
+      if (contact === null) {
+        scheduleNameRetry(id);
+        continue;
+      }
+      nameTries.delete(id);
       const name = contact?.name;
       if (typeof name === "string" && name.trim() && !VAULTED.test(name)) {
+        names.delete(id);
         names.set(id, name.trim());
+        capMap(names, NAMES_KEEP);
         found = true;
       }
     }
-    if (found) schedule();
+    if (found && readGen === activeGen && hooked() && !document.hidden) schedule();
   };
 
   const readMe = async (load: Load) => {
     const id = accountId(document.cookie);
-    if (!id || readingMe) return;
+    if (!id || readingMe || !hooked() || document.hidden) return;
+    const readGen = activeGen;
     readingMe = true;
     try {
       // Null while the database isn't ready (or can't be read): the page's
-      // own name still shows, and the next watch asks again for the rest.
+      // own name still shows, and a bounded retry asks again for the rest.
       const contact = await contactOf(load, id);
+      if (readGen !== activeGen || !hooked() || document.hidden) return;
       let name: string | null = null;
       try {
         const current = (load("CurrentUser") as { getName?(): unknown }).getName?.();
@@ -297,13 +490,19 @@ function startMessageMarks() {
         username: typeof contact?.username === "string" ? contact.username : null,
         picture,
       };
-      profileRead = contact !== null;
+      if (contact !== null) {
+        profileRead = true;
+        profileTries = 0;
+      } else {
+        profileTries++;
+        scheduleProfileRetry();
+      }
       if (JSON.stringify(next) === JSON.stringify(me)) return;
       me = next;
       showMe();
       schedule();
     } finally {
-      readingMe = false;
+      if (readGen === activeGen) readingMe = false;
     }
   };
 
@@ -314,146 +513,171 @@ function startMessageMarks() {
    */
   const readThread = async (id: string, load: Load, attempt = 1): Promise<void> => {
     const reads = ++threadReads;
-    const read = await readMessengerDatabase(
-      load,
-      async ({ db, i64, load }) => {
-        const key = i64.of_string(id);
-        const found = (await db.tables.threads.get(key)) as {
-          threadType?: unknown;
-          memberCount?: unknown;
-          readReceiptsDisabledV2?: unknown;
-        } | null;
-        if (!found) return null;
-        const q = load("ReQL") as {
-          fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
-          toArrayAsync(query: unknown): Promise<unknown>;
-        };
-        const tables = db.tables as Record<string, unknown>;
-        const members = (await q.toArrayAsync(
-          q.fromTableAscending(tables.participants).getKeyRange(key),
-        )) as {
-          contactId?: unknown;
-          readWatermarkTimestampMs?: unknown;
-          deliveredWatermarkTimestampMs?: unknown;
-        }[];
-        const int = (value: unknown) => messengerMillis(value, load);
-        // A read-receipt setting, as Messenger decodes it: missing is the
-        // default (0), and one that can't be read is unknown.
-        const setting = (value: unknown) => {
-          if (value == null) return 0;
-          try {
-            const number = (load("LSIntEnum") as { toNumber?(value: unknown): unknown }).toNumber?.(
-              value,
-            );
-            if (typeof number === "number" && Number.isInteger(number)) return number;
-          } catch {}
-          return int(value);
-        };
-        const meKey = me.id ? i64.of_string(me.id) : null;
-        // The account's setting: its row in Messenger's privacy settings,
-        // else the page's copy (useMWIsReadReceiptsDisabledForUser).
-        let account: number | null = null;
-        try {
-          const settings = meKey
-            ? ((await q.toArrayAsync(
-                q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey),
-              )) as { readReceiptsDisabled?: unknown }[])
-            : [];
-          if (settings[0]) account = setting(settings[0].readReceiptsDisabled);
-          else {
-            const page = (
-              load("MessengerWebPrivacySettings") as { read_receipts_disabled?: unknown }
-            ).read_receipts_disabled;
-            account = typeof page === "number" ? page : null;
-          }
-        } catch {}
-        // Messenger's notices for this chat: a receipt moving its watermarks,
-        // a read-receipt setting changing, a message's status changing.
-        if (!unwatch.length && thread === id && hooked()) {
-          const watch = (table: unknown, bound: unknown, fields: string[], onChange: Notice) => {
+    const readGen = chatGen;
+    threadReadsInFlight++;
+    let read: { kind: ChatKind | null; receipts: Receipts | null } | null;
+    try {
+      read = await readMessengerDatabase(
+        load,
+        async ({ db, i64, load }) => {
+          const key = i64.of_string(id);
+          const found = (await db.tables.threads.get(key)) as {
+            threadType?: unknown;
+            memberCount?: unknown;
+            readReceiptsDisabledV2?: unknown;
+          } | null;
+          if (!found) return null;
+          const q = load("ReQL") as {
+            fromTableAscending(table: unknown): { getKeyRange(key: unknown): unknown };
+            toArrayAsync(query: unknown): Promise<unknown>;
+          };
+          const tables = db.tables as Record<string, unknown>;
+          const members = (await q.toArrayAsync(
+            q.fromTableAscending(tables.participants).getKeyRange(key),
+          )) as {
+            contactId?: unknown;
+            readWatermarkTimestampMs?: unknown;
+            deliveredWatermarkTimestampMs?: unknown;
+          }[];
+          const int = (value: unknown) => messengerMillis(value, load);
+          // A read-receipt setting, as Messenger decodes it: missing is the
+          // default (0), and one that can't be read is unknown.
+          const setting = (value: unknown) => {
+            if (value == null) return 0;
             try {
-              const off = (
-                table as {
-                  subscribe?(onChange: Notice, bounds: unknown, fields: string[]): unknown;
-                }
-              ).subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
-              if (typeof off === "function") unwatch.push(off as () => void);
+              const number = (
+                load("LSIntEnum") as { toNumber?(value: unknown): unknown }
+              ).toNumber?.(value);
+              if (typeof number === "number" && Number.isInteger(number)) return number;
             } catch {}
+            return int(value);
           };
-          // A notice makes any read already under way stale.
-          const receiptsMoved = () => {
-            threadReads++;
-            refreshReceipts(id);
-          };
-          // A setting changed: no "read" on the old one while it's read again.
-          const settingChanged = () => {
-            withholdRead();
-            receiptsMoved();
-          };
-          watch(
-            tables.participants,
-            key,
-            ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
-            receiptsMoved,
-          );
-          watch(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
-          if (meKey)
-            watch(
-              tables.messaging_privacy_settings,
-              meKey,
-              ["readReceiptsDisabled"],
-              settingChanged,
-            );
-          // A message sent, failed or unsent in place: it is unknown until
-          // read again, so its old receipt goes at once.
-          watch(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
-            const row = (change?.value ?? change?.prevValue) as { messageId?: unknown } | undefined;
-            if (typeof row?.messageId === "string") {
-              sent.delete(row.messageId);
-              tries.delete(row.messageId);
-              missing.delete(row.messageId);
+          const meKey = me.id ? i64.of_string(me.id) : null;
+          // The account's setting: its row in Messenger's privacy settings,
+          // else the page's copy (useMWIsReadReceiptsDisabledForUser).
+          let account: number | null = null;
+          try {
+            const settings = meKey
+              ? ((await q.toArrayAsync(
+                  q.fromTableAscending(tables.messaging_privacy_settings).getKeyRange(meKey),
+                )) as { readReceiptsDisabled?: unknown }[])
+              : [];
+            if (settings[0]) account = setting(settings[0].readReceiptsDisabled);
+            else {
+              const page = (
+                load("MessengerWebPrivacySettings") as { read_receipts_disabled?: unknown }
+              ).read_receipts_disabled;
+              account = typeof page === "number" ? page : null;
             }
-            messageNotices++;
-            messagesChanged = true;
-            schedule();
-          });
-        }
-        const participants: Participant[] = [];
-        for (const member of Array.isArray(members) ? members : []) {
-          const contact = pageId(member.contactId, load);
-          if (contact)
-            participants.push({
-              id: contact,
-              read: int(member.readWatermarkTimestampMs) ?? 0,
-              delivered: int(member.deliveredWatermarkTimestampMs) ?? 0,
+          } catch {}
+          // Messenger's notices for this chat: a receipt moving its watermarks,
+          // a read-receipt setting changing, a message's status changing.
+          if (!unwatch.length && thread === id && hooked()) {
+            const watchTable = (
+              table: unknown,
+              bound: unknown,
+              fields: string[],
+              onChange: Notice,
+            ) => {
+              try {
+                const off = (
+                  table as {
+                    subscribe?(onChange: Notice, bounds: unknown, fields: string[]): unknown;
+                  }
+                ).subscribe?.(onChange, { gte: [bound], lte: [bound] }, fields);
+                if (typeof off === "function") unwatch.push(off as () => void);
+              } catch {}
+            };
+            // A notice makes any read already under way stale.
+            const receiptsMoved = () => {
+              threadReads++;
+              refreshReceipts(id);
+            };
+            // A setting changed: no "read" on the old one while it's read again.
+            const settingChanged = () => {
+              withholdRead();
+              receiptsMoved();
+            };
+            watchTable(
+              tables.participants,
+              key,
+              ["readWatermarkTimestampMs", "deliveredWatermarkTimestampMs"],
+              receiptsMoved,
+            );
+            watchTable(tables.threads, key, ["readReceiptsDisabledV2"], settingChanged);
+            if (meKey)
+              watchTable(
+                tables.messaging_privacy_settings,
+                meKey,
+                ["readReceiptsDisabled"],
+                settingChanged,
+              );
+            // A message sent, failed or unsent in place: it is unknown until
+            // read again, so its old receipt goes at once.
+            watchTable(tables.messages, key, ["sendStatusV2", "isUnsent"], (_key, change) => {
+              const row = (change?.value ?? change?.prevValue) as
+                | { messageId?: unknown }
+                | undefined;
+              if (typeof row?.messageId === "string") {
+                sent.delete(row.messageId);
+                tries.delete(row.messageId);
+                missing.delete(row.messageId);
+              }
+              messageNotices++;
+              messagesChanged = true;
+              schedule();
             });
-        }
-        return {
-          kind: chatKind(found.threadType, load("LSMessagingThreadTypeUtil") as ThreadTypes),
-          receipts: chatReceipts(
-            participants,
-            me.id,
-            int(found.memberCount),
-            receiptsOff(setting(found.readReceiptsDisabledV2), account),
-          ),
-        };
-      },
-      3000,
-    );
-    // Another chat, or a newer read answers instead.
-    if (thread !== id || reads !== threadReads) return;
+          }
+          const participants: Participant[] = [];
+          for (const member of Array.isArray(members) ? members : []) {
+            const contact = pageId(member.contactId, load);
+            if (contact)
+              participants.push({
+                id: contact,
+                read: int(member.readWatermarkTimestampMs) ?? 0,
+                delivered: int(member.deliveredWatermarkTimestampMs) ?? 0,
+              });
+          }
+          return {
+            kind: chatKind(found.threadType, load("LSMessagingThreadTypeUtil") as ThreadTypes),
+            receipts: chatReceipts(
+              participants,
+              me.id,
+              int(found.memberCount),
+              receiptsOff(setting(found.readReceiptsDisabledV2), account),
+            ),
+          };
+        },
+        3000,
+      );
+    } finally {
+      if (readGen === chatGen) threadReadsInFlight = Math.max(0, threadReadsInFlight - 1);
+    }
+    // Another chat, hidden/cleared, or a newer read answers instead.
+    if (
+      readGen !== chatGen ||
+      thread !== id ||
+      reads !== threadReads ||
+      !hooked() ||
+      document.hidden
+    )
+      return;
     if (read == null) {
       // Not ready, or a chat Messenger hasn't stored yet: asked again a few
       // times, and meanwhile no "read" on what was known before.
-      if (attempt < READ_TRIES)
-        setTimeout(() => {
-          // Only while it is still this chat's newest read.
-          if (thread === id && reads === threadReads)
+      if (attempt < READ_TRIES) {
+        threadRetryTimer = cancelTimer(threadRetryTimer);
+        threadRetryTimer = window.setTimeout(() => {
+          threadRetryTimer = 0;
+          // Only while it is still this chat's newest read and visible.
+          if (thread === id && reads === threadReads && hooked() && !document.hidden)
             readThread(id, load, attempt + 1).catch(() => {});
         }, READ_EVERY_MS);
+      }
       withholdRead();
       return;
     }
+    threadRetryPending = false;
     kind = read.kind;
     showKind();
     if (JSON.stringify(read.receipts) !== JSON.stringify(receipts)) {
@@ -469,20 +693,33 @@ function startMessageMarks() {
     schedule();
   };
 
-  /** Read the receipts again shortly: several often arrive together. */
+  /** Read the receipts again shortly: several often arrive together. Paused while hidden. */
   const refreshReceipts = (id: string, wait = RECEIPTS_WAIT_MS) => {
+    if (!hooked() || thread !== id) return;
+    if (document.hidden) {
+      receiptsPending = true;
+      return;
+    }
     if (receiptsTimer) return;
     receiptsTimer = window.setTimeout(() => {
       receiptsTimer = 0;
+      if (document.hidden) {
+        receiptsPending = true;
+        return;
+      }
       const load = pageRequire();
       if (!load || thread !== id || !hooked()) return;
       readThread(id, load)
         .catch(() => {})
         // Without Messenger's change notices nothing says a receipt moved or a
         // message was unsent, so read the chat again now and then while it's
-        // open: its watermarks here, its messages through mark.
+        // open and visible: its watermarks here, its messages through mark.
         .finally(() => {
           if (unwatch.length || thread !== id || !hooked()) return;
+          if (document.hidden) {
+            receiptsPending = true;
+            return;
+          }
           messagesChanged = true;
           schedule();
           refreshReceipts(id, RECEIPTS_POLL_MS);
@@ -497,12 +734,31 @@ function startMessageMarks() {
       } catch {}
     }
     unwatch = [];
-    clearTimeout(retryTimer);
-    retryTimer = 0;
-    clearTimeout(receiptsTimer);
-    receiptsTimer = 0;
+    receiptsTimer = cancelTimer(receiptsTimer);
+    threadRetryTimer = cancelTimer(threadRetryTimer);
+    threadReadsInFlight = 0;
+    receiptsPending = false;
+    threadRetryPending = false;
     receipts = null;
     messagesChanged = false;
+  };
+
+  const resetThread = (nextId: string | null) => {
+    chatGen++;
+    thread = nextId;
+    sent.clear();
+    tries.clear();
+    missing.clear();
+    progress = emptyProgress();
+    lastAttemptedLimit = 0;
+    readAt = 0;
+    reading = false;
+    rehydratingAfterHide = false;
+    hadSentBeforeHide = false;
+    readRetryTimer = cancelTimer(readRetryTimer);
+    kind = null;
+    kindAsked = false;
+    unwatchThread();
   };
 
   /** One-to-one or group on <html> while the open chat's kind is known. */
@@ -588,21 +844,22 @@ function startMessageMarks() {
     for (const element of marked.keys()) apply(element, null);
   };
 
+  const pruneDisconnectedMarked = () => {
+    for (const element of marked.keys()) if (!element.isConnected) apply(element, null);
+  };
+
   const mark = () => {
     scheduled = false;
-    if (!hooked()) return;
+    frame = 0;
+    if (!hooked() || document.hidden) return;
+    pruneDisconnectedMarked();
     if (!log?.isConnected) return clearRows();
     const load = pageRequire();
     const id = threadIdFromHref(location.pathname);
     if (id !== thread) {
-      thread = id;
-      sent.clear();
-      tries.clear();
-      missing.clear();
-      readAt = 0;
-      kind = null;
-      kindAsked = false;
-      unwatchThread();
+      resetThread(id);
+    } else if (rehydratingAfterHide) {
+      return;
     }
     showKind();
     me.id ??= accountId(document.cookie);
@@ -642,22 +899,22 @@ function startMessageMarks() {
         (sent.get(row.id)?.state === "sending" ||
           (!sent.has(row.id) && (tries.get(row.id) ?? 0) < READ_TRIES)),
     );
-    // At once when Messenger said a message changed.
+    // At once when Messenger said a message changed, or when widening to an untried fetch tier.
     if ((unknown.length || messagesChanged) && !reading) {
-      const wait = messagesChanged ? 0 : READ_EVERY_MS - (Date.now() - readAt);
+      const askedIds = unknown.map((row) => row.id!);
+      const changed = messagesChanged;
+      const limit = selectFetchLimit(rows, sent, askedIds, progress, changed);
+      const escalating = limit > progress.hydratedLimit && limit > lastAttemptedLimit;
+      const wait = changed || escalating ? 0 : READ_EVERY_MS - (Date.now() - readAt);
       messagesChanged = false;
       if (wait > 0) {
         // Scrolling past unknown messages shouldn't queue a retry per frame.
-        retryTimer ||= window.setTimeout(() => {
-          retryTimer = 0;
-          schedule();
-        }, wait);
-      } else
-        readChat(
-          id,
-          load,
-          unknown.map((row) => row.id!),
-        ).catch(() => {});
+        scheduleReadRetry(wait);
+      } else {
+        const visibleIds = new Set<string>();
+        for (const row of rows) if (row.id) visibleIds.add(row.id);
+        readChat(id, load, askedIds, visibleIds, limit).catch(() => {});
+      }
     }
     const senders = new Set<string>();
     for (const row of rows) {
@@ -669,17 +926,18 @@ function startMessageMarks() {
       const oldest = namesAsked.values().next().value!;
       namesAsked.delete(oldest);
       names.delete(oldest);
+      nameTries.delete(oldest);
     }
     if (senders.size) readNames([...senders], load).catch(() => {});
   };
 
   const schedule = () => {
-    if (scheduled || !hooked()) return;
+    if (scheduled || !hooked() || document.hidden) return;
     scheduled = true;
     // Messenger mounts rows during animation frames. Give them their layout
     // before that frame paints, so a theme doesn't move them a frame later.
-    if (!elements && !document.hidden) queueMicrotask(mark);
-    else requestAnimationFrame(mark);
+    if (!elements) queueMicrotask(mark);
+    else frame = requestAnimationFrame(mark);
   };
   const invalidate = (element: HTMLElement) => {
     const previous = marked.get(element);
@@ -687,6 +945,7 @@ function startMessageMarks() {
   };
   // New rows, and rows Facebook reuses for another message or sender. Hovering
   // a message adds and removes its toolbar, which changes no marks.
+  let observingLog = false;
   const observer = new MutationObserver((records) => {
     for (const record of records) {
       const target = record.target;
@@ -715,77 +974,346 @@ function startMessageMarks() {
       schedule();
     }
   });
+  const disconnectLogObserver = () => {
+    if (!observingLog) return;
+    observer.disconnect();
+    observingLog = false;
+  };
+  const observeCurrentLog = (target: Element) => {
+    if (observingLog) return;
+    observer.observe(target, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"],
+    });
+    observingLog = true;
+  };
+
+  // Event/observer-driven discovery for `[role="main"]` and `[role="log"]`
+  // with zero idle intervals:
+  // - "await-main": watch documentElement only until `[role="main"]` mounts.
+  // - "await-log": watch `[role="main"]` subtree + direct ancestors of main.
+  // - "attached": watch only `role` on log/main + direct childList of log's
+  //   ancestor chain (no `subtree: true`), so message and sidebar churn never
+  //   wakes this observer and unrelated sibling portals skip in O(depth).
+  let watchedMain: Element | null = null;
+  let watchedLog: Element | null = null;
+  let watchedAncestors: Element[] = [];
+  let watchMode: "none" | "await-main" | "await-log" | "attached" = "none";
+
+  const syncStructureObserver = (
+    main: Element | null,
+    currentLog: Element | null,
+    force = false,
+  ) => {
+    const active = hooked() && !document.hidden;
+    const nextMode: typeof watchMode = !active
+      ? "none"
+      : main && currentLog
+        ? "attached"
+        : main
+          ? "await-log"
+          : "await-main";
+    if (
+      !force &&
+      nextMode === watchMode &&
+      main === watchedMain &&
+      currentLog === watchedLog &&
+      (!main || main.isConnected) &&
+      (!currentLog || currentLog.isConnected)
+    ) {
+      return;
+    }
+    structureObserver.disconnect();
+    watchedMain = main;
+    watchedLog = currentLog;
+    watchedAncestors = [];
+    watchMode = nextMode;
+    if (nextMode === "none") return;
+    if (nextMode === "await-main") {
+      structureObserver.observe(document.documentElement, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role"],
+      });
+      return;
+    }
+    if (nextMode === "await-log" && main) {
+      structureObserver.observe(main, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ["role"],
+      });
+      for (let el = main.parentElement; el; el = el.parentElement) {
+        structureObserver.observe(el, { childList: true });
+      }
+      return;
+    }
+    if (nextMode === "attached" && main && currentLog) {
+      structureObserver.observe(currentLog, { attributes: true, attributeFilter: ["role"] });
+      if (main !== currentLog) {
+        structureObserver.observe(main, { attributes: true, attributeFilter: ["role"] });
+      }
+      for (let el = currentLog.parentElement; el; el = el.parentElement) {
+        watchedAncestors.push(el);
+        structureObserver.observe(el, { childList: true });
+      }
+    }
+  };
+
+  const structureObserver = new MutationObserver((records) => {
+    if (!hooked() || document.hidden) return;
+    if (watchMode === "await-main") {
+      let relevant = false;
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i]!;
+        if (record.type === "attributes") {
+          if (
+            record.target instanceof Element &&
+            record.target.matches('[role="main"], [role="log"]')
+          ) {
+            relevant = true;
+            break;
+          }
+          continue;
+        }
+        for (let j = 0; j < record.addedNodes.length; j++) {
+          if (record.addedNodes[j] instanceof Element) {
+            relevant = true;
+            break;
+          }
+        }
+        if (relevant) break;
+      }
+      if (!relevant) return;
+      watch();
+      return;
+    }
+    if (watchMode === "await-log") {
+      if (!watchedMain?.isConnected) {
+        watch();
+        return;
+      }
+      for (let i = 0; i < records.length; i++) {
+        const record = records[i]!;
+        if (record.type === "attributes") {
+          if (
+            record.target instanceof Element &&
+            (record.target === watchedMain || record.target.matches('[role="log"]'))
+          ) {
+            watch();
+            return;
+          }
+          continue;
+        }
+        if (record.target !== watchedMain && !watchedMain.contains(record.target)) {
+          watch();
+          return;
+        }
+        for (let j = 0; j < record.addedNodes.length; j++) {
+          const node = record.addedNodes[j];
+          if (
+            node instanceof Element &&
+            (node.matches('[role="log"]') || node.querySelector('[role="log"]') !== null)
+          ) {
+            watch();
+            return;
+          }
+        }
+      }
+      return;
+    }
+    if (
+      watchedLog?.isConnected &&
+      watchedMain?.isConnected &&
+      watchedMain.contains(watchedLog) &&
+      watchedLog.getAttribute("role") === "log" &&
+      watchedMain.getAttribute("role") === "main" &&
+      sameAncestors(watchedLog, watchedAncestors)
+    ) {
+      return;
+    }
+    watch(true);
+  });
+
+  // The open chat's log, which Facebook builds anew per chat; the old one's
+  // marks go with it.
+  const watch = (forceRebind = false) => {
+    if (!hooked()) return;
+    if (document.hidden) {
+      syncStructureObserver(null, null);
+      return;
+    }
+    const load = pageRequire();
+    const currentAccount = accountId(document.cookie);
+    if (currentAccount && !profileRead && !readingMe && profileTries < READ_TRIES) {
+      if (load) readMe(load).catch(() => {});
+      else {
+        profileTries++;
+        scheduleProfileRetry();
+      }
+    }
+    const main = document.querySelector('[role="main"]');
+    const next = main?.querySelector('[role="log"]') ?? null;
+    syncStructureObserver(main, next, forceRebind);
+    if (next === log) {
+      if (log) {
+        observeCurrentLog(log);
+        // The same log can return after a frame cleared it while detached.
+        if (!elements) schedule();
+      }
+      return;
+    }
+    disconnectLogObserver();
+    // Also when Facebook already took it out: it may put it back.
+    clearRows();
+    log = next;
+    if (!log) {
+      if (threadIdFromHref(location.pathname) !== thread) resetThread(null);
+      showKind();
+    }
+    if (log) {
+      observeCurrentLog(log);
+      schedule();
+    }
+  };
+
+  let unsubRoute: (() => void) | null = null;
+  const onRoute = () => {
+    if (!hooked() || document.hidden) return;
+    if (!profileRead) profileTries = 0;
+    watch();
+    if (log?.isConnected && threadIdFromHref(location.pathname) !== thread) schedule();
+  };
+  const onListChanged = () => {
+    if (hooked() && !document.hidden) watch();
+  };
+
+  const activateListeners = () => {
+    if (unsubRoute) return;
+    unsubRoute = onRouteChange(onRoute);
+    document.addEventListener(LIST_CHANGED_EVENT, onListChanged);
+  };
+
+  const deactivateListeners = () => {
+    unsubRoute?.();
+    unsubRoute = null;
+    document.removeEventListener(LIST_CHANGED_EVENT, onListChanged);
+  };
 
   const clear = () => {
-    observer.disconnect();
+    activeGen++;
+    chatGen++;
+    cancelPendingWork();
+    deactivateListeners();
+    disconnectLogObserver();
+    syncStructureObserver(null, null);
     log = null;
     clearRows();
     for (const name of ME_VARS) root.style.removeProperty(name);
     root.removeAttribute(KIND_ATTR);
     unwatchThread();
+    clearTransientCaches();
     // Read the chat afresh when a theme turns the marks on again.
     thread = null;
+    kind = null;
+    kindAsked = false;
+    hadSentBeforeHide = false;
+    rehydratingAfterHide = false;
+    profileTries = 0;
   };
 
-  // The open chat's log, which Facebook builds anew per chat; the old one's
-  // marks go with it.
-  const watch = () => {
-    if (!hooked()) return;
-    const load = pageRequire();
-    if (load && !profileRead) readMe(load).catch(() => {});
-    const next = document.hidden ? log : document.querySelector('[role="main"] [role="log"]');
-    if (next === log) {
-      // The same log can return after a frame cleared it while detached.
-      if (log && !elements) schedule();
-      return;
-    }
-    observer.disconnect();
-    // Also when Facebook already took it out: it may put it back.
-    clearRows();
-    log = next;
-    if (!log) showKind();
-    if (log) {
-      observer.observe(log, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["data-message-id", "data-scope", "role", "src", "alt", "style"],
-      });
-      schedule();
-    }
-  };
-  // Looking for the log needs no timer unless a theme uses the marks and the
-  // window is shown.
-  let timer = 0;
-  const syncTimer = () => {
-    const run = hooked() && !document.hidden;
-    if (run && !timer) timer = window.setInterval(watch, WATCH_MS);
-    else if (!run && timer) {
-      clearInterval(timer);
-      timer = 0;
-    }
-  };
-  syncTimer();
-  watch();
+  if (hooked()) {
+    activateListeners();
+    watch();
+  }
+
   document.addEventListener("visibilitychange", () => {
-    syncTimer();
+    if (!hooked()) return;
     if (!document.hidden) {
+      for (const previous of marked.values()) previous.row = null;
+      profileTries = 0;
       watch();
+      if (log?.isConnected) {
+        const id = threadIdFromHref(location.pathname);
+        if (id && id === thread) {
+          const load = pageRequire();
+          if (hadSentBeforeHide && load) {
+            hadSentBeforeHide = false;
+            const visibleIds = readRowIds(log)
+              .map((row) => row.id)
+              .filter((rowId): rowId is string => rowId !== null);
+            if (visibleIds.length) {
+              rehydratingAfterHide = true;
+              messagesChanged = false;
+              readChat(id, load, visibleIds, new Set(visibleIds), MESSAGE_FETCH_TIERS[0]).catch(
+                () => {},
+              );
+            } else {
+              schedule();
+            }
+          } else {
+            hadSentBeforeHide = false;
+            schedule();
+          }
+          if (threadRetryPending && load) {
+            threadRetryPending = false;
+            receiptsPending = false;
+            readThread(id, load).catch(() => {});
+          } else if (receiptsPending || threadRetryPending || (!unwatch.length && kindAsked)) {
+            receiptsPending = false;
+            threadRetryPending = false;
+            refreshReceipts(id, RECEIPTS_WAIT_MS);
+          }
+        } else {
+          hadSentBeforeHide = false;
+          rehydratingAfterHide = false;
+          receiptsPending = false;
+          threadRetryPending = false;
+          schedule();
+        }
+      } else {
+        hadSentBeforeHide = false;
+        rehydratingAfterHide = false;
+        receiptsPending = false;
+        threadRetryPending = false;
+      }
       return;
     }
-    // A log Facebook already took out is not kept while hidden; rows that
-    // left the page lose their marks now instead of on the next pass.
+    // Hidden: pause timers, stop observing structure, release detached DOM
+    // nodes, and drop transient DB caches until the window returns.
+    const hadThreadReadInFlight = threadReadsInFlight > 0;
+    threadReadsInFlight = 0;
+    activeGen++;
+    chatGen++;
+    const hadThreadRetry = Boolean(threadRetryTimer);
+    cancelPendingWork();
+    if (hadThreadRetry || (kindAsked && kind === null)) threadRetryPending = true;
+    syncStructureObserver(null, null);
+    if (receiptsTimer || hadThreadReadInFlight || (!unwatch.length && thread && kindAsked)) {
+      receiptsTimer = cancelTimer(receiptsTimer);
+      receiptsPending = true;
+    }
+    disconnectLogObserver();
     if (log && !log.isConnected) {
-      observer.disconnect();
       clearRows();
       log = null;
+      showKind();
     }
-    for (const element of marked.keys()) if (!element.isConnected) apply(element, null);
+    pruneDisconnectedMarked();
+    elements = null;
+    hadSentBeforeHide = hadSentBeforeHide || rehydratingAfterHide || sent.size > 0;
+    rehydratingAfterHide = false;
+    clearTransientCaches();
   });
 
   new MutationObserver(() => {
-    syncTimer();
     if (!hooked()) return clear();
+    profileTries = 0;
+    activateListeners();
     // Hide Names & Avatars changed too: names and pictures follow at once,
     // on every marked row, in the page or not.
     showMe();
@@ -798,7 +1326,9 @@ function startMessageMarks() {
       if (root.hasAttribute(HIDE_AVATARS))
         element.style.removeProperty("--chatpane-sender-picture");
     }
-    watch();
-    schedule();
+    if (!document.hidden) {
+      watch();
+      schedule();
+    }
   }).observe(root, { attributes: true, attributeFilter: [HOOKS_ATTR, HIDE_NAMES, HIDE_AVATARS] });
 }

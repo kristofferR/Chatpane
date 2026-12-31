@@ -361,9 +361,10 @@ function runGradientViewFixture(
     const verify = () => {
       try {
         const tall = document.getElementById("tall-bubble")!;
+        const anim = tall.getAnimations()[0];
         if (
           CSS.supports("animation-timeline", "view()") &&
-          tall.getAnimations()[0]?.timeline?.currentTime == null &&
+          (!anim || anim.pending || anim.timeline?.currentTime == null) &&
           ++tries < 60
         ) {
           setTimeout(verify, 50);

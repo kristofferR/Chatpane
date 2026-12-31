@@ -46,6 +46,15 @@ fn environment_defaults(
     if safe_mode && env("WEBKIT_DISABLE_COMPOSITING_MODE").is_none() {
         defaults.push(("WEBKIT_DISABLE_COMPOSITING_MODE", "1"));
     }
+    // JavaScriptCore requests collection once bytes allocated since the last GC
+    // reach `JSC_gcMaxHeapSize`. Default to 64 MiB on Linux so switching chats
+    // doesn't let the allocation budget balloon with the live heap (live objects
+    // may still exceed 64 MiB), without introducing the extra GC pauses observed
+    // at 32 MiB on cold chat switches. Preserve any explicit setting, including
+    // `0` for JSC's adaptive threshold.
+    if env("JSC_gcMaxHeapSize").is_none() {
+        defaults.push(("JSC_gcMaxHeapSize", "67108864"));
+    }
     defaults
 }
 
@@ -188,14 +197,18 @@ mod tests {
 
     const DMABUF: (&str, &str) = ("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     const COMPOSITING: (&str, &str) = ("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
+    const JSC_GC_MAX_HEAP: (&str, &str) = ("JSC_gcMaxHeapSize", "67108864");
     const WAYLAND: (&str, &str) = ("WAYLAND_DISPLAY", "wayland-0");
 
     #[test]
     fn pure_wayland_selects_gtk_backend_and_keeps_dmabuf() {
-        assert_eq!(defaults(&[WAYLAND]), [("GDK_BACKEND", "wayland")]);
+        assert_eq!(
+            defaults(&[WAYLAND]),
+            [("GDK_BACKEND", "wayland"), JSC_GC_MAX_HEAP]
+        );
         assert_eq!(
             defaults(&[WAYLAND, ("DISPLAY", ""), ("GDK_BACKEND", "")]),
-            [("GDK_BACKEND", "wayland")]
+            [("GDK_BACKEND", "wayland"), JSC_GC_MAX_HEAP]
         );
     }
 
@@ -204,7 +217,7 @@ mod tests {
         for old in ["550.144.03", "470.256.02\n"] {
             assert_eq!(
                 defaults_with_nvidia(&[WAYLAND], Some(old)),
-                [("GDK_BACKEND", "wayland"), DMABUF],
+                [("GDK_BACKEND", "wayland"), DMABUF, JSC_GC_MAX_HEAP],
                 "{old:?}"
             );
         }
@@ -213,28 +226,34 @@ mod tests {
         for current in ["555.42.02", "615.78.08\n", "", "garbage"] {
             assert_eq!(
                 defaults_with_nvidia(&[WAYLAND], Some(current)),
-                [("GDK_BACKEND", "wayland")],
+                [("GDK_BACKEND", "wayland"), JSC_GC_MAX_HEAP],
                 "{current:?}"
             );
         }
-        assert!(defaults_with_nvidia(&[("DISPLAY", ":0")], Some("550.144.03")).is_empty());
+        assert_eq!(
+            defaults_with_nvidia(&[("DISPLAY", ":0")], Some("550.144.03")),
+            [JSC_GC_MAX_HEAP]
+        );
         assert_eq!(
             defaults_with_nvidia(
                 &[WAYLAND, ("WEBKIT_DISABLE_DMABUF_RENDERER", "0")],
                 Some("550.144.03")
             ),
-            [("GDK_BACKEND", "wayland")]
+            [("GDK_BACKEND", "wayland"), JSC_GC_MAX_HEAP]
         );
     }
 
     #[test]
     fn backend_defaults_leave_x11_xwayland_and_explicit_choices_alone() {
-        assert!(defaults(&[]).is_empty());
-        assert!(defaults(&[("DISPLAY", ":0")]).is_empty());
-        assert!(defaults(&[("WAYLAND_DISPLAY", "")]).is_empty());
-        assert!(defaults(&[WAYLAND, ("DISPLAY", ":0")]).is_empty());
+        assert_eq!(defaults(&[]), [JSC_GC_MAX_HEAP]);
+        assert_eq!(defaults(&[("DISPLAY", ":0")]), [JSC_GC_MAX_HEAP]);
+        assert_eq!(defaults(&[("WAYLAND_DISPLAY", "")]), [JSC_GC_MAX_HEAP]);
+        assert_eq!(defaults(&[WAYLAND, ("DISPLAY", ":0")]), [JSC_GC_MAX_HEAP]);
         for backend in ["x11", "wayland", "wayland,x11,*"] {
-            assert!(defaults(&[WAYLAND, ("GDK_BACKEND", backend)]).is_empty());
+            assert_eq!(
+                defaults(&[WAYLAND, ("GDK_BACKEND", backend)]),
+                [JSC_GC_MAX_HEAP]
+            );
         }
     }
 
@@ -242,16 +261,21 @@ mod tests {
     fn only_safe_mode_1_requests_both_fallbacks_independently_of_backend_selection() {
         assert_eq!(
             defaults(&[("DISPLAY", ":0"), ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", "1")]),
-            [DMABUF, COMPOSITING]
+            [DMABUF, COMPOSITING, JSC_GC_MAX_HEAP]
         );
         assert_eq!(
             defaults(&[WAYLAND, ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", "1")]),
-            [("GDK_BACKEND", "wayland"), DMABUF, COMPOSITING]
+            [
+                ("GDK_BACKEND", "wayland"),
+                DMABUF,
+                COMPOSITING,
+                JSC_GC_MAX_HEAP
+            ]
         );
         for value in ["0", "", "auto", "invalid"] {
             assert_eq!(
                 defaults(&[WAYLAND, ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", value)]),
-                [("GDK_BACKEND", "wayland")],
+                [("GDK_BACKEND", "wayland"), JSC_GC_MAX_HEAP],
                 "{value:?}"
             );
         }
@@ -264,7 +288,8 @@ mod tests {
                 defaults(&[
                     ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", "1"),
                     ("WEBKIT_DISABLE_DMABUF_RENDERER", value),
-                    ("WEBKIT_DISABLE_COMPOSITING_MODE", value)
+                    ("WEBKIT_DISABLE_COMPOSITING_MODE", value),
+                    ("JSC_gcMaxHeapSize", value),
                 ])
                 .is_empty()
             );
@@ -272,14 +297,16 @@ mod tests {
         assert_eq!(
             defaults(&[
                 ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", "1"),
-                ("WEBKIT_DISABLE_DMABUF_RENDERER", "0")
+                ("WEBKIT_DISABLE_DMABUF_RENDERER", "0"),
+                ("JSC_gcMaxHeapSize", "0"),
             ]),
             [COMPOSITING]
         );
         assert_eq!(
             defaults(&[
                 ("CHATPANE_LINUX_WEBKIT_SAFE_MODE", "1"),
-                ("WEBKIT_DISABLE_COMPOSITING_MODE", "0")
+                ("WEBKIT_DISABLE_COMPOSITING_MODE", "0"),
+                ("JSC_gcMaxHeapSize", "33554432"),
             ]),
             [DMABUF]
         );

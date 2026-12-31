@@ -311,6 +311,202 @@ export function reactionBoxes(row: Element): { bubbleBox: Element; reactionsBox:
 }
 
 /**
+ * Progressive LightSpeed message-fetch sizes for an open chat: start small for
+ * the virtualized viewport + scroll headroom, and widen only when an actually
+ * rendered older message is still missing from the cache.
+ */
+export const MESSAGE_FETCH_TIERS = [120, 300, 1000] as const;
+
+/** Maximum cached per-message records retained for the open chat. */
+export const SENT_CACHE_LIMIT = 400;
+export const TRIES_CACHE_LIMIT = 400;
+export const MISSING_CACHE_LIMIT = 400;
+/** Scroll headroom kept on each side of the rendered slice after a deep fetch. */
+export const SENT_WINDOW_HEADROOM = 60;
+
+/** Hydration progress for the open chat's progressive message fetches. */
+export interface FetchProgress {
+  /** Largest fetch tier completed for the current chat (0 before the first fetch). */
+  hydratedLimit: number;
+  /** Oldest timestamp returned by tier 0 (`MESSAGE_FETCH_TIERS[0]`), or null if unknown/fewer rows. */
+  tier0OldestAt: number | null;
+  /** Oldest timestamp returned by `hydratedLimit`, or null if unknown. */
+  hydratedOldestAt: number | null;
+  /** Fetch limit at which Messenger returned fewer rows than requested, or null if not exhausted. */
+  exhaustedLimit: number | null;
+}
+
+/** The next wider fetch tier after `limit`, or null once at the maximum tier. */
+export function nextFetchTier(limit: number): number | null {
+  for (const tier of MESSAGE_FETCH_TIERS) {
+    if (tier > limit) return tier;
+  }
+  return null;
+}
+
+/**
+ * Whether any rendered row in `asked` could live in an older slice of
+ * Messenger's descending messages table beyond `oldestFetchedAt`.
+ *
+ * Rows are in chronological log order (oldest first). Once we pass a rendered
+ * row whose cached timestamp is strictly newer than `oldestFetchedAt`, every
+ * later row is newer too (e.g. an optimistic message still committing at the
+ * bottom) and cannot exist in a deeper historical slice.
+ */
+export function needsDeeperFetch(
+  rows: readonly Pick<MessageRow, "id">[],
+  sent: ReadonlyMap<string, Sent>,
+  asked: ReadonlySet<string>,
+  oldestFetchedAt: number | null,
+): boolean {
+  if (asked.size === 0) return false;
+  let pastFloor = false;
+  for (const row of rows) {
+    if (!row.id) continue;
+    if (asked.has(row.id) && !pastFloor) return true;
+    if (oldestFetchedAt !== null) {
+      const entry = sent.get(row.id);
+      if (entry && entry.at > oldestFetchedAt) pastFloor = true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Pick the `take(n)` limit for the next messages read on the open chat:
+ * - Tier 0 (`120`) on first read and whenever all rendered/unknown rows sit
+ *   within the newest tier.
+ * - Escalate to the next tier only when an older rendered row is still missing
+ *   and the database was not already exhausted at the current tier.
+ * - Keep the current tier when refreshing an already-scrolled older viewport.
+ */
+export function selectFetchLimit(
+  rows: readonly Pick<MessageRow, "id">[],
+  sent: ReadonlyMap<string, Sent>,
+  unknownIds: readonly string[],
+  progress: FetchProgress,
+  messagesChanged = false,
+): number {
+  const base = MESSAGE_FETCH_TIERS[0];
+  if (progress.hydratedLimit === 0) return base;
+  const asked = new Set(unknownIds);
+  const olderThanBase =
+    asked.size > 0 && needsDeeperFetch(rows, sent, asked, progress.tier0OldestAt);
+  if (olderThanBase) {
+    const exhausted =
+      progress.exhaustedLimit !== null && progress.hydratedLimit >= progress.exhaustedLimit;
+    if (!exhausted && needsDeeperFetch(rows, sent, asked, progress.hydratedOldestAt)) {
+      return nextFetchTier(progress.hydratedLimit) ?? progress.hydratedLimit;
+    }
+    return progress.hydratedLimit;
+  }
+  // If Messenger reported an in-place change while scrolled back past tier 0,
+  // re-read at the hydrated depth so the visible older rows update too.
+  if (messagesChanged && progress.hydratedLimit > base && progress.tier0OldestAt !== null) {
+    let anyKnownAboveBase = false;
+    for (const row of rows) {
+      if (!row.id) continue;
+      const entry = sent.get(row.id);
+      if (!entry) continue;
+      if (entry.at <= progress.tier0OldestAt) return progress.hydratedLimit;
+      anyKnownAboveBase = true;
+    }
+    if (!anyKnownAboveBase && rows.some((row) => row.id !== null)) return progress.hydratedLimit;
+  }
+  return base;
+}
+
+/**
+ * Keep at most `limit` entries in `map` (oldest-inserted evicted first),
+ * protecting `keep` keys from eviction when possible.
+ */
+export function capMap<K, V>(map: Map<K, V>, limit: number, keep?: ReadonlySet<K>): void {
+  if (map.size <= limit) return;
+  let toDrop = map.size - limit;
+  for (const key of map.keys()) {
+    if (toDrop <= 0) break;
+    if (keep?.has(key)) continue;
+    map.delete(key);
+    toDrop--;
+  }
+}
+
+/**
+ * Keep at most `limit` entries in `set`, protecting `keep` entries from
+ * eviction when possible.
+ */
+export function capSet<K>(set: Set<K>, limit: number, keep?: ReadonlySet<K>): void {
+  if (set.size <= limit) return;
+  let toDrop = set.size - limit;
+  for (const key of set) {
+    if (toDrop <= 0) break;
+    if (keep?.has(key)) continue;
+    set.delete(key);
+    toDrop--;
+  }
+}
+
+/**
+ * Merge newly fetched message records (ordered newest-first, matching
+ * `fromTableDescending`) into `sent`, bounding the cache to `limit` (or
+ * `visible.size` if more rows are mounted at once).
+ *
+ * When a deep fetch returns more entries than `limit`, keep a contiguous
+ * window around `visible` (±`headroom`) plus the newest messages up to the
+ * cap so both the scrolled viewport and jumping back to the bottom stay warm.
+ */
+export function mergeSentEntries(
+  sent: Map<string, Sent>,
+  entries: readonly (readonly [string, Sent])[],
+  visible: ReadonlySet<string>,
+  limit = SENT_CACHE_LIMIT,
+  headroom = SENT_WINDOW_HEADROOM,
+): void {
+  const maxKeep = Math.max(limit, visible.size);
+  let selected: readonly (readonly [string, Sent])[] = entries;
+  if (entries.length > maxKeep) {
+    let firstVisible = -1;
+    let lastVisible = -1;
+    for (let i = 0; i < entries.length; i++) {
+      if (visible.has(entries[i]![0])) {
+        if (firstVisible === -1) firstVisible = i;
+        lastVisible = i;
+      }
+    }
+    const chosen: (readonly [string, Sent])[] = [];
+    const picked = new Set<number>();
+    const addIndex = (i: number) => {
+      if (picked.size >= maxKeep || picked.has(i)) return;
+      picked.add(i);
+      chosen.push(entries[i]!);
+    };
+    if (firstVisible !== -1) {
+      for (let i = firstVisible; i <= lastVisible; i++) {
+        if (visible.has(entries[i]![0])) addIndex(i);
+      }
+      const winStart = Math.max(0, firstVisible - headroom);
+      const winEnd = Math.min(entries.length - 1, lastVisible + headroom);
+      for (let i = winStart; i <= winEnd; i++) addIndex(i);
+    }
+    for (let i = 0; i < entries.length && picked.size < maxKeep; i++) addIndex(i);
+    selected = chosen;
+  }
+  for (let i = selected.length - 1; i >= 0; i--) {
+    const [id, value] = selected[i]!;
+    if (visible.has(id)) continue;
+    sent.delete(id);
+    sent.set(id, value);
+  }
+  for (let i = selected.length - 1; i >= 0; i--) {
+    const [id, value] = selected[i]!;
+    if (!visible.has(id)) continue;
+    sent.delete(id);
+    sent.set(id, value);
+  }
+  capMap(sent, maxKeep, visible);
+}
+
+/**
  * The handle a theme shows for you (an IRC-style nick): your Facebook
  * username, else your name lower-cased without accents or spaces. At most 24
  * characters.

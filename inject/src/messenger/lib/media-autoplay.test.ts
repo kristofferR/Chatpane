@@ -3,9 +3,11 @@ import { runInNewContext } from "node:vm";
 import { build } from "esbuild";
 import {
   isOffscreenPausableVideo,
+  isRestorableVideoSource,
   isVideoRectVisible,
   MEDIA_ACTIVATION_GRACE_MS,
   shouldSuppressMediaPlay,
+  VIDEO_EVICT_AFTER_MS,
 } from "./media-autoplay";
 
 describe("shouldSuppressMediaPlay", () => {
@@ -73,6 +75,17 @@ describe("isVideoRectVisible", () => {
   });
 });
 
+describe("isRestorableVideoSource", () => {
+  test("allows only http/https network URLs, never blob: or data:", () => {
+    expect(isRestorableVideoSource("https://video.xx.fbcdn.net/v/gif.mp4")).toBe(true);
+    expect(isRestorableVideoSource("http://example.com/clip.mp4")).toBe(true);
+    expect(isRestorableVideoSource("blob:https://www.facebook.com/123")).toBe(false);
+    expect(isRestorableVideoSource("data:video/mp4;base64,AAA")).toBe(false);
+    expect(isRestorableVideoSource("")).toBe(false);
+    expect(isRestorableVideoSource(null)).toBe(false);
+  });
+});
+
 describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
   let bundleSource = "";
 
@@ -91,22 +104,65 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     bundleSource = bundle.outputFiles[0]!.text;
   });
 
-  test("resumes user-started muted looping video via unpatched play() while Stop Media Autoplay is enabled, and clears autoPaused on off->on toggle", () => {
+  test("resumes user-started muted looping video via unpatched play() while Stop Media Autoplay is enabled, and restores evicted sources on off->on toggle", () => {
     let now = 1_000;
     let hidden = false;
     let nativePlayCalls = 0;
-    const ioState: { callback: IntersectionObserverCallback | null } = { callback: null };
+    let nextTimer = 0;
+    const timeouts = new Map<number, { due: number; fn: () => void }>();
+    const ioCallbacks: IntersectionObserverCallback[] = [];
+    const moCallbacks: MutationCallback[] = [];
     const winListeners = new Map<string, Array<(event: Event) => void>>();
     const docEvents = new EventTarget();
     const videos: FakeVideo[] = [];
     const dispatchWin = (type: string, event: Event) => {
       for (const listener of winListeners.get(type) ?? []) listener(event);
     };
+    const setTimer = (fn: () => void, delay = 0) => {
+      const id = ++nextTimer;
+      timeouts.set(id, { due: now + Math.max(0, delay), fn });
+      return id;
+    };
+    const clearTimer = (id: number) => {
+      timeouts.delete(id);
+    };
+    const advance = (ms: number) => {
+      now += ms;
+      for (const [id, task] of [...timeouts.entries()]) {
+        if (task.due <= now) {
+          timeouts.delete(id);
+          task.fn();
+        }
+      }
+    };
 
     class FakeMediaElement {
       paused = true;
       autoplay = false;
-      removeAttribute(_name: string) {}
+      preload = "auto";
+      currentTime = 0;
+      duration = 4;
+      attrs = new Map<string, string>();
+      removeAttribute(name: string) {
+        this.attrs.delete(name);
+      }
+      getAttribute(name: string): string | null {
+        return this.attrs.get(name) ?? null;
+      }
+      hasAttribute(name: string) {
+        return this.attrs.has(name);
+      }
+      setAttribute(name: string, value: string) {
+        this.attrs.set(name, value);
+      }
+      get src() {
+        return this.attrs.get("src") ?? "";
+      }
+      get currentSrc() {
+        return this.src;
+      }
+      load() {}
+      addEventListener() {}
       pause() {
         this.paused = true;
       }
@@ -121,9 +177,16 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
       loop = true;
       srcObject: unknown = null;
       isConnected = true;
+      hasSourceChild = false;
       nodeType = 1;
       matches(sel: string) {
         return sel === "video";
+      }
+      querySelector(sel: string) {
+        return sel === "source" && this.hasSourceChild ? {} : null;
+      }
+      closest(_sel: string) {
+        return null;
       }
       querySelectorAll() {
         return [];
@@ -133,12 +196,15 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
       }
     }
     class FakeMutationObserver {
+      constructor(cb: MutationCallback) {
+        moCallbacks.push(cb);
+      }
       observe() {}
       disconnect() {}
     }
     class FakeIntersectionObserver {
       constructor(cb: IntersectionObserverCallback) {
-        ioState.callback = cb;
+        ioCallbacks.push(cb);
       }
       observe() {}
       unobserve() {}
@@ -149,6 +215,8 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
       __CHATPANE_SETTINGS__: { stop_media_autoplay: true },
       innerWidth: 1000,
       innerHeight: 800,
+      setTimeout: setTimer,
+      clearTimeout: clearTimer,
       addEventListener(type: string, listener: (event: Event) => void) {
         const list = winListeners.get(type) ?? [];
         list.push(listener);
@@ -181,6 +249,7 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
 
     // User clicks and starts a muted looping video while Stop Media Autoplay is ON.
     const manual = new FakeVideo();
+    manual.setAttribute("src", "https://video.xx.fbcdn.net/v/sticker.mp4");
     videos.push(manual);
     dispatchWin("pointerdown", { isTrusted: true } as Event);
     void manual.play();
@@ -195,13 +264,13 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     expect(autoAttempt.paused).toBe(true);
 
     // Scrolling the user-started video offscreen pauses it; scrolling back resumes via unpatched play().
-    ioState.callback?.(
+    ioCallbacks[0]?.(
       [{ target: manual, isIntersecting: false } as unknown as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
     expect(manual.paused).toBe(true);
 
-    ioState.callback?.(
+    ioCallbacks[0]?.(
       [{ target: manual, isIntersecting: true } as unknown as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
@@ -217,22 +286,130 @@ describe("initMediaAutoplay offscreen resume with Stop Media Autoplay", () => {
     expect(nativePlayCalls).toBe(3);
     expect(manual.paused).toBe(false);
 
-    // Toggling Stop Media Autoplay off -> on clears any prior offscreen autoPaused state.
+    // Evicting an offscreen video then toggling Stop Media Autoplay off -> on
+    // restores its src immediately while keeping it paused.
     win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: false };
     dispatchWin("chatpane:settings", new Event("chatpane:settings"));
-    ioState.callback?.(
+    ioCallbacks[0]?.(
       [{ target: manual, isIntersecting: false } as unknown as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
-    expect(manual.paused).toBe(true);
+    ioCallbacks[1]?.(
+      [{ target: manual, isIntersecting: false } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    advance(VIDEO_EVICT_AFTER_MS + 1);
+    expect(manual.hasAttribute("src")).toBe(false);
+
+    // Hiding and showing the window must keep far-offscreen videos evicted.
+    hidden = true;
+    docEvents.dispatchEvent(new Event("visibilitychange"));
+    hidden = false;
+    docEvents.dispatchEvent(new Event("visibilitychange"));
+    expect(manual.hasAttribute("src")).toBe(false);
+    expect(manual.getAttribute("preload")).toBe("none");
 
     win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: true };
     dispatchWin("chatpane:settings", new Event("chatpane:settings"));
-    ioState.callback?.(
+    expect(manual.getAttribute("src")).toBe("https://video.xx.fbcdn.net/v/sticker.mp4");
+    expect(manual.paused).toBe(true);
+
+    ioCallbacks[0]?.(
       [{ target: manual, isIntersecting: true } as unknown as IntersectionObserverEntry],
       {} as IntersectionObserver,
     );
     expect(nativePlayCalls).toBe(3);
     expect(manual.paused).toBe(true);
+
+    // An evicted video that is temporarily detached when Stop Media Autoplay is
+    // enabled keeps its source in a WeakMap and restores it paused on reconnect.
+    win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: false };
+    dispatchWin("chatpane:settings", new Event("chatpane:settings"));
+    const detached = new FakeVideo();
+    detached.autoplay = true;
+    detached.setAttribute("autoplay", "");
+    detached.setAttribute("src", "https://video.xx.fbcdn.net/v/detached.mp4");
+    videos.push(detached);
+    void detached.play();
+    ioCallbacks[0]?.(
+      [{ target: detached, isIntersecting: false } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    ioCallbacks[1]?.(
+      [{ target: detached, isIntersecting: false } as unknown as IntersectionObserverEntry],
+      {} as IntersectionObserver,
+    );
+    advance(VIDEO_EVICT_AFTER_MS + 1);
+    expect(detached.hasAttribute("src")).toBe(false);
+
+    detached.isConnected = false;
+    win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: true };
+    dispatchWin("chatpane:settings", new Event("chatpane:settings"));
+    expect(detached.hasAttribute("src")).toBe(false);
+
+    detached.isConnected = true;
+    moCallbacks[moCallbacks.length - 1]?.(
+      [{ addedNodes: [detached] } as unknown as MutationRecord],
+      {} as MutationObserver,
+    );
+    expect(detached.getAttribute("src")).toBe("https://video.xx.fbcdn.net/v/detached.mp4");
+    expect(detached.autoplay).toBe(false);
+    expect(detached.hasAttribute("autoplay")).toBe(false);
+    expect(detached.paused).toBe(true);
+
+    // Toggling Stop Media Autoplay back OFF while an evicted video is detached
+    // still restores its source on reconnect, and skips restoring if repurposed
+    // with a <source> child.
+    win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: false };
+    dispatchWin("chatpane:settings", new Event("chatpane:settings"));
+    const detachedOff = new FakeVideo();
+    detachedOff.setAttribute("src", "https://video.xx.fbcdn.net/v/detached-off.mp4");
+    const repurposed = new FakeVideo();
+    repurposed.setAttribute("preload", "auto");
+    repurposed.setAttribute("src", "https://video.xx.fbcdn.net/v/repurposed.mp4");
+    const customPreload = new FakeVideo();
+    customPreload.setAttribute("preload", "auto");
+    customPreload.setAttribute("src", "https://video.xx.fbcdn.net/v/custom-preload.mp4");
+    videos.push(detachedOff, repurposed, customPreload);
+    void detachedOff.play();
+    void repurposed.play();
+    void customPreload.play();
+    for (const v of [detachedOff, repurposed, customPreload]) {
+      ioCallbacks[0]?.(
+        [{ target: v, isIntersecting: false } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+      ioCallbacks[1]?.(
+        [{ target: v, isIntersecting: false } as unknown as IntersectionObserverEntry],
+        {} as IntersectionObserver,
+      );
+    }
+    advance(VIDEO_EVICT_AFTER_MS + 1);
+    expect(detachedOff.hasAttribute("src")).toBe(false);
+    expect(repurposed.hasAttribute("src")).toBe(false);
+    expect(repurposed.getAttribute("preload")).toBe("none");
+
+    detachedOff.isConnected = false;
+    repurposed.isConnected = false;
+    customPreload.isConnected = false;
+    win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: true };
+    dispatchWin("chatpane:settings", new Event("chatpane:settings"));
+    win.__CHATPANE_SETTINGS__ = { stop_media_autoplay: false };
+    dispatchWin("chatpane:settings", new Event("chatpane:settings"));
+
+    detachedOff.isConnected = true;
+    repurposed.isConnected = true;
+    repurposed.hasSourceChild = true;
+    customPreload.isConnected = true;
+    customPreload.hasSourceChild = true;
+    customPreload.setAttribute("preload", "metadata");
+    moCallbacks[moCallbacks.length - 1]?.(
+      [{ addedNodes: [detachedOff, repurposed, customPreload] } as unknown as MutationRecord],
+      {} as MutationObserver,
+    );
+    expect(detachedOff.getAttribute("src")).toBe("https://video.xx.fbcdn.net/v/detached-off.mp4");
+    expect(repurposed.hasAttribute("src")).toBe(false);
+    expect(repurposed.getAttribute("preload")).toBe("auto");
+    expect(customPreload.getAttribute("preload")).toBe("metadata");
   });
 });

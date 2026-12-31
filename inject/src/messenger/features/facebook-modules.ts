@@ -2,6 +2,7 @@ import { GATE_MODULE } from "../lib/calls";
 import { DARK_MODE_MODULE } from "../lib/dark-mode";
 import {
   createFacebookModuleDefineInterceptor,
+  drainBlockedTelemetryBuffers,
   FacebookFTSIdleCoordinator,
   type FacebookModuleDefine,
   interceptOnce,
@@ -53,6 +54,7 @@ export function initFacebookModuleInterception() {
   const shouldBlockTelemetry = () => window.__CHATPANE_SETTINGS__?.block_telemetry === true;
   const wrappedDefines = new WeakSet<object>();
   const interceptedFactories = new WeakSet<object>();
+  let latestDefine: FacebookModuleDefine | undefined;
   const searchIndex = new FacebookFTSIdleCoordinator();
   const mediaIndex = new FacebookFTSIdleCoordinator();
   const nicknamePreference = {
@@ -63,6 +65,9 @@ export function initFacebookModuleInterception() {
     },
   };
   installMessengerSoundPlayback();
+  // Telemetry producers check the setting per call; queues filled before it was
+  // switched on are emptied when it is.
+  window.addEventListener("chatpane:settings", drainBlockedTelemetryBuffers);
 
   const createTimedWake = (coordinator: FacebookFTSIdleCoordinator) => {
     let pauseTimer: number | undefined;
@@ -234,11 +239,13 @@ export function initFacebookModuleInterception() {
           /mac/i.test(navigator.platform) && window.__CHATPANE_SHARED_ENGINE__ !== true,
           nicknamePreference,
           externalDefines,
+          () => latestDefine,
         );
       },
       interceptedFactories,
     );
     wrappedDefines.add(wrapped);
+    latestDefine = wrapped;
     return wrapped;
   };
 

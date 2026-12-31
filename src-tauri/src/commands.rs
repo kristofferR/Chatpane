@@ -22,10 +22,11 @@ const RELEASES_URL: &str = "https://github.com/kristofferR/Chatpane/releases/lat
 // existing recovery screen for persistent failures, but absorb that launch race.
 const MESSENGER_DNS_MAX_ATTEMPTS: usize = 6;
 const MESSENGER_DNS_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+const WARM_PREFLIGHT_TTL: std::time::Duration = std::time::Duration::from_secs(10);
 type MessengerPreflightTask = tauri::async_runtime::JoinHandle<Result<(), MessengerPreflightError>>;
 
 struct MessengerPreflightTasks {
-    active: Option<MessengerPreflightTask>,
+    active: Option<(MessengerPreflightTask, std::time::Instant)>,
     // Keep one detached timeout handle so repeated clicks cannot grow the
     // blocking pool without bound while still allowing one fresh lookup.
     retired: Option<MessengerPreflightTask>,
@@ -47,11 +48,11 @@ impl MessengerPreflightTasks {
         if self
             .active
             .as_ref()
-            .is_some_and(|task| task.inner().is_finished())
+            .is_some_and(|(task, _)| task.inner().is_finished())
         {
             self.active.take();
         } else if self.retired.is_none() {
-            self.retired = self.active.take();
+            self.retired = self.active.take().map(|(task, _)| task);
         }
     }
 }
@@ -61,6 +62,23 @@ static MESSENGER_PREFLIGHT_TASKS: tokio::sync::Mutex<MessengerPreflightTasks> =
         active: None,
         retired: None,
     });
+
+/// Start the initial Messenger DNS preflight in the background during app
+/// setup so DNS resolution overlaps with WebView creation and splash load.
+/// If it succeeds before `connect_messenger` runs, startup navigates at once.
+pub(crate) fn warm_messenger_dns_preflight() {
+    tauri::async_runtime::spawn(async {
+        let mut preflight_tasks = MESSENGER_PREFLIGHT_TASKS.lock().await;
+        preflight_tasks.prune_retired();
+        if preflight_tasks.active.is_some() {
+            return;
+        }
+        preflight_tasks.active = Some((
+            tauri::async_runtime::spawn_blocking(messenger_dns_preflight),
+            std::time::Instant::now(),
+        ));
+    });
+}
 
 struct UpdateInstallGuard<'a>(&'a std::sync::atomic::AtomicBool);
 
@@ -1147,6 +1165,14 @@ fn classify_messenger_preflight_attempt(
     }
 }
 
+fn can_reuse_warm_preflight(
+    retry_startup_transients: bool,
+    attempt: usize,
+    age: std::time::Duration,
+) -> bool {
+    retry_startup_transients && attempt == 1 && age <= WARM_PREFLIGHT_TTL
+}
+
 #[tauri::command]
 pub(crate) async fn connect_messenger(
     window: WebviewWindow,
@@ -1173,23 +1199,33 @@ pub(crate) async fn connect_messenger(
                 && preflight_tasks
                     .active
                     .as_ref()
-                    .is_some_and(|task| task.inner().is_finished())
+                    .is_some_and(|(task, _)| task.inner().is_finished())
             {
-                preflight_tasks.active.take();
+                // Preserve a fresh successful startup pre-warm that finished
+                // before `connect_messenger` arrived; discard stale results or
+                // finished errors so startup still runs a clean retry sequence.
+                let (finished, started_at) = preflight_tasks.active.take().unwrap();
+                if can_reuse_warm_preflight(retry_startup_transients, attempt, started_at.elapsed())
+                    && matches!(finished.await, Ok(Ok(())))
+                {
+                    return navigate_to_messenger(&window);
+                }
             }
             if preflight_tasks.active.is_none() {
-                preflight_tasks.active = Some(tauri::async_runtime::spawn_blocking(
-                    messenger_dns_preflight,
+                preflight_tasks.active = Some((
+                    tauri::async_runtime::spawn_blocking(messenger_dns_preflight),
+                    std::time::Instant::now(),
                 ));
                 polling_inherited_task = false;
             }
 
             let result = match tokio::time::timeout(
                 MESSENGER_DNS_TIMEOUT,
-                preflight_tasks
+                &mut preflight_tasks
                     .active
                     .as_mut()
-                    .expect("the preflight task slot is initialized before polling"),
+                    .expect("the preflight task slot is initialized before polling")
+                    .0,
             )
             .await
             {
@@ -1293,9 +1329,9 @@ mod tests {
     use super::appimage_runtime_paths_match;
     use super::{
         LinuxUpdateEvidence, MESSENGER_DNS_MAX_ATTEMPTS, MessengerPreflightAttempt,
-        MessengerPreflightDecision, UpdateInstallGuard, UpdateInstallKind,
-        classify_messenger_preflight_attempt, linux_update_install_mode, pacman_could_own_chatpane,
-        pacman_owns_chatpane_with, should_surface_update,
+        MessengerPreflightDecision, UpdateInstallGuard, UpdateInstallKind, WARM_PREFLIGHT_TTL,
+        can_reuse_warm_preflight, classify_messenger_preflight_attempt, linux_update_install_mode,
+        pacman_could_own_chatpane, pacman_owns_chatpane_with, should_surface_update,
     };
     use crate::preflight::MessengerPreflightError;
     use std::io::ErrorKind;
@@ -1605,6 +1641,27 @@ mod tests {
                 MessengerPreflightAttempt::Completed(Err(dns_failure))
             ),
             MessengerPreflightDecision::Return(_)
+        ));
+    }
+
+    #[test]
+    fn warm_preflight_reuses_only_fresh_first_startup_attempt() {
+        assert!(can_reuse_warm_preflight(true, 1, std::time::Duration::ZERO));
+        assert!(can_reuse_warm_preflight(true, 1, WARM_PREFLIGHT_TTL));
+        assert!(!can_reuse_warm_preflight(
+            true,
+            1,
+            WARM_PREFLIGHT_TTL + std::time::Duration::from_millis(1)
+        ));
+        assert!(!can_reuse_warm_preflight(
+            false,
+            1,
+            std::time::Duration::ZERO
+        ));
+        assert!(!can_reuse_warm_preflight(
+            true,
+            2,
+            std::time::Duration::ZERO
         ));
     }
 }

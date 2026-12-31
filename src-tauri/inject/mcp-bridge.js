@@ -707,6 +707,11 @@
           reply(performanceProbe());
           return;
         }
+        // Content-blind memory audit: counts and sizes only, no text or URLs.
+        if (code === "__chatpane_mcp_memory_audit_probe__") {
+          reply(memoryAuditProbe());
+          return;
+        }
         if (code === "__chatpane_mcp_activity_probe__") {
           activityProbe().then(reply, function (e) {
             respond("execute-js-response", cid, {
@@ -1896,6 +1901,195 @@
       });
     }
 
+    // What the page holds that the engine has to keep in memory: inline
+    // script payloads, style rules, timing entries, decoded images, frames
+    // and Facebook's module registry. Only counts and sizes leave the page:
+    // no text, URLs, names or ids.
+    function memoryAuditProbe() {
+      function count(list) {
+        return list ? list.length || 0 : 0;
+      }
+      function all(selector) {
+        try {
+          return document.querySelectorAll(selector) || [];
+        } catch (_) {
+          return [];
+        }
+      }
+      function megapixels(value) {
+        return Math.round(value * 100) / 100;
+      }
+
+      var scripts = all("script");
+      var scriptSummary = {
+        external: 0,
+        inline: { count: 0, utf16Bytes: 0 },
+        dataSjs: { count: 0, utf16Bytes: 0 },
+      };
+      for (var i = 0; i < scripts.length; i++) {
+        var script = scripts[i];
+        if (script.getAttribute("src")) {
+          scriptSummary.external++;
+          continue;
+        }
+        var bytes = String(script.textContent || "").length * 2;
+        var bucket = script.hasAttribute("data-sjs") ? scriptSummary.dataSjs : scriptSummary.inline;
+        bucket.count++;
+        bucket.utf16Bytes += bytes;
+      }
+
+      var KNOWN_LINK_RELS = {
+        alternate: 1,
+        canonical: 1,
+        "dns-prefetch": 1,
+        icon: 1,
+        manifest: 1,
+        modulepreload: 1,
+        none: 1,
+        preconnect: 1,
+        prefetch: 1,
+        preload: 1,
+        shortcut: 1,
+        stylesheet: 1,
+      };
+      var links = all("link");
+      var linkRels = {};
+      for (var l = 0; l < links.length; l++) {
+        var rels = String(links[l].getAttribute("rel") || "none")
+          .toLowerCase()
+          .split(/\s+/)
+          .filter(Boolean);
+        for (var r = 0; r < rels.length; r++) {
+          var rel = Object.prototype.hasOwnProperty.call(KNOWN_LINK_RELS, rels[r])
+            ? rels[r]
+            : "other";
+          linkRels[rel] = (linkRels[rel] || 0) + 1;
+        }
+      }
+
+      var sheets = document.styleSheets || [];
+      var styleSummary = {
+        sheets: count(sheets),
+        adopted: count(document.adoptedStyleSheets),
+        readable: 0,
+        unreadable: 0,
+        rules: 0,
+        styleElements: count(all("style")),
+      };
+      for (var s = 0; s < count(sheets); s++) {
+        try {
+          styleSummary.rules += count(sheets[s].cssRules);
+          styleSummary.readable++;
+        } catch (_) {
+          // Cross-origin sheets without CORS hide their rules.
+          styleSummary.unreadable++;
+        }
+      }
+
+      var perf = window.performance || (typeof performance !== "undefined" ? performance : null);
+      var entries = {};
+      ["resource", "mark", "measure", "paint", "longtask", "navigation", "event"].forEach(
+        function (type) {
+          try {
+            entries[type] = count(perf && perf.getEntriesByType(type));
+          } catch (_) {
+            entries[type] = 0;
+          }
+        },
+      );
+      var jsHeap = null;
+      if (perf && perf.memory) {
+        jsHeap = {
+          usedMB: Math.round(perf.memory.usedJSHeapSize / 1048576),
+          totalMB: Math.round(perf.memory.totalJSHeapSize / 1048576),
+        };
+      }
+
+      var images = all("img");
+      var imageSummary = {
+        total: images.length,
+        decoded: 0,
+        decodedMegapixels: 0,
+        blob: 0,
+        blobMegapixels: 0,
+        data: 0,
+      };
+      for (var m = 0; m < images.length; m++) {
+        var image = images[m];
+        var source = String(image.currentSrc || image.getAttribute("src") || "");
+        var pixels = image.complete ? (image.naturalWidth || 0) * (image.naturalHeight || 0) : 0;
+        if (pixels > 0) {
+          imageSummary.decoded++;
+          imageSummary.decodedMegapixels += pixels / 1000000;
+        }
+        if (source.indexOf("blob:") === 0) {
+          imageSummary.blob++;
+          imageSummary.blobMegapixels += pixels / 1000000;
+        } else if (source.indexOf("data:") === 0) {
+          imageSummary.data++;
+        }
+      }
+      imageSummary.decodedMegapixels = megapixels(imageSummary.decodedMegapixels);
+      imageSummary.blobMegapixels = megapixels(imageSummary.blobMegapixels);
+
+      var frames = all("iframe");
+      var frameSummary = { total: frames.length, sameOrigin: 0, crossOrigin: 0 };
+      for (var f = 0; f < frames.length; f++) {
+        try {
+          if (frames[f].contentDocument) frameSummary.sameOrigin++;
+          else frameSummary.crossOrigin++;
+        } catch (_) {
+          frameSummary.crossOrigin++;
+        }
+      }
+
+      // Facebook's loader keeps every defined module; only counts leave.
+      var modules = null;
+      try {
+        var debug = typeof window.require === "function" ? window.require("__debug") : null;
+        var map = debug && debug.modulesMap;
+        if (map && typeof map === "object") {
+          var names = Object.keys(map);
+          modules = { defined: names.length, initialized: 0, relay: 0 };
+          for (var n = 0; n < names.length; n++) {
+            var entry = map[names[n]];
+            if (entry && typeof entry === "object" && entry.exports !== undefined) {
+              modules.initialized++;
+            }
+            if (names[n].indexOf("Relay") === 0) modules.relay++;
+          }
+        }
+      } catch (_) {}
+      var runtime = window.__CHATPANE_MCP_MODULE_RUNTIME__;
+
+      return {
+        uptimeMs: perf && perf.now ? Math.round(perf.now()) : null,
+        domNodes: count(all("*")),
+        scripts: scriptSummary,
+        links: linkRels,
+        styles: styleSummary,
+        performanceEntries: entries,
+        jsHeap: jsHeap,
+        images: imageSummary,
+        frames: frameSummary,
+        modules: modules,
+        instrumentedModules: runtime
+          ? { registered: runtime.registered || 0, executed: runtime.executed || 0 }
+          : null,
+      };
+    }
+
+    // Static bundles live on static.xx.fbcdn.net, which answers CORS with a
+    // wildcard origin: a credentialed fetch there fails, so send cookies only
+    // to www.facebook.com.
+    function probeFetchInit(url) {
+      try {
+        return { credentials: new URL(url).hostname === "www.facebook.com" ? "include" : "omit" };
+      } catch (_) {
+        return { credentials: "omit" };
+      }
+    }
+
     // Fetch already-loaded static bundles (normally served from WebKit's
     // cache), extract only module names, then group them by expensive or
     // removable feature families. No source text or URLs leave the page.
@@ -1939,7 +2133,7 @@
       var failures = 0;
       return Promise.all(
         urls.map(function (url) {
-          return fetch(url, { credentials: "include" })
+          return fetch(url, probeFetchInit(url))
             .then(function (response) {
               return response.text();
             })
@@ -2033,7 +2227,7 @@
               publicUrl = parsedResourceUrl.origin + parsedResourceUrl.pathname;
             }
           } catch (_) {}
-          return fetch(resourceUrl, { credentials: "include" })
+          return fetch(resourceUrl, probeFetchInit(resourceUrl))
             .then(function (response) {
               return response.text();
             })

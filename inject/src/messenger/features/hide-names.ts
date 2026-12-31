@@ -93,6 +93,7 @@ export function initHideNames() {
           if (!namesHidden()) return;
           chatNames.delete(id);
           chatNames.set(id, { names: null, at: Date.now(), row });
+          if (chatNames.size > NAMES_LIMIT) chatNames.delete(chatNames.keys().next().value!);
         })
         .finally(() => loadingNames.delete(id));
     }
@@ -582,6 +583,8 @@ export function initHideNames() {
       }
       applyMarkers();
     } finally {
+      wanted.clear();
+      wantedRanges = [];
       queueMicrotask(() => {
         suppressMutations = false;
       });
@@ -593,20 +596,57 @@ export function initHideNames() {
   // churn (trailing-edge: the last mutation in a burst always gets a scan).
   // The window where a freshly rendered name can show unblurred is bounded by
   // the gap; the pure-CSS blur rules in messenger.css don't wait on this scan.
-  // A timeout queued before stop() may still fire — scan() no-ops via on().
+  // While the window is hidden, defer scans until it returns so background DOM
+  // updates do not force layouts or read Messenger's database.
   const SCAN_MIN_GAP_MS = 150;
   let lastScanAt = 0;
   let pendingTimer: ReturnType<typeof setTimeout> | undefined;
   let pendingRaf: number | undefined;
+  let dirtyWhileHidden = false;
+  function cancelPendingScan() {
+    if (pendingTimer !== undefined) {
+      clearTimeout(pendingTimer);
+      pendingTimer = undefined;
+    }
+    if (pendingRaf !== undefined) {
+      cancelAnimationFrame(pendingRaf);
+      pendingRaf = undefined;
+    }
+    pending = false;
+  }
+
+  function pruneExpiredNames() {
+    if (!chatNames.size) return;
+    const now = Date.now();
+    for (const [id, entry] of chatNames) {
+      const ttl = entry.names ? NAMES_TTL_MS : NAMES_RETRY_MS;
+      if (now - entry.at > ttl) chatNames.delete(id);
+    }
+  }
+
   function schedule() {
-    if (suppressMutations || !on() || pending) return;
+    if (suppressMutations || !on()) return;
+    if (document.hidden) {
+      dirtyWhileHidden = true;
+      return;
+    }
+    if (pending) return;
     pending = true;
     const wait = Math.max(0, SCAN_MIN_GAP_MS - (performance.now() - lastScanAt));
     pendingTimer = setTimeout(() => {
       pendingTimer = undefined;
+      if (document.hidden || !on()) {
+        pending = false;
+        if (on()) dirtyWhileHidden = true;
+        return;
+      }
       pendingRaf = requestAnimationFrame(() => {
         pendingRaf = undefined;
         pending = false;
+        if (document.hidden || !on()) {
+          if (on()) dirtyWhileHidden = true;
+          return;
+        }
         lastScanAt = performance.now();
         scan();
       });
@@ -615,6 +655,16 @@ export function initHideNames() {
 
   const onVisibilityChange = () => {
     pruneDetachedRanges();
+    if (document.hidden) {
+      if (pending) dirtyWhileHidden = true;
+      cancelPendingScan();
+      pruneExpiredNames();
+      return;
+    }
+    if (dirtyWhileHidden && on()) {
+      dirtyWhileHidden = false;
+      schedule();
+    }
   };
 
   function start() {
@@ -666,15 +716,8 @@ export function initHideNames() {
   function stop() {
     observer?.disconnect();
     observer = null;
-    if (pendingTimer !== undefined) {
-      clearTimeout(pendingTimer);
-      pendingTimer = undefined;
-    }
-    if (pendingRaf !== undefined) {
-      cancelAnimationFrame(pendingRaf);
-      pendingRaf = undefined;
-    }
-    pending = false;
+    cancelPendingScan();
+    dirtyWhileHidden = false;
     chatNames.clear();
     clearMarkers();
     window.removeEventListener("resize", schedule);

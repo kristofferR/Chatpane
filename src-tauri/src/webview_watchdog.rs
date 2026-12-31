@@ -165,6 +165,26 @@ fn rate_limit_account(value: Option<&str>) -> &str {
 
 static NEXT_WATCHDOG_ID: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(target_os = "macos")]
+static ACTIVE_WAKE_NOTIFIERS: OnceLock<Mutex<HashMap<u64, Arc<tokio::sync::Notify>>>> =
+    OnceLock::new();
+
+#[cfg(target_os = "macos")]
+fn wake_notifiers() -> &'static Mutex<HashMap<u64, Arc<tokio::sync::Notify>>> {
+    ACTIVE_WAKE_NOTIFIERS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Wake every installed watchdog loop immediately (for example on macOS
+/// sleep/wake transitions while a hidden window's loop is sleeping longer).
+#[cfg(target_os = "macos")]
+pub(crate) fn wake_all() {
+    let notifiers: Vec<Arc<tokio::sync::Notify>> =
+        wake_notifiers().lock().unwrap().values().cloned().collect();
+    for notify in notifiers {
+        notify.notify_one();
+    }
+}
+
 /// Messenger windows whose latest heartbeat reported a draft, a send in
 /// flight, or a call, by watchdog id.
 #[cfg(target_os = "macos")]
@@ -723,6 +743,27 @@ impl WatchdogState {
         due
     }
 
+    /// How long the watchdog loop can sleep before its next tick. A hidden,
+    /// settled window sleeps until its next relaxed ping is due (stretching
+    /// `ping_slack` to cover the omitted ticks, just like `ping_due` does) so
+    /// the background loop avoids polling the UI thread every 5 seconds while
+    /// idle. Focus, visibility, navigation, destruction, and sleep/wake events
+    /// interrupt the sleep immediately via `Notify`.
+    fn next_poll_delay(&mut self, now: Duration, visible: bool) -> Duration {
+        let interval = self.ping_interval(now, visible);
+        if interval <= PING_INTERVAL {
+            return PING_INTERVAL;
+        }
+        let elapsed_since_ping = self
+            .last_ping_at
+            .map_or(Duration::ZERO, |at| now.saturating_sub(at));
+        let delay = interval
+            .saturating_sub(elapsed_since_ping)
+            .clamp(PING_INTERVAL, interval);
+        self.ping_slack = self.ping_slack.max(delay.saturating_sub(PING_INTERVAL));
+        delay
+    }
+
     fn unresponsive_action(&self) -> WatchdogAction {
         if self.unresponsive_reload_attempted {
             WatchdogAction::RecreateUnresponsive
@@ -806,6 +847,7 @@ pub(crate) struct WebviewWatchdog {
     id: u64,
     started_at: Instant,
     state: Arc<Mutex<WatchdogState>>,
+    wake: Arc<tokio::sync::Notify>,
 }
 
 impl WebviewWatchdog {
@@ -817,6 +859,7 @@ impl WebviewWatchdog {
                 render: RenderRecovery::new(render_budget),
                 ..WatchdogState::default()
             })),
+            wake: Arc::new(tokio::sync::Notify::new()),
         }
     }
 
@@ -831,6 +874,7 @@ impl WebviewWatchdog {
             .lock()
             .unwrap()
             .navigation_started(self.started_at.elapsed());
+        self.wake.notify_one();
     }
 
     /// Forget the previous document when navigation reaches a page outside the
@@ -839,8 +883,10 @@ impl WebviewWatchdog {
         let mut state = self.state.lock().unwrap();
         state.render.pause(self.started_at.elapsed());
         state.disarm();
+        drop(state);
         #[cfg(target_os = "macos")]
         set_window_protected(self.id, false);
+        self.wake.notify_one();
     }
 
     /// Install one watchdog task for this Messenger window generation.
@@ -859,6 +905,7 @@ impl WebviewWatchdog {
             .window_installed(window.label(), watchdog_id);
         let started_at = self.started_at;
         let heartbeat_state = Arc::clone(&self.state);
+        let heartbeat_wake = Arc::clone(&self.wake);
         let listener_window = window.clone();
         let render_diagnostics = Mutex::new(RenderDiagnostics::default());
         let listener_id = window.listen(HEARTBEAT_EVENT, move |event| {
@@ -898,6 +945,7 @@ impl WebviewWatchdog {
             }
             let mut state = heartbeat_state.lock().unwrap();
             let now = started_at.elapsed();
+            let had_relaxed_slack = !state.ping_slack.is_zero();
             state.note_ping_reply(payload.ping_id, now);
             state.render.window_changed(now, native_window.unwrap_or_default());
             state.render.observe(now, payload.render.as_ref());
@@ -921,7 +969,7 @@ impl WebviewWatchdog {
             set_window_protected(watchdog_id, payload.protected);
             let healthy = payload.realtime == Some(RealtimeSignal::Ok) && !cooling_down;
             memory_sampling_available(&listener_window, &mut state);
-            match &payload.render {
+            let idle_healthy = match &payload.render {
                 Some(render) if render.content_page => {
                     // Settled enough to measure, trim or ping less often.
                     let idle_healthy = healthy
@@ -938,14 +986,21 @@ impl WebviewWatchdog {
                         idle_healthy,
                     );
                     state.idle_trim.heartbeat(idle_healthy);
+                    idle_healthy
                 }
                 _ => {
                     state.memory.pause();
                     state.idle_trim.pause();
+                    false
                 }
-            }
+            };
             let reload_recovered = !state.error_reload_pending;
+            let should_wake =
+                had_relaxed_slack && (!confirmed_hidden(native_window) || !idle_healthy);
             drop(state);
+            if should_wake {
+                heartbeat_wake.notify_one();
+            }
             let rebuild_recovered = REALTIME_RECREATE_BUDGET.lock().unwrap().observe(
                 listener_window.label(),
                 watchdog_id,
@@ -1006,6 +1061,12 @@ impl WebviewWatchdog {
         }
         let window_alive = Arc::clone(&alive);
         let focus_state = Arc::clone(&self.state);
+        let event_wake = Arc::clone(&self.wake);
+        #[cfg(target_os = "macos")]
+        wake_notifiers()
+            .lock()
+            .unwrap()
+            .insert(watchdog_id, Arc::clone(&self.wake));
         #[cfg(target_os = "windows")]
         let focus_window = window.clone();
         let destroyed_label = window.label().to_owned();
@@ -1017,11 +1078,15 @@ impl WebviewWatchdog {
                 #[cfg(target_os = "windows")]
                 unregister_windows_memory_target(watchdog_id);
                 #[cfg(target_os = "macos")]
-                set_window_protected(watchdog_id, false);
+                {
+                    set_window_protected(watchdog_id, false);
+                    wake_notifiers().lock().unwrap().remove(&watchdog_id);
+                }
                 REALTIME_RECREATE_BUDGET
                     .lock()
                     .unwrap()
                     .window_destroyed(&destroyed_label, watchdog_id);
+                event_wake.notify_one();
             }
             if matches!(event, WindowEvent::Focused(_)) {
                 #[cfg(target_os = "windows")]
@@ -1048,6 +1113,7 @@ impl WebviewWatchdog {
                         state.idle_trim.focused();
                     }
                 }
+                event_wake.notify_one();
                 // Already on the UI thread: reconcile this window and any
                 // hidden sibling views synchronously after dropping the mutex
                 // so no queued LOW request can overtake focus and a newly
@@ -1065,15 +1131,18 @@ impl WebviewWatchdog {
         });
 
         let state = Arc::clone(&self.state);
+        let loop_wake = Arc::clone(&self.wake);
         let watchdog_window = window.clone();
         let label = window.label().to_string();
         tauri::async_runtime::spawn(async move {
             let mut next_recovery_attempt = Duration::ZERO;
             let mut held_reported = false;
+            let mut next_sleep = PING_INTERVAL;
             #[cfg(target_os = "macos")]
             let mut resume_generation = crate::macos::power::resume_generation();
             loop {
-                tokio::time::sleep(PING_INTERVAL).await;
+                let _ = tokio::time::timeout(next_sleep, loop_wake.notified()).await;
+                next_sleep = PING_INTERVAL;
                 if !alive.load(Ordering::Acquire) {
                     break;
                 }
@@ -1105,15 +1174,18 @@ impl WebviewWatchdog {
 
                 // Native eval wakes a throttled renderer. The event response proves
                 // the page actually executed it; a successful eval call alone only
-                // proves that WebKit accepted the request.
-                let visible = !confirmed_hidden(render_window_state(&watchdog_window));
+                // proves that WebKit accepted the request. Read all three native
+                // window flags in one UI-thread hop, and reuse that snapshot when
+                // this tick does not sleep for a ping reply.
+                let first_window = render_window_state_async(&watchdog_window).await;
+                let visible = !confirmed_hidden(first_window);
                 let ping_id = {
                     let mut state = state.lock().unwrap();
                     state
                         .ping_due(started_at.elapsed(), visible)
                         .then_some(state.ping_id)
                 };
-                if let Some(ping_id) = ping_id {
+                let native_window = if let Some(ping_id) = ping_id {
                     let _ = watchdog_window.eval(format!(
                         "window.__chatpaneHeartbeat?.({watchdog_id}, {ping_id});"
                     ));
@@ -1124,9 +1196,10 @@ impl WebviewWatchdog {
                     {
                         continue;
                     }
-                }
-
-                let native_window = render_window_state(&watchdog_window);
+                    render_window_state_async(&watchdog_window).await
+                } else {
+                    first_window
+                };
                 #[cfg(target_os = "windows")]
                 let has_sibling = has_sibling_messenger_or_popup_window(&watchdog_window);
                 let (action, wants_trim, sync_memory_target) = {
@@ -1140,9 +1213,8 @@ impl WebviewWatchdog {
                     } else {
                         state.memory.focused();
                     }
-                    state
-                        .idle_trim
-                        .window(now, !confirmed_hidden(native_window));
+                    let window_visible = !confirmed_hidden(native_window);
+                    state.idle_trim.window(now, window_visible);
                     let action = state.action(now);
                     #[cfg(any(target_os = "linux", target_os = "macos"))]
                     let wants_trim =
@@ -1158,6 +1230,9 @@ impl WebviewWatchdog {
                         };
                     #[cfg(not(target_os = "windows"))]
                     let sync_memory_target = false;
+                    if action == WatchdogAction::None && !wants_trim && !sync_memory_target {
+                        next_sleep = state.next_poll_delay(now, window_visible);
+                    }
                     (action, wants_trim, sync_memory_target)
                 };
                 #[cfg(target_os = "windows")]
@@ -1320,8 +1395,9 @@ impl WebviewWatchdog {
                         let now = started_at.elapsed();
                         // Heartbeats and navigation can change the decision
                         // while DNS is pending, for reloads as well as rebuilds.
-                        let native_window =
-                            render_window_state(&watchdog_window).unwrap_or_default();
+                        let native_window = render_window_state_async(&watchdog_window)
+                            .await
+                            .unwrap_or_default();
                         let current_action = {
                             let mut state = state.lock().unwrap();
                             state.render.window_changed(now, native_window);
@@ -2030,6 +2106,24 @@ fn render_window_state(window: &WebviewWindow) -> Option<RenderWindowState> {
     })
 }
 
+/// Off-main-thread callers (the async watchdog loop) read all three window
+/// flags in one UI-thread dispatch instead of three separate blocking `mpmc`
+/// round-trips. Inside the main-thread closure, `is_visible`/`is_minimized`/
+/// `is_focused` run inline without queueing through the event loop.
+async fn render_window_state_async(window: &WebviewWindow) -> Option<RenderWindowState> {
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let target = window.clone();
+    if window
+        .run_on_main_thread(move || {
+            let _ = tx.send(render_window_state(&target));
+        })
+        .is_err()
+    {
+        return None;
+    }
+    rx.await.ok().flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2085,6 +2179,48 @@ mod tests {
         assert!(!state.memory_ping_ready(now, true));
         state.note_ping_reply(Some(state.ping_id), now);
         assert!(state.memory_restart_ready(now, 1, true));
+    }
+
+    #[test]
+    fn settled_hidden_window_stretches_poll_delay_without_false_reload() {
+        let mut state = WatchdogState::default();
+        state.idle_trim.heartbeat(true);
+        let start = Duration::from_secs(100);
+        assert!(state.ping_due(start, false));
+        state.note_ping_reply(Some(state.ping_id), start + Duration::from_millis(50));
+        state.heartbeat(
+            start + Duration::from_millis(50),
+            false,
+            Some(true),
+            Some(RealtimeSignal::Ok),
+        );
+        // After PING_RESPONSE_GRACE, the window is hidden and healthy, so the
+        // watchdog loop stretches its sleep to the next relaxed ping.
+        let after_grace = start + PING_RESPONSE_GRACE;
+        let delay = state.next_poll_delay(after_grace, false);
+        assert_eq!(delay, HIDDEN_PING_INTERVAL - PING_RESPONSE_GRACE);
+
+        // When the sleep finishes, ping_slack prevents a false reload and the
+        // next hidden ping fires right on schedule.
+        let wake = after_grace + delay;
+        assert_eq!(state.action(wake), WatchdogAction::None);
+        assert!(state.ping_due(wake, false));
+
+        // If that ping is NOT answered, the loop immediately drops back to the
+        // normal 5-second cadence.
+        let unanswered = wake + PING_RESPONSE_GRACE;
+        assert_eq!(state.next_poll_delay(unanswered, false), PING_INTERVAL);
+
+        // If the window becomes visible mid-sleep, ping_due fires immediately
+        // and clears ping_slack.
+        state.note_ping_reply(Some(state.ping_id), unanswered);
+        state.heartbeat(unanswered, false, Some(true), Some(RealtimeSignal::Ok));
+        let hidden_sleep = state.next_poll_delay(unanswered, false);
+        assert!(hidden_sleep > PING_INTERVAL);
+        let shown_early = unanswered + Duration::from_secs(3);
+        assert!(state.ping_due(shown_early, true));
+        assert_eq!(state.ping_slack, Duration::ZERO);
+        assert_eq!(state.next_poll_delay(shown_early, true), PING_INTERVAL);
     }
 
     #[test]

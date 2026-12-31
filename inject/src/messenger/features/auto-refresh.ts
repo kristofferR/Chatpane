@@ -398,11 +398,23 @@ export function initAutoRefresh() {
     if (!systemSleeping && navigator.onLine && rateLimitRemainingMs() <= 0) realtime.check();
   };
   // When native pinged recently, its heartbeat already went out; the timer
-  // below skips its own rather than doubling the reports.
+  // below skips its own rather than doubling the reports. While the window is
+  // hidden and healthy, the native watchdog stretches its ping interval to
+  // 20 s to avoid waking the renderer/UI thread every 5 s — match that by
+  // skipping timer heartbeats while native pings stay fresh (within 25 s).
   let lastNativePingAt = Number.NEGATIVE_INFINITY;
   const NATIVE_PING_FRESH_MS = 4_000;
+  const HIDDEN_NATIVE_PING_FRESH_MS = 25_000;
   const emitTimerHeartbeat = () => {
-    if (Date.now() - lastNativePingAt < NATIVE_PING_FRESH_MS) return;
+    const hiddenHealthy =
+      document.hidden &&
+      !systemSleeping &&
+      rateLimitRemainingMs() <= 0 &&
+      !pending &&
+      !silentRecoveryFailed &&
+      realtimeStatus() === "ok";
+    const freshWindow = hiddenHealthy ? HIDDEN_NATIVE_PING_FRESH_MS : NATIVE_PING_FRESH_MS;
+    if (Date.now() - lastNativePingAt < freshWindow) return;
     emitHeartbeat();
   };
   window.__chatpaneHeartbeat = (expectedId, pingId) => {
@@ -414,7 +426,10 @@ export function initAutoRefresh() {
   };
   window.addEventListener("focus", noteLifecycle);
   window.addEventListener("blur", noteLifecycle);
-  document.addEventListener("visibilitychange", noteLifecycle);
+  document.addEventListener("visibilitychange", () => {
+    noteLifecycle();
+    if (!document.hidden) emitHeartbeat();
+  });
   window.addEventListener("online", noteLifecycle);
   window.addEventListener("offline", noteLifecycle);
   const powerState = new PowerStateTracker(performance.timeOrigin);

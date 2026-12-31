@@ -18,10 +18,13 @@ import {
 import { onLayoutChange } from "../lib/layout-watch";
 
 // Layout changes (a chat opening) start a short burst of fast checks while
-// Facebook adds the bubble rule to its sheets as bubbles render. Once found
-// and quiet for a few ticks, back off to IDLE_MS until layout changes again.
+// Facebook adds the bubble rule to its sheets as bubbles render. Once bubble
+// rules are applied and settled (or while the window is hidden), stop polling
+// completely until layout or visibility changes again. While visible and no
+// bubble rule has been discovered yet, keep a slow fallback so late stylesheet
+// loads are still picked up.
 const GRADIENT_CHAT_MS = 1_000;
-const IDLE_MS = 10_000;
+const DISCOVERY_FALLBACK_MS = 10_000;
 const SETTLED_TICKS = 5;
 /** On <html> once bubbles paint the gradient: translucent themes clear the
  * message rows only then (messenger.css). */
@@ -113,7 +116,11 @@ export function initChatGradient() {
     return host !== null;
   };
   const check = () => {
-    if (document.hidden || !gradientChatOpen()) return;
+    if (document.hidden) return;
+    if (!gradientChatOpen()) {
+      quietTicks += 1;
+      return;
+    }
     syncScrollport();
     readSheets();
     if (
@@ -122,7 +129,7 @@ export function initChatGradient() {
         overflowHidden.x.size === appliedOverflowX &&
         overflowHidden.y.size === appliedOverflowY)
     ) {
-      if (appliedBubbles > 0) quietTicks += 1;
+      quietTicks += 1;
       return;
     }
     appliedBubbles = classes.size;
@@ -133,21 +140,52 @@ export function initChatGradient() {
     if (!style.isConnected) document.documentElement.append(style);
     document.documentElement.setAttribute(READY_ATTR, "");
   };
-  const tick = () => {
-    check();
-    const fast = !document.hidden && host && (appliedBubbles === 0 || quietTicks < SETTLED_TICKS);
-    timer = window.setTimeout(tick, fast ? GRADIENT_CHAT_MS : IDLE_MS);
+  let timer: number | undefined;
+  const stopTimer = () => {
+    if (timer === undefined) return;
+    window.clearTimeout(timer);
+    timer = undefined;
   };
-  let timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
-  onLayoutChange(() => {
-    // Resume the fast cadence immediately when a gradient chat opens during
-    // an idle timeout. Facebook may add the bubble rule after this check.
-    host = null;
+  const needsScrollport = () =>
+    supportsViewTimeline &&
+    host !== null &&
+    (!observedScroller?.isConnected || !scrollerResolved || !host.contains(observedScroller));
+  const scheduleNext = () => {
+    if (document.hidden) return;
+    if (quietTicks < SETTLED_TICKS) {
+      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+    } else if (appliedBubbles === 0 || needsScrollport()) {
+      timer = window.setTimeout(tick, DISCOVERY_FALLBACK_MS);
+    }
+  };
+  const tick = () => {
+    timer = undefined;
+    check();
+    scheduleNext();
+  };
+  const restartBurst = () => {
+    stopTimer();
+    if (document.hidden) return;
     quietTicks = 0;
     check();
-    if (host) {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+    scheduleNext();
+  };
+  if (!document.hidden) {
+    timer = window.setTimeout(tick, GRADIENT_CHAT_MS);
+  }
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopTimer();
+      return;
     }
+    if (appliedBubbles === 0 || needsScrollport() || quietTicks < SETTLED_TICKS) {
+      restartBurst();
+    }
+  });
+  onLayoutChange(() => {
+    // Resume the fast cadence immediately when a gradient chat opens.
+    // Facebook may add the bubble rule after this check.
+    host = null;
+    restartBurst();
   });
 }

@@ -13,6 +13,7 @@
 // messages newer than any it has already seen.
 import { diag } from "../bridge";
 import { defaultExport, loadFacebookModules, pageRequire } from "../lib/facebook-loader";
+import { onRouteChange } from "../lib/messenger-surface";
 import {
   prunePreloadedThreads,
   READ_AHEAD,
@@ -27,10 +28,12 @@ import { SILENT_RECOVERY_EVENT, SILENT_RECOVERY_RELOAD_EVENT } from "../lib/work
 import { chatRows } from "./conversation-actions";
 import { hasRateLimitEpisode, RATE_LIMIT_EVENT } from "./rate-limit";
 
+type Subscription = (() => void) | { unsubscribe?(): void; dispose?(): void } | undefined;
+
 interface Query {
   take(limit: number): Query;
   getKeyRange(...key: unknown[]): Query;
-  subscribe?(listener: () => void): unknown;
+  subscribe?(listener: () => void): Subscription;
 }
 interface ReQL {
   fromTableAscending(table: unknown): Query;
@@ -57,7 +60,20 @@ const MODULES = [
   "MAWPreloadSecureMessages",
 ];
 
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+function pageAccountMatches(account: string) {
+  try {
+    const user = defaultExport(pageRequire()?.("CurrentUserInitialData")) as
+      | { ACCOUNT_ID?: unknown; USER_ID?: unknown }
+      | undefined;
+    return [user?.ACCOUNT_ID, user?.USER_ID].every((value) => {
+      const id = String(value ?? "").trim();
+      return !id || id === "0" || id === account;
+    });
+  } catch {
+    // Older pages don't expose this module. Still enforce database ownership.
+    return true;
+  }
+}
 
 export function initReadAhead() {
   // Call windows share the session; reading ahead belongs to the main window.
@@ -71,6 +87,25 @@ export function initReadAhead() {
   let subscriptionStarted = false;
   let startupAttempt = 0;
   let lastRunAt: number | null = null;
+  let account = accountId(document.cookie);
+  let generation = new AbortController();
+  const dbOwner = new WeakMap<Database, string>();
+  const dbSeenForAccount = new Set<string>();
+  const unobservedAccounts = new Set<string>();
+  let subscription: Subscription;
+  let running = false;
+  let rerun = false;
+  const preloadedAt = new Map<string, number>();
+  let cancelWait: (() => void) | undefined;
+
+  const wait = (ms: number) =>
+    new Promise<false>((resolve) => {
+      const id = window.setTimeout(() => resolve(false), ms);
+      cancelWait = () => {
+        window.clearTimeout(id);
+        resolve(false);
+      };
+    });
 
   const cancelPending = () => {
     if (!timer) return;
@@ -83,18 +118,88 @@ export function initReadAhead() {
     startTimer = 0;
   };
 
-  window.addEventListener("beforeunload", () => {
-    unloading = true;
+  const reset = () => {
+    generation.abort();
+    generation = new AbortController();
     cancelPending();
     cancelStartup();
-  });
-  window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, () => {
+    cancelWait?.();
+    cancelWait = undefined;
+    preloadedAt.clear();
+    lastRunAt = null;
+    running = false;
+    rerun = false;
+    subscriptionStarted = false;
+    chatListReady = false;
+    startupAttempt = 0;
+    try {
+      if (typeof subscription === "function") subscription();
+      else if (typeof subscription?.unsubscribe === "function") subscription.unsubscribe();
+      else subscription?.dispose?.();
+    } catch {}
+    subscription = undefined;
+  };
+  const stop = () => {
     unloading = true;
-    cancelPending();
-    cancelStartup();
+    window.cookieStore?.removeEventListener?.("change", onCookieChange);
+    reset();
+  };
+  window.addEventListener("pagehide", stop);
+  window.addEventListener("pageshow", (event) => {
+    if (!event.persisted) return;
+    unloading = false;
+    window.cookieStore?.addEventListener?.("change", onCookieChange);
+    onVisibleOrActive();
   });
+  window.addEventListener(SILENT_RECOVERY_RELOAD_EVENT, stop);
+
+  const syncAccount = () => {
+    const current = accountId(document.cookie);
+    if (account === current) return;
+    if (account && !dbSeenForAccount.has(account)) unobservedAccounts.add(account);
+    reset();
+    account = current;
+    if (account) scheduleStartup();
+  };
+
+  const onCookieChange = (event: CookieChangeEvent) => {
+    if (
+      event.changed?.some((c) => c.name === "c_user") ||
+      event.deleted?.some((c) => c.name === "c_user")
+    ) {
+      syncAccount();
+    }
+  };
+  window.cookieStore?.addEventListener?.("change", onCookieChange);
+
+  const hasUnobservedOtherAccount = (owner: string) => {
+    for (const previous of unobservedAccounts) {
+      if (previous !== owner) return true;
+    }
+    return false;
+  };
+
+  // Haste may keep the previous singleton long after c_user changes.
+  const ownsDatabase = (db: Database | undefined, owner: string): db is Database => {
+    if (!db || typeof db !== "object") return false;
+    const existing = dbOwner.get(db);
+    if (existing !== undefined) return existing === owner;
+    // After switching away from an account whose database was never observed,
+    // an unowned singleton cannot be proven to belong to the new account in
+    // this document; wait for a fresh document instead.
+    if (hasUnobservedOtherAccount(owner) || !pageAccountMatches(owner)) return false;
+    // Remember the requesting account even if its promise settled after reset.
+    dbOwner.set(db, owner);
+    dbSeenForAccount.add(owner);
+    if (unobservedAccounts.delete(owner) && account && account !== owner && canStart()) {
+      scheduleStartup();
+    }
+    return true;
+  };
 
   const allowed = () =>
+    account !== null &&
+    !hasUnobservedOtherAccount(account) &&
     !unloading &&
     !recoveryFailed &&
     !document.hidden &&
@@ -110,30 +215,31 @@ export function initReadAhead() {
   };
 
   const openThreadId = () => threadIdFromHref(location.pathname);
-  const preloadedAt = new Map<string, number>();
-  let lastAccount: string | null = null;
-
-  let running = false;
-  let rerun = false;
   const round = async () => {
+    if (!account) return;
     running = true;
+    const started = generation;
+    const owner = account;
+    const startedAt = Date.now();
+    const stillAllowed = () => {
+      syncAccount();
+      return started === generation && allowed();
+    };
     try {
-      const currentAccount = accountId(document.cookie);
-      if (!currentAccount) return;
-      const stillAllowed = () => allowed() && accountId(document.cookie) === currentAccount;
-      if (currentAccount !== lastAccount) {
-        lastAccount = currentAccount;
-        preloadedAt.clear();
-      }
       const [q, singleton, types, i64, secure] = (await loadFacebookModules(
         pageRequire(),
         MODULES,
+        undefined,
+        started.signal,
       )) as [ReQL, { LSDatabaseSingleton: Promise<unknown> }, ThreadTypeUtil, I64, unknown];
       const preload =
         (secure as { preloadSecureMessages?: Preload } | null)?.preloadSecureMessages ??
         (defaultExport(secure) as { preloadSecureMessages?: Preload } | null)
           ?.preloadSecureMessages;
       const db = (await singleton?.LSDatabaseSingleton) as Database | undefined;
+      const owned = ownsDatabase(db, owner);
+      if (!stillAllowed() || !owned || !pageAccountMatches(owner)) return;
+      lastRunAt = startedAt;
       if (
         typeof preload !== "function" ||
         typeof q?.toArrayAsync !== "function" ||
@@ -159,6 +265,7 @@ export function initReadAhead() {
           .fromTableDescending(db.tables.threads.index("lastActivityTimestampMs"))
           .take(READ_AHEAD.rowsRead),
       );
+      if (!stillAllowed()) return;
       if (!Array.isArray(rows)) return report("Messenger's thread APIs changed");
       const currentOpen = openThreadId();
       const threads = selectReadAheadThreads(rows, types, toId, currentOpen);
@@ -175,9 +282,8 @@ export function initReadAhead() {
           q.fromTableAscending(db.tables.mi_act_mapping_table).getKeyRange(thread.threadKey),
         );
         if (!mapped) continue;
-        if (!stillAllowed()) break;
+        if (!stillAllowed() || !pageAccountMatches(owner)) break;
         if (thread.id === openThreadId()) continue;
-        let chatTimeout = 0;
         const done = await Promise.race([
           Promise.resolve(
             preload(db, thread.threadKey, READ_AHEAD.messages, thread.authorityLevel),
@@ -185,25 +291,29 @@ export function initReadAhead() {
             () => true,
             () => false,
           ),
-          new Promise<boolean>((resolve) => {
-            chatTimeout = window.setTimeout(() => resolve(false), READ_AHEAD.chatTimeoutMs);
-          }),
-        ]).finally(() => {
-          if (chatTimeout) window.clearTimeout(chatTimeout);
-        });
+          wait(READ_AHEAD.chatTimeoutMs),
+        ]);
+        if (!stillAllowed()) break;
+        cancelWait?.();
+        cancelWait = undefined;
         if (done && thread.lastActivityTimestampMs !== null) {
           preloadedAt.set(thread.id, thread.lastActivityTimestampMs);
         }
-        if (i + 1 < pending.length) await pause(READ_AHEAD.chatGapMs);
+        if (i + 1 < pending.length) await wait(READ_AHEAD.chatGapMs);
       }
     } catch (error) {
       // Facebook changed something this relies on; the next round tries again.
-      report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
+      if (!started.signal.aborted)
+        report(error instanceof Error ? error.message.slice(0, 200) : "round failed");
     } finally {
-      running = false;
-      if (rerun) {
-        rerun = false;
-        schedule(0);
+      if (started === generation) {
+        cancelWait?.();
+        cancelWait = undefined;
+        running = false;
+        if (rerun) {
+          rerun = false;
+          schedule(0);
+        }
       }
     }
   };
@@ -212,20 +322,23 @@ export function initReadAhead() {
     if (timer || rerun || !allowed()) return;
     timer = window.setTimeout(() => {
       timer = 0;
-      if (!allowed()) return;
+      syncAccount();
+      if (!chatListReady || !allowed()) return;
       if (running) {
         rerun = true;
         return;
       }
       const wait = readAheadWait(lastRunAt, Date.now());
       if (wait > 0) return schedule(wait);
-      lastRunAt = Date.now();
       void round();
     }, delay);
   };
 
   const activate = () => {
-    if (subscriptionStarted) return;
+    syncAccount();
+    if (!canStart()) return;
+    const started = generation;
+    const owner = account!;
     subscriptionStarted = true;
     cancelStartup();
     const retry = chatListReady;
@@ -234,24 +347,37 @@ export function initReadAhead() {
       startupAttempt = 0;
       schedule(8_000);
     }
-    loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"])
+    loadFacebookModules(pageRequire(), ["ReQL", "LSDatabaseSingleton"], undefined, started.signal)
       .then(async ([q, singleton]) => {
         const db = (await (singleton as { LSDatabaseSingleton: Promise<unknown> })
           ?.LSDatabaseSingleton) as Database | undefined;
-        const threads = db && (q as ReQL).fromTableAscending(db.tables.threads);
+        const owned = ownsDatabase(db, owner);
+        syncAccount();
+        if (started !== generation) return;
+        if (!owned || !pageAccountMatches(owner)) {
+          throw new Error("Waiting for the current account's database");
+        }
+        const threads = (q as ReQL).fromTableAscending(db.tables.threads);
         if (typeof threads?.subscribe !== "function") {
           throw new Error("Messenger's thread subscription is unavailable");
         }
-        threads.subscribe(() => schedule(5_000));
+        subscription = threads.subscribe(() => {
+          if (started !== generation) return;
+          syncAccount();
+          if (started === generation) schedule(5_000);
+        });
         if (retry) schedule(2_000);
       })
       .catch(() => {
+        if (started !== generation) return;
         subscriptionStarted = false;
         scheduleStartup();
       });
   };
 
   const canStart = () =>
+    account !== null &&
+    !hasUnobservedOtherAccount(account) &&
     !subscriptionStarted &&
     !unloading &&
     !document.hidden &&
@@ -275,6 +401,7 @@ export function initReadAhead() {
 
   const onVisibleOrActive = () => {
     if (document.hidden || unloading) return;
+    syncAccount();
     if (chatListReady) schedule(2_000);
     if (!startTimer && canStart()) {
       startupAttempt = 0;
@@ -284,7 +411,8 @@ export function initReadAhead() {
 
   let lastMessengerRoute = isMessengerContentPath(location.pathname);
 
-  const onRouteChange = () => {
+  onRouteChange(() => {
+    syncAccount();
     const isMessengerRoute = isMessengerContentPath(location.pathname);
     const enteredMessengerRoute = !lastMessengerRoute && isMessengerRoute;
     lastMessengerRoute = isMessengerRoute;
@@ -298,7 +426,7 @@ export function initReadAhead() {
       if (!chatListReady && chatRows().length > 0) activate();
       else onVisibleOrActive();
     }
-  };
+  });
 
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) {
@@ -317,22 +445,6 @@ export function initReadAhead() {
     recoveryFailed = (event as CustomEvent<unknown>).detail === true;
     if (chatListReady && !recoveryFailed) schedule(2_000);
   });
-  window.addEventListener("popstate", onRouteChange);
-  // Facebook navigates between routes via the History API; start read-ahead
-  // when entering Messenger in the same document instead of staying dormant.
-  try {
-    if (typeof history !== "undefined") {
-      for (const method of ["pushState", "replaceState"] as const) {
-        const original = history[method];
-        if (typeof original !== "function") continue;
-        history[method] = function (this: History, ...args: Parameters<History["pushState"]>) {
-          const result = original.apply(this, args);
-          onRouteChange();
-          return result;
-        };
-      }
-    }
-  } catch (_) {}
 
   // Start once the chat list is up on a Messenger surface; back off cleanly so
   // login or empty pages do not poll forever, and only run while visible.

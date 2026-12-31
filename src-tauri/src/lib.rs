@@ -68,6 +68,7 @@ mod settings_change;
 #[cfg(test)]
 mod settings_types;
 mod sound;
+mod telemetry_blocker;
 mod theme_catalog;
 mod theme_links;
 mod theme_store;
@@ -1324,6 +1325,9 @@ pub fn run() {
             themes::preview::install(app.handle());
 
             identity::log_report();
+            // Overlap initial DNS resolution with window/WebView creation so
+            // the splash screen navigates to Messenger as soon as it loads.
+            commands::warm_messenger_dns_preflight();
             clear_pending_webview_data(app.handle());
             account::install(app.handle());
             sound::install(app.handle());
@@ -1358,6 +1362,7 @@ pub fn run() {
             #[cfg(not(target_os = "linux"))]
             let mut settings = load_settings(app.handle());
             *app.state::<AppState>().settings.lock().unwrap() = settings.clone();
+            telemetry_blocker::init(settings.block_telemetry);
 
             // Before the first window, so it can be translucent from the start.
             backdrop::init(app.handle());

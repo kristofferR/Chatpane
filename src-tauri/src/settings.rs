@@ -1331,6 +1331,9 @@ fn apply_settings_inner(app: &tauri::AppHandle, s: &Settings, force: bool) {
     if change.any(BACKDROP_FIELDS) {
         crate::backdrop::sync(app);
     }
+    if change.any(&["block_telemetry"]) {
+        crate::telemetry_blocker::set_enabled(app, s.block_telemetry);
+    }
 }
 
 #[cfg(test)]
