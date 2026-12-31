@@ -10,9 +10,11 @@
 import { invoke } from "../bridge";
 import { onLayoutChange } from "../lib/layout-watch";
 import {
+  DETAILS_RESERVE_VAR,
   dragBounds,
   dragWidth,
   edgeSide,
+  MIN_DETAILS_WIDTH,
   type Pane,
   type PaneWidths,
   paneCap,
@@ -25,20 +27,27 @@ const PANE_ATTR = "data-chatpane-pane";
 const CHAT_ROW_ATTR = "data-chatpane-chat-row";
 const RESIZING_ATTR = "data-chatpane-resizing";
 const EDGE_CLASS = "chatpane-pane-edge";
-// A narrow window shows the list or the chat, not both, and marks the other
-// aria-hidden: a list shown alone fills the window and has no edge to drag.
-const ALONE = `:is([role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
+// A narrow window shows the list or the chat, not both, and marks the hidden
+// pane aria-hidden: a list shown alone fills the window, a hidden list stays
+// out of layout, and neither has an edge to drag.
+const ALONE = `:is([aria-hidden="true"], [role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
+// Below ~975 px Messenger shows details as a full-width overlay and hides the
+// chat column (:first-child) with aria-hidden="true". Only pin or resize
+// details while the chat sits beside it.
+const SIDE_BY_SIDE_DETAILS = `[${CHAT_ROW_ATTR}] > :first-child:not([aria-hidden="true"]) + :nth-child(2)`;
+const OVERLAY_DETAILS = `[${CHAT_ROW_ATTR}] > :first-child[aria-hidden="true"] + :nth-child(2)`;
 const SELECTORS: Record<Pane, string> = {
   // By its place beside the chat, so the width holds from the first paint,
   // for the skeleton Messenger shows while loading too.
   list: `:is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(${ALONE})`,
-  details: `[${CHAT_ROW_ATTR}] > :nth-child(2)`,
+  details: SIDE_BY_SIDE_DETAILS,
 };
 
 const EDGE_CSS = `
-  :where([${PANE_ATTR}="list"], [${CHAT_ROW_ATTR}] > :nth-child(2)) { position: relative; }
+  :where([${PANE_ATTR}="list"], ${SIDE_BY_SIDE_DETAILS}) { position: relative; }
   .${EDGE_CLASS} { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
-  [${PANE_ATTR}="list"]${ALONE} > .${EDGE_CLASS} { display: none; }
+  [${PANE_ATTR}="list"]${ALONE} > .${EDGE_CLASS},
+  ${OVERLAY_DETAILS} > .${EDGE_CLASS} { display: none; }
   /* The list's edge sits half over the chat (the list's scroll bar is at its
      own edge); the details' edge sits inside them (the chat's scroll bar is
      at theirs). */
@@ -140,15 +149,40 @@ export function initPaneResize() {
   window.addEventListener("chatpane:pane-widths", followSettings);
 
   const chatRow = () => document.querySelector<HTMLElement>(`[${CHAT_ROW_ATTR}]`);
-  const chatBox = () =>
-    chatRow()?.firstElementChild ?? document.querySelector('[role="main"]') ?? null;
+  const sideBySideDetails = (row: HTMLElement | null, log: Element | null): Element | null => {
+    if (!row || !log || !row.contains(log) || row.children.length < 2) return null;
+    if (row.firstElementChild?.getAttribute("aria-hidden") === "true") return null;
+    return row.children[1] ?? null;
+  };
+  let detailsReserved = false;
+  const setDetailsReserve = (open: boolean) => {
+    if (open === detailsReserved) return;
+    const root = document.documentElement;
+    if (!root) return;
+    detailsReserved = open;
+    if (open) root.style.setProperty(DETAILS_RESERVE_VAR, `${MIN_DETAILS_WIDTH}px`);
+    else root.style.removeProperty(DETAILS_RESERVE_VAR);
+  };
+  const chatBox = () => {
+    const main = document.querySelector('[role="main"]');
+    const row = chatRow();
+    const log = main?.querySelector('[role="log"]') ?? null;
+    if (!row || !log || !row.contains(log) || (main && !main.contains(row))) return main;
+    const first = row.firstElementChild;
+    if (first && first.getAttribute("aria-hidden") !== "true") return first;
+    return row.children[1] ?? main;
+  };
 
   const startDrag = (event: PointerEvent, edge: HTMLElement) => {
     if (event.button !== 0) return;
     const pane = edge.dataset.pane as Pane;
     const el = edge.parentElement;
+    const main = document.querySelector('[role="main"]');
+    setDetailsReserve(
+      sideBySideDetails(chatRow(), main?.querySelector('[role="log"]') ?? null) !== null,
+    );
     const chat = chatBox();
-    if (!el || !chat) return;
+    if (!el || !chat || chat === el) return;
     event.preventDefault();
     event.stopPropagation();
     try {
@@ -289,8 +323,14 @@ export function initPaneResize() {
       }
       return;
     }
-    // The same log may have moved into a different set of wrappers.
-    observedLogAncestors = null;
+    // An ancestor's child list changed (details added/removed or log moved) or
+    // its aria-hidden flipped (details switching between side-by-side and overlay).
+    for (let index = 0; index < records.length; index++) {
+      if (records[index]!.type === "childList") {
+        observedLogAncestors = null;
+        break;
+      }
+    }
     if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
     sidesStale = true;
     syncSoon();
@@ -323,7 +363,11 @@ export function initPaneResize() {
     if (log) {
       mainLogObserver.observe(log, { attributes: true, attributeFilter: ["role"] });
       for (let el = log.parentElement; el; el = el.parentElement) {
-        mainLogObserver.observe(el, { childList: true });
+        mainLogObserver.observe(el, {
+          childList: true,
+          attributes: true,
+          attributeFilter: ["aria-hidden"],
+        });
         if (el === main) break;
       }
     }
@@ -342,6 +386,7 @@ export function initPaneResize() {
     if (searchedLog && !searchedLog.isConnected) searchedLog = null;
     if (document.hidden || !attachStyles()) return;
     if (!isMessengerContentPath(location.pathname)) {
+      setDetailsReserve(false);
       edges.list.remove();
       edges.details.remove();
       observeLog(null, null);
@@ -370,8 +415,8 @@ export function initPaneResize() {
         sidesStale = true;
       }
     }
-    const details =
-      row && log && row.contains(log) && row.children.length > 1 ? row.children[1]! : null;
+    const details = sideBySideDetails(row, log);
+    setDetailsReserve(details !== null);
     const listMoved = list !== null && edges.list.parentElement !== list;
     const detailsMoved = details !== null && edges.details.parentElement !== details;
     if (

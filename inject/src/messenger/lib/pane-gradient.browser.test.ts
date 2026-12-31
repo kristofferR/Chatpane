@@ -98,21 +98,22 @@ async function runFixtures(gradient: () => void, panes: () => void) {
     gradient();
     panes();
     const nav = host.querySelector<HTMLElement>('[role="navigation"]')!;
-    const assertStoredWidth = (width: number) => {
+    const assertStoredWidth = (width: number, detailsReserve = 300) => {
       const style = getComputedStyle(nav);
       assert("stored flex basis", style.flexBasis === `${width}px`);
-      const cap = host.getBoundingClientRect().width - 660;
+      const cap = host.getBoundingClientRect().width - 360 - detailsReserve;
       assert(
         "stored width respects cap",
         Math.abs(Number.parseFloat(style.width) - Math.min(width, cap)) < 1,
       );
     };
     // A stored width holds from the first paint, before the list is marked.
-    assertStoredWidth(330);
+    assertStoredWidth(330, 0);
     host.append(nav);
-    assertStoredWidth(330);
+    assertStoredWidth(330, 0);
     host.prepend(nav);
     await settle();
+    assertStoredWidth(330, 300);
     const css = document.getElementById("chatpane-chat-gradient")!;
     assert("initial bubble class", css.textContent!.includes(".early"));
     if (CSS.supports("animation-timeline", "view()")) {
@@ -175,6 +176,11 @@ async function runFixtures(gradient: () => void, panes: () => void) {
       assert("list shown alone has no edge", getComputedStyle(edge).display === "none");
       main.removeAttribute("aria-hidden");
     }
+    // Narrow chat-only view hides the list itself; neither width nor edge applies.
+    nav.setAttribute("aria-hidden", "true");
+    assert("hidden list keeps its own width", getComputedStyle(nav).width === "240px");
+    assert("hidden list has no edge", getComputedStyle(edge).display === "none");
+    nav.removeAttribute("aria-hidden");
 
     // S5: A [role="log"] that mounts late inside an already-sized [role="main"]
     // still attaches the details resize handle (without resizing [role="main"]).
@@ -412,6 +418,208 @@ function runGradientViewFixture(
       }
     };
     verify();
+  } catch (error) {
+    result.textContent = `FAIL: ${String(error)}`;
+  }
+}
+
+test.skipIf(!chromium)(
+  "sidebar resize works at mid-size windows and adapts to side-by-side vs overlay details",
+  async () => {
+    const directory = await mkdtemp(join(tmpdir(), "chatpane-pane-sizes-"));
+    const bundle = await build({
+      stdin: {
+        contents: `
+          import { initPaneResize } from "../features/pane-resize";
+          (${runPaneWindowSizeFixture.toString()})(initPaneResize);
+        `,
+        resolveDir: import.meta.dir,
+      },
+      bundle: true,
+      write: false,
+    });
+    const server = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      fetch: () =>
+        new Response(
+          `<!doctype html><html><body style="margin:0"><pre id="result">RUNNING</pre>
+          <script>${bundle.outputFiles[0]!.text}</script></body></html>`,
+          {
+            headers: { "Content-Type": "text/html" },
+          },
+        ),
+    });
+    try {
+      const process = Bun.spawn(
+        [
+          chromium!,
+          "--headless",
+          "--disable-gpu",
+          "--no-sandbox",
+          "--no-first-run",
+          "--window-size=1200,700",
+          `--user-data-dir=${join(directory, "profile")}`,
+          "--virtual-time-budget=10000",
+          "--dump-dom",
+          new URL("/messages", server.url).href,
+        ],
+        { stdout: "pipe", stderr: "pipe", timeout: 30_000, killSignal: "SIGKILL" },
+      );
+      const [output, errors, exit] = await Promise.all([
+        new Response(process.stdout).text(),
+        new Response(process.stderr).text(),
+        process.exited,
+      ]);
+      expect(exit, errors).toBe(0);
+      expect(output.match(/<pre id="result">([^<]+)/)?.[1]).toBe("PASS");
+    } finally {
+      await server.stop(true);
+      await rm(directory, { recursive: true, force: true });
+    }
+  },
+  60_000,
+);
+
+async function runPaneWindowSizeFixture(panes: () => void) {
+  const result = document.getElementById("result")!;
+  const assert = (name: string, condition: boolean) => {
+    if (!condition) throw new Error(name);
+  };
+  const wait = (ms = 200) => new Promise((resolve) => setTimeout(resolve, ms));
+  const flushFrame = () => wait(30);
+  // Headless Chromium with --virtual-time-budget does not pump compositor rAF ticks.
+  window.requestAnimationFrame = (cb) => window.setTimeout(() => cb(performance.now()), 16);
+  window.cancelAnimationFrame = (id) => window.clearTimeout(id);
+  try {
+    Object.assign(window, {
+      __CHATPANE_SETTINGS__: { pane_widths: { list: null, details: 320 } },
+      __TAURI_INTERNALS__: {
+        invoke: async () => {},
+      },
+    });
+    // Mirror Messenger's outer flex row (16px right padding) and 300px nav minimum.
+    const shell = document.createElement("div");
+    shell.style.cssText =
+      "display:flex;flex-direction:row;box-sizing:border-box;width:839px;height:600px;padding-right:16px;";
+    shell.innerHTML = `
+      <nav role="navigation" style="flex:0 1 auto;width:300px;min-width:300px;"></nav>
+      <main role="main" style="flex:1 1 0;min-width:0;display:flex;">
+        <div id="row" style="display:flex;flex-direction:row;flex:1 1 0;min-width:0;padding:0 8px;box-sizing:border-box;">
+          <div id="chat" style="flex:2 1 0;min-width:300px;" aria-hidden="false">
+            <div role="log" style="height:500px;"></div>
+          </div>
+        </div>
+      </main>`;
+    document.body.append(shell);
+    panes();
+    await wait(250);
+
+    const nav = shell.querySelector<HTMLElement>('[role="navigation"]')!;
+    const row = document.getElementById("row")!;
+    const chat = document.getElementById("chat")!;
+    const listEdge = nav.querySelector<HTMLElement>('.chatpane-pane-edge[data-pane="list"]')!;
+    assert("list edge attached at 839px", listEdge !== null);
+    listEdge.setPointerCapture = () => {};
+
+    // 1. At 839px with details closed, dragging right must actually widen the sidebar
+    //    past 300px (previously clamped to calc(100% - 660px) = 163px <= min-width 300px).
+    listEdge.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 1, button: 0, clientX: 300 }),
+    );
+    listEdge.dispatchEvent(new PointerEvent("pointermove", { pointerId: 1, clientX: 433 }));
+    await flushFrame();
+    assert(
+      `live drag widens sidebar at 839px (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 433) < 1,
+    );
+    document.body.dispatchEvent(new PointerEvent("pointerup", { pointerId: 1, bubbles: true }));
+    assert(
+      `stored 433px width holds at 839px after release (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 433) < 1,
+    );
+
+    // 2. Open side-by-side details at 1000px: list yields to calc(100% - 660px) = 324px
+    //    so chat + details fit without overflowing the shell.
+    shell.style.width = "1000px";
+    const details = document.createElement("aside");
+    details.style.cssText = "flex:1 1 300px;min-width:300px;";
+    row.append(details);
+    await wait(250);
+    assert(
+      "details reserve activates for side-by-side details",
+      document.documentElement.style.getPropertyValue("--chatpane-details-reserve") === "300px",
+    );
+    assert(
+      `list yields to 324px when side-by-side details opens at 1000px (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 324) < 1,
+    );
+    assert(
+      "details resize edge attaches when side-by-side",
+      details.querySelector('.chatpane-pane-edge[data-pane="details"]') !== null,
+    );
+    assert("no horizontal overflow at 1000px", shell.scrollWidth <= shell.clientWidth);
+    shell.style.width = "1160px";
+    await wait(50);
+    assert(
+      `stored details width applies when side-by-side at 1160px (got ${details.getBoundingClientRect().width})`,
+      Math.abs(details.getBoundingClientRect().width - 320) < 1,
+    );
+
+    // 3. Narrow to 839px with details in full-width overlay mode (chat aria-hidden="true"):
+    //    list reclaims its 433px width, details fills main (not pinned to stored 320px),
+    //    details edge is detached, and dragging the list still works against the overlay.
+    shell.style.width = "839px";
+    chat.setAttribute("aria-hidden", "true");
+    chat.style.cssText = "position:absolute;width:300px;min-width:0;visibility:hidden;";
+    details.style.cssText = "flex:1 1 300px;min-width:300px;max-width:100%;";
+    await wait(250);
+    assert(
+      "details reserve clears in overlay mode",
+      document.documentElement.style.getPropertyValue("--chatpane-details-reserve") === "",
+    );
+    assert(
+      `list keeps 433px in overlay mode at 839px (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 433) < 1,
+    );
+    assert(
+      `overlay details fills main instead of stored 320px (got ${details.getBoundingClientRect().width})`,
+      details.getBoundingClientRect().width > 360,
+    );
+    assert(
+      "details resize edge detaches in overlay mode",
+      details.querySelector('.chatpane-pane-edge[data-pane="details"]') === null,
+    );
+    // Drag list narrower then wider again while overlay is open (not blocked by hidden 300px chat).
+    listEdge.dispatchEvent(
+      new PointerEvent("pointerdown", { pointerId: 2, button: 0, clientX: 433 }),
+    );
+    listEdge.dispatchEvent(new PointerEvent("pointermove", { pointerId: 2, clientX: 340 }));
+    await flushFrame();
+    assert(
+      `list shrinks cleanly in overlay mode (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 340) < 1,
+    );
+    listEdge.dispatchEvent(new PointerEvent("pointermove", { pointerId: 2, clientX: 410 }));
+    await flushFrame();
+    assert(
+      `list widens cleanly in overlay mode (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 410) < 1,
+    );
+    document.body.dispatchEvent(new PointerEvent("pointerup", { pointerId: 2, bubbles: true }));
+
+    // 4. Close details at 1000px: reserve stays cleared and list keeps its width.
+    shell.style.width = "1000px";
+    chat.setAttribute("aria-hidden", "false");
+    chat.style.cssText = "flex:2 1 0;min-width:300px;";
+    details.remove();
+    await wait(250);
+    assert(
+      `list holds 410px after closing details (got ${nav.getBoundingClientRect().width})`,
+      Math.abs(nav.getBoundingClientRect().width - 410) < 1,
+    );
+
+    result.textContent = "PASS";
   } catch (error) {
     result.textContent = `FAIL: ${String(error)}`;
   }

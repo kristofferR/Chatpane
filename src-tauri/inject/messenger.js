@@ -19776,6 +19776,7 @@ ${time}`;
   var MIN_CHAT_WIDTH = 360;
   var MIN_DETAILS_WIDTH = 300;
   var MIN_LIST_WIDTH = 200;
+  var DETAILS_RESERVE_VAR = "--chatpane-details-reserve";
   var width = (value) => {
     if (typeof value !== "number" || !Number.isFinite(value)) return null;
     return Math.min(PANE_WIDTH_MAX, Math.max(PANE_WIDTH_MIN, Math.round(value)));
@@ -19798,7 +19799,7 @@ ${time}`;
     return { min, max: Math.min(max, PANE_WIDTH_MAX) };
   }
   function paneCap(pane) {
-    return pane === "list" ? `calc(100% - ${MIN_CHAT_WIDTH + MIN_DETAILS_WIDTH}px)` : `calc(100% - ${MIN_CHAT_WIDTH}px)`;
+    return pane === "list" ? `calc(100% - ${MIN_CHAT_WIDTH}px - var(${DETAILS_RESERVE_VAR}, 0px))` : `calc(100% - ${MIN_CHAT_WIDTH}px)`;
   }
   function paneWidthCss(widths, selectors) {
     return ["list", "details"].filter((pane) => widths[pane] !== null).map(
@@ -19811,17 +19812,20 @@ ${time}`;
   var CHAT_ROW_ATTR = "data-chatpane-chat-row";
   var RESIZING_ATTR = "data-chatpane-resizing";
   var EDGE_CLASS = "chatpane-pane-edge";
-  var ALONE = `:is([role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
+  var ALONE = `:is([aria-hidden="true"], [role="main"][aria-hidden="true"] ~ [role="navigation"], :has(~ [role="main"][aria-hidden="true"]))`;
+  var SIDE_BY_SIDE_DETAILS = `[${CHAT_ROW_ATTR}] > :first-child:not([aria-hidden="true"]) + :nth-child(2)`;
+  var OVERLAY_DETAILS = `[${CHAT_ROW_ATTR}] > :first-child[aria-hidden="true"] + :nth-child(2)`;
   var SELECTORS = {
     // By its place beside the chat, so the width holds from the first paint,
     // for the skeleton Messenger shows while loading too.
     list: `:is([role="main"] ~ [role="navigation"], [role="navigation"]:has(~ [role="main"])):not(${ALONE})`,
-    details: `[${CHAT_ROW_ATTR}] > :nth-child(2)`
+    details: SIDE_BY_SIDE_DETAILS
   };
   var EDGE_CSS = `
-  :where([${PANE_ATTR}="list"], [${CHAT_ROW_ATTR}] > :nth-child(2)) { position: relative; }
+  :where([${PANE_ATTR}="list"], ${SIDE_BY_SIDE_DETAILS}) { position: relative; }
   .${EDGE_CLASS} { position: absolute; top: 0; bottom: 0; width: 9px; z-index: 5; cursor: col-resize; touch-action: none; }
-  [${PANE_ATTR}="list"]${ALONE} > .${EDGE_CLASS} { display: none; }
+  [${PANE_ATTR}="list"]${ALONE} > .${EDGE_CLASS},
+  ${OVERLAY_DETAILS} > .${EDGE_CLASS} { display: none; }
   /* The list's edge sits half over the chat (the list's scroll bar is at its
      own edge); the details' edge sits inside them (the chat's scroll bar is
      at theirs). */
@@ -19907,13 +19911,39 @@ ${time}`;
     window.addEventListener("chatpane:settings", followSettings);
     window.addEventListener("chatpane:pane-widths", followSettings);
     const chatRow = () => document.querySelector(`[${CHAT_ROW_ATTR}]`);
-    const chatBox = () => chatRow()?.firstElementChild ?? document.querySelector('[role="main"]') ?? null;
+    const sideBySideDetails = (row, log) => {
+      if (!row || !log || !row.contains(log) || row.children.length < 2) return null;
+      if (row.firstElementChild?.getAttribute("aria-hidden") === "true") return null;
+      return row.children[1] ?? null;
+    };
+    let detailsReserved = false;
+    const setDetailsReserve = (open) => {
+      if (open === detailsReserved) return;
+      const root = document.documentElement;
+      if (!root) return;
+      detailsReserved = open;
+      if (open) root.style.setProperty(DETAILS_RESERVE_VAR, `${MIN_DETAILS_WIDTH}px`);
+      else root.style.removeProperty(DETAILS_RESERVE_VAR);
+    };
+    const chatBox = () => {
+      const main3 = document.querySelector('[role="main"]');
+      const row = chatRow();
+      const log = main3?.querySelector('[role="log"]') ?? null;
+      if (!row || !log || !row.contains(log) || main3 && !main3.contains(row)) return main3;
+      const first = row.firstElementChild;
+      if (first && first.getAttribute("aria-hidden") !== "true") return first;
+      return row.children[1] ?? main3;
+    };
     const startDrag = (event, edge) => {
       if (event.button !== 0) return;
       const pane = edge.dataset.pane;
       const el = edge.parentElement;
+      const main3 = document.querySelector('[role="main"]');
+      setDetailsReserve(
+        sideBySideDetails(chatRow(), main3?.querySelector('[role="log"]') ?? null) !== null
+      );
       const chat = chatBox();
-      if (!el || !chat) return;
+      if (!el || !chat || chat === el) return;
       event.preventDefault();
       event.stopPropagation();
       try {
@@ -20037,7 +20067,12 @@ ${time}`;
         }
         return;
       }
-      observedLogAncestors = null;
+      for (let index = 0; index < records.length; index++) {
+        if (records[index].type === "childList") {
+          observedLogAncestors = null;
+          break;
+        }
+      }
       if (observedLog && !chatRow()?.contains(observedLog)) searchedLog = null;
       sidesStale = true;
       syncSoon();
@@ -20064,7 +20099,11 @@ ${time}`;
       if (log) {
         mainLogObserver.observe(log, { attributes: true, attributeFilter: ["role"] });
         for (let el = log.parentElement; el; el = el.parentElement) {
-          mainLogObserver.observe(el, { childList: true });
+          mainLogObserver.observe(el, {
+            childList: true,
+            attributes: true,
+            attributeFilter: ["aria-hidden"]
+          });
           if (el === main3) break;
         }
       }
@@ -20082,6 +20121,7 @@ ${time}`;
       if (searchedLog && !searchedLog.isConnected) searchedLog = null;
       if (document.hidden || !attachStyles()) return;
       if (!isMessengerContentPath(location.pathname)) {
+        setDetailsReserve(false);
         edges.list.remove();
         edges.details.remove();
         observeLog(null, null);
@@ -20109,7 +20149,8 @@ ${time}`;
           sidesStale = true;
         }
       }
-      const details = row && log && row.contains(log) && row.children.length > 1 ? row.children[1] : null;
+      const details = sideBySideDetails(row, log);
+      setDetailsReserve(details !== null);
       const listMoved = list !== null && edges.list.parentElement !== list;
       const detailsMoved = details !== null && edges.details.parentElement !== details;
       if (!sidesStale && !listMoved && !detailsMoved && details !== null === edges.details.isConnected) {
